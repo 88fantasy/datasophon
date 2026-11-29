@@ -30,6 +30,14 @@ vi.mock('@umijs/max', () => ({
     return (
       <div>
         cluster page
+        <button
+          type="button"
+          onClick={() => {
+            void ctx?.refreshServices?.().catch(() => {});
+          }}
+        >
+          强制刷新服务
+        </button>
         <span data-testid="shared-services">
           {ctx?.serviceList?.map((service) => service.id).join(',') ??
             'unavailable'}
@@ -149,7 +157,11 @@ vi.mock('antd', async () => {
       selectedKeys: string[];
       items: Array<{
         key?: string;
-        children?: Array<{ key?: string; label?: ReactNode }>;
+        children?: Array<{
+          key?: string;
+          label?: ReactNode;
+          style?: CSSProperties;
+        }>;
       }>;
     }) => (
       <nav data-testid="cluster-menu" data-selected={selectedKeys.join()}>
@@ -159,7 +171,11 @@ vi.mock('antd', async () => {
           <div key={item.key ?? `divider-${index}`}>
             <div data-testid="menu-item">{item.key ?? ''}</div>
             {item.children?.map((child) => (
-              <div key={child.key} data-testid="menu-child-label">
+              <div
+                key={child.key}
+                data-testid="menu-child-label"
+                style={child.style}
+              >
                 {child.label}
               </div>
             ))}
@@ -168,7 +184,19 @@ vi.mock('antd', async () => {
       </nav>
     ),
     Spin: () => <div>loading</div>,
-    Tag: ({ children }: { children: ReactNode }) => <span>{children}</span>,
+    Tag: ({
+      children,
+      color,
+      title,
+    }: {
+      children: ReactNode;
+      color?: string;
+      title?: string;
+    }) => (
+      <span data-color={color} title={title}>
+        {children}
+      </span>
+    ),
   };
 });
 
@@ -194,9 +222,13 @@ vi.mock('./style', () => ({
 describe('ClusterLayout', () => {
   beforeEach(() => {
     vi.mocked(listClusters).mockResolvedValue({
+      success: true,
       data: [{ id: 7, clusterName: 'test', archType: 'physical' }],
     } as never);
-    vi.mocked(listClusterServices).mockResolvedValue({ data: [] } as never);
+    vi.mocked(listClusterServices).mockResolvedValue({
+      success: true,
+      data: [],
+    } as never);
   });
 
   it('keeps the cluster sidebar flush with the shared content area on every child route', async () => {
@@ -227,9 +259,13 @@ describe('ClusterLayout', () => {
 
   it('does not show the cluster overview dashboard for K8s clusters', async () => {
     vi.mocked(listClusters).mockResolvedValue({
+      success: true,
       data: [{ id: 7, clusterName: 'test', archType: 'k8s' }],
     } as never);
-    vi.mocked(listAllK8sInstances).mockResolvedValue({ data: [] } as never);
+    vi.mocked(listAllK8sInstances).mockResolvedValue({
+      success: true,
+      data: [],
+    } as never);
 
     render(<ClusterLayout />);
 
@@ -242,10 +278,12 @@ describe('ClusterLayout', () => {
 
   it('groups K8s instances by catalog instead of namespace, with a single request', async () => {
     vi.mocked(listClusters).mockResolvedValue({
+      success: true,
       data: [{ id: 7, clusterName: 'test', archType: 'k8s' }],
     } as never);
     vi.mocked(listAllK8sInstances).mockClear();
     vi.mocked(listAllK8sInstances).mockResolvedValue({
+      success: true,
       data: [
         {
           id: 1,
@@ -296,13 +334,18 @@ describe('ClusterLayout', () => {
 describe('ClusterLayout takeover reconciliation', () => {
   beforeEach(() => {
     vi.mocked(listClusters).mockResolvedValue({
+      success: true,
       data: [{ id: 7, clusterName: 'test', archType: 'k8s' }],
     } as never);
-    vi.mocked(listClusterServices).mockResolvedValue({ data: [] } as never);
+    vi.mocked(listClusterServices).mockResolvedValue({
+      success: true,
+      data: [],
+    } as never);
   });
 
   it('flags imported instances whose helm release disappeared', async () => {
     vi.mocked(listAllK8sInstances).mockResolvedValue({
+      success: true,
       data: [
         {
           id: 1,
@@ -344,9 +387,11 @@ describe('ClusterLayout refresh and navigation', () => {
     vi.clearAllMocks();
     history.location.pathname = '/cluster/7/host';
     vi.mocked(listClusters).mockResolvedValue({
+      success: true,
       data: [{ id: 7, clusterName: 'test', archType: 'physical' }],
     } as never);
     vi.mocked(listClusterServices).mockResolvedValue({
+      success: true,
       data: [{ id: 9, serviceName: 'Doris', catalog: 'MIDDLEWARE' }],
     } as never);
   });
@@ -361,9 +406,11 @@ describe('ClusterLayout refresh and navigation', () => {
     const view = render(<ClusterLayout />);
     await waitFor(() => expect(listClusterServices).toHaveBeenCalledWith(7));
     vi.mocked(listClusters).mockResolvedValue({
+      success: true,
       data: [{ id: 8, clusterName: 'next', archType: 'k8s' }],
     } as never);
     vi.mocked(listAllK8sInstances).mockResolvedValue({
+      success: true,
       data: [{ id: 10, serviceName: 'Redis', catalog: 'MIDDLEWARE' }],
     } as never);
     history.location.pathname = '/cluster/8/host';
@@ -371,6 +418,7 @@ describe('ClusterLayout refresh and navigation', () => {
     await screen.findByText('Redis');
     await act(async () => {
       resolvePrevious({
+        success: true,
         data: [{ id: 9, serviceName: 'Doris', catalog: 'MIDDLEWARE' }],
       } as never);
     });
@@ -385,6 +433,7 @@ describe('ClusterLayout refresh and navigation', () => {
       expect(screen.getByTestId('shared-services')).toHaveTextContent('9'),
     );
     vi.mocked(listClusters).mockResolvedValue({
+      success: true,
       data: [{ id: 8, clusterName: 'next', archType: 'physical' }],
     } as never);
     let resolveNext!: (value: never) => void;
@@ -398,7 +447,10 @@ describe('ClusterLayout refresh and navigation', () => {
     await waitFor(() => expect(listClusterServices).toHaveBeenCalledWith(8));
     expect(screen.getByTestId('shared-services')).toBeEmptyDOMElement();
     await act(async () => {
-      resolveNext({ data: [{ id: 23, serviceName: 'Doris' }] } as never);
+      resolveNext({
+        success: true,
+        data: [{ id: 23, serviceName: 'Doris' }],
+      } as never);
     });
     expect(screen.getByTestId('shared-services')).toHaveTextContent('23');
   });
@@ -483,5 +535,113 @@ describe('ClusterLayout refresh and navigation', () => {
       });
       vi.useRealTimers();
     }
+  });
+});
+
+describe('DS upgrade sidebar status', () => {
+  const ds = {
+    id: 17,
+    clusterId: 7,
+    serviceName: 'DS',
+    label: 'DolphinScheduler',
+    catalog: 'APPLICATION',
+    serviceStateCode: 2,
+    alertNum: 3,
+    dsUpgrade: {
+      operationKind: 'UPGRADE',
+      phase: 'AWAITING_ACCEPTANCE',
+      configRestricted: true,
+    },
+  };
+  beforeEach(() => {
+    vi.clearAllMocks();
+    history.location.pathname = '/cluster/7/service/17';
+    vi.mocked(listClusters).mockResolvedValue({
+      success: true,
+      data: [{ id: 7, clusterName: 'test', archType: 'physical' }],
+    } as never);
+    vi.mocked(listClusterServices).mockResolvedValue({
+      success: true,
+      data: [ds],
+    } as never);
+  });
+
+  it('shows orange acceptance stage independently of a green runtime dot and explains alert count', async () => {
+    render(<ClusterLayout />);
+    expect(await screen.findByText('升级待验收')).toHaveAttribute(
+      'data-color',
+      'orange',
+    );
+    expect(screen.getByTestId('badge')).toHaveAttribute(
+      'data-status',
+      'success',
+    );
+    expect(
+      screen.getByTitle(/运行状态：运行正常；告警数：3/),
+    ).toBeInTheDocument();
+    expect(listClusterServices).toHaveBeenCalledTimes(1);
+  });
+
+  it('refreshes after an older in-flight poll so acceptance cannot be overwritten by its result', async () => {
+    vi.useFakeTimers();
+    try {
+      await act(async () => {
+        render(<ClusterLayout />);
+      });
+      let resolveOld!: (value: never) => void;
+      vi.mocked(listClusterServices).mockReturnValueOnce(
+        new Promise((resolve) => {
+          resolveOld = resolve;
+        }),
+      );
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3000);
+      });
+      fireEvent.click(screen.getByText('强制刷新服务'));
+      expect(listClusterServices).toHaveBeenCalledTimes(2);
+      vi.mocked(listClusterServices).mockResolvedValue({
+        success: true,
+        data: [
+          {
+            ...ds,
+            dsUpgrade: {
+              ...ds.dsUpgrade,
+              phase: 'SUCCEEDED',
+              configRestricted: false,
+            },
+          },
+        ],
+      } as never);
+      await act(async () => {
+        resolveOld({ success: true, data: [ds] } as never);
+      });
+      expect(listClusterServices).toHaveBeenCalledTimes(3);
+      expect(screen.queryByText('升级验收通过')).not.toBeInTheDocument();
+      const menuRow = screen
+        .getAllByTestId('menu-child-label')
+        .find((row) => row.textContent?.startsWith('DolphinScheduler'));
+      expect(menuRow).not.toHaveStyle({ height: '60px' });
+      expect(screen.getByTestId('badge')).toHaveAttribute(
+        'data-status',
+        'success',
+      );
+      expect(screen.queryByText('升级待验收')).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps the previous data and shows a failure when forced refresh fails', async () => {
+    render(<ClusterLayout />);
+    await screen.findByText('升级待验收');
+    vi.mocked(listClusterServices).mockResolvedValueOnce({
+      success: false,
+      errorMessage: 'unavailable',
+    } as never);
+    fireEvent.click(screen.getByText('强制刷新服务'));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      '服务状态刷新失败',
+    );
+    expect(screen.getByText('升级待验收')).toBeInTheDocument();
   });
 });

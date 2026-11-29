@@ -25,9 +25,50 @@ package com.datasophon.dao.mapper;
 import com.datasophon.dao.entity.DsUpgradeAttemptEntity;
 
 import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
+
+import java.util.List;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 
 @Mapper
 public interface DsUpgradeAttemptMapper extends BaseMapper<DsUpgradeAttemptEntity> {
+
+    /** Batch projection for service polling; never expose receipts, backups or node snapshots. */
+    @Select("""
+            <script>
+            SELECT service_instance_id, operation_kind, phase, source_program_version,
+                   target_program_version, observed_schema_version, active_service_instance_id,
+                   command_id, update_time
+            FROM t_ddh_ds_upgrade_attempt
+            WHERE id IN (
+                SELECT COALESCE(MAX(CASE WHEN active_service_instance_id = service_instance_id THEN id END), MAX(id))
+                FROM t_ddh_ds_upgrade_attempt
+                WHERE cluster_id = #{clusterId}
+                  AND service_instance_id IN
+                  <foreach collection="instanceIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+                  AND (active_service_instance_id = service_instance_id OR operation_kind = 'UPGRADE')
+                GROUP BY service_instance_id
+            )
+            </script>
+            """)
+    List<DsUpgradeAttemptEntity> selectCurrentSummaries(@Param("clusterId") Integer clusterId,
+                                                        @Param("instanceIds") List<Integer> instanceIds);
+    /** Acceptance must belong to the currently registered target, even during a later attempt. */
+    @Select("""
+            <script>
+            SELECT a.service_instance_id, MAX(a.accepted_time) AS accepted_time
+            FROM t_ddh_ds_upgrade_attempt a
+            JOIN t_ddh_cluster_service_instance i ON i.id = a.service_instance_id
+              AND i.cluster_id = a.cluster_id AND i.frame_service_id = a.target_frame_service_id
+            WHERE a.cluster_id = #{clusterId} AND a.operation_kind = 'UPGRADE'
+              AND a.phase = 'SUCCEEDED' AND a.accepted_time IS NOT NULL
+              AND a.service_instance_id IN
+              <foreach collection="instanceIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+            GROUP BY a.service_instance_id
+            </script>
+            """)
+    List<DsUpgradeAttemptEntity> selectAcceptedVersionTimes(@Param("clusterId") Integer clusterId,
+                                                            @Param("instanceIds") List<Integer> instanceIds);
 }

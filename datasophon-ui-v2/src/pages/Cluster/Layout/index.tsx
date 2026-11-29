@@ -27,11 +27,21 @@ import {
   Spin,
   Tag,
 } from 'antd';
-import React, { useEffect, useMemo, useState } from 'react';
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import DsUpgradePhaseTag, {
+  isAcceptedUpgrade,
+} from '@/components/DsUpgradePhaseTag';
 import ClusterContext from '@/context/ClusterContext';
 import { listClusters } from '@/services/cluster';
 import { listAllK8sInstances } from '@/services/k8s';
 import { listClusterServices } from '@/services/service';
+import { serviceStatePresentation } from '@/utils/serviceState';
 import AddServiceModal from '../AddService/AddServiceModal';
 import UploadManifestModal from '../Deploy/UploadManifestModal';
 import UploadPackageModal from '../Deploy/UploadPackageModal';
@@ -105,6 +115,12 @@ interface ServiceMenuItemProps {
 
 const ServiceMenuItem: React.FC<ServiceMenuItemProps> = ({ service }) => {
   const badgeStatus = STATE_BADGE_COLOR[service.serviceStateCode] ?? 'default';
+  const summary =
+    service.serviceName.toUpperCase() === 'DS' &&
+    !isAcceptedUpgrade(service.dsUpgrade)
+      ? service.dsUpgrade
+      : null;
+  const tooltip = `${service.label || service.serviceName}；运行状态：${serviceStatePresentation(service.serviceStateCode).text}；告警数：${service.alertNum ?? 0}${service.needRestart ? '；需要重启' : ''}${summary ? `；阶段：${summary.phase}；升级记录更新于：${summary.updateTime ?? '未知'}` : ''}`;
   return (
     <div
       style={{
@@ -113,6 +129,7 @@ const ServiceMenuItem: React.FC<ServiceMenuItemProps> = ({ service }) => {
         justifyContent: 'space-between',
         width: '100%',
       }}
+      title={tooltip}
     >
       <span
         style={{
@@ -120,12 +137,31 @@ const ServiceMenuItem: React.FC<ServiceMenuItemProps> = ({ service }) => {
           textOverflow: 'ellipsis',
           whiteSpace: 'nowrap',
           flex: 1,
+          minWidth: 0,
+          lineHeight: '20px',
         }}
       >
-        <Badge status={badgeStatus} />
-        <span style={{ marginLeft: 8 }}>
-          {service.label || service.serviceName}
+        <span
+          style={{
+            display: 'block',
+            overflow: 'hidden',
+            textOverflow: 'ellipsis',
+          }}
+        >
+          <Badge status={badgeStatus} />
+          <span style={{ marginLeft: 8 }}>
+            {service.label || service.serviceName}
+          </span>
         </span>
+        {summary && (
+          <span style={{ display: 'block', marginLeft: 14 }}>
+            <DsUpgradePhaseTag
+              phase={summary.phase}
+              operationKind={summary.operationKind}
+              compact
+            />
+          </span>
+        )}
       </span>
       <span
         style={{
@@ -221,6 +257,16 @@ const ClusterLayout: React.FC = () => {
   const [servicesError, setServicesError] = useState(false);
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
 
+  const serviceRefresh = useRef<{
+    clusterId: number;
+    run: () => Promise<void>;
+  } | null>(null);
+  const refreshServices = useCallback(async () => {
+    if (serviceRefresh.current?.clusterId === numericClusterId) {
+      await serviceRefresh.current.run();
+    }
+  }, [numericClusterId]);
+
   useEffect(() => {
     setServiceList([]);
     setK8sInstances([]);
@@ -229,35 +275,52 @@ const ClusterLayout: React.FC = () => {
     if (!clusterInfo || clusterInfo.id !== numericClusterId) return;
 
     let cancelled = false;
-    let pending = false;
-    const refresh = async () => {
-      if (cancelled || pending || document.hidden) return;
-      pending = true;
-      try {
-        if (clusterInfo.archType === 'k8s') {
-          const res = await listAllK8sInstances(numericClusterId);
-          if (cancelled) return;
-          setK8sInstances(Array.isArray(res) ? res : (res.data ?? []));
-        } else {
-          const res = await listClusterServices(numericClusterId);
-          if (cancelled) return;
-          setServiceList(Array.isArray(res) ? res : (res.data ?? []));
+    let pending: Promise<void> | null = null;
+    const refresh = (force = false): Promise<void> => {
+      if (cancelled || (!force && document.hidden)) return Promise.resolve();
+      // A forced read must start after an in-flight poll, which may predate acceptance.
+      if (pending)
+        return force
+          ? pending.catch(() => {}).then(() => refresh(true))
+          : pending;
+      pending = (async () => {
+        try {
+          if (clusterInfo.archType === 'k8s') {
+            const res = await listAllK8sInstances(numericClusterId);
+            if (cancelled) return;
+            setK8sInstances(Array.isArray(res) ? res : (res.data ?? []));
+          } else {
+            const res = await listClusterServices(numericClusterId);
+            if (cancelled) return;
+            if (!Array.isArray(res) && !res.success)
+              throw new Error('服务状态刷新失败');
+            setServiceList(Array.isArray(res) ? res : (res.data ?? []));
+          }
+          setServicesError(false);
+          setLastUpdated(new Date());
+        } catch (error) {
+          if (!cancelled) setServicesError(true);
+          throw error;
+        } finally {
+          pending = null;
         }
-        setServicesError(false);
-        setLastUpdated(new Date());
-      } catch {
-        if (!cancelled) setServicesError(true);
-      } finally {
-        pending = false;
-      }
+      })();
+      return pending;
     };
-    void refresh();
-    const timer = setInterval(refresh, 3000);
-    document.addEventListener('visibilitychange', refresh);
+    // Errors remain visible above the child page; automatic polling can retry GET only.
+    const poll = () => {
+      void refresh().catch(() => {});
+    };
+    const manual = { clusterId: numericClusterId, run: () => refresh(true) };
+    serviceRefresh.current = manual;
+    poll();
+    const timer = setInterval(poll, 3000);
+    document.addEventListener('visibilitychange', poll);
     return () => {
       cancelled = true;
+      if (serviceRefresh.current === manual) serviceRefresh.current = null;
       clearInterval(timer);
-      document.removeEventListener('visibilitychange', refresh);
+      document.removeEventListener('visibilitychange', poll);
     };
   }, [numericClusterId, clusterInfo]);
 
@@ -401,6 +464,10 @@ const ClusterLayout: React.FC = () => {
         children: services.map((s) => ({
           key: `/cluster/${numericClusterId}/service/${s.id}`,
           label: <ServiceMenuItem service={s} />,
+          style:
+            s.dsUpgrade && !isAcceptedUpgrade(s.dsUpgrade)
+              ? { height: 60, lineHeight: '20px' }
+              : undefined,
         })),
       });
     }
@@ -472,7 +539,12 @@ const ClusterLayout: React.FC = () => {
 
   return (
     <ClusterContext.Provider
-      value={{ clusterId: numericClusterId, clusterInfo, serviceList }}
+      value={{
+        clusterId: numericClusterId,
+        clusterInfo,
+        serviceList,
+        refreshServices,
+      }}
     >
       {clusterInfo.archType !== 'k8s' && (
         <>

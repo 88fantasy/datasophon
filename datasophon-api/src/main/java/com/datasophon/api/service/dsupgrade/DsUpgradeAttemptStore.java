@@ -36,8 +36,12 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.Date;
+import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.function.Function;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
 
 import javax.sql.DataSource;
 
@@ -128,6 +132,34 @@ public class DsUpgradeAttemptStore extends ServiceImpl<DsUpgradeAttemptMapper, D
         return getOne(new LambdaQueryWrapper<DsUpgradeAttemptEntity>()
                 .eq(DsUpgradeAttemptEntity::getUpgradeId, upgradeId)
                 .last("LIMIT 1"));
+    }
+
+    /** Prefer the active attempt; retain the latest upgrade's acceptance result after it is closed. */
+    public DsUpgradeAttemptEntity findCurrentByInstance(Integer clusterId, Integer serviceInstanceId) {
+        return getOne(new LambdaQueryWrapper<DsUpgradeAttemptEntity>()
+                .eq(DsUpgradeAttemptEntity::getClusterId, clusterId)
+                .eq(DsUpgradeAttemptEntity::getServiceInstanceId, serviceInstanceId)
+                .and(query -> query.eq(DsUpgradeAttemptEntity::getActiveServiceInstanceId, serviceInstanceId)
+                        .or().eq(DsUpgradeAttemptEntity::getOperationKind, "UPGRADE"))
+                .orderByDesc(DsUpgradeAttemptEntity::getActiveServiceInstanceId)
+                .orderByDesc(DsUpgradeAttemptEntity::getId)
+                .last("LIMIT 1"));
+    }
+
+    public Map<Integer, DsUpgradeAttemptEntity> findAcceptedVersionTimes(Integer clusterId, List<Integer> instanceIds) {
+        if (instanceIds.isEmpty()) {
+            return Map.of();
+        }
+        return baseMapper.selectAcceptedVersionTimes(clusterId, instanceIds).stream()
+                .collect(Collectors.toMap(DsUpgradeAttemptEntity::getServiceInstanceId, Function.identity()));
+    }
+
+    public Map<Integer, DsUpgradeAttemptEntity> findCurrentSummaries(Integer clusterId, List<Integer> instanceIds) {
+        if (instanceIds.isEmpty()) {
+            return Map.of();
+        }
+        return baseMapper.selectCurrentSummaries(clusterId, instanceIds).stream()
+                .collect(Collectors.toMap(DsUpgradeAttemptEntity::getServiceInstanceId, attempt -> attempt));
     }
 
     public DsUpgradeAttemptEntity findActiveByOperatorStopCommand(String commandId) {

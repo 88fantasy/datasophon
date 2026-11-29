@@ -234,6 +234,20 @@ public class DsUpgradeService {
         return DsUpgradeStatusResponse.from(attempts.createAfterAdmission(attempt));
     }
 
+    public DsUpgradeStatusResponse current(Integer clusterId, Integer serviceInstanceId) {
+        ClusterServiceInstanceEntity instance = serviceInstances.getById(serviceInstanceId);
+        if (instance == null || !Objects.equals(instance.getClusterId(), clusterId)
+                || !isDs(instance.getServiceName())) {
+            throw new BusinessException("DS 服务实例不存在或不属于指定集群");
+        }
+        ClusterInfoEntity cluster = clusters.getById(clusterId);
+        if (cluster == null || cluster.getArchType() != com.datasophon.dao.enums.ClusterArchType.physical) {
+            throw new BusinessException("DS 升级验收仅支持物理集群");
+        }
+        DsUpgradeAttemptEntity attempt = attempts.findCurrentByInstance(clusterId, serviceInstanceId);
+        return attempt == null ? null : DsUpgradeStatusResponse.from(attempt);
+    }
+
     public DsUpgradeStatusResponse status(Integer clusterId, String upgradeId) {
         DsUpgradeAttemptEntity attempt = requireAttempt(upgradeId);
         if (!Objects.equals(attempt.getClusterId(), clusterId)) {

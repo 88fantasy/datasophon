@@ -229,6 +229,23 @@ vi.mock('./DsWorkflow', () => ({
     return <div>DS workflow project selector</div>;
   },
 }));
+vi.mock('./DsUpgradeAcceptance', () => ({
+  default: ({ onAccepted }: { onAccepted: () => Promise<void> }) => (
+    <button
+      type="button"
+      onClick={() => {
+        void onAccepted().catch(() => {});
+      }}
+    >
+      模拟验收成功
+    </button>
+  ),
+}));
+vi.mock('./ServiceInfoHeader', () => ({
+  default: ({ service }: { service: DATASOPHON.ServiceInstanceInfo }) => (
+    <div>详情阶段：{service.dsUpgrade?.phase ?? '无升级'}</div>
+  ),
+}));
 vi.mock('./Instance', () => ({ default: () => <div>instances</div> }));
 vi.mock('./K8sResource', () => ({ default: () => null }));
 vi.mock('./Queue', () => ({ default: () => null }));
@@ -953,5 +970,61 @@ describe('K8s imported instance read-only lockdown', () => {
 
     fireEvent.click(screen.getByRole('tab', { name: '配置' }));
     await screen.findByText('settings');
+  });
+});
+
+describe('DS summary and acceptance refresh integration', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    routeParams.clusterId = '7';
+    routeParams.instanceId = '9';
+    vi.mocked(getServiceInstance).mockResolvedValue({
+      success: true,
+      data: {
+        id: 9,
+        clusterId: 7,
+        serviceName: 'DS',
+        dsUpgrade: { phase: 'AWAITING_ACCEPTANCE' },
+      },
+    } as never);
+    vi.mocked(getServiceWebUis).mockResolvedValue({
+      success: true,
+      data: [],
+    } as never);
+  });
+  it('reads the live list summary and refreshes detail and sidebar after acceptance', async () => {
+    const refreshServices = vi.fn(async () => {});
+    const context = {
+      clusterId: 7,
+      clusterInfo: { archType: 'physical' },
+      serviceList: [
+        { id: 9, serviceName: 'DS', dsUpgrade: { phase: 'FAILED' } },
+      ],
+      refreshServices,
+    };
+    const view = render(
+      <ClusterContext.Provider value={context as never}>
+        <ServiceInstance />
+      </ClusterContext.Provider>,
+    );
+    await screen.findByText('详情阶段：FAILED');
+    fireEvent.click(screen.getByText('模拟验收成功'));
+    await waitFor(() => expect(refreshServices).toHaveBeenCalledTimes(1));
+    expect(getServiceInstance).toHaveBeenCalledTimes(2);
+    view.rerender(
+      <ClusterContext.Provider
+        value={
+          {
+            ...context,
+            serviceList: [
+              { id: 9, serviceName: 'DS', dsUpgrade: { phase: 'SUCCEEDED' } },
+            ],
+          } as never
+        }
+      >
+        <ServiceInstance />
+      </ClusterContext.Provider>,
+    );
+    expect(screen.getByText('详情阶段：SUCCEEDED')).toBeInTheDocument();
   });
 });

@@ -72,6 +72,14 @@ public class DsUpgradeV2Controller extends ApiController {
         return ApiResponse.ok(dsUpgradeService.status(clusterId, upgradeId));
     }
 
+    @GetMapping("/instances/{instanceId}/current")
+    public ApiResponse<DsUpgradeStatusResponse> current(@PathVariable Integer clusterId,
+                                                        @PathVariable Integer instanceId,
+                                                        @RequestAttribute(Constants.SESSION_USER) UserInfoEntity user) {
+        requireClusterManager(clusterId, user);
+        return ApiResponse.ok(dsUpgradeService.current(clusterId, instanceId));
+    }
+
     @ImportedReadOnly("确认停止新版 DS 角色")
     @PostMapping("/{upgradeId}/rollback/stop-confirmation")
     public ApiResponse<DsUpgradeStatusResponse> confirmRollbackStop(

@@ -23,6 +23,7 @@
 package com.datasophon.api.dto.v2;
 
 import com.datasophon.dao.entity.ClusterServiceInstanceEntity;
+import com.datasophon.dao.entity.DsUpgradeAttemptEntity;
 import com.datasophon.dao.enums.NeedRestart;
 import com.datasophon.dao.enums.ServiceState;
 
@@ -61,6 +62,43 @@ public class ServiceInstanceResponse {
     private String catalog;
     private Date createTime;
     private Date updateTime;
+    /** 当前绑定的服务定义版本；不代表运行时版本。 */
+    private String registeredProgramVersion;
+    /** 成功安装或升级的完成时间；DS 升级使用验收完成时间。 */
+    private Date versionTime;
+    /** INSTALL / UPGRADE；无可靠完成记录时为空。 */
+    private String versionTimeType;
+    private DsUpgradeSummary dsUpgrade;
+
+    /** Read-only summary available wherever the service itself is visible. */
+    @Data
+    public static class DsUpgradeSummary {
+        private String operationKind;
+        private String phase;
+        private String sourceProgramVersion;
+        private String targetProgramVersion;
+        private String observedSchemaVersion;
+        private boolean configRestricted;
+        /** 升级记录更新时间，不是角色健康采样时间。 */
+        private Date updateTime;
+
+        public static DsUpgradeSummary from(DsUpgradeAttemptEntity attempt) {
+            if (attempt == null) {
+                return null;
+            }
+            DsUpgradeSummary summary = new DsUpgradeSummary();
+            summary.setOperationKind(attempt.getOperationKind());
+            summary.setPhase(attempt.getPhase());
+            summary.setSourceProgramVersion(attempt.getSourceProgramVersion());
+            summary.setTargetProgramVersion(attempt.getTargetProgramVersion());
+            summary.setObservedSchemaVersion(attempt.getObservedSchemaVersion());
+            summary.setConfigRestricted(attempt.getActiveServiceInstanceId() != null
+                    && !("UPGRADE".equals(attempt.getOperationKind()) && "PREPARED".equals(attempt.getPhase())
+                            && attempt.getCommandId() == null));
+            summary.setUpdateTime(attempt.getUpdateTime());
+            return summary;
+        }
+    }
 
     /**
      * 从实体构建响应体，转换枚举字段。

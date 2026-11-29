@@ -12,7 +12,23 @@ declare namespace DATASOPHON {
     dashboardUrl?: string;
     alertNum: number;
     catalog: string;
+    registeredProgramVersion?: string;
+    /** 成功安装或升级的完成时间；DS 升级取验收完成时间。 */
+    versionTime?: string | null;
+    versionTimeType?: 'INSTALL' | 'UPGRADE' | null;
+    dsUpgrade?: DsUpgradeSummary | null;
     createTime?: string;
+    updateTime?: string;
+  }
+
+  interface DsUpgradeSummary {
+    operationKind: string;
+    phase: string;
+    sourceProgramVersion?: string;
+    targetProgramVersion?: string;
+    observedSchemaVersion?: string;
+    configRestricted: boolean;
+    /** 升级记录更新时间，不是健康检测时间。 */
     updateTime?: string;
   }
 
