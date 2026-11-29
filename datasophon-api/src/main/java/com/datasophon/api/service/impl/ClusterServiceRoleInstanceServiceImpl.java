@@ -23,6 +23,7 @@
 package com.datasophon.api.service.impl;
 
 import com.datasophon.api.enums.Status;
+import com.datasophon.api.exceptions.BusinessException;
 import com.datasophon.api.grpc.WorkerCommandClient;
 import com.datasophon.api.load.GlobalVariables;
 import com.datasophon.api.service.ClusterAlertHistoryService;
@@ -45,12 +46,14 @@ import com.datasophon.common.utils.PkgInstallPathUtils;
 import com.datasophon.common.utils.PlaceholderUtils;
 import com.datasophon.common.utils.Result;
 import com.datasophon.dao.entity.ClusterInfoEntity;
+import com.datasophon.dao.entity.ClusterServiceInstanceEntity;
 import com.datasophon.dao.entity.ClusterServiceInstanceRoleGroup;
 import com.datasophon.dao.entity.ClusterServiceRoleInstanceEntity;
 import com.datasophon.dao.entity.FrameServiceRoleEntity;
 import com.datasophon.dao.enums.NeedRestart;
 import com.datasophon.dao.enums.RoleType;
 import com.datasophon.dao.enums.ServiceRoleState;
+import com.datasophon.dao.mapper.ClusterServiceInstanceMapper;
 import com.datasophon.dao.mapper.ClusterServiceRoleInstanceMapper;
 
 import org.apache.commons.lang3.StringUtils;
@@ -108,6 +111,8 @@ public class ClusterServiceRoleInstanceServiceImpl
     private final ClusterServiceInstanceRoleGroupService roleGroupService;
 
     private final ClusterServiceRoleInstanceMapper roleInstanceMapper;
+
+    private final ClusterServiceInstanceMapper serviceInstanceMapper;
 
     private final WorkerCommandClient workerCommandClient;
 
@@ -178,7 +183,21 @@ public class ClusterServiceRoleInstanceServiceImpl
     public Result getLog(Integer serviceRoleInstanceId) throws Exception {
         ClusterServiceRoleInstanceEntity roleInstance = this.getById(serviceRoleInstanceId);
         ClusterInfoEntity clusterInfo = clusterInfoService.getById(roleInstance.getClusterId());
-        FrameServiceRoleEntity serviceRole = frameServiceRoleService.getServiceRoleByFrameCodeAndServiceRoleName(clusterInfo.getClusterFrame(), roleInstance.getServiceRoleName());
+        FrameServiceRoleEntity serviceRole;
+        if ("DS".equalsIgnoreCase(roleInstance.getServiceName())) {
+            ClusterServiceInstanceEntity instance = serviceInstanceMapper.selectById(roleInstance.getServiceId());
+            if (instance == null || instance.getFrameServiceId() == null) {
+                throw new BusinessException("DS 实例缺少绑定版本定义，拒绝使用最新定义读取日志");
+            }
+            serviceRole = frameServiceRoleService.getServiceRoleByServiceIdAndServiceRoleName(
+                    instance.getFrameServiceId(), roleInstance.getServiceRoleName());
+            if (serviceRole == null) {
+                throw new BusinessException("DS 绑定版本缺少角色定义，无法读取日志");
+            }
+        } else {
+            serviceRole = frameServiceRoleService.getServiceRoleByFrameCodeAndServiceRoleName(
+                    clusterInfo.getClusterFrame(), roleInstance.getServiceRoleName());
+        }
 
         Map<String, String> globalVariables = GlobalVariables.getVariables(roleInstance.getClusterId());
         if (serviceRole.getServiceRoleType() == RoleType.CLIENT) {

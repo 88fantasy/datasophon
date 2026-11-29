@@ -60,6 +60,10 @@ public class ServiceRoleInfo implements Serializable, ServiceRoleResource {
 
     private String hostCommandId;
 
+    private String upgradeId;
+
+    private String expectedPackageSha256;
+
     private Integer clusterId;
 
     private String parentName;

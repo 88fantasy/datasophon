@@ -19,71 +19,71 @@
   {
     "service": "DS",
     "arch": "common",
-    "packageName": "apache-dolphinscheduler-3.4.1-bin.tar.gz",
-    "decompressPackageName": "apache-dolphinscheduler-3.4.1-bin",
-    "downloadUrl": "https://downloads.apache.org/dolphinscheduler/3.4.1/apache-dolphinscheduler-3.4.1-bin.tar.gz",
+    "packageName": "apache-dolphinscheduler-3.4.3-bin.tar.gz",
+    "decompressPackageName": "apache-dolphinscheduler-3.4.3-bin",
+    "downloadUrl": "https://archive.apache.org/dist/dolphinscheduler/3.4.3/apache-dolphinscheduler-3.4.3-bin.tar.gz",
     "status": "public"
   },
   {
     "service": "DS",
     "arch": "common",
-    "packageName": "dolphinscheduler-storage-s3-3.4.1-shade.jar",
+    "packageName": "dolphinscheduler-storage-s3-3.4.3-shade.jar",
     "decompressPackageName": null,
-    "downloadUrl": "https://repo1.maven.org/maven2/org/apache/dolphinscheduler/dolphinscheduler-storage-s3/3.4.1/dolphinscheduler-storage-s3-3.4.1-shade.jar",
+    "downloadUrl": "https://repo1.maven.org/maven2/org/apache/dolphinscheduler/dolphinscheduler-storage-s3/3.4.3/dolphinscheduler-storage-s3-3.4.3-shade.jar",
     "status": "public",
     "subDir": "plugins/ds"
   },
   {
     "service": "DS",
     "arch": "common",
-    "packageName": "dolphinscheduler-task-shell-3.4.1.jar",
+    "packageName": "dolphinscheduler-task-shell-3.4.3.jar",
     "decompressPackageName": null,
-    "downloadUrl": "https://repo1.maven.org/maven2/org/apache/dolphinscheduler/dolphinscheduler-task-shell/3.4.1/dolphinscheduler-task-shell-3.4.1.jar",
+    "downloadUrl": "https://repo1.maven.org/maven2/org/apache/dolphinscheduler/dolphinscheduler-task-shell/3.4.3/dolphinscheduler-task-shell-3.4.3.jar",
     "status": "public",
     "subDir": "plugins/ds"
   },
   {
     "service": "DS",
     "arch": "common",
-    "packageName": "dolphinscheduler-task-spark-3.4.1.jar",
+    "packageName": "dolphinscheduler-task-spark-3.4.3.jar",
     "decompressPackageName": null,
-    "downloadUrl": "https://repo1.maven.org/maven2/org/apache/dolphinscheduler/dolphinscheduler-task-spark/3.4.1/dolphinscheduler-task-spark-3.4.1.jar",
+    "downloadUrl": "https://repo1.maven.org/maven2/org/apache/dolphinscheduler/dolphinscheduler-task-spark/3.4.3/dolphinscheduler-task-spark-3.4.3.jar",
     "status": "public",
     "subDir": "plugins/ds"
   },
   {
     "service": "DS",
     "arch": "common",
-    "packageName": "dolphinscheduler-task-flink-3.4.1.jar",
+    "packageName": "dolphinscheduler-task-flink-3.4.3.jar",
     "decompressPackageName": null,
-    "downloadUrl": "https://repo1.maven.org/maven2/org/apache/dolphinscheduler/dolphinscheduler-task-flink/3.4.1/dolphinscheduler-task-flink-3.4.1.jar",
+    "downloadUrl": "https://repo1.maven.org/maven2/org/apache/dolphinscheduler/dolphinscheduler-task-flink/3.4.3/dolphinscheduler-task-flink-3.4.3.jar",
     "status": "public",
     "subDir": "plugins/ds"
   },
   {
     "service": "DS",
     "arch": "common",
-    "packageName": "dolphinscheduler-task-flink-stream-3.4.1.jar",
+    "packageName": "dolphinscheduler-task-flink-stream-3.4.3.jar",
     "decompressPackageName": null,
-    "downloadUrl": "https://repo1.maven.org/maven2/org/apache/dolphinscheduler/dolphinscheduler-task-flink-stream/3.4.1/dolphinscheduler-task-flink-stream-3.4.1.jar",
+    "downloadUrl": "https://repo1.maven.org/maven2/org/apache/dolphinscheduler/dolphinscheduler-task-flink-stream/3.4.3/dolphinscheduler-task-flink-stream-3.4.3.jar",
     "status": "public",
     "subDir": "plugins/ds"
   },
   {
     "service": "DS",
     "arch": "common",
-    "packageName": "dolphinscheduler-task-sql-3.4.1.jar",
+    "packageName": "dolphinscheduler-task-sql-3.4.3.jar",
     "decompressPackageName": null,
-    "downloadUrl": "https://repo1.maven.org/maven2/org/apache/dolphinscheduler/dolphinscheduler-task-sql/3.4.1/dolphinscheduler-task-sql-3.4.1.jar",
+    "downloadUrl": "https://repo1.maven.org/maven2/org/apache/dolphinscheduler/dolphinscheduler-task-sql/3.4.3/dolphinscheduler-task-sql-3.4.3.jar",
     "status": "public",
     "subDir": "plugins/ds"
   },
   {
     "service": "DS",
     "arch": "common",
-    "packageName": "dolphinscheduler-task-seatunnel-3.4.1.jar",
+    "packageName": "dolphinscheduler-task-seatunnel-3.4.3.jar",
     "decompressPackageName": null,
-    "downloadUrl": "https://repo1.maven.org/maven2/org/apache/dolphinscheduler/dolphinscheduler-task-seatunnel/3.4.1/dolphinscheduler-task-seatunnel-3.4.1.jar",
+    "downloadUrl": "https://repo1.maven.org/maven2/org/apache/dolphinscheduler/dolphinscheduler-task-seatunnel/3.4.3/dolphinscheduler-task-seatunnel-3.4.3.jar",
     "status": "public",
     "subDir": "plugins/ds"
   },

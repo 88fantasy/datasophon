@@ -69,24 +69,24 @@ import cn.hutool.core.collection.CollectionUtil;
 
 @Service("frameServiceService")
 public class FrameServiceServiceImpl extends ServiceImpl<FrameServiceMapper, FrameServiceEntity> implements FrameServiceService {
-    
+
     @Autowired
     FrameInfoMapper frameInfoMapper;
-    
+
     @Autowired
     ClusterInfoMapper clusterInfoMapper;
-    
+
     @Autowired
     ClusterServiceInstanceService serviceInstanceService;
-    
+
     @Autowired
     private FrameServiceRoleService frameServiceRoleService;
-    
+
     @Autowired
     private ClusterServiceInstanceService clusterServiceInstanceService;
     @Autowired
     private DdlMetaService ddlMetaService;
-    
+
     @Override
     public List<FrameServiceEntity> getFrameServiceList(Integer clusterId) {
         ClusterInfoEntity clusterInfo = clusterInfoMapper.selectById(clusterId);
@@ -98,7 +98,7 @@ public class FrameServiceServiceImpl extends ServiceImpl<FrameServiceMapper, Fra
         setInstalled(clusterId, list);
         return list;
     }
-    
+
     @Override
     public List<FrameServiceEntity> getBasicFrameServiceList(Integer clusterId) {
         ClusterInfoEntity clusterInfo = clusterInfoMapper.selectById(clusterId);
@@ -111,12 +111,12 @@ public class FrameServiceServiceImpl extends ServiceImpl<FrameServiceMapper, Fra
         setInstalled(clusterId, list);
         return list;
     }
-    
+
     @Override
     public List<FrameServiceEntity> listNewest(Integer clusterId, Boolean newest) {
         ClusterInfoEntity clusterInfo = clusterInfoMapper.selectById(clusterId);
         FrameInfoEntity frameInfo = frameInfoMapper.getFrameInfoByFrameCode(clusterInfo.getClusterFrame());
-        
+
         List<FrameServiceEntity> list = this.lambdaQuery()
                 .eq(FrameServiceEntity::getFrameId, frameInfo.getId())
                 .orderByAsc(FrameServiceEntity::getServiceName)
@@ -139,7 +139,7 @@ public class FrameServiceServiceImpl extends ServiceImpl<FrameServiceMapper, Fra
         setInstalled(clusterId, list);
         return list;
     }
-    
+
     private void setInstalled(Integer clusterId, List<FrameServiceEntity> list) {
         List<ClusterServiceInstanceEntity> serviceInstances = serviceInstanceService.getServiceInstanceByClusterId(clusterId);
         Map<String, ClusterServiceInstanceEntity> map = serviceInstances.stream().collect(
@@ -149,13 +149,13 @@ public class FrameServiceServiceImpl extends ServiceImpl<FrameServiceMapper, Fra
             serviceEntity.setInstalled(serviceInstance != null && !serviceInstance.getServiceState().equals(ServiceState.WAIT_INSTALL));
         }
     }
-    
+
     @Override
     public Result getServiceListByServiceIds(List<Integer> serviceIds) {
         Collection<FrameServiceEntity> list = this.listByIds(serviceIds);
         return Result.success(list);
     }
-    
+
     @Override
     public FrameServiceEntity getServiceByFrameIdAndServiceName(Integer frameId, String serviceName) {
         return this.lambdaQuery()
@@ -163,17 +163,26 @@ public class FrameServiceServiceImpl extends ServiceImpl<FrameServiceMapper, Fra
                 .eq(FrameServiceEntity::getServiceName, serviceName)
                 .one();
     }
-    
+
+    @Override
+    public FrameServiceEntity getServiceByFrameIdAndServiceNameAndVersion(Integer frameId, String serviceName, String version) {
+        return this.lambdaQuery()
+                .eq(FrameServiceEntity::getFrameId, frameId)
+                .eq(FrameServiceEntity::getServiceName, serviceName)
+                .eq(FrameServiceEntity::getServiceVersion, version)
+                .one();
+    }
+
     @Override
     public FrameServiceEntity getServiceByFrameCodeAndServiceName(String clusterFrame, String serviceName) {
         return this.getBaseMapper().getServiceByFrameCodeAndServiceName(clusterFrame, serviceName);
     }
-    
+
     @Override
     public List<FrameServiceEntity> getAllFrameServiceByFrameCode(String clusterFrame) {
         return this.list(new QueryWrapper<FrameServiceEntity>().eq(Constants.FRAME_CODE_1, clusterFrame));
     }
-    
+
     @Override
     public List<FrameServiceEntity> listServices(List<Integer> serviceIds) {
         if (serviceIds.isEmpty()) {
@@ -181,7 +190,7 @@ public class FrameServiceServiceImpl extends ServiceImpl<FrameServiceMapper, Fra
         }
         return lambdaQuery().in(FrameServiceEntity::getId, serviceIds).list();
     }
-    
+
     @Override
     public List<FrameServiceEntity> listSimpleService(List<String> clusterFrames) {
         if (CollectionUtil.isEmpty(clusterFrames)) {
@@ -193,7 +202,7 @@ public class FrameServiceServiceImpl extends ServiceImpl<FrameServiceMapper, Fra
                         FrameServiceEntity::getFrameId, FrameServiceEntity::getFrameCode)
                 .list();
     }
-    
+
     @Override
     public FrameServiceEntity getNewestDefByName(String frameCode, String serviceName) {
         List<FrameServiceEntity> services = this.lambdaQuery()
@@ -211,7 +220,7 @@ public class FrameServiceServiceImpl extends ServiceImpl<FrameServiceMapper, Fra
         }
         return target;
     }
-    
+
     @Override
     @Transactional(rollbackFor = Exception.class)
     public boolean removeById(Serializable id) {
@@ -228,7 +237,7 @@ public class FrameServiceServiceImpl extends ServiceImpl<FrameServiceMapper, Fra
         // 删除配置
         frameServiceRoleService.lambdaUpdate().eq(FrameServiceRoleEntity::getServiceId, id).remove();
         boolean success = super.removeById(id);
-        
+
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override
             public void afterCommit() {
@@ -239,7 +248,7 @@ public class FrameServiceServiceImpl extends ServiceImpl<FrameServiceMapper, Fra
                             .map(archInfo -> archInfo.getPackageName())
                             .distinct()
                             .forEach(packageStorage::deletePackage);
-                    
+
                     MetaStorage metaStorage = StorageUtils.getMetaStorage();
                     metaStorage.removePhysicalMeta(serviceEntity.getFrameCode(), serviceEntity.getServiceName());
                 }).start();

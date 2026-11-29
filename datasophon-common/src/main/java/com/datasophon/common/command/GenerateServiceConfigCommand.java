@@ -32,6 +32,7 @@ import java.util.List;
 import java.util.Map;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.annotation.JsonInclude;
 
 import lombok.Data;
 
@@ -68,5 +69,11 @@ public class GenerateServiceConfigCommand implements Serializable, ServiceRoleRe
     private String packageName;
 
     private List<HookConfig> hooks;
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private String upgradeId;
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private String expectedPackageSha256;
 
 }

@@ -28,9 +28,9 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 public class ServiceRoleStrategyContext {
-    
+
     private static final Map<String, ServiceRoleStrategy> map = new ConcurrentHashMap<>();
-    
+
     static {
         map.put("NameNode", new NameNodeHandlerStrategy("HDFS", "NameNode"));
         map.put("ZKFC", new ZKFCHandlerStrategy("HDFS", "ZKFC"));
@@ -61,20 +61,18 @@ public class ServiceRoleStrategyContext {
         map.put("FlinkClient", new FlinkHandlerStrategy("FLINK", "FlinkClient"));
         // spark3
         map.put("SparkThriftServer", new SparkThriftHandlerStrategy("SPARK3", "SparkThriftServer"));
-        // uscheduler
-        map.put("UMasterServer", new DSMasterHandlerStrategy("USCHEDULER", "UMasterServer"));
         // DolphinScheduler
         map.put("MasterServer", new DSMasterHandlerStrategy("DS", "MasterServer"));
         // nacos
         map.put("NacosServer", new NacosMasterHandlerStrategy("NACOS", "NacosServer"));
-        
+
         // apisix
         map.put("Apisix", new ApisixHandlerStrategy("APISIX", "Apisix"));
-        
+
         // nginx
         map.put("Nginx", new NginxHandlerStrategy("NGINX", "Nginx"));
     }
-    
+
     public static ServiceRoleStrategy getServiceRoleHandler(String type) {
         if (StringUtils.isBlank(type)) {
             return null;

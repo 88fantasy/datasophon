@@ -14,15 +14,15 @@ import static io.grpc.MethodDescriptor.generateFullMethodName;
 @javax.annotation.Generated(value = "by gRPC proto compiler (version 1.68.1)", comments = "Source: worker.proto")
 @io.grpc.stub.annotations.GrpcGenerated
 public final class WorkerCommandServiceGrpc {
-    
+
     private WorkerCommandServiceGrpc() {
     }
-    
+
     public static final java.lang.String SERVICE_NAME = "com.datasophon.grpc.WorkerCommandService";
-    
+
     // Static method descriptors that strictly reflect the proto.
     private static volatile io.grpc.MethodDescriptor<com.datasophon.grpc.api.PingRequest, com.datasophon.grpc.api.ExecResultPb> getPingMethod;
-    
+
     @io.grpc.stub.annotations.RpcMethod(fullMethodName = SERVICE_NAME + '/'
             + "Ping", requestType = com.datasophon.grpc.api.PingRequest.class, responseType = com.datasophon.grpc.api.ExecResultPb.class, methodType = io.grpc.MethodDescriptor.MethodType.UNARY)
     public static io.grpc.MethodDescriptor<com.datasophon.grpc.api.PingRequest, com.datasophon.grpc.api.ExecResultPb> getPingMethod() {
@@ -46,9 +46,9 @@ public final class WorkerCommandServiceGrpc {
         }
         return getPingMethod;
     }
-    
+
     private static volatile io.grpc.MethodDescriptor<com.datasophon.grpc.api.ExecuteCmdRequest, com.datasophon.grpc.api.ExecResultPb> getExecuteCmdMethod;
-    
+
     @io.grpc.stub.annotations.RpcMethod(fullMethodName = SERVICE_NAME + '/'
             + "ExecuteCmd", requestType = com.datasophon.grpc.api.ExecuteCmdRequest.class, responseType = com.datasophon.grpc.api.ExecResultPb.class, methodType = io.grpc.MethodDescriptor.MethodType.UNARY)
     public static io.grpc.MethodDescriptor<com.datasophon.grpc.api.ExecuteCmdRequest, com.datasophon.grpc.api.ExecResultPb> getExecuteCmdMethod() {
@@ -72,9 +72,9 @@ public final class WorkerCommandServiceGrpc {
         }
         return getExecuteCmdMethod;
     }
-    
+
     private static volatile io.grpc.MethodDescriptor<com.datasophon.grpc.api.GetLogRequest, com.datasophon.grpc.api.ExecResultPb> getGetLogMethod;
-    
+
     @io.grpc.stub.annotations.RpcMethod(fullMethodName = SERVICE_NAME + '/'
             + "GetLog", requestType = com.datasophon.grpc.api.GetLogRequest.class, responseType = com.datasophon.grpc.api.ExecResultPb.class, methodType = io.grpc.MethodDescriptor.MethodType.UNARY)
     public static io.grpc.MethodDescriptor<com.datasophon.grpc.api.GetLogRequest, com.datasophon.grpc.api.ExecResultPb> getGetLogMethod() {
@@ -98,9 +98,9 @@ public final class WorkerCommandServiceGrpc {
         }
         return getGetLogMethod;
     }
-    
+
     private static volatile io.grpc.MethodDescriptor<com.datasophon.grpc.api.ServiceRoleRequest, com.datasophon.grpc.api.ExecResultPb> getInstallServiceRoleMethod;
-    
+
     @io.grpc.stub.annotations.RpcMethod(fullMethodName = SERVICE_NAME + '/'
             + "InstallServiceRole", requestType = com.datasophon.grpc.api.ServiceRoleRequest.class, responseType = com.datasophon.grpc.api.ExecResultPb.class, methodType = io.grpc.MethodDescriptor.MethodType.UNARY)
     public static io.grpc.MethodDescriptor<com.datasophon.grpc.api.ServiceRoleRequest, com.datasophon.grpc.api.ExecResultPb> getInstallServiceRoleMethod() {
@@ -124,9 +124,9 @@ public final class WorkerCommandServiceGrpc {
         }
         return getInstallServiceRoleMethod;
     }
-    
+
     private static volatile io.grpc.MethodDescriptor<com.datasophon.grpc.api.ServiceRoleRequest, com.datasophon.grpc.api.ExecResultPb> getConfigureServiceRoleMethod;
-    
+
     @io.grpc.stub.annotations.RpcMethod(fullMethodName = SERVICE_NAME + '/'
             + "ConfigureServiceRole", requestType = com.datasophon.grpc.api.ServiceRoleRequest.class, responseType = com.datasophon.grpc.api.ExecResultPb.class, methodType = io.grpc.MethodDescriptor.MethodType.UNARY)
     public static io.grpc.MethodDescriptor<com.datasophon.grpc.api.ServiceRoleRequest, com.datasophon.grpc.api.ExecResultPb> getConfigureServiceRoleMethod() {
@@ -150,9 +150,9 @@ public final class WorkerCommandServiceGrpc {
         }
         return getConfigureServiceRoleMethod;
     }
-    
+
     private static volatile io.grpc.MethodDescriptor<com.datasophon.grpc.api.ServiceRoleRequest, com.datasophon.grpc.api.ExecResultPb> getStartServiceRoleMethod;
-    
+
     @io.grpc.stub.annotations.RpcMethod(fullMethodName = SERVICE_NAME + '/'
             + "StartServiceRole", requestType = com.datasophon.grpc.api.ServiceRoleRequest.class, responseType = com.datasophon.grpc.api.ExecResultPb.class, methodType = io.grpc.MethodDescriptor.MethodType.UNARY)
     public static io.grpc.MethodDescriptor<com.datasophon.grpc.api.ServiceRoleRequest, com.datasophon.grpc.api.ExecResultPb> getStartServiceRoleMethod() {
@@ -176,9 +176,9 @@ public final class WorkerCommandServiceGrpc {
         }
         return getStartServiceRoleMethod;
     }
-    
+
     private static volatile io.grpc.MethodDescriptor<com.datasophon.grpc.api.ServiceRoleRequest, com.datasophon.grpc.api.ExecResultPb> getStopServiceRoleMethod;
-    
+
     @io.grpc.stub.annotations.RpcMethod(fullMethodName = SERVICE_NAME + '/'
             + "StopServiceRole", requestType = com.datasophon.grpc.api.ServiceRoleRequest.class, responseType = com.datasophon.grpc.api.ExecResultPb.class, methodType = io.grpc.MethodDescriptor.MethodType.UNARY)
     public static io.grpc.MethodDescriptor<com.datasophon.grpc.api.ServiceRoleRequest, com.datasophon.grpc.api.ExecResultPb> getStopServiceRoleMethod() {
@@ -202,9 +202,9 @@ public final class WorkerCommandServiceGrpc {
         }
         return getStopServiceRoleMethod;
     }
-    
+
     private static volatile io.grpc.MethodDescriptor<com.datasophon.grpc.api.ServiceRoleRequest, com.datasophon.grpc.api.ExecResultPb> getRestartServiceRoleMethod;
-    
+
     @io.grpc.stub.annotations.RpcMethod(fullMethodName = SERVICE_NAME + '/'
             + "RestartServiceRole", requestType = com.datasophon.grpc.api.ServiceRoleRequest.class, responseType = com.datasophon.grpc.api.ExecResultPb.class, methodType = io.grpc.MethodDescriptor.MethodType.UNARY)
     public static io.grpc.MethodDescriptor<com.datasophon.grpc.api.ServiceRoleRequest, com.datasophon.grpc.api.ExecResultPb> getRestartServiceRoleMethod() {
@@ -228,9 +228,9 @@ public final class WorkerCommandServiceGrpc {
         }
         return getRestartServiceRoleMethod;
     }
-    
+
     private static volatile io.grpc.MethodDescriptor<com.datasophon.grpc.api.ServiceRoleRequest, com.datasophon.grpc.api.ExecResultPb> getServiceRoleStatusMethod;
-    
+
     @io.grpc.stub.annotations.RpcMethod(fullMethodName = SERVICE_NAME + '/'
             + "ServiceRoleStatus", requestType = com.datasophon.grpc.api.ServiceRoleRequest.class, responseType = com.datasophon.grpc.api.ExecResultPb.class, methodType = io.grpc.MethodDescriptor.MethodType.UNARY)
     public static io.grpc.MethodDescriptor<com.datasophon.grpc.api.ServiceRoleRequest, com.datasophon.grpc.api.ExecResultPb> getServiceRoleStatusMethod() {
@@ -254,9 +254,35 @@ public final class WorkerCommandServiceGrpc {
         }
         return getServiceRoleStatusMethod;
     }
-    
+
+    private static volatile io.grpc.MethodDescriptor<com.datasophon.grpc.api.DsUpgradeRequest, com.datasophon.grpc.api.DsUpgradeReply> getExecuteDsUpgradeMethod;
+
+    @io.grpc.stub.annotations.RpcMethod(fullMethodName = SERVICE_NAME + '/'
+            + "ExecuteDsUpgrade", requestType = com.datasophon.grpc.api.DsUpgradeRequest.class, responseType = com.datasophon.grpc.api.DsUpgradeReply.class, methodType = io.grpc.MethodDescriptor.MethodType.UNARY)
+    public static io.grpc.MethodDescriptor<com.datasophon.grpc.api.DsUpgradeRequest, com.datasophon.grpc.api.DsUpgradeReply> getExecuteDsUpgradeMethod() {
+        io.grpc.MethodDescriptor<com.datasophon.grpc.api.DsUpgradeRequest, com.datasophon.grpc.api.DsUpgradeReply> getExecuteDsUpgradeMethod;
+        if ((getExecuteDsUpgradeMethod = WorkerCommandServiceGrpc.getExecuteDsUpgradeMethod) == null) {
+            synchronized (WorkerCommandServiceGrpc.class) {
+                if ((getExecuteDsUpgradeMethod = WorkerCommandServiceGrpc.getExecuteDsUpgradeMethod) == null) {
+                    WorkerCommandServiceGrpc.getExecuteDsUpgradeMethod = getExecuteDsUpgradeMethod =
+                            io.grpc.MethodDescriptor.<com.datasophon.grpc.api.DsUpgradeRequest, com.datasophon.grpc.api.DsUpgradeReply>newBuilder()
+                                    .setType(io.grpc.MethodDescriptor.MethodType.UNARY)
+                                    .setFullMethodName(generateFullMethodName(SERVICE_NAME, "ExecuteDsUpgrade"))
+                                    .setSampledToLocalTracing(true)
+                                    .setRequestMarshaller(io.grpc.protobuf.ProtoUtils.marshaller(
+                                            com.datasophon.grpc.api.DsUpgradeRequest.getDefaultInstance()))
+                                    .setResponseMarshaller(io.grpc.protobuf.ProtoUtils.marshaller(
+                                            com.datasophon.grpc.api.DsUpgradeReply.getDefaultInstance()))
+                                    .setSchemaDescriptor(new WorkerCommandServiceMethodDescriptorSupplier("ExecuteDsUpgrade"))
+                                    .build();
+                }
+            }
+        }
+        return getExecuteDsUpgradeMethod;
+    }
+
     private static volatile io.grpc.MethodDescriptor<com.datasophon.grpc.api.UnixGroupRequest, com.datasophon.grpc.api.ExecResultPb> getCreateUnixGroupMethod;
-    
+
     @io.grpc.stub.annotations.RpcMethod(fullMethodName = SERVICE_NAME + '/'
             + "CreateUnixGroup", requestType = com.datasophon.grpc.api.UnixGroupRequest.class, responseType = com.datasophon.grpc.api.ExecResultPb.class, methodType = io.grpc.MethodDescriptor.MethodType.UNARY)
     public static io.grpc.MethodDescriptor<com.datasophon.grpc.api.UnixGroupRequest, com.datasophon.grpc.api.ExecResultPb> getCreateUnixGroupMethod() {
@@ -280,9 +306,9 @@ public final class WorkerCommandServiceGrpc {
         }
         return getCreateUnixGroupMethod;
     }
-    
+
     private static volatile io.grpc.MethodDescriptor<com.datasophon.grpc.api.UnixGroupRequest, com.datasophon.grpc.api.ExecResultPb> getDeleteUnixGroupMethod;
-    
+
     @io.grpc.stub.annotations.RpcMethod(fullMethodName = SERVICE_NAME + '/'
             + "DeleteUnixGroup", requestType = com.datasophon.grpc.api.UnixGroupRequest.class, responseType = com.datasophon.grpc.api.ExecResultPb.class, methodType = io.grpc.MethodDescriptor.MethodType.UNARY)
     public static io.grpc.MethodDescriptor<com.datasophon.grpc.api.UnixGroupRequest, com.datasophon.grpc.api.ExecResultPb> getDeleteUnixGroupMethod() {
@@ -306,9 +332,9 @@ public final class WorkerCommandServiceGrpc {
         }
         return getDeleteUnixGroupMethod;
     }
-    
+
     private static volatile io.grpc.MethodDescriptor<com.datasophon.grpc.api.UnixUserRequest, com.datasophon.grpc.api.ExecResultPb> getCreateUnixUserMethod;
-    
+
     @io.grpc.stub.annotations.RpcMethod(fullMethodName = SERVICE_NAME + '/'
             + "CreateUnixUser", requestType = com.datasophon.grpc.api.UnixUserRequest.class, responseType = com.datasophon.grpc.api.ExecResultPb.class, methodType = io.grpc.MethodDescriptor.MethodType.UNARY)
     public static io.grpc.MethodDescriptor<com.datasophon.grpc.api.UnixUserRequest, com.datasophon.grpc.api.ExecResultPb> getCreateUnixUserMethod() {
@@ -332,9 +358,9 @@ public final class WorkerCommandServiceGrpc {
         }
         return getCreateUnixUserMethod;
     }
-    
+
     private static volatile io.grpc.MethodDescriptor<com.datasophon.grpc.api.UnixUserRequest, com.datasophon.grpc.api.ExecResultPb> getDeleteUnixUserMethod;
-    
+
     @io.grpc.stub.annotations.RpcMethod(fullMethodName = SERVICE_NAME + '/'
             + "DeleteUnixUser", requestType = com.datasophon.grpc.api.UnixUserRequest.class, responseType = com.datasophon.grpc.api.ExecResultPb.class, methodType = io.grpc.MethodDescriptor.MethodType.UNARY)
     public static io.grpc.MethodDescriptor<com.datasophon.grpc.api.UnixUserRequest, com.datasophon.grpc.api.ExecResultPb> getDeleteUnixUserMethod() {
@@ -358,9 +384,9 @@ public final class WorkerCommandServiceGrpc {
         }
         return getDeleteUnixUserMethod;
     }
-    
+
     private static volatile io.grpc.MethodDescriptor<com.datasophon.grpc.api.FileOperateRequest, com.datasophon.grpc.api.ExecResultPb> getOperateFileMethod;
-    
+
     @io.grpc.stub.annotations.RpcMethod(fullMethodName = SERVICE_NAME + '/'
             + "OperateFile", requestType = com.datasophon.grpc.api.FileOperateRequest.class, responseType = com.datasophon.grpc.api.ExecResultPb.class, methodType = io.grpc.MethodDescriptor.MethodType.UNARY)
     public static io.grpc.MethodDescriptor<com.datasophon.grpc.api.FileOperateRequest, com.datasophon.grpc.api.ExecResultPb> getOperateFileMethod() {
@@ -384,9 +410,9 @@ public final class WorkerCommandServiceGrpc {
         }
         return getOperateFileMethod;
     }
-    
+
     private static volatile io.grpc.MethodDescriptor<com.datasophon.grpc.api.AlertConfigRequest, com.datasophon.grpc.api.ExecResultPb> getGenerateAlertConfigMethod;
-    
+
     @io.grpc.stub.annotations.RpcMethod(fullMethodName = SERVICE_NAME + '/'
             + "GenerateAlertConfig", requestType = com.datasophon.grpc.api.AlertConfigRequest.class, responseType = com.datasophon.grpc.api.ExecResultPb.class, methodType = io.grpc.MethodDescriptor.MethodType.UNARY)
     public static io.grpc.MethodDescriptor<com.datasophon.grpc.api.AlertConfigRequest, com.datasophon.grpc.api.ExecResultPb> getGenerateAlertConfigMethod() {
@@ -410,7 +436,7 @@ public final class WorkerCommandServiceGrpc {
         }
         return getGenerateAlertConfigMethod;
     }
-    
+
     /**
      * Creates a new async stub that supports all call types for the service
      */
@@ -424,7 +450,7 @@ public final class WorkerCommandServiceGrpc {
                 };
         return WorkerCommandServiceStub.newStub(factory, channel);
     }
-    
+
     /**
      * Creates a new blocking-style stub that supports unary and streaming output calls on the service
      */
@@ -439,7 +465,7 @@ public final class WorkerCommandServiceGrpc {
                 };
         return WorkerCommandServiceBlockingStub.newStub(factory, channel);
     }
-    
+
     /**
      * Creates a new ListenableFuture-style stub that supports unary calls on the service
      */
@@ -454,7 +480,7 @@ public final class WorkerCommandServiceGrpc {
                 };
         return WorkerCommandServiceFutureStub.newStub(factory, channel);
     }
-    
+
     /**
      * <pre>
      **
@@ -465,7 +491,7 @@ public final class WorkerCommandServiceGrpc {
      * </pre>
      */
     public interface AsyncService {
-        
+
         /**
          * <pre>
          * Phase 1
@@ -475,21 +501,21 @@ public final class WorkerCommandServiceGrpc {
                           io.grpc.stub.StreamObserver<com.datasophon.grpc.api.ExecResultPb> responseObserver) {
             io.grpc.stub.ServerCalls.asyncUnimplementedUnaryCall(getPingMethod(), responseObserver);
         }
-        
+
         /**
          */
         default void executeCmd(com.datasophon.grpc.api.ExecuteCmdRequest request,
                                 io.grpc.stub.StreamObserver<com.datasophon.grpc.api.ExecResultPb> responseObserver) {
             io.grpc.stub.ServerCalls.asyncUnimplementedUnaryCall(getExecuteCmdMethod(), responseObserver);
         }
-        
+
         /**
          */
         default void getLog(com.datasophon.grpc.api.GetLogRequest request,
                             io.grpc.stub.StreamObserver<com.datasophon.grpc.api.ExecResultPb> responseObserver) {
             io.grpc.stub.ServerCalls.asyncUnimplementedUnaryCall(getGetLogMethod(), responseObserver);
         }
-        
+
         /**
          * <pre>
          * Phase 2
@@ -499,42 +525,52 @@ public final class WorkerCommandServiceGrpc {
                                         io.grpc.stub.StreamObserver<com.datasophon.grpc.api.ExecResultPb> responseObserver) {
             io.grpc.stub.ServerCalls.asyncUnimplementedUnaryCall(getInstallServiceRoleMethod(), responseObserver);
         }
-        
+
         /**
          */
         default void configureServiceRole(com.datasophon.grpc.api.ServiceRoleRequest request,
                                           io.grpc.stub.StreamObserver<com.datasophon.grpc.api.ExecResultPb> responseObserver) {
             io.grpc.stub.ServerCalls.asyncUnimplementedUnaryCall(getConfigureServiceRoleMethod(), responseObserver);
         }
-        
+
         /**
          */
         default void startServiceRole(com.datasophon.grpc.api.ServiceRoleRequest request,
                                       io.grpc.stub.StreamObserver<com.datasophon.grpc.api.ExecResultPb> responseObserver) {
             io.grpc.stub.ServerCalls.asyncUnimplementedUnaryCall(getStartServiceRoleMethod(), responseObserver);
         }
-        
+
         /**
          */
         default void stopServiceRole(com.datasophon.grpc.api.ServiceRoleRequest request,
                                      io.grpc.stub.StreamObserver<com.datasophon.grpc.api.ExecResultPb> responseObserver) {
             io.grpc.stub.ServerCalls.asyncUnimplementedUnaryCall(getStopServiceRoleMethod(), responseObserver);
         }
-        
+
         /**
          */
         default void restartServiceRole(com.datasophon.grpc.api.ServiceRoleRequest request,
                                         io.grpc.stub.StreamObserver<com.datasophon.grpc.api.ExecResultPb> responseObserver) {
             io.grpc.stub.ServerCalls.asyncUnimplementedUnaryCall(getRestartServiceRoleMethod(), responseObserver);
         }
-        
+
         /**
          */
         default void serviceRoleStatus(com.datasophon.grpc.api.ServiceRoleRequest request,
                                        io.grpc.stub.StreamObserver<com.datasophon.grpc.api.ExecResultPb> responseObserver) {
             io.grpc.stub.ServerCalls.asyncUnimplementedUnaryCall(getServiceRoleStatusMethod(), responseObserver);
         }
-        
+
+        /**
+         * <pre>
+         * 物理 DS 服务级生命周期，由 Master API 编排。
+         * </pre>
+         */
+        default void executeDsUpgrade(com.datasophon.grpc.api.DsUpgradeRequest request,
+                                      io.grpc.stub.StreamObserver<com.datasophon.grpc.api.DsUpgradeReply> responseObserver) {
+            io.grpc.stub.ServerCalls.asyncUnimplementedUnaryCall(getExecuteDsUpgradeMethod(), responseObserver);
+        }
+
         /**
          * <pre>
          * Phase 3
@@ -544,35 +580,35 @@ public final class WorkerCommandServiceGrpc {
                                      io.grpc.stub.StreamObserver<com.datasophon.grpc.api.ExecResultPb> responseObserver) {
             io.grpc.stub.ServerCalls.asyncUnimplementedUnaryCall(getCreateUnixGroupMethod(), responseObserver);
         }
-        
+
         /**
          */
         default void deleteUnixGroup(com.datasophon.grpc.api.UnixGroupRequest request,
                                      io.grpc.stub.StreamObserver<com.datasophon.grpc.api.ExecResultPb> responseObserver) {
             io.grpc.stub.ServerCalls.asyncUnimplementedUnaryCall(getDeleteUnixGroupMethod(), responseObserver);
         }
-        
+
         /**
          */
         default void createUnixUser(com.datasophon.grpc.api.UnixUserRequest request,
                                     io.grpc.stub.StreamObserver<com.datasophon.grpc.api.ExecResultPb> responseObserver) {
             io.grpc.stub.ServerCalls.asyncUnimplementedUnaryCall(getCreateUnixUserMethod(), responseObserver);
         }
-        
+
         /**
          */
         default void deleteUnixUser(com.datasophon.grpc.api.UnixUserRequest request,
                                     io.grpc.stub.StreamObserver<com.datasophon.grpc.api.ExecResultPb> responseObserver) {
             io.grpc.stub.ServerCalls.asyncUnimplementedUnaryCall(getDeleteUnixUserMethod(), responseObserver);
         }
-        
+
         /**
          */
         default void operateFile(com.datasophon.grpc.api.FileOperateRequest request,
                                  io.grpc.stub.StreamObserver<com.datasophon.grpc.api.ExecResultPb> responseObserver) {
             io.grpc.stub.ServerCalls.asyncUnimplementedUnaryCall(getOperateFileMethod(), responseObserver);
         }
-        
+
         /**
          */
         default void generateAlertConfig(com.datasophon.grpc.api.AlertConfigRequest request,
@@ -580,7 +616,7 @@ public final class WorkerCommandServiceGrpc {
             io.grpc.stub.ServerCalls.asyncUnimplementedUnaryCall(getGenerateAlertConfigMethod(), responseObserver);
         }
     }
-    
+
     /**
      * Base class for the server implementation of the service WorkerCommandService.
      * <pre>
@@ -595,13 +631,13 @@ public final class WorkerCommandServiceGrpc {
             implements
                 io.grpc.BindableService,
                 AsyncService {
-        
+
         @java.lang.Override
         public final io.grpc.ServerServiceDefinition bindService() {
             return WorkerCommandServiceGrpc.bindService(this);
         }
     }
-    
+
     /**
      * A stub to allow clients to do asynchronous rpc calls to service WorkerCommandService.
      * <pre>
@@ -619,13 +655,13 @@ public final class WorkerCommandServiceGrpc {
                                          io.grpc.Channel channel, io.grpc.CallOptions callOptions) {
             super(channel, callOptions);
         }
-        
+
         @java.lang.Override
         protected WorkerCommandServiceStub build(
                                                  io.grpc.Channel channel, io.grpc.CallOptions callOptions) {
             return new WorkerCommandServiceStub(channel, callOptions);
         }
-        
+
         /**
          * <pre>
          * Phase 1
@@ -636,7 +672,7 @@ public final class WorkerCommandServiceGrpc {
             io.grpc.stub.ClientCalls.asyncUnaryCall(
                     getChannel().newCall(getPingMethod(), getCallOptions()), request, responseObserver);
         }
-        
+
         /**
          */
         public void executeCmd(com.datasophon.grpc.api.ExecuteCmdRequest request,
@@ -644,7 +680,7 @@ public final class WorkerCommandServiceGrpc {
             io.grpc.stub.ClientCalls.asyncUnaryCall(
                     getChannel().newCall(getExecuteCmdMethod(), getCallOptions()), request, responseObserver);
         }
-        
+
         /**
          */
         public void getLog(com.datasophon.grpc.api.GetLogRequest request,
@@ -652,7 +688,7 @@ public final class WorkerCommandServiceGrpc {
             io.grpc.stub.ClientCalls.asyncUnaryCall(
                     getChannel().newCall(getGetLogMethod(), getCallOptions()), request, responseObserver);
         }
-        
+
         /**
          * <pre>
          * Phase 2
@@ -663,7 +699,7 @@ public final class WorkerCommandServiceGrpc {
             io.grpc.stub.ClientCalls.asyncUnaryCall(
                     getChannel().newCall(getInstallServiceRoleMethod(), getCallOptions()), request, responseObserver);
         }
-        
+
         /**
          */
         public void configureServiceRole(com.datasophon.grpc.api.ServiceRoleRequest request,
@@ -671,7 +707,7 @@ public final class WorkerCommandServiceGrpc {
             io.grpc.stub.ClientCalls.asyncUnaryCall(
                     getChannel().newCall(getConfigureServiceRoleMethod(), getCallOptions()), request, responseObserver);
         }
-        
+
         /**
          */
         public void startServiceRole(com.datasophon.grpc.api.ServiceRoleRequest request,
@@ -679,7 +715,7 @@ public final class WorkerCommandServiceGrpc {
             io.grpc.stub.ClientCalls.asyncUnaryCall(
                     getChannel().newCall(getStartServiceRoleMethod(), getCallOptions()), request, responseObserver);
         }
-        
+
         /**
          */
         public void stopServiceRole(com.datasophon.grpc.api.ServiceRoleRequest request,
@@ -687,7 +723,7 @@ public final class WorkerCommandServiceGrpc {
             io.grpc.stub.ClientCalls.asyncUnaryCall(
                     getChannel().newCall(getStopServiceRoleMethod(), getCallOptions()), request, responseObserver);
         }
-        
+
         /**
          */
         public void restartServiceRole(com.datasophon.grpc.api.ServiceRoleRequest request,
@@ -695,7 +731,7 @@ public final class WorkerCommandServiceGrpc {
             io.grpc.stub.ClientCalls.asyncUnaryCall(
                     getChannel().newCall(getRestartServiceRoleMethod(), getCallOptions()), request, responseObserver);
         }
-        
+
         /**
          */
         public void serviceRoleStatus(com.datasophon.grpc.api.ServiceRoleRequest request,
@@ -703,7 +739,18 @@ public final class WorkerCommandServiceGrpc {
             io.grpc.stub.ClientCalls.asyncUnaryCall(
                     getChannel().newCall(getServiceRoleStatusMethod(), getCallOptions()), request, responseObserver);
         }
-        
+
+        /**
+         * <pre>
+         * 物理 DS 服务级生命周期，由 Master API 编排。
+         * </pre>
+         */
+        public void executeDsUpgrade(com.datasophon.grpc.api.DsUpgradeRequest request,
+                                     io.grpc.stub.StreamObserver<com.datasophon.grpc.api.DsUpgradeReply> responseObserver) {
+            io.grpc.stub.ClientCalls.asyncUnaryCall(
+                    getChannel().newCall(getExecuteDsUpgradeMethod(), getCallOptions()), request, responseObserver);
+        }
+
         /**
          * <pre>
          * Phase 3
@@ -714,7 +761,7 @@ public final class WorkerCommandServiceGrpc {
             io.grpc.stub.ClientCalls.asyncUnaryCall(
                     getChannel().newCall(getCreateUnixGroupMethod(), getCallOptions()), request, responseObserver);
         }
-        
+
         /**
          */
         public void deleteUnixGroup(com.datasophon.grpc.api.UnixGroupRequest request,
@@ -722,7 +769,7 @@ public final class WorkerCommandServiceGrpc {
             io.grpc.stub.ClientCalls.asyncUnaryCall(
                     getChannel().newCall(getDeleteUnixGroupMethod(), getCallOptions()), request, responseObserver);
         }
-        
+
         /**
          */
         public void createUnixUser(com.datasophon.grpc.api.UnixUserRequest request,
@@ -730,7 +777,7 @@ public final class WorkerCommandServiceGrpc {
             io.grpc.stub.ClientCalls.asyncUnaryCall(
                     getChannel().newCall(getCreateUnixUserMethod(), getCallOptions()), request, responseObserver);
         }
-        
+
         /**
          */
         public void deleteUnixUser(com.datasophon.grpc.api.UnixUserRequest request,
@@ -738,7 +785,7 @@ public final class WorkerCommandServiceGrpc {
             io.grpc.stub.ClientCalls.asyncUnaryCall(
                     getChannel().newCall(getDeleteUnixUserMethod(), getCallOptions()), request, responseObserver);
         }
-        
+
         /**
          */
         public void operateFile(com.datasophon.grpc.api.FileOperateRequest request,
@@ -746,7 +793,7 @@ public final class WorkerCommandServiceGrpc {
             io.grpc.stub.ClientCalls.asyncUnaryCall(
                     getChannel().newCall(getOperateFileMethod(), getCallOptions()), request, responseObserver);
         }
-        
+
         /**
          */
         public void generateAlertConfig(com.datasophon.grpc.api.AlertConfigRequest request,
@@ -755,7 +802,7 @@ public final class WorkerCommandServiceGrpc {
                     getChannel().newCall(getGenerateAlertConfigMethod(), getCallOptions()), request, responseObserver);
         }
     }
-    
+
     /**
      * A stub to allow clients to do synchronous rpc calls to service WorkerCommandService.
      * <pre>
@@ -773,13 +820,13 @@ public final class WorkerCommandServiceGrpc {
                                                  io.grpc.Channel channel, io.grpc.CallOptions callOptions) {
             super(channel, callOptions);
         }
-        
+
         @java.lang.Override
         protected WorkerCommandServiceBlockingStub build(
                                                          io.grpc.Channel channel, io.grpc.CallOptions callOptions) {
             return new WorkerCommandServiceBlockingStub(channel, callOptions);
         }
-        
+
         /**
          * <pre>
          * Phase 1
@@ -789,21 +836,21 @@ public final class WorkerCommandServiceGrpc {
             return io.grpc.stub.ClientCalls.blockingUnaryCall(
                     getChannel(), getPingMethod(), getCallOptions(), request);
         }
-        
+
         /**
          */
         public com.datasophon.grpc.api.ExecResultPb executeCmd(com.datasophon.grpc.api.ExecuteCmdRequest request) {
             return io.grpc.stub.ClientCalls.blockingUnaryCall(
                     getChannel(), getExecuteCmdMethod(), getCallOptions(), request);
         }
-        
+
         /**
          */
         public com.datasophon.grpc.api.ExecResultPb getLog(com.datasophon.grpc.api.GetLogRequest request) {
             return io.grpc.stub.ClientCalls.blockingUnaryCall(
                     getChannel(), getGetLogMethod(), getCallOptions(), request);
         }
-        
+
         /**
          * <pre>
          * Phase 2
@@ -813,42 +860,52 @@ public final class WorkerCommandServiceGrpc {
             return io.grpc.stub.ClientCalls.blockingUnaryCall(
                     getChannel(), getInstallServiceRoleMethod(), getCallOptions(), request);
         }
-        
+
         /**
          */
         public com.datasophon.grpc.api.ExecResultPb configureServiceRole(com.datasophon.grpc.api.ServiceRoleRequest request) {
             return io.grpc.stub.ClientCalls.blockingUnaryCall(
                     getChannel(), getConfigureServiceRoleMethod(), getCallOptions(), request);
         }
-        
+
         /**
          */
         public com.datasophon.grpc.api.ExecResultPb startServiceRole(com.datasophon.grpc.api.ServiceRoleRequest request) {
             return io.grpc.stub.ClientCalls.blockingUnaryCall(
                     getChannel(), getStartServiceRoleMethod(), getCallOptions(), request);
         }
-        
+
         /**
          */
         public com.datasophon.grpc.api.ExecResultPb stopServiceRole(com.datasophon.grpc.api.ServiceRoleRequest request) {
             return io.grpc.stub.ClientCalls.blockingUnaryCall(
                     getChannel(), getStopServiceRoleMethod(), getCallOptions(), request);
         }
-        
+
         /**
          */
         public com.datasophon.grpc.api.ExecResultPb restartServiceRole(com.datasophon.grpc.api.ServiceRoleRequest request) {
             return io.grpc.stub.ClientCalls.blockingUnaryCall(
                     getChannel(), getRestartServiceRoleMethod(), getCallOptions(), request);
         }
-        
+
         /**
          */
         public com.datasophon.grpc.api.ExecResultPb serviceRoleStatus(com.datasophon.grpc.api.ServiceRoleRequest request) {
             return io.grpc.stub.ClientCalls.blockingUnaryCall(
                     getChannel(), getServiceRoleStatusMethod(), getCallOptions(), request);
         }
-        
+
+        /**
+         * <pre>
+         * 物理 DS 服务级生命周期，由 Master API 编排。
+         * </pre>
+         */
+        public com.datasophon.grpc.api.DsUpgradeReply executeDsUpgrade(com.datasophon.grpc.api.DsUpgradeRequest request) {
+            return io.grpc.stub.ClientCalls.blockingUnaryCall(
+                    getChannel(), getExecuteDsUpgradeMethod(), getCallOptions(), request);
+        }
+
         /**
          * <pre>
          * Phase 3
@@ -858,35 +915,35 @@ public final class WorkerCommandServiceGrpc {
             return io.grpc.stub.ClientCalls.blockingUnaryCall(
                     getChannel(), getCreateUnixGroupMethod(), getCallOptions(), request);
         }
-        
+
         /**
          */
         public com.datasophon.grpc.api.ExecResultPb deleteUnixGroup(com.datasophon.grpc.api.UnixGroupRequest request) {
             return io.grpc.stub.ClientCalls.blockingUnaryCall(
                     getChannel(), getDeleteUnixGroupMethod(), getCallOptions(), request);
         }
-        
+
         /**
          */
         public com.datasophon.grpc.api.ExecResultPb createUnixUser(com.datasophon.grpc.api.UnixUserRequest request) {
             return io.grpc.stub.ClientCalls.blockingUnaryCall(
                     getChannel(), getCreateUnixUserMethod(), getCallOptions(), request);
         }
-        
+
         /**
          */
         public com.datasophon.grpc.api.ExecResultPb deleteUnixUser(com.datasophon.grpc.api.UnixUserRequest request) {
             return io.grpc.stub.ClientCalls.blockingUnaryCall(
                     getChannel(), getDeleteUnixUserMethod(), getCallOptions(), request);
         }
-        
+
         /**
          */
         public com.datasophon.grpc.api.ExecResultPb operateFile(com.datasophon.grpc.api.FileOperateRequest request) {
             return io.grpc.stub.ClientCalls.blockingUnaryCall(
                     getChannel(), getOperateFileMethod(), getCallOptions(), request);
         }
-        
+
         /**
          */
         public com.datasophon.grpc.api.ExecResultPb generateAlertConfig(com.datasophon.grpc.api.AlertConfigRequest request) {
@@ -894,7 +951,7 @@ public final class WorkerCommandServiceGrpc {
                     getChannel(), getGenerateAlertConfigMethod(), getCallOptions(), request);
         }
     }
-    
+
     /**
      * A stub to allow clients to do ListenableFuture-style rpc calls to service WorkerCommandService.
      * <pre>
@@ -912,13 +969,13 @@ public final class WorkerCommandServiceGrpc {
                                                io.grpc.Channel channel, io.grpc.CallOptions callOptions) {
             super(channel, callOptions);
         }
-        
+
         @java.lang.Override
         protected WorkerCommandServiceFutureStub build(
                                                        io.grpc.Channel channel, io.grpc.CallOptions callOptions) {
             return new WorkerCommandServiceFutureStub(channel, callOptions);
         }
-        
+
         /**
          * <pre>
          * Phase 1
@@ -929,7 +986,7 @@ public final class WorkerCommandServiceGrpc {
             return io.grpc.stub.ClientCalls.futureUnaryCall(
                     getChannel().newCall(getPingMethod(), getCallOptions()), request);
         }
-        
+
         /**
          */
         public com.google.common.util.concurrent.ListenableFuture<com.datasophon.grpc.api.ExecResultPb> executeCmd(
@@ -937,7 +994,7 @@ public final class WorkerCommandServiceGrpc {
             return io.grpc.stub.ClientCalls.futureUnaryCall(
                     getChannel().newCall(getExecuteCmdMethod(), getCallOptions()), request);
         }
-        
+
         /**
          */
         public com.google.common.util.concurrent.ListenableFuture<com.datasophon.grpc.api.ExecResultPb> getLog(
@@ -945,7 +1002,7 @@ public final class WorkerCommandServiceGrpc {
             return io.grpc.stub.ClientCalls.futureUnaryCall(
                     getChannel().newCall(getGetLogMethod(), getCallOptions()), request);
         }
-        
+
         /**
          * <pre>
          * Phase 2
@@ -956,7 +1013,7 @@ public final class WorkerCommandServiceGrpc {
             return io.grpc.stub.ClientCalls.futureUnaryCall(
                     getChannel().newCall(getInstallServiceRoleMethod(), getCallOptions()), request);
         }
-        
+
         /**
          */
         public com.google.common.util.concurrent.ListenableFuture<com.datasophon.grpc.api.ExecResultPb> configureServiceRole(
@@ -964,7 +1021,7 @@ public final class WorkerCommandServiceGrpc {
             return io.grpc.stub.ClientCalls.futureUnaryCall(
                     getChannel().newCall(getConfigureServiceRoleMethod(), getCallOptions()), request);
         }
-        
+
         /**
          */
         public com.google.common.util.concurrent.ListenableFuture<com.datasophon.grpc.api.ExecResultPb> startServiceRole(
@@ -972,7 +1029,7 @@ public final class WorkerCommandServiceGrpc {
             return io.grpc.stub.ClientCalls.futureUnaryCall(
                     getChannel().newCall(getStartServiceRoleMethod(), getCallOptions()), request);
         }
-        
+
         /**
          */
         public com.google.common.util.concurrent.ListenableFuture<com.datasophon.grpc.api.ExecResultPb> stopServiceRole(
@@ -980,7 +1037,7 @@ public final class WorkerCommandServiceGrpc {
             return io.grpc.stub.ClientCalls.futureUnaryCall(
                     getChannel().newCall(getStopServiceRoleMethod(), getCallOptions()), request);
         }
-        
+
         /**
          */
         public com.google.common.util.concurrent.ListenableFuture<com.datasophon.grpc.api.ExecResultPb> restartServiceRole(
@@ -988,7 +1045,7 @@ public final class WorkerCommandServiceGrpc {
             return io.grpc.stub.ClientCalls.futureUnaryCall(
                     getChannel().newCall(getRestartServiceRoleMethod(), getCallOptions()), request);
         }
-        
+
         /**
          */
         public com.google.common.util.concurrent.ListenableFuture<com.datasophon.grpc.api.ExecResultPb> serviceRoleStatus(
@@ -996,7 +1053,18 @@ public final class WorkerCommandServiceGrpc {
             return io.grpc.stub.ClientCalls.futureUnaryCall(
                     getChannel().newCall(getServiceRoleStatusMethod(), getCallOptions()), request);
         }
-        
+
+        /**
+         * <pre>
+         * 物理 DS 服务级生命周期，由 Master API 编排。
+         * </pre>
+         */
+        public com.google.common.util.concurrent.ListenableFuture<com.datasophon.grpc.api.DsUpgradeReply> executeDsUpgrade(
+                                                                                                                           com.datasophon.grpc.api.DsUpgradeRequest request) {
+            return io.grpc.stub.ClientCalls.futureUnaryCall(
+                    getChannel().newCall(getExecuteDsUpgradeMethod(), getCallOptions()), request);
+        }
+
         /**
          * <pre>
          * Phase 3
@@ -1007,7 +1075,7 @@ public final class WorkerCommandServiceGrpc {
             return io.grpc.stub.ClientCalls.futureUnaryCall(
                     getChannel().newCall(getCreateUnixGroupMethod(), getCallOptions()), request);
         }
-        
+
         /**
          */
         public com.google.common.util.concurrent.ListenableFuture<com.datasophon.grpc.api.ExecResultPb> deleteUnixGroup(
@@ -1015,7 +1083,7 @@ public final class WorkerCommandServiceGrpc {
             return io.grpc.stub.ClientCalls.futureUnaryCall(
                     getChannel().newCall(getDeleteUnixGroupMethod(), getCallOptions()), request);
         }
-        
+
         /**
          */
         public com.google.common.util.concurrent.ListenableFuture<com.datasophon.grpc.api.ExecResultPb> createUnixUser(
@@ -1023,7 +1091,7 @@ public final class WorkerCommandServiceGrpc {
             return io.grpc.stub.ClientCalls.futureUnaryCall(
                     getChannel().newCall(getCreateUnixUserMethod(), getCallOptions()), request);
         }
-        
+
         /**
          */
         public com.google.common.util.concurrent.ListenableFuture<com.datasophon.grpc.api.ExecResultPb> deleteUnixUser(
@@ -1031,7 +1099,7 @@ public final class WorkerCommandServiceGrpc {
             return io.grpc.stub.ClientCalls.futureUnaryCall(
                     getChannel().newCall(getDeleteUnixUserMethod(), getCallOptions()), request);
         }
-        
+
         /**
          */
         public com.google.common.util.concurrent.ListenableFuture<com.datasophon.grpc.api.ExecResultPb> operateFile(
@@ -1039,7 +1107,7 @@ public final class WorkerCommandServiceGrpc {
             return io.grpc.stub.ClientCalls.futureUnaryCall(
                     getChannel().newCall(getOperateFileMethod(), getCallOptions()), request);
         }
-        
+
         /**
          */
         public com.google.common.util.concurrent.ListenableFuture<com.datasophon.grpc.api.ExecResultPb> generateAlertConfig(
@@ -1048,7 +1116,7 @@ public final class WorkerCommandServiceGrpc {
                     getChannel().newCall(getGenerateAlertConfigMethod(), getCallOptions()), request);
         }
     }
-    
+
     private static final int METHODID_PING = 0;
     private static final int METHODID_EXECUTE_CMD = 1;
     private static final int METHODID_GET_LOG = 2;
@@ -1058,13 +1126,14 @@ public final class WorkerCommandServiceGrpc {
     private static final int METHODID_STOP_SERVICE_ROLE = 6;
     private static final int METHODID_RESTART_SERVICE_ROLE = 7;
     private static final int METHODID_SERVICE_ROLE_STATUS = 8;
-    private static final int METHODID_CREATE_UNIX_GROUP = 9;
-    private static final int METHODID_DELETE_UNIX_GROUP = 10;
-    private static final int METHODID_CREATE_UNIX_USER = 11;
-    private static final int METHODID_DELETE_UNIX_USER = 12;
-    private static final int METHODID_OPERATE_FILE = 13;
-    private static final int METHODID_GENERATE_ALERT_CONFIG = 14;
-    
+    private static final int METHODID_EXECUTE_DS_UPGRADE = 9;
+    private static final int METHODID_CREATE_UNIX_GROUP = 10;
+    private static final int METHODID_DELETE_UNIX_GROUP = 11;
+    private static final int METHODID_CREATE_UNIX_USER = 12;
+    private static final int METHODID_DELETE_UNIX_USER = 13;
+    private static final int METHODID_OPERATE_FILE = 14;
+    private static final int METHODID_GENERATE_ALERT_CONFIG = 15;
+
     private static final class MethodHandlers<Req, Resp>
             implements
                 io.grpc.stub.ServerCalls.UnaryMethod<Req, Resp>,
@@ -1073,12 +1142,12 @@ public final class WorkerCommandServiceGrpc {
                 io.grpc.stub.ServerCalls.BidiStreamingMethod<Req, Resp> {
         private final AsyncService serviceImpl;
         private final int methodId;
-        
+
         MethodHandlers(AsyncService serviceImpl, int methodId) {
             this.serviceImpl = serviceImpl;
             this.methodId = methodId;
         }
-        
+
         @java.lang.Override
         @java.lang.SuppressWarnings("unchecked")
         public void invoke(Req request, io.grpc.stub.StreamObserver<Resp> responseObserver) {
@@ -1119,6 +1188,10 @@ public final class WorkerCommandServiceGrpc {
                     serviceImpl.serviceRoleStatus((com.datasophon.grpc.api.ServiceRoleRequest) request,
                             (io.grpc.stub.StreamObserver<com.datasophon.grpc.api.ExecResultPb>) responseObserver);
                     break;
+                case METHODID_EXECUTE_DS_UPGRADE:
+                    serviceImpl.executeDsUpgrade((com.datasophon.grpc.api.DsUpgradeRequest) request,
+                            (io.grpc.stub.StreamObserver<com.datasophon.grpc.api.DsUpgradeReply>) responseObserver);
+                    break;
                 case METHODID_CREATE_UNIX_GROUP:
                     serviceImpl.createUnixGroup((com.datasophon.grpc.api.UnixGroupRequest) request,
                             (io.grpc.stub.StreamObserver<com.datasophon.grpc.api.ExecResultPb>) responseObserver);
@@ -1147,7 +1220,7 @@ public final class WorkerCommandServiceGrpc {
                     throw new AssertionError();
             }
         }
-        
+
         @java.lang.Override
         @java.lang.SuppressWarnings("unchecked")
         public io.grpc.stub.StreamObserver<Req> invoke(
@@ -1158,7 +1231,7 @@ public final class WorkerCommandServiceGrpc {
             }
         }
     }
-    
+
     public static final io.grpc.ServerServiceDefinition bindService(AsyncService service) {
         return io.grpc.ServerServiceDefinition.builder(getServiceDescriptor())
                 .addMethod(
@@ -1207,6 +1280,11 @@ public final class WorkerCommandServiceGrpc {
                                 new MethodHandlers<com.datasophon.grpc.api.ServiceRoleRequest, com.datasophon.grpc.api.ExecResultPb>(
                                         service, METHODID_SERVICE_ROLE_STATUS)))
                 .addMethod(
+                        getExecuteDsUpgradeMethod(),
+                        io.grpc.stub.ServerCalls.asyncUnaryCall(
+                                new MethodHandlers<com.datasophon.grpc.api.DsUpgradeRequest, com.datasophon.grpc.api.DsUpgradeReply>(
+                                        service, METHODID_EXECUTE_DS_UPGRADE)))
+                .addMethod(
                         getCreateUnixGroupMethod(),
                         io.grpc.stub.ServerCalls.asyncUnaryCall(
                                 new MethodHandlers<com.datasophon.grpc.api.UnixGroupRequest, com.datasophon.grpc.api.ExecResultPb>(
@@ -1238,51 +1316,51 @@ public final class WorkerCommandServiceGrpc {
                                         service, METHODID_GENERATE_ALERT_CONFIG)))
                 .build();
     }
-    
+
     private static abstract class WorkerCommandServiceBaseDescriptorSupplier
             implements
                 io.grpc.protobuf.ProtoFileDescriptorSupplier,
                 io.grpc.protobuf.ProtoServiceDescriptorSupplier {
         WorkerCommandServiceBaseDescriptorSupplier() {
         }
-        
+
         @java.lang.Override
         public com.google.protobuf.Descriptors.FileDescriptor getFileDescriptor() {
             return com.datasophon.grpc.api.WorkerProto.getDescriptor();
         }
-        
+
         @java.lang.Override
         public com.google.protobuf.Descriptors.ServiceDescriptor getServiceDescriptor() {
             return getFileDescriptor().findServiceByName("WorkerCommandService");
         }
     }
-    
+
     private static final class WorkerCommandServiceFileDescriptorSupplier
             extends
                 WorkerCommandServiceBaseDescriptorSupplier {
         WorkerCommandServiceFileDescriptorSupplier() {
         }
     }
-    
+
     private static final class WorkerCommandServiceMethodDescriptorSupplier
             extends
                 WorkerCommandServiceBaseDescriptorSupplier
             implements
                 io.grpc.protobuf.ProtoMethodDescriptorSupplier {
         private final java.lang.String methodName;
-        
+
         WorkerCommandServiceMethodDescriptorSupplier(java.lang.String methodName) {
             this.methodName = methodName;
         }
-        
+
         @java.lang.Override
         public com.google.protobuf.Descriptors.MethodDescriptor getMethodDescriptor() {
             return getServiceDescriptor().findMethodByName(methodName);
         }
     }
-    
+
     private static volatile io.grpc.ServiceDescriptor serviceDescriptor;
-    
+
     public static io.grpc.ServiceDescriptor getServiceDescriptor() {
         io.grpc.ServiceDescriptor result = serviceDescriptor;
         if (result == null) {
@@ -1300,6 +1378,7 @@ public final class WorkerCommandServiceGrpc {
                             .addMethod(getStopServiceRoleMethod())
                             .addMethod(getRestartServiceRoleMethod())
                             .addMethod(getServiceRoleStatusMethod())
+                            .addMethod(getExecuteDsUpgradeMethod())
                             .addMethod(getCreateUnixGroupMethod())
                             .addMethod(getDeleteUnixGroupMethod())
                             .addMethod(getCreateUnixUserMethod())

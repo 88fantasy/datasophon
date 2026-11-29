@@ -22,16 +22,19 @@
 
 package com.datasophon.api.service.impl;
 
+import com.datasophon.api.exceptions.BusinessException;
 import com.datasophon.api.service.FrameServiceRoleService;
 import com.datasophon.common.Constants;
 import com.datasophon.common.cache.CacheUtils;
 import com.datasophon.common.utils.Result;
 import com.datasophon.dao.entity.ClusterInfoEntity;
+import com.datasophon.dao.entity.ClusterServiceInstanceEntity;
 import com.datasophon.dao.entity.ClusterServiceRoleInstanceEntity;
 import com.datasophon.dao.entity.FrameServiceEntity;
 import com.datasophon.dao.entity.FrameServiceRoleEntity;
 import com.datasophon.dao.enums.RoleType;
 import com.datasophon.dao.mapper.ClusterInfoMapper;
+import com.datasophon.dao.mapper.ClusterServiceInstanceMapper;
 import com.datasophon.dao.mapper.ClusterServiceRoleInstanceMapper;
 import com.datasophon.dao.mapper.FrameServiceMapper;
 import com.datasophon.dao.mapper.FrameServiceRoleMapper;
@@ -61,6 +64,9 @@ public class FrameServiceRoleServiceImpl extends ServiceImpl<FrameServiceRoleMap
 
     @Autowired
     private FrameServiceMapper frameServiceMapper;
+
+    @Autowired
+    private ClusterServiceInstanceMapper serviceInstanceMapper;
 
     @Override
     public List<FrameServiceRoleEntity> getServiceRoleList(Integer clusterId, List<Integer> serviceIds, Integer serviceRoleType) {
@@ -152,8 +158,19 @@ public class FrameServiceRoleServiceImpl extends ServiceImpl<FrameServiceRoleMap
             return Result.success(list);
         }
         ClusterInfoEntity clusterInfoEntity = clusterInfoMapper.selectById(clusterId);
-        FrameServiceEntity frameServiceEntity =
-                frameServiceMapper.getServiceByFrameCodeAndServiceName(clusterInfoEntity.getClusterFrame(), serviceName);
+        ClusterServiceInstanceEntity instance = "DS".equalsIgnoreCase(serviceName)
+                ? serviceInstanceMapper.selectOne(new QueryWrapper<ClusterServiceInstanceEntity>()
+                        .eq(Constants.CLUSTER_ID, clusterId).eq(Constants.SERVICE_NAME, serviceName))
+                : null;
+        if (instance != null && instance.getFrameServiceId() == null) {
+            throw new BusinessException("DS 实例缺少绑定版本定义，拒绝使用最新定义列出角色");
+        }
+        FrameServiceEntity frameServiceEntity = instance == null
+                ? frameServiceMapper.getServiceByFrameCodeAndServiceName(clusterInfoEntity.getClusterFrame(), serviceName)
+                : frameServiceMapper.selectById(instance.getFrameServiceId());
+        if (instance != null && frameServiceEntity == null) {
+            throw new BusinessException("DS 绑定版本定义不存在，无法列出角色");
+        }
         List<FrameServiceRoleEntity> list = this.lambdaQuery()
                 .eq(FrameServiceRoleEntity::getServiceId, frameServiceEntity.getId())
                 .orderByAsc(FrameServiceRoleEntity::getSortNum)

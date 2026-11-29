@@ -28,18 +28,21 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mockStatic;
 
+import com.datasophon.common.Constants;
+import com.datasophon.common.command.ServiceRoleOperateCommand;
+import com.datasophon.common.enums.CommandType;
 import com.datasophon.common.utils.ExecResult;
 import com.datasophon.common.utils.ShellUtils;
+import com.datasophon.grpc.api.DsUpgradeOperation;
+import com.datasophon.grpc.api.DsUpgradeReply;
+import com.datasophon.grpc.api.DsUpgradeRequest;
+import com.datasophon.grpc.api.DsUpgradeResult;
 import com.datasophon.grpc.api.ExecResultPb;
 import com.datasophon.grpc.api.ExecuteCmdRequest;
 import com.datasophon.grpc.api.GetLogRequest;
 import com.datasophon.grpc.api.PingRequest;
+import com.datasophon.grpc.api.ServiceRoleRequest;
 import com.datasophon.grpc.api.WorkerCommandServiceGrpc;
-
-import io.grpc.ManagedChannel;
-import io.grpc.Server;
-import io.grpc.inprocess.InProcessChannelBuilder;
-import io.grpc.inprocess.InProcessServerBuilder;
 
 import java.io.IOException;
 import java.net.URL;
@@ -55,6 +58,13 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.mockito.MockedStatic;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
+
+import io.grpc.ManagedChannel;
+import io.grpc.Server;
+import io.grpc.inprocess.InProcessChannelBuilder;
+import io.grpc.inprocess.InProcessServerBuilder;
+
 /**
  * WorkerCommandGrpcService 单元测试。
  *
@@ -68,7 +78,7 @@ import org.mockito.MockedStatic;
  * 加载时能成功读取到配置。</p>
  */
 class WorkerCommandGrpcServiceTest {
-    
+
     // ─── PropertyUtils 预置（必须在任何测试运行前完成） ──────────────────────────
     static {
         URL url = WorkerCommandGrpcServiceTest.class.getClassLoader()
@@ -77,15 +87,23 @@ class WorkerCommandGrpcServiceTest {
             System.setProperty("commonPropertiesLocation", url.getPath());
         }
     }
-    
+
     private static final String SERVER_NAME = "test-worker-service";
-    
+
     private Server server;
     private ManagedChannel channel;
     private WorkerCommandServiceGrpc.WorkerCommandServiceBlockingStub stub;
-    
+    private final Path nodeLockDirectory = Path.of(Constants.INSTALL_PATH, ".ds-node-deployments");
+    private boolean nodeLockDirectoryExisted;
+    private boolean nodeLockFileExisted;
+    private boolean installRootExisted;
+
     @BeforeEach
     void setUp() throws IOException {
+        installRootExisted = Files.isDirectory(Path.of(Constants.INSTALL_PATH));
+        Files.createDirectories(Path.of(Constants.INSTALL_PATH));
+        nodeLockDirectoryExisted = Files.exists(nodeLockDirectory);
+        nodeLockFileExisted = Files.exists(nodeLockDirectory.resolve("operation.lock"));
         server = InProcessServerBuilder.forName(SERVER_NAME)
                 .directExecutor()
                 .addService(new WorkerCommandGrpcService())
@@ -96,88 +114,109 @@ class WorkerCommandGrpcServiceTest {
                 .build();
         stub = WorkerCommandServiceGrpc.newBlockingStub(channel);
     }
-    
+
     @AfterEach
-    void tearDown() throws InterruptedException {
+    void tearDown() throws Exception {
         channel.shutdownNow().awaitTermination(5, TimeUnit.SECONDS);
         server.shutdownNow().awaitTermination(5, TimeUnit.SECONDS);
+        if (!nodeLockFileExisted) {
+            Files.deleteIfExists(nodeLockDirectory.resolve("operation.lock"));
+        }
+        if (!nodeLockDirectoryExisted && Files.isDirectory(nodeLockDirectory)) {
+            boolean empty;
+            try (var children = Files.list(nodeLockDirectory)) {
+                empty = children.findAny().isEmpty();
+            }
+            if (empty) {
+                Files.delete(nodeLockDirectory);
+            }
+        }
+        if (!installRootExisted && Files.isDirectory(Path.of(Constants.INSTALL_PATH))) {
+            boolean empty;
+            try (var children = Files.list(Path.of(Constants.INSTALL_PATH))) {
+                empty = children.findAny().isEmpty();
+            }
+            if (empty) {
+                Files.delete(Path.of(Constants.INSTALL_PATH));
+            }
+        }
     }
-    
+
     // ─── Ping ────────────────────────────────────────────────────────────────
-    
+
     @Test
     @DisplayName("ping 返回 execResult=true, execOut=pong")
     void ping_returnsPong() {
         ExecResultPb result = stub.ping(PingRequest.newBuilder().setMessage("ping").build());
-        
+
         assertThat(result.getExecResult()).isTrue();
         assertThat(result.getExecOut()).isEqualTo("pong");
     }
-    
+
     // ─── ExecuteCmd ──────────────────────────────────────────────────────────
-    
+
     @Test
     @DisplayName("executeCmd: commandLine 非空 → 路由到 ShellUtils.execShell")
     void executeCmd_withCommandLine_routesToExecShell() {
         ExecResult fakeResult = ExecResult.success("active");
-        
+
         try (MockedStatic<ShellUtils> mocked = mockStatic(ShellUtils.class)) {
             mocked.when(() -> ShellUtils.execShell(anyString())).thenReturn(fakeResult);
-            
+
             ExecResultPb result = stub.executeCmd(
                     ExecuteCmdRequest.newBuilder()
                             .setCommandLine("yarn rmadmin -getServiceState rm1")
                             .build());
-            
+
             assertThat(result.getExecResult()).isTrue();
             assertThat(result.getExecOut()).isEqualTo("active");
             // 验证路由正确：调用的是 execShell 而非 exec
             mocked.verify(() -> ShellUtils.execShell("yarn rmadmin -getServiceState rm1"));
         }
     }
-    
+
     @Test
     @DisplayName("executeCmd: commandLine 为空 → 路由到 ShellUtils.exec（命令列表模式）")
     void executeCmd_withCommandsList_routesToExec() {
         ExecResult fakeResult = ExecResult.success("refreshed");
-        
+
         try (MockedStatic<ShellUtils> mocked = mockStatic(ShellUtils.class)) {
             mocked.when(() -> ShellUtils.exec(anyString(), any(), anyLong()))
                     .thenReturn(fakeResult);
-            
+
             ExecResultPb result = stub.executeCmd(
                     ExecuteCmdRequest.newBuilder()
                             .addAllCommands(List.of("yarn", "rmadmin", "-refreshQueues"))
                             .build());
-            
+
             assertThat(result.getExecResult()).isTrue();
             assertThat(result.getExecOut()).isEqualTo("refreshed");
             // 验证路由正确：调用的是 exec 而非 execShell
             mocked.verify(() -> ShellUtils.exec(anyString(), any(), anyLong()));
         }
     }
-    
+
     // ─── GetLog ──────────────────────────────────────────────────────────────
-    
+
     @Test
     @DisplayName("getLog: 绝对路径文件存在 → 返回文件内容")
     void getLog_absolutePathExists_returnsContent(@TempDir Path tempDir) throws IOException {
         Path logFile = tempDir.resolve("service.log");
         Files.writeString(logFile, "INFO startup\nWARN slow query\nERROR disk full\n");
-        
+
         ExecResultPb result = stub.getLog(
                 GetLogRequest.newBuilder()
                         .setLogFile(logFile.toString())
                         .setBaseDir("/some/base")
                         .build());
-        
+
         assertThat(result.getExecResult()).isTrue();
         assertThat(result.getExecOut())
                 .contains("INFO startup")
                 .contains("WARN slow query")
                 .contains("ERROR disk full");
     }
-    
+
     @Test
     @DisplayName("getLog: 文件不存在 → 返回 'can not find log file'")
     void getLog_fileNotFound_returnsFallbackMessage() {
@@ -186,26 +225,123 @@ class WorkerCommandGrpcServiceTest {
                         .setLogFile("/absolute/nonexistent/path/service.log")
                         .setBaseDir("/base")
                         .build());
-        
+
         assertThat(result.getExecResult()).isTrue();
         assertThat(result.getExecOut()).isEqualTo("can not find log file");
     }
-    
+
     @Test
     @DisplayName("getLog: 相对路径 → 拼接 baseDir 后读取")
     void getLog_relativePath_usesBaseDir(@TempDir Path tempDir) throws IOException {
         // 相对路径（不以 / 开头）→ baseDir + "/" + "/" + logFile
         Path logFile = tempDir.resolve("app.log");
         Files.writeString(logFile, "relative log line\n");
-        
+
         ExecResultPb result = stub.getLog(
                 GetLogRequest.newBuilder()
                         .setLogFile("app.log")
                         .setBaseDir(tempDir.toString())
                         .build());
-        
+
         // 路径拼接为 baseDir + // + "app.log" = tempDir//app.log（Linux 下等价于 tempDir/app.log）
         assertThat(result.getExecResult()).isTrue();
         assertThat(result.getExecOut()).contains("relative log line");
+    }
+
+    @Test
+    @DisplayName("DS 四角色的 start 和 restart 都在执行命令前经过 schema 只读门禁")
+    void allDolphinSchedulerRolesRequireSchemaGateBeforeStartAndRestart() throws Exception {
+        for (String role : List.of("MasterServer", "ApiServer", "WorkerServer", "AlertServer")) {
+            ExecResultPb start = stub.startServiceRole(dsRoleRequest(role, CommandType.UPGRADE_SERVICE));
+            ExecResultPb restart = stub.restartServiceRole(dsRoleRequest(role, CommandType.RESTART_SERVICE));
+
+            assertThat(start.getExecResult()).as(role + " start").isFalse();
+            assertThat(start.getExecOut()).as(role + " start").contains("无法验证 DolphinScheduler 元数据库");
+            assertThat(restart.getExecResult()).as(role + " restart").isFalse();
+            assertThat(restart.getExecOut()).as(role + " restart").contains("无法验证 DolphinScheduler 元数据库");
+        }
+    }
+
+    @Test
+    @DisplayName("DS 状态 RPC 不把 exit=0 的 STOP 状态当作 running")
+    void dsStatusRequiresVerifiedRunningProcess() throws Exception {
+        ExecResultPb result = stub.serviceRoleStatus(dsRoleRequest("WorkerServer", CommandType.START_SERVICE));
+
+        assertThat(result.getExecResult()).isFalse();
+        assertThat(result.getExecOut()).contains("status could not be verified");
+    }
+
+    @Test
+    @DisplayName("DS stop RPC 的缺失进程证据不会返回停机回执")
+    void dsStopFailsClosedWithoutPhysicalRoleEvidence() throws Exception {
+        ExecResultPb result = stub.stopServiceRole(dsRoleRequest("ApiServer", CommandType.STOP_SERVICE));
+
+        assertThat(result.getExecResult()).isFalse();
+        assertThat(result.getExecOut()).doesNotContain("DS_STOP_VERIFIED");
+    }
+
+    @Test
+    @DisplayName("ExecuteDsUpgrade RPC 把未知/空操作作为 REJECTED 回执返回")
+    void executeDsUpgradeRoutesToSchemaExecutor() {
+        DsUpgradeReply reply = stub.executeDsUpgrade(DsUpgradeRequest.getDefaultInstance());
+
+        assertThat(reply.getResult()).isEqualTo(DsUpgradeResult.REJECTED);
+        assertThat(reply.getDetail()).contains("operation");
+    }
+
+    @Test
+    void quiescenceOperationRequiresAnExplicitDispatchFactOverRpc() {
+        DsUpgradeReply reply = stub.executeDsUpgrade(DsUpgradeRequest.newBuilder()
+                .setOperation(DsUpgradeOperation.VERIFY_MIGRATION_QUIESCENCE)
+                .setUpgradeId("quiescence-17").setClusterId(1).setServiceInstanceId(17)
+                .setCurrentInstallDir("missing-ds").setSourceProgramVersion("3.4.1")
+                .setExpectedSchemaFingerprint("b".repeat(64)).setTargetPackageSha256("a".repeat(64)).build());
+
+        assertThat(reply.getResult()).isEqualTo(DsUpgradeResult.REJECTED);
+        assertThat(reply.getDetail()).contains("schema_mutation_dispatched");
+    }
+
+    @Test
+    void nodeOperationsReachTheNodeDeploymentValidator() {
+        for (DsUpgradeOperation operation : List.of(DsUpgradeOperation.PREPARE_NODE, DsUpgradeOperation.RESTORE_NODE)) {
+            DsUpgradeReply reply = stub.executeDsUpgrade(DsUpgradeRequest.newBuilder()
+                    .setOperation(operation)
+                    .setUpgradeId("known-attempt")
+                    .build());
+
+            assertThat(reply.getResult()).as(operation.name()).isEqualTo(DsUpgradeResult.REJECTED);
+            assertThat(reply.getUpgradeId()).isEqualTo("known-attempt");
+            assertThat(reply.getDetail()).contains("cluster_id", "service_instance_id");
+        }
+    }
+
+    @Test
+    void pinnedRoleOperationsRejectInvalidOwnershipBeforeRunningActions() {
+        ServiceRoleRequest request = ServiceRoleRequest.newBuilder().setJsonPayload("""
+                {"serviceName":"DS","serviceRoleName":"ApiServer","upgradeId":"invalid/id",
+                 "expectedPackageSha256":"%s","decompressPackageName":"apache-dolphinscheduler-3.4.3-bin"}
+                """.formatted("a".repeat(64))).build();
+
+        assertOwnershipRejected(stub.installServiceRole(request));
+        assertOwnershipRejected(stub.configureServiceRole(request));
+        assertOwnershipRejected(stub.startServiceRole(request));
+        assertOwnershipRejected(stub.stopServiceRole(request));
+        assertOwnershipRejected(stub.restartServiceRole(request));
+    }
+
+    private static void assertOwnershipRejected(ExecResultPb result) {
+        assertThat(result.getExecResult()).isFalse();
+        assertThat(result.getExecOut()).contains("升级 ID、制品摘要或目标目录无效");
+    }
+
+    private static ServiceRoleRequest dsRoleRequest(String roleName, CommandType commandType) throws Exception {
+        ServiceRoleOperateCommand command = new ServiceRoleOperateCommand();
+        command.setServiceName("DS");
+        command.setServiceRoleName(roleName);
+        command.setDecompressPackageName("missing-ds-schema-gate-package");
+        command.setCommandType(commandType);
+        return ServiceRoleRequest.newBuilder()
+                .setJsonPayload(new ObjectMapper().writeValueAsString(command))
+                .build();
     }
 }

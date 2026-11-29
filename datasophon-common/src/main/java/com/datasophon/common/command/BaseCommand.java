@@ -27,34 +27,42 @@ import com.datasophon.common.model.ServiceRoleRunner;
 
 import java.io.Serializable;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
+
 import lombok.Data;
 
 @Data
 public class BaseCommand implements Serializable, ServiceRoleResource {
-    
+
     private static final long serialVersionUID = -1495156573211152639L;
-    
+
     private String frameCode;
-    
+
     private String serviceName;
-    
+
     private String serviceRoleName;
-    
+
     private ServiceRoleType serviceRoleType;
-    
+
     private String hostCommandId;
-    
+
     private String packageName;
-    
+
     private Integer clusterId;
-    
+
     private String decompressPackageName;
-    
+
     private ServiceRoleRunner startRunner;
-    
+
     private ServiceRoleRunner stopRunner;
-    
+
     private ServiceRoleRunner statusRunner;
-    
+
     private ServiceRoleRunner restartRunner;
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private String upgradeId;
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private String expectedPackageSha256;
 }

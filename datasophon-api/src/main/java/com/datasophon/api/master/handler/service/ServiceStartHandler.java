@@ -58,6 +58,8 @@ public class ServiceStartHandler extends ServiceHandler {
         ServiceRoleOperateCommand cmd = new ServiceRoleOperateCommand();
         cmd.setServiceName(serviceRoleInfo.getParentName());
         cmd.setServiceRoleName(serviceRoleInfo.getName());
+        cmd.setUpgradeId(serviceRoleInfo.getUpgradeId());
+        cmd.setExpectedPackageSha256(serviceRoleInfo.getExpectedPackageSha256());
         cmd.setStartRunner(serviceRoleInfo.getStartRunner());
         cmd.setDecompressPackageName(resolveDecompressPackageName(serviceRoleInfo));
         cmd.setCreateDecompressDir(serviceRoleInfo.getCreateDecompressDir());

@@ -23,17 +23,24 @@
 package com.datasophon.api.utils;
 
 import com.datasophon.api.enums.Status;
+import com.datasophon.api.exceptions.BusinessException;
 import com.datasophon.api.grpc.WorkerCommandClient;
 import com.datasophon.api.load.Application;
 import com.datasophon.api.load.ServiceInfoMap;
 import com.datasophon.api.load.ServiceRoleMap;
+import com.datasophon.api.service.ClusterServiceInstanceService;
+import com.datasophon.api.service.FrameServiceRoleService;
+import com.datasophon.api.service.dsupgrade.DsUpgradeAttemptStore;
 import com.datasophon.common.Constants;
 import com.datasophon.common.model.ServiceInfo;
 import com.datasophon.common.model.ServiceRoleInfo;
 import com.datasophon.common.utils.ExecResult;
 import com.datasophon.common.utils.PkgInstallPathUtils;
 import com.datasophon.dao.entity.ClusterInfoEntity;
+import com.datasophon.dao.entity.ClusterServiceInstanceEntity;
 import com.datasophon.dao.entity.ClusterServiceRoleInstanceEntity;
+import com.datasophon.dao.entity.DsUpgradeAttemptEntity;
+import com.datasophon.dao.entity.FrameServiceRoleEntity;
 import com.datasophon.dao.enums.AlertLevel;
 
 import org.apache.commons.lang3.StringUtils;
@@ -43,6 +50,10 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.regex.Pattern;
+
+import org.slf4j.LoggerFactory;
+
+import com.alibaba.fastjson2.JSON;
 
 import cn.hutool.core.util.StrUtil;
 
@@ -159,11 +170,35 @@ public class CheckUtils {
         ClusterInfoEntity cluster = ServiceConfigUtils.getClusterInfo(clusterId);
         String frameCode = cluster.getClusterFrame();
 
-        String key = frameCode + Constants.UNDERLINE + roleInstanceEntity.getServiceName() + Constants.UNDERLINE
-                + roleInstanceEntity.getServiceRoleName();
-        ServiceRoleInfo serviceRoleInfo = ServiceRoleMap.get(key);
-        ServiceInfo serviceInfo =
-                ServiceInfoMap.get(frameCode + Constants.UNDERLINE + roleInstanceEntity.getServiceName());
+        ServiceRoleInfo serviceRoleInfo;
+        if ("DS".equalsIgnoreCase(roleInstanceEntity.getServiceName())) {
+            DsUpgradeAttemptStore attempts = Application.getBean(DsUpgradeAttemptStore.class);
+            DsUpgradeAttemptEntity active = attempts.findActive(roleInstanceEntity.getServiceId());
+            if (active != null) {
+                LoggerFactory.getLogger(CheckUtils.class).info(
+                        "DS 实例 {} 存在活动升级尝试 {}，阶段 {}，周期巡检交由升级生命周期负责",
+                        roleInstanceEntity.getServiceId(), active.getUpgradeId(), active.getPhase());
+                return;
+            }
+            ClusterServiceInstanceEntity instance = Application.getBean(ClusterServiceInstanceService.class)
+                    .getById(roleInstanceEntity.getServiceId());
+            if (instance == null || instance.getFrameServiceId() == null) {
+                throw new BusinessException("DS 实例缺少绑定版本定义，拒绝使用最新定义巡检");
+            }
+            FrameServiceRoleEntity definition = Application.getBean(FrameServiceRoleService.class)
+                    .getServiceRoleByServiceIdAndServiceRoleName(instance.getFrameServiceId(), roleInstanceEntity.getServiceRoleName());
+            if (definition == null || StringUtils.isBlank(definition.getServiceRoleJson())) {
+                throw new BusinessException("DS 绑定版本缺少角色定义，拒绝使用最新定义巡检");
+            }
+            serviceRoleInfo = JSON.parseObject(definition.getServiceRoleJson(), ServiceRoleInfo.class);
+            serviceRoleInfo.setParentName(roleInstanceEntity.getServiceName());
+        } else {
+            String key = frameCode + Constants.UNDERLINE + roleInstanceEntity.getServiceName() + Constants.UNDERLINE
+                    + roleInstanceEntity.getServiceRoleName();
+            serviceRoleInfo = ServiceRoleMap.get(key);
+            ServiceInfo serviceInfo =
+                    ServiceInfoMap.get(frameCode + Constants.UNDERLINE + roleInstanceEntity.getServiceName());
+        }
 
         if (serviceRoleInfo.getStatusRunner() == null
                 || StrUtil.isBlank(serviceRoleInfo.getStatusRunner().getProgram())) {

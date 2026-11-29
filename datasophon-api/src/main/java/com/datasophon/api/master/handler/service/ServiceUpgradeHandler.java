@@ -51,6 +51,8 @@ public class ServiceUpgradeHandler extends ServiceHandler {
         installServiceRoleCommand.setServiceRoleName(serviceRoleInfo.getName());
         installServiceRoleCommand.setServiceRoleType(serviceRoleInfo.getRoleType());
         installServiceRoleCommand.setPackageName(packageName);
+        installServiceRoleCommand.setUpgradeId(serviceRoleInfo.getUpgradeId());
+        installServiceRoleCommand.setExpectedPackageSha256(serviceRoleInfo.getExpectedPackageSha256());
         installServiceRoleCommand.setDecompressPackageName(resolveDecompressPackageName(serviceRoleInfo, hostEntity.getCpuArchitecture()));
         installServiceRoleCommand.setCreateDecompressDir(serviceRoleInfo.getCreateDecompressDir());
         installServiceRoleCommand.setRunAs(serviceRoleInfo.getRunAs());

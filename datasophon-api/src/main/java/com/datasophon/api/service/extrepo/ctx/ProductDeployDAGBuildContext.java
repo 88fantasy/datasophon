@@ -42,7 +42,7 @@ public class ProductDeployDAGBuildContext {
                         },
                         (a, b) -> {
                             a.addAll(b);
-                            return b;
+                            return a;
                         }));
         this.map.forEach((key, srvList) -> {
             srvList.sort((s1, s2) -> -VersionUtil.compareVersions(s1.getServiceVersion(), s2.getServiceVersion()));

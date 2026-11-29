@@ -40,6 +40,8 @@ public class ServiceStopHandler extends ServiceHandler {
         ServiceRoleOperateCommand cmd = new ServiceRoleOperateCommand();
         cmd.setServiceName(serviceRoleInfo.getParentName());
         cmd.setServiceRoleName(serviceRoleInfo.getName());
+        cmd.setUpgradeId(serviceRoleInfo.getUpgradeId());
+        cmd.setExpectedPackageSha256(serviceRoleInfo.getExpectedPackageSha256());
         cmd.setStopRunner(serviceRoleInfo.getStopRunner());
         cmd.setStatusRunner(serviceRoleInfo.getStatusRunner());
         cmd.setRunAs(serviceRoleInfo.getRunAs());

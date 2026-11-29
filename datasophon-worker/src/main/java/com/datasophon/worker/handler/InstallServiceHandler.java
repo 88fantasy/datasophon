@@ -30,13 +30,20 @@ import com.datasophon.common.utils.ExecResult;
 import com.datasophon.common.utils.PkgInstallPathUtils;
 import com.datasophon.common.utils.ShellUtils;
 import com.datasophon.common.utils.ZipUtils;
+import com.datasophon.worker.strategy.DsNodeDeployment;
 import com.datasophon.worker.utils.TaskConstants;
 
 import java.io.File;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.security.MessageDigest;
 import java.util.ArrayList;
+import java.util.HexFormat;
+import java.util.Locale;
+import java.util.regex.Pattern;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -51,6 +58,8 @@ import lombok.Data;
 
 @Data
 public class InstallServiceHandler {
+
+    private static final Pattern SHA256 = Pattern.compile("(?i)[0-9a-f]{64}");
 
     protected String frameCode;
 
@@ -83,12 +92,30 @@ public class InstallServiceHandler {
 
         ExecResult execResult = new ExecResult();
         try {
+            String upgradeId = command.getUpgradeId();
+            String expectedSha256 = command.getExpectedPackageSha256();
+            validatePinnedInstall(command, upgradeId, expectedSha256);
+
             logger.info("开始下载安装包{}....", command.getPackageName());
             DownloadResult downloadResult = StorageUtils.getPackageStorage().downloadPackageToLocal(command.getPackageName());
             if (downloadResult.isChange()) {
                 logger.info("下载安装包{}完毕....", command.getPackageName());
             } else {
                 logger.info("安装包{}没有变更，无需下载", command.getPackageName());
+            }
+
+            if (expectedSha256 != null && !expectedSha256.isBlank()) {
+                String actualSha256 = sha256(downloadResult.getTarget());
+                if (!MessageDigest.isEqual(expectedSha256.toLowerCase(Locale.ROOT).getBytes(StandardCharsets.US_ASCII),
+                        actualSha256.getBytes(StandardCharsets.US_ASCII))) {
+                    throw new IllegalStateException("安装包 SHA-256 与升级尝试固定摘要不匹配");
+                }
+            }
+            if (upgradeId != null && !upgradeId.isBlank()) {
+                Path installDir = Paths.get(Constants.INSTALL_PATH, command.getNormalPkgDir());
+                if (!DsNodeDeployment.isOwnedTarget(installDir, upgradeId, expectedSha256)) {
+                    throw new IllegalStateException("DS 安装目标不属于当前升级尝试");
+                }
             }
 
             boolean goon = true;
@@ -116,6 +143,10 @@ public class InstallServiceHandler {
                 ExecResult chmodResult = ShellUtils.execShell(" chmod -R 775 " + Constants.INSTALL_PATH + Constants.SLASH + normalPkgDir);
                 logger.info("chmod {} {}", normalPkgDir, chmodResult.getExecResult() ? "success" : "fail");
                 execResult = chmodResult;
+                if (execResult.isSuccess() && upgradeId != null && !upgradeId.isBlank()) {
+                    DsNodeDeployment.markTargetInstalled(Paths.get(Constants.INSTALL_PATH, command.getNormalPkgDir()), upgradeId,
+                            expectedSha256);
+                }
             }
         } catch (Exception e) {
             logger.error("安装服务{} {}失败,  {}", command.getServiceName(), command.getServiceRoleName(), e.getMessage(), e);
@@ -125,6 +156,27 @@ public class InstallServiceHandler {
     }
 
     protected boolean needDecompressPkg(InstallServiceRoleCommand command, DownloadResult downloadResult) {
+        String upgradeId = command.getUpgradeId();
+        String expectedSha256 = command.getExpectedPackageSha256();
+        if (upgradeId != null && !upgradeId.isBlank()) {
+            try {
+                Path installDir = Paths.get(Constants.INSTALL_PATH, command.getNormalPkgDir());
+                String state = DsNodeDeployment.getTargetOwnerState(installDir);
+                if ("INSTALLED".equals(state)) {
+                    return false;
+                }
+                if ("RESERVED".equals(state)) {
+                    return true;
+                }
+            } catch (Exception e) {
+                throw new IllegalStateException("DS 安装目标的升级归属状态不可读", e);
+            }
+        } else if (isDsInstall(command) && expectedSha256 != null && !expectedSha256.isBlank()) {
+            File installHome = new File(Constants.INSTALL_PATH + Constants.SLASH + command.getNormalPkgDir());
+            if (!installHome.isDirectory() || isEmptyDirectory(installHome.toPath())) {
+                return true;
+            }
+        }
         if (downloadResult.isChange()) {
             return true;
         }
@@ -139,6 +191,52 @@ public class InstallServiceHandler {
         String content = FileUtil.readString(metaFile, StandardCharsets.UTF_8);
         String md5 = getInstallMetaSign(downloadResult, command);
         return !md5.equalsIgnoreCase(content);
+    }
+
+    private void validatePinnedInstall(InstallServiceRoleCommand command, String upgradeId, String expectedSha256) {
+        boolean hasUpgradeId = upgradeId != null && !upgradeId.isBlank();
+        boolean hasExpectedSha = expectedSha256 != null && !expectedSha256.isBlank();
+        if (hasUpgradeId && (!isDsInstall(command) || !hasExpectedSha)) {
+            throw new IllegalArgumentException("DS 升级安装必须同时提供 upgradeId 和 expectedPackageSha256");
+        }
+        if (hasExpectedSha && !SHA256.matcher(expectedSha256).matches()) {
+            throw new IllegalArgumentException("expectedPackageSha256 必须是 64 位十六进制 SHA-256");
+        }
+        if (isDsInstall(command) && !hasUpgradeId && hasExpectedSha) {
+            Path installDir = Paths.get(Constants.INSTALL_PATH, command.getNormalPkgDir());
+            Path marker = installDir.resolve(DsNodeDeployment.OWNER_MARKER);
+            if (!Files.notExists(marker, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+                throw new IllegalArgumentException("DS 安装目标带有升级尝试标记，当前命令缺少 upgradeId");
+            }
+        }
+    }
+
+    private boolean isDsInstall(InstallServiceRoleCommand command) {
+        return "DS".equalsIgnoreCase(command.getServiceName());
+    }
+
+    private boolean isEmptyDirectory(Path directory) {
+        try (java.util.stream.Stream<Path> children = Files.list(directory)) {
+            return children.findAny().isEmpty();
+        } catch (Exception e) {
+            throw new IllegalStateException("无法读取 DS 安装目标目录", e);
+        }
+    }
+
+    private String sha256(String path) throws Exception {
+        Path packagePath = Paths.get(path);
+        if (!Files.isRegularFile(packagePath)) {
+            throw new IllegalStateException("下载的安装包不是普通文件");
+        }
+        MessageDigest digest = MessageDigest.getInstance("SHA-256");
+        try (InputStream input = Files.newInputStream(packagePath)) {
+            byte[] bytes = new byte[8192];
+            int read;
+            while ((read = input.read(bytes)) != -1) {
+                digest.update(bytes, 0, read);
+            }
+        }
+        return HexFormat.of().formatHex(digest.digest());
     }
 
     private File getMetaDir() {

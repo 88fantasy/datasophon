@@ -22,6 +22,7 @@
 
 package com.datasophon.api.utils;
 
+import com.datasophon.api.exceptions.BusinessException;
 import com.datasophon.api.load.Application;
 import com.datasophon.api.master.handler.service.ServiceConfigureHandler;
 import com.datasophon.api.master.handler.service.ServiceHandler;
@@ -29,12 +30,14 @@ import com.datasophon.api.master.handler.service.ServiceInstallHandler;
 import com.datasophon.api.master.handler.service.ServiceStartHandler;
 import com.datasophon.api.master.handler.service.ServiceStopHandler;
 import com.datasophon.api.master.handler.service.ServiceUpgradeHandler;
+import com.datasophon.api.service.ClusterServiceInstanceService;
 import com.datasophon.api.service.FrameServiceService;
 import com.datasophon.common.model.Generators;
 import com.datasophon.common.model.ServiceConfig;
 import com.datasophon.common.model.ServiceRoleInfo;
 import com.datasophon.common.utils.ExecResult;
 import com.datasophon.dao.entity.ClusterInfoEntity;
+import com.datasophon.dao.entity.ClusterServiceInstanceEntity;
 import com.datasophon.dao.entity.ClusterServiceRoleInstanceEntity;
 import com.datasophon.dao.entity.FrameServiceEntity;
 
@@ -124,8 +127,21 @@ public class ServiceLifecycleUtils {
         // ServiceConfigureHandler.resolvePackageName 依赖 archInfoMap 按主机架构解析安装包名，
         // 不填充会在任何主机上都报"未找到匹配 CPU 架构的安装包"（ServicePkgNameUtils.getArchInfo 直接返回 null）。
         FrameServiceService frameServiceService = Application.getBean(FrameServiceService.class);
-        FrameServiceEntity frameServiceEntity = frameServiceService.getServiceByFrameCodeAndServiceName(
-                clusterInfo.getClusterFrame(), roleInstanceEntity.getServiceName());
+        FrameServiceEntity frameServiceEntity;
+        if ("DS".equalsIgnoreCase(roleInstanceEntity.getServiceName())) {
+            ClusterServiceInstanceEntity instance = Application.getBean(ClusterServiceInstanceService.class)
+                    .getById(roleInstanceEntity.getServiceId());
+            if (instance == null || instance.getFrameServiceId() == null) {
+                throw new BusinessException("DS 实例缺少绑定版本定义，拒绝使用最新定义下发配置");
+            }
+            frameServiceEntity = frameServiceService.getById(instance.getFrameServiceId());
+            if (frameServiceEntity == null) {
+                throw new BusinessException("DS 绑定版本定义不存在，拒绝下发配置");
+            }
+        } else {
+            frameServiceEntity = frameServiceService.getServiceByFrameCodeAndServiceName(
+                    clusterInfo.getClusterFrame(), roleInstanceEntity.getServiceName());
+        }
         serviceRoleInfo.setArchInfoMap(ServicePkgNameUtils.getArchInfo(frameServiceEntity));
         ServiceConfigureHandler configureHandler = new ServiceConfigureHandler();
         return configureHandler.handlerRequest(serviceRoleInfo);

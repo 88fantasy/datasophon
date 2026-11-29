@@ -35,24 +35,26 @@ import com.baomidou.mybatisplus.extension.service.IService;
  * @author dygao2
  */
 public interface FrameServiceService extends IService<FrameServiceEntity> {
-    
+
     List<FrameServiceEntity> getFrameServiceList(Integer clusterId);
-    
+
     List<FrameServiceEntity> getBasicFrameServiceList(Integer clusterId);
-    
+
     List<FrameServiceEntity> listNewest(Integer clusterId, Boolean newest);
-    
+
     Result getServiceListByServiceIds(List<Integer> serviceIds);
-    
+
     FrameServiceEntity getServiceByFrameIdAndServiceName(Integer id, String serviceName);
-    
+
+    FrameServiceEntity getServiceByFrameIdAndServiceNameAndVersion(Integer frameId, String serviceName, String version);
+
     FrameServiceEntity getServiceByFrameCodeAndServiceName(String clusterFrame, String serviceName);
-    
+
     List<FrameServiceEntity> getAllFrameServiceByFrameCode(String clusterFrame);
-    
+
     List<FrameServiceEntity> listServices(List<Integer> serviceIds);
-    
+
     List<FrameServiceEntity> listSimpleService(List<String> clusterFrames);
-    
+
     FrameServiceEntity getNewestDefByName(String frameCode, String serviceName);
 }

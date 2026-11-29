@@ -4,14 +4,14 @@
   "label": "DolphinScheduler",
   "description": "调度组件",
   "sortNum": 30,
-  "version": "3.4.1",
+  "version": "3.4.3",
   "createDecompressDir": false,
   "dependencies": [],
   "roles": [
     {
       "name": "ApiServer",
       "label": "ApiServer",
-      "sortNum": 1,
+      "sortNum": 2,
       "roleType": "master",
       "cardinality": "1",
       "logFile": "api-server/logs/dolphinscheduler-api.log",
@@ -62,7 +62,7 @@
           "action": "download",
           "params": {
             "to": "bin/control_ds.sh",
-            "md5": "069991e599422ce2264d7cb7964e9394",
+            "md5": "64b624412de2ff3e1bbd9d6494af036c",
             "from": "script/control_ds.sh",
             "templateId": "2003753396534054913"
           }
@@ -105,63 +105,63 @@
           "type": "POST_INSTALL",
           "action": "nexus",
           "params": {
-            "from": "plugins/ds/dolphinscheduler-storage-s3-3.4.1-shade.jar",
-            "to": "plugins/storage-plugins/dolphinscheduler-storage-s3-3.4.1-shade.jar",
-            "md5": "a69654ee5b077bd6bb6db0b3628af1cb"
+            "from": "plugins/ds/dolphinscheduler-storage-s3-3.4.3-shade.jar",
+            "to": "plugins/storage-plugins/dolphinscheduler-storage-s3-3.4.3-shade.jar",
+            "md5": "3bd7d97351d6af2d4219cf98c677c91c"
           }
         },
         {
           "type": "POST_INSTALL",
           "action": "nexus",
           "params": {
-            "from": "plugins/ds/dolphinscheduler-task-shell-3.4.1.jar",
-            "to": "api-server/libs/dolphinscheduler-task-shell-3.4.1.jar",
-            "md5": "e8237f0066be38aaf00d4595bca5f2f0"
+            "from": "plugins/ds/dolphinscheduler-task-shell-3.4.3.jar",
+            "to": "api-server/libs/dolphinscheduler-task-shell-3.4.3.jar",
+            "md5": "470cc3e5e82b7de0470aab874ca9b3ea"
           }
         },
         {
           "type": "POST_INSTALL",
           "action": "nexus",
           "params": {
-            "from": "plugins/ds/dolphinscheduler-task-spark-3.4.1.jar",
-            "to": "api-server/libs/dolphinscheduler-task-spark-3.4.1.jar",
-            "md5": "365c3a7a921b577d6a006b0bf308c02e"
+            "from": "plugins/ds/dolphinscheduler-task-spark-3.4.3.jar",
+            "to": "api-server/libs/dolphinscheduler-task-spark-3.4.3.jar",
+            "md5": "1fcfcccb68e7f8754ef29b7f820abb92"
           }
         },
         {
           "type": "POST_INSTALL",
           "action": "nexus",
           "params": {
-            "from": "plugins/ds/dolphinscheduler-task-flink-3.4.1.jar",
-            "to": "api-server/libs/dolphinscheduler-task-flink-3.4.1.jar",
-            "md5": "0657164010884427189eb5b539ec7e0c"
+            "from": "plugins/ds/dolphinscheduler-task-flink-3.4.3.jar",
+            "to": "api-server/libs/dolphinscheduler-task-flink-3.4.3.jar",
+            "md5": "cef34bdec8cc5f31a5a21c3cdf34bfbd"
           }
         },
         {
           "type": "POST_INSTALL",
           "action": "nexus",
           "params": {
-            "from": "plugins/ds/dolphinscheduler-task-flink-stream-3.4.1.jar",
-            "to": "api-server/libs/dolphinscheduler-task-flink-stream-3.4.1.jar",
-            "md5": "c6b93698cd08c67645f2ac1457d73c98"
+            "from": "plugins/ds/dolphinscheduler-task-flink-stream-3.4.3.jar",
+            "to": "api-server/libs/dolphinscheduler-task-flink-stream-3.4.3.jar",
+            "md5": "45a973572a9bc32f17f1fcf180dba348"
           }
         },
         {
           "type": "POST_INSTALL",
           "action": "nexus",
           "params": {
-            "from": "plugins/ds/dolphinscheduler-task-sql-3.4.1.jar",
-            "to": "api-server/libs/dolphinscheduler-task-sql-3.4.1.jar",
-            "md5": "ae2bc09add275703a889394fdbd74238"
+            "from": "plugins/ds/dolphinscheduler-task-sql-3.4.3.jar",
+            "to": "api-server/libs/dolphinscheduler-task-sql-3.4.3.jar",
+            "md5": "f5a6867636a75c8d09b4667391ec0b40"
           }
         },
         {
           "type": "POST_INSTALL",
           "action": "nexus",
           "params": {
-            "from": "plugins/ds/dolphinscheduler-task-seatunnel-3.4.1.jar",
-            "to": "api-server/libs/dolphinscheduler-task-seatunnel-3.4.1.jar",
-            "md5": "d2cd741ee38d4f7a98bb3c1448612745"
+            "from": "plugins/ds/dolphinscheduler-task-seatunnel-3.4.3.jar",
+            "to": "api-server/libs/dolphinscheduler-task-seatunnel-3.4.3.jar",
+            "md5": "66eeb67da8f978735afdd15022229c28"
           }
         }
       ]
@@ -169,7 +169,7 @@
     {
       "name": "MasterServer",
       "label": "MasterServer",
-      "sortNum": 2,
+      "sortNum": 1,
       "roleType": "master",
       "cardinality": "1+",
       "logFile": "master-server/logs/dolphinscheduler-master.log",
@@ -216,7 +216,7 @@
           "action": "download",
           "params": {
             "to": "bin/control_ds.sh",
-            "md5": "069991e599422ce2264d7cb7964e9394",
+            "md5": "64b624412de2ff3e1bbd9d6494af036c",
             "from": "script/control_ds.sh",
             "templateId": "2003753368964894722"
           }
@@ -267,63 +267,63 @@
           "type": "POST_INSTALL",
           "action": "nexus",
           "params": {
-            "from": "plugins/ds/dolphinscheduler-storage-s3-3.4.1-shade.jar",
-            "to": "plugins/storage-plugins/dolphinscheduler-storage-s3-3.4.1-shade.jar",
-            "md5": "a69654ee5b077bd6bb6db0b3628af1cb"
+            "from": "plugins/ds/dolphinscheduler-storage-s3-3.4.3-shade.jar",
+            "to": "plugins/storage-plugins/dolphinscheduler-storage-s3-3.4.3-shade.jar",
+            "md5": "3bd7d97351d6af2d4219cf98c677c91c"
           }
         },
         {
           "type": "POST_INSTALL",
           "action": "nexus",
           "params": {
-            "from": "plugins/ds/dolphinscheduler-task-shell-3.4.1.jar",
-            "to": "master-server/libs/dolphinscheduler-task-shell-3.4.1.jar",
-            "md5": "e8237f0066be38aaf00d4595bca5f2f0"
+            "from": "plugins/ds/dolphinscheduler-task-shell-3.4.3.jar",
+            "to": "master-server/libs/dolphinscheduler-task-shell-3.4.3.jar",
+            "md5": "470cc3e5e82b7de0470aab874ca9b3ea"
           }
         },
         {
           "type": "POST_INSTALL",
           "action": "nexus",
           "params": {
-            "from": "plugins/ds/dolphinscheduler-task-spark-3.4.1.jar",
-            "to": "master-server/libs/dolphinscheduler-task-spark-3.4.1.jar",
-            "md5": "365c3a7a921b577d6a006b0bf308c02e"
+            "from": "plugins/ds/dolphinscheduler-task-spark-3.4.3.jar",
+            "to": "master-server/libs/dolphinscheduler-task-spark-3.4.3.jar",
+            "md5": "1fcfcccb68e7f8754ef29b7f820abb92"
           }
         },
         {
           "type": "POST_INSTALL",
           "action": "nexus",
           "params": {
-            "from": "plugins/ds/dolphinscheduler-task-flink-3.4.1.jar",
-            "to": "master-server/libs/dolphinscheduler-task-flink-3.4.1.jar",
-            "md5": "0657164010884427189eb5b539ec7e0c"
+            "from": "plugins/ds/dolphinscheduler-task-flink-3.4.3.jar",
+            "to": "master-server/libs/dolphinscheduler-task-flink-3.4.3.jar",
+            "md5": "cef34bdec8cc5f31a5a21c3cdf34bfbd"
           }
         },
         {
           "type": "POST_INSTALL",
           "action": "nexus",
           "params": {
-            "from": "plugins/ds/dolphinscheduler-task-flink-stream-3.4.1.jar",
-            "to": "master-server/libs/dolphinscheduler-task-flink-stream-3.4.1.jar",
-            "md5": "c6b93698cd08c67645f2ac1457d73c98"
+            "from": "plugins/ds/dolphinscheduler-task-flink-stream-3.4.3.jar",
+            "to": "master-server/libs/dolphinscheduler-task-flink-stream-3.4.3.jar",
+            "md5": "45a973572a9bc32f17f1fcf180dba348"
           }
         },
         {
           "type": "POST_INSTALL",
           "action": "nexus",
           "params": {
-            "from": "plugins/ds/dolphinscheduler-task-sql-3.4.1.jar",
-            "to": "master-server/libs/dolphinscheduler-task-sql-3.4.1.jar",
-            "md5": "ae2bc09add275703a889394fdbd74238"
+            "from": "plugins/ds/dolphinscheduler-task-sql-3.4.3.jar",
+            "to": "master-server/libs/dolphinscheduler-task-sql-3.4.3.jar",
+            "md5": "f5a6867636a75c8d09b4667391ec0b40"
           }
         },
         {
           "type": "POST_INSTALL",
           "action": "nexus",
           "params": {
-            "from": "plugins/ds/dolphinscheduler-task-seatunnel-3.4.1.jar",
-            "to": "master-server/libs/dolphinscheduler-task-seatunnel-3.4.1.jar",
-            "md5": "d2cd741ee38d4f7a98bb3c1448612745"
+            "from": "plugins/ds/dolphinscheduler-task-seatunnel-3.4.3.jar",
+            "to": "master-server/libs/dolphinscheduler-task-seatunnel-3.4.3.jar",
+            "md5": "66eeb67da8f978735afdd15022229c28"
           }
         }
       ]
@@ -331,7 +331,7 @@
     {
       "name": "WorkerServer",
       "label": "WorkerServer",
-      "sortNum": 1,
+      "sortNum": 2,
       "roleType": "worker",
       "cardinality": "1+",
       "logFile": "worker-server/logs/dolphinscheduler-worker.log",
@@ -378,7 +378,7 @@
           "action": "download",
           "params": {
             "to": "bin/control_ds.sh",
-            "md5": "069991e599422ce2264d7cb7964e9394",
+            "md5": "64b624412de2ff3e1bbd9d6494af036c",
             "from": "script/control_ds.sh",
             "templateId": "2003753336559702018"
           }
@@ -421,63 +421,63 @@
           "type": "POST_INSTALL",
           "action": "nexus",
           "params": {
-            "from": "plugins/ds/dolphinscheduler-storage-s3-3.4.1-shade.jar",
-            "to": "plugins/storage-plugins/dolphinscheduler-storage-s3-3.4.1-shade.jar",
-            "md5": "a69654ee5b077bd6bb6db0b3628af1cb"
+            "from": "plugins/ds/dolphinscheduler-storage-s3-3.4.3-shade.jar",
+            "to": "plugins/storage-plugins/dolphinscheduler-storage-s3-3.4.3-shade.jar",
+            "md5": "3bd7d97351d6af2d4219cf98c677c91c"
           }
         },
         {
           "type": "POST_INSTALL",
           "action": "nexus",
           "params": {
-            "from": "plugins/ds/dolphinscheduler-task-shell-3.4.1.jar",
-            "to": "worker-server/libs/dolphinscheduler-task-shell-3.4.1.jar",
-            "md5": "e8237f0066be38aaf00d4595bca5f2f0"
+            "from": "plugins/ds/dolphinscheduler-task-shell-3.4.3.jar",
+            "to": "worker-server/libs/dolphinscheduler-task-shell-3.4.3.jar",
+            "md5": "470cc3e5e82b7de0470aab874ca9b3ea"
           }
         },
         {
           "type": "POST_INSTALL",
           "action": "nexus",
           "params": {
-            "from": "plugins/ds/dolphinscheduler-task-spark-3.4.1.jar",
-            "to": "worker-server/libs/dolphinscheduler-task-spark-3.4.1.jar",
-            "md5": "365c3a7a921b577d6a006b0bf308c02e"
+            "from": "plugins/ds/dolphinscheduler-task-spark-3.4.3.jar",
+            "to": "worker-server/libs/dolphinscheduler-task-spark-3.4.3.jar",
+            "md5": "1fcfcccb68e7f8754ef29b7f820abb92"
           }
         },
         {
           "type": "POST_INSTALL",
           "action": "nexus",
           "params": {
-            "from": "plugins/ds/dolphinscheduler-task-flink-3.4.1.jar",
-            "to": "worker-server/libs/dolphinscheduler-task-flink-3.4.1.jar",
-            "md5": "0657164010884427189eb5b539ec7e0c"
+            "from": "plugins/ds/dolphinscheduler-task-flink-3.4.3.jar",
+            "to": "worker-server/libs/dolphinscheduler-task-flink-3.4.3.jar",
+            "md5": "cef34bdec8cc5f31a5a21c3cdf34bfbd"
           }
         },
         {
           "type": "POST_INSTALL",
           "action": "nexus",
           "params": {
-            "from": "plugins/ds/dolphinscheduler-task-flink-stream-3.4.1.jar",
-            "to": "worker-server/libs/dolphinscheduler-task-flink-stream-3.4.1.jar",
-            "md5": "c6b93698cd08c67645f2ac1457d73c98"
+            "from": "plugins/ds/dolphinscheduler-task-flink-stream-3.4.3.jar",
+            "to": "worker-server/libs/dolphinscheduler-task-flink-stream-3.4.3.jar",
+            "md5": "45a973572a9bc32f17f1fcf180dba348"
           }
         },
         {
           "type": "POST_INSTALL",
           "action": "nexus",
           "params": {
-            "from": "plugins/ds/dolphinscheduler-task-sql-3.4.1.jar",
-            "to": "worker-server/libs/dolphinscheduler-task-sql-3.4.1.jar",
-            "md5": "ae2bc09add275703a889394fdbd74238"
+            "from": "plugins/ds/dolphinscheduler-task-sql-3.4.3.jar",
+            "to": "worker-server/libs/dolphinscheduler-task-sql-3.4.3.jar",
+            "md5": "f5a6867636a75c8d09b4667391ec0b40"
           }
         },
         {
           "type": "POST_INSTALL",
           "action": "nexus",
           "params": {
-            "from": "plugins/ds/dolphinscheduler-task-seatunnel-3.4.1.jar",
-            "to": "worker-server/libs/dolphinscheduler-task-seatunnel-3.4.1.jar",
-            "md5": "d2cd741ee38d4f7a98bb3c1448612745"
+            "from": "plugins/ds/dolphinscheduler-task-seatunnel-3.4.3.jar",
+            "to": "worker-server/libs/dolphinscheduler-task-seatunnel-3.4.3.jar",
+            "md5": "66eeb67da8f978735afdd15022229c28"
           }
         },
         {
@@ -542,7 +542,7 @@
           "action": "download",
           "params": {
             "to": "bin/control_ds.sh",
-            "md5": "069991e599422ce2264d7cb7964e9394",
+            "md5": "64b624412de2ff3e1bbd9d6494af036c",
             "from": "script/control_ds.sh",
             "templateId": "2003753300299943937"
           }
@@ -579,15 +579,6 @@
             "source": "bin/dolphinscheduler-daemon.sh",
             "line": 139,
             "text": "    if [[ \"$__ds_real_state\" == \"RUNNING\" ]]; then exit 0; else exit 1; fi"
-          }
-        },
-        {
-          "type": "POST_INSTALL",
-          "action": "nexus",
-          "params": {
-            "from": "plugins/ds/dolphinscheduler-storage-s3-3.4.1-shade.jar",
-            "to": "plugins/storage-plugins/dolphinscheduler-storage-s3-3.4.1-shade.jar",
-            "md5": "a69654ee5b077bd6bb6db0b3628af1cb"
           }
         },
         {
@@ -643,7 +634,6 @@
           "yarn.job.history.status.address",
           "datasource.encryption.enable",
           "datasource.encryption.salt",
-          "data-quality.jar.name",
           "support.hive.oneSession",
           "sudo.enable",
           "setTaskDirToTenant.enable",
@@ -960,18 +950,6 @@
     },
     {
       "enabled": true,
-      "name": "data-quality.jar.name",
-      "description": "",
-      "label": "data-quality.jar.name",
-      "hidden": false,
-      "required": true,
-      "type": "input",
-      "defaultValue": "dolphinscheduler-data-quality-3.4.1.jar",
-      "configurableInWizard": true,
-      "register": false
-    },
-    {
-      "enabled": true,
       "name": "support.hive.oneSession",
       "description": "",
       "label": "support.hive.oneSession",
@@ -1083,8 +1061,19 @@
   ],
   "arch": {
     "common": {
-      "packageName": "apache-dolphinscheduler-3.4.1-bin.tar.gz",
-      "decompressPackageName": "apache-dolphinscheduler-3.4.1-bin"
+      "packageName": "apache-dolphinscheduler-3.4.3-bin.tar.gz",
+      "decompressPackageName": "apache-dolphinscheduler-3.4.3-bin"
     }
+  },
+  "schemaUpgrade": {
+    "minimumSourceVersion": "3.0.0",
+    "packageSha256": "ce60f2be4985de3aa9e643a2dda6b4b14013f6b853e8b1759e6782425e0dc7da",
+    "blockedSourceRanges": [
+      {
+        "minimumInclusive": "3.0.0",
+        "maximumExclusive": "3.2.0",
+        "reason": "3.2.0 resource center migration requires independent handling"
+      }
+    ]
   }
 }

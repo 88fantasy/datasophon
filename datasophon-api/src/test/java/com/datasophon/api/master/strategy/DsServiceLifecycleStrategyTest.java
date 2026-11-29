@@ -1,0 +1,182 @@
+/*
+ * MIT License
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
+
+package com.datasophon.api.master.strategy;
+
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import com.datasophon.api.exceptions.BusinessException;
+import com.datasophon.api.master.transport.WorkerCallAdapter;
+import com.datasophon.api.service.ClusterServiceRoleGroupConfigService;
+import com.datasophon.api.service.dsupgrade.DsUpgradePhase;
+import com.datasophon.api.service.dsupgrade.DsUpgradeService;
+import com.datasophon.api.utils.ServiceCommandUtils;
+import com.datasophon.api.utils.ServiceLifecycleUtils;
+import com.datasophon.common.enums.CommandType;
+import com.datasophon.common.model.ServiceNode;
+import com.datasophon.common.model.ServiceRoleInfo;
+import com.datasophon.common.utils.ExecResult;
+import com.datasophon.dao.entity.DsUpgradeAttemptEntity;
+import com.datasophon.grpc.api.DsUpgradeOperation;
+import com.datasophon.grpc.api.DsUpgradeReply;
+import com.datasophon.grpc.api.DsUpgradeRequest;
+import com.datasophon.grpc.api.DsUpgradeResult;
+
+import java.util.ArrayList;
+import java.util.List;
+
+import org.junit.jupiter.api.Test;
+
+class DsServiceLifecycleStrategyTest {
+
+    private static final String UPGRADE_ID = "ds-upgrade-1";
+    private static final String PACKAGE_SHA = "a".repeat(64);
+    private static final String FINGERPRINT = "b".repeat(64);
+
+    @Test
+    void supportsOnlyFrozenDsLifecycleCommands() {
+        DsServiceLifecycleStrategy strategy = new DsServiceLifecycleStrategy(
+                mock(DsUpgradeService.class), mock(WorkerCallAdapter.class), mock(ServiceRoleExecutor.class),
+                mock(ClusterServiceRoleGroupConfigService.class));
+        for (CommandType type : List.of(CommandType.INSTALL_SERVICE, CommandType.UPGRADE_SERVICE,
+                CommandType.START_SERVICE, CommandType.STOP_SERVICE, CommandType.RESTART_SERVICE,
+                CommandType.START_WITH_CONFIG, CommandType.RESTART_WITH_CONFIG)) {
+            org.assertj.core.api.Assertions.assertThat(strategy.supports(node("DS", type, role("new-master",
+                    "MasterServer", CommandType.INSTALL_SERVICE)))).isTrue();
+        }
+        org.assertj.core.api.Assertions.assertThat(strategy.supports(node("DS", CommandType.CHECK_STATUS,
+                role("new-master", "MasterServer", CommandType.CHECK_STATUS)))).isFalse();
+        org.assertj.core.api.Assertions.assertThat(strategy.supports(node("HIVE", CommandType.START_SERVICE,
+                role("hive-master", "MasterServer", CommandType.START_SERVICE)))).isFalse();
+    }
+
+    @Test
+    void upgradeAttemptMigratesEvenWhenTargetRoleInputSaysInstallAndNeverInitializes() throws Exception {
+        DsUpgradeService upgrades = mock(DsUpgradeService.class);
+        WorkerCallAdapter workerCalls = mock(WorkerCallAdapter.class);
+        ServiceRoleExecutor roleExecutor = mock(ServiceRoleExecutor.class);
+        DsServiceLifecycleStrategy strategy = new DsServiceLifecycleStrategy(upgrades, workerCalls, roleExecutor,
+                mock(ClusterServiceRoleGroupConfigService.class));
+        DsUpgradeAttemptEntity attempt = new DsUpgradeAttemptEntity();
+        attempt.setUpgradeId(UPGRADE_ID);
+        attempt.setOperationKind("UPGRADE");
+        attempt.setTargetProgramVersion("3.4.3");
+        attempt.setSchemaFingerprint(FINGERPRINT);
+        attempt.setTargetPackageSha256(PACKAGE_SHA);
+        ServiceRoleInfo oldMaster = role("old-master", "MasterServer", CommandType.STOP_SERVICE);
+        ServiceRoleInfo targetMaster = role("new-master", "MasterServer", CommandType.INSTALL_SERVICE);
+        ServiceNode node = node("DS", CommandType.UPGRADE_SERVICE, targetMaster);
+        node.setCommandId("upgrade-command");
+        DsUpgradeRequest migration = DsUpgradeRequest.newBuilder()
+                .setOperation(DsUpgradeOperation.MIGRATE_SCHEMA).setUpgradeId(UPGRADE_ID).build();
+        when(upgrades.beginDeployment("upgrade-command")).thenReturn(attempt);
+        when(upgrades.sourceMaster(attempt)).thenReturn(oldMaster);
+        when(upgrades.sourceRoles(attempt)).thenReturn(new ArrayList<>(List.of(oldMaster)));
+        when(upgrades.nodeRequest(attempt, DsUpgradeOperation.MIGRATE_SCHEMA, oldMaster)).thenReturn(migration);
+        when(workerCalls.executeDsUpgrade("old-master", migration, 900))
+                .thenReturn(DsUpgradeReply.newBuilder().setUpgradeId(UPGRADE_ID)
+                        .setResult(DsUpgradeResult.INDETERMINATE).build());
+
+        try (
+                var lifecycle = mockStatic(ServiceLifecycleUtils.class);
+                var commandUtils = mockStatic(ServiceCommandUtils.class)) {
+            lifecycle.when(() -> ServiceLifecycleUtils.stopService(oldMaster))
+                    .thenReturn(ExecResult.success("DS_STOP_VERIFIED"));
+
+            assertThatThrownBy(() -> strategy.execute(node))
+                    .isInstanceOf(BusinessException.class)
+                    .hasMessageContaining("阻断后续阶段");
+        }
+
+        verify(upgrades).advance(UPGRADE_ID, DsUpgradePhase.STOPPING_OLD_ROLES,
+                DsUpgradePhase.MIGRATING_SCHEMA, "MIGRATE_SCHEMA");
+        verify(workerCalls).executeDsUpgrade("old-master", migration, 900);
+        verify(upgrades, never()).nodeRequest(eq(attempt), eq(DsUpgradeOperation.INITIALIZE_SCHEMA), any());
+        verify(roleExecutor, never()).prepareRoleInfo(any());
+        verify(workerCalls, never()).executeDsUpgrade(eq("new-master"), any(DsUpgradeRequest.class), anyLong());
+    }
+
+    @Test
+    void ordinaryDsStartClearsUpgradeOwnershipBeforeDefaultRoleExecution() throws Exception {
+        DsUpgradeService upgrades = mock(DsUpgradeService.class);
+        ServiceRoleExecutor roleExecutor = mock(ServiceRoleExecutor.class);
+        DsServiceLifecycleStrategy strategy = new DsServiceLifecycleStrategy(
+                upgrades, mock(WorkerCallAdapter.class), roleExecutor, mock(ClusterServiceRoleGroupConfigService.class));
+        ServiceRoleInfo role = role("new-master", "MasterServer", CommandType.START_SERVICE);
+        role.setUpgradeId(UPGRADE_ID);
+        role.setExpectedPackageSha256(PACKAGE_SHA);
+        ServiceNode node = node("DS", CommandType.START_SERVICE, role);
+        node.setCommandId("start-command");
+
+        strategy.execute(node);
+
+        org.assertj.core.api.Assertions.assertThat(role.getUpgradeId()).isNull();
+        org.assertj.core.api.Assertions.assertThat(role.getExpectedPackageSha256()).isNull();
+        verify(roleExecutor).execute(node);
+    }
+
+    @Test
+    void reservedOperatorStopPreservesOwnershipAndClosesReservationAfterDefaultExecution() throws Exception {
+        DsUpgradeService upgrades = mock(DsUpgradeService.class);
+        ServiceRoleExecutor roleExecutor = mock(ServiceRoleExecutor.class);
+        DsServiceLifecycleStrategy strategy = new DsServiceLifecycleStrategy(
+                upgrades, mock(WorkerCallAdapter.class), roleExecutor, mock(ClusterServiceRoleGroupConfigService.class));
+        ServiceRoleInfo role = role("new-master", "MasterServer", CommandType.STOP_SERVICE);
+        role.setServiceInstanceId(17);
+        role.setUpgradeId(UPGRADE_ID);
+        role.setExpectedPackageSha256(PACKAGE_SHA);
+        ServiceNode node = node("DS", CommandType.STOP_SERVICE, role);
+        node.setCommandId("reserved-stop");
+        when(upgrades.operatorStopAttempt(17, "reserved-stop")).thenReturn(new DsUpgradeAttemptEntity());
+
+        strategy.execute(node);
+
+        org.assertj.core.api.Assertions.assertThat(role.getUpgradeId()).isEqualTo(UPGRADE_ID);
+        org.assertj.core.api.Assertions.assertThat(role.getExpectedPackageSha256()).isEqualTo(PACKAGE_SHA);
+        verify(roleExecutor).execute(node);
+        verify(upgrades).finishOperatorStop(17, "reserved-stop");
+    }
+
+    private static ServiceNode node(String serviceName, CommandType commandType, ServiceRoleInfo role) {
+        ServiceNode node = new ServiceNode();
+        node.setServiceName(serviceName);
+        node.setCommandType(commandType);
+        node.setMasterRoles(List.of(role));
+        return node;
+    }
+
+    private static ServiceRoleInfo role(String hostname, String name, CommandType commandType) {
+        ServiceRoleInfo role = new ServiceRoleInfo();
+        role.setHostname(hostname);
+        role.setName(name);
+        role.setCommandType(commandType);
+        return role;
+    }
+}

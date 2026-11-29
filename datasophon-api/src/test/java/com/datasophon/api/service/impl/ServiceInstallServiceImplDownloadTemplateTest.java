@@ -44,6 +44,7 @@ import com.datasophon.api.service.FrameInfoService;
 import com.datasophon.api.service.FrameServiceRoleService;
 import com.datasophon.api.service.FrameServiceService;
 import com.datasophon.api.service.cmd.ClusterServiceCommandService;
+import com.datasophon.api.service.dsupgrade.DsUpgradeAttemptStore;
 import com.datasophon.common.storage.MetaStorage;
 import com.datasophon.common.storage.StorageUtils;
 import com.datasophon.common.utils.nexus.NexusFacade;
@@ -80,7 +81,8 @@ class ServiceInstallServiceImplDownloadTemplateTest {
             mock(ClusterVariableService.class),
             mock(ClusterServiceInstanceRoleGroupService.class),
             mock(ClusterServiceRoleGroupConfigService.class),
-            mock(ClusterServiceRoleInstanceService.class));
+            mock(ClusterServiceRoleInstanceService.class),
+            mock(DsUpgradeAttemptStore.class));
 
     @Test
     void hitsMetaStorageAndSkipsFlatFallback() throws Exception {
@@ -176,7 +178,8 @@ class ServiceInstallServiceImplDownloadTemplateTest {
             return null;
         }).when(commonClient).download(eq("http://nexus/repository/raw/template/legacy.ftl"), any());
 
-        try (MockedStatic<StorageUtils> storageUtils = mockStatic(StorageUtils.class);
+        try (
+                MockedStatic<StorageUtils> storageUtils = mockStatic(StorageUtils.class);
                 MockedStatic<NexusFacade> nexusFacade = mockStatic(NexusFacade.class)) {
             storageUtils.when(StorageUtils::getMetaStorage).thenReturn(metaStorage);
             nexusFacade.when(NexusFacade::getRawRepoClient).thenReturn(rawRepoClient);
@@ -202,7 +205,8 @@ class ServiceInstallServiceImplDownloadTemplateTest {
         doThrow(new FileNotFoundException("not found in flat path"))
                 .when(commonClient).download(anyString(), any());
 
-        try (MockedStatic<StorageUtils> storageUtils = mockStatic(StorageUtils.class);
+        try (
+                MockedStatic<StorageUtils> storageUtils = mockStatic(StorageUtils.class);
                 MockedStatic<NexusFacade> nexusFacade = mockStatic(NexusFacade.class)) {
             storageUtils.when(StorageUtils::getMetaStorage).thenReturn(metaStorage);
             nexusFacade.when(NexusFacade::getRawRepoClient).thenReturn(rawRepoClient);

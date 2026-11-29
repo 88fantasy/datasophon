@@ -38,6 +38,7 @@ import com.datasophon.api.service.FrameServiceRoleService;
 import com.datasophon.api.service.FrameServiceService;
 import com.datasophon.api.service.ServiceInstallService;
 import com.datasophon.api.service.cmd.ClusterServiceCommandService;
+import com.datasophon.api.service.dsupgrade.DsUpgradeAttemptStore;
 import com.datasophon.api.strategy.ServiceRoleStrategy;
 import com.datasophon.api.strategy.ServiceRoleStrategyContext;
 import com.datasophon.api.utils.ServiceConfigUtils;
@@ -114,6 +115,8 @@ public class ServiceInstallServiceImpl implements ServiceInstallService {
 
     private final ClusterServiceRoleInstanceService roleInstanceService;
 
+    private final DsUpgradeAttemptStore dsUpgradeAttempts;
+
     @Override
     public List<ServiceConfig> getServiceConfigOption(Integer clusterId, String serviceName) {
         List<ServiceConfig> list = null;
@@ -144,7 +147,10 @@ public class ServiceInstallServiceImpl implements ServiceInstallService {
     @Override
     public List<ServiceConfig> getServiceConfigFromDdl(Integer clusterId, String serviceName) {
         ClusterInfoEntity clusterInfo = clusterInfoService.getById(clusterId);
-        FrameServiceEntity frameService = this.frameService.getServiceByFrameCodeAndServiceName(clusterInfo.getClusterFrame(), serviceName);
+        ClusterServiceInstanceEntity instance = "DS".equalsIgnoreCase(serviceName)
+                ? serviceInstanceService.getServiceInstanceByClusterIdAndServiceName(clusterId, serviceName)
+                : null;
+        FrameServiceEntity frameService = configDefinition(clusterInfo, serviceName, instance);
         Map<String, String> globalVariables = GlobalVariables.getVariables(clusterId);
         List<ServiceConfig> list = resolveFrameServiceConfigs(frameService, globalVariables);
 
@@ -186,6 +192,12 @@ public class ServiceInstallServiceImpl implements ServiceInstallService {
 
     @Override
     public void saveServiceConfig(Integer clusterId, String serviceName, List<ServiceConfig> list, Integer roleGroupId) {
+        ClusterServiceInstanceEntity serviceInstanceEntity = serviceInstanceService
+                .getServiceInstanceByClusterIdAndServiceName(clusterId, serviceName);
+        if (serviceInstanceEntity != null && "DS".equalsIgnoreCase(serviceInstanceEntity.getServiceName())) {
+            dsUpgradeAttempts.assertConfigMutable(serviceInstanceEntity.getId());
+        }
+
         ClusterInfoEntity clusterInfo = clusterInfoService.getById(clusterId);
         ServiceConfigMap.put(clusterInfo.getClusterCode() + Constants.UNDERLINE + serviceName + Constants.CONFIG, list);
 
@@ -208,11 +220,10 @@ public class ServiceInstallServiceImpl implements ServiceInstallService {
         for (ServiceConfig serviceConfig : list) {
             map.put(serviceConfig.getName(), serviceConfig);
         }
-        Map<Generators, List<ServiceConfig>> configFileMap = buildConfigFileMap(serviceName, clusterInfo, map);
+        FrameServiceEntity frameServiceEntity = configDefinition(clusterInfo, serviceName, serviceInstanceEntity);
+        Map<Generators, List<ServiceConfig>> configFileMap = buildConfigFileMap(serviceName, clusterInfo, frameServiceEntity, map);
 
-        ClusterServiceInstanceEntity serviceInstanceEntity = serviceInstanceService.getServiceInstanceByClusterIdAndServiceName(clusterId, serviceName);
         ClusterServiceInstanceRoleGroup serviceInstanceRoleGroup = null;
-        FrameServiceEntity frameServiceEntity = frameService.getServiceByFrameCodeAndServiceName(clusterInfo.getClusterFrame(), serviceName);
         if (serviceInstanceEntity == null) {
             serviceInstanceEntity = saveServiceInstance(clusterId, serviceName, frameServiceEntity);
             serviceInstanceRoleGroup = saveDefaultServiceInstanceRoleGroup(clusterId, serviceName, serviceInstanceEntity);
@@ -520,16 +531,31 @@ public class ServiceInstallServiceImpl implements ServiceInstallService {
         return serviceInstanceEntity;
     }
 
+    private FrameServiceEntity configDefinition(ClusterInfoEntity clusterInfo, String serviceName,
+                                                ClusterServiceInstanceEntity instance) {
+        if ("DS".equalsIgnoreCase(serviceName) && instance != null) {
+            FrameServiceEntity definition = instance.getFrameServiceId() == null
+                    ? null
+                    : frameService.getById(instance.getFrameServiceId());
+            if (definition == null || !"DS".equalsIgnoreCase(definition.getServiceName())
+                    || !Objects.equals(clusterInfo.getClusterFrame(), definition.getFrameCode())) {
+                throw new ServiceException(500, "DS 服务实例当前定义不存在或与集群框架不匹配");
+            }
+            return definition;
+        }
+        return frameService.getServiceByFrameCodeAndServiceName(clusterInfo.getClusterFrame(), serviceName);
+    }
+
     private Map<Generators, List<ServiceConfig>> buildConfigFileMap(
                                                                     String serviceName,
                                                                     ClusterInfoEntity clusterInfo,
+                                                                    FrameServiceEntity frameService,
                                                                     Map<String, ServiceConfig> map) {
-        FrameServiceEntity frameService = this.frameService.getServiceByFrameCodeAndServiceName(clusterInfo.getClusterFrame(), serviceName);
         String cacheKey = clusterInfo.getClusterFrame()
                 + Constants.UNDERLINE
                 + serviceName
                 + Constants.CONFIG_FILE;
-        if (ServiceConfigFileMap.exists(cacheKey)) {
+        if (!"DS".equalsIgnoreCase(serviceName) && ServiceConfigFileMap.exists(cacheKey)) {
             return mergeConfigFileMap(ServiceConfigFileMap.get(cacheKey), map);
         }
 
@@ -538,10 +564,8 @@ public class ServiceInstallServiceImpl implements ServiceInstallService {
             return configFileMap;
         }
 
-        Map<JSONObject, JSONArray> configMap = JSONObject.parseObject(frameService.getConfigFileJson(), Map.class);
-        configMap.forEach((fileJson, configJson) -> {
-            Generators generators = fileJson.toJavaObject(Generators.class);
-            List<ServiceConfig> serviceConfigs = configJson.toJavaList(ServiceConfig.class);
+        Map<Generators, List<ServiceConfig>> configMap = ServiceConfigUtils.parseConfigFileMap(frameService.getConfigFileJson());
+        configMap.forEach((generators, serviceConfigs) -> {
             for (ServiceConfig config : serviceConfigs) {
                 if (map.containsKey(config.getName())) {
                     ServiceConfig newConfig = map.get(config.getName());

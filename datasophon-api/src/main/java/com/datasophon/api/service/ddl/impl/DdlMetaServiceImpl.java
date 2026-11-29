@@ -220,7 +220,20 @@ public class DdlMetaServiceImpl implements DdlMetaService {
         for (ClusterInfoEntity cluster : clusters) {
             Integer clusterId = cluster.getId();
             if (cluster.getClusterFrame().equals(frameCode)) {
-                String installPath = Constants.INSTALL_PATH + Constants.SLASH + decompressPackageName;
+                String installedPackage = decompressPackageName;
+                if (DsManagedConfig.SERVICE_NAME.equals(serviceName)) {
+                    ClusterServiceInstanceEntity instance = serviceInstanceService
+                            .getServiceInstanceByClusterIdAndServiceName(clusterId, serviceName);
+                    if (instance != null) {
+                        FrameServiceEntity installed = frameServiceService.getById(instance.getFrameServiceId());
+                        if (installed == null || !serviceName.equals(installed.getServiceName())
+                                || !frameCode.equals(installed.getFrameCode())) {
+                            throw new BusinessException("DS 实例的源版本定义缺失或不匹配，拒绝更新安装目录变量");
+                        }
+                        installedPackage = installed.getDecompressPackageName();
+                    }
+                }
+                String installPath = Constants.INSTALL_PATH + Constants.SLASH + installedPackage;
                 GlobalVariables.putValue(clusterId, "ROOT." + serviceName + ".INSTALL_PATH", installPath);
                 if (HDFS.equals(serviceName)) {
                     GlobalVariables.putValue(clusterId, HADOOP + "_HOME", installPath);
@@ -283,7 +296,9 @@ public class DdlMetaServiceImpl implements DdlMetaService {
                                                 ServiceInfo serviceInfo, Map<Generators, List<ServiceConfig>> configFileMap) {
         List<ServiceConfig> allParameters = serviceInfo.getParameters();
         String serviceInfoMd5 = SecureUtil.md5(serviceDdl);
-        FrameServiceEntity serviceEntity = frameServiceService.getServiceByFrameIdAndServiceName(frameInfo.getId(), serviceName);
+        FrameServiceEntity serviceEntity = DsManagedConfig.SERVICE_NAME.equals(serviceName)
+                ? frameServiceService.getServiceByFrameIdAndServiceNameAndVersion(frameInfo.getId(), serviceName, serviceInfo.getVersion())
+                : frameServiceService.getServiceByFrameIdAndServiceName(frameInfo.getId(), serviceName);
         if (Objects.isNull(serviceEntity)) {
             serviceEntity = new FrameServiceEntity();
             buildServiceEntity(frameInfo, serviceName, serviceDdl, serviceInfo, serviceInfoMd5, serviceEntity, configFileMap);
@@ -296,7 +311,7 @@ public class DdlMetaServiceImpl implements DdlMetaService {
             if (needUpdate) {
                 if (configChange) {
                     // update config
-                    updateServiceInstanceConfig(frameInfo.getFrameCode(), serviceInfo.getName(), serviceInfo.getParameters());
+                    updateServiceInstanceConfig(frameInfo.getFrameCode(), serviceInfo.getName(), serviceEntity.getId(), serviceInfo.getParameters());
                 }
                 buildServiceEntity(frameInfo, serviceName, serviceDdl, serviceInfo, serviceInfoMd5, serviceEntity, configFileMap);
                 frameServiceService.updateById(serviceEntity);
@@ -340,13 +355,15 @@ public class DdlMetaServiceImpl implements DdlMetaService {
         return configFileMap;
     }
 
-    private void updateServiceInstanceConfig(String frameCode, String serviceName, List<ServiceConfig> parameters) {
+    private void updateServiceInstanceConfig(String frameCode, String serviceName, Integer frameServiceId, List<ServiceConfig> parameters) {
         // 查询frameCode相同的集群
         List<ClusterInfoEntity> clusters = clusterInfoService.getClusterByFrameCode(frameCode);
         // 查询集群的服务实例
         for (ClusterInfoEntity cluster : clusters) {
             ClusterServiceInstanceEntity serviceInstance = serviceInstanceService.getServiceInstanceByClusterIdAndServiceName(cluster.getId(), serviceName);
-            if (serviceInstance == null) {
+            if (serviceInstance == null
+                    || (DsManagedConfig.SERVICE_NAME.equals(serviceName)
+                            && !Objects.equals(frameServiceId, serviceInstance.getFrameServiceId()))) {
                 continue;
             }
 
