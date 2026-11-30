@@ -1,7 +1,9 @@
 import { useModel } from '@umijs/max';
 import { Alert, Button, Checkbox, Modal, Space } from 'antd';
 import { useCallback, useContext, useEffect, useRef, useState } from 'react';
-import DsUpgradePhaseTag from '@/components/DsUpgradePhaseTag';
+import DsUpgradePhaseTag, {
+  isAcceptedUpgrade,
+} from '@/components/DsUpgradePhaseTag';
 import ClusterContext from '@/context/ClusterContext';
 import {
   confirmDsUpgradeAcceptance,
@@ -208,7 +210,8 @@ export default function DsUpgradeAcceptance({
     }
   };
 
-  if (!canManage) return null;
+  if (!canManage || (isAcceptedUpgrade(status) && !loadError && !actionError))
+    return null;
   return (
     <Space orientation="vertical" size="small" aria-label="DS 升级验收">
       {loadError && (
@@ -223,7 +226,7 @@ export default function DsUpgradeAcceptance({
           }
         />
       )}
-      {status ? (
+      {status && !isAcceptedUpgrade(status) ? (
         <Space wrap>
           <DsUpgradePhaseTag
             phase={status.phase}
@@ -254,7 +257,7 @@ export default function DsUpgradeAcceptance({
           )}
           {status.lastError && <span role="alert">{status.lastError}</span>}
         </Space>
-      ) : loading ? (
+      ) : loading && !status ? (
         <span>正在查询升级状态…</span>
       ) : null}
       {actionError && <Alert type="error" title={actionError} />}

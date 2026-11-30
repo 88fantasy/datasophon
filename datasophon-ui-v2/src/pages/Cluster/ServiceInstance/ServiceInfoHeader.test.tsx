@@ -94,6 +94,42 @@ describe('service info header', () => {
       screen.queryByText(/已核验运行版本|检测时间/),
     ).not.toBeInTheDocument();
   });
+  it.each([
+    'UPGRADE',
+    'INSTALL',
+  ] as const)('hides completed upgrade details while preserving completed %s service information', (operationKind) => {
+    render(
+      <ServiceInfoHeader
+        service={{
+          ...service,
+          registeredProgramVersion: '3.4.3',
+          versionTimeType: operationKind,
+          versionTime: '2026-11-29 20:39:58',
+          dsUpgrade: {
+            ...service.dsUpgrade,
+            operationKind,
+            phase: 'SUCCEEDED',
+            configRestricted: false,
+          },
+        }}
+      />,
+    );
+    expect(screen.getByText('v3.4.3')).toBeInTheDocument();
+    expect(screen.getByText('运行状态：运行正常')).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        `${operationKind === 'UPGRADE' ? '升级' : '安装'}时间：2026-11-29 20:39:58`,
+      ),
+    ).toBeInTheDocument();
+    if (operationKind === 'UPGRADE') {
+      expect(
+        screen.queryByText(/升级版本|已观测 schema|升级记录更新于/),
+      ).not.toBeInTheDocument();
+    } else {
+      expect(screen.getByText('安装完成')).toBeInTheDocument();
+      expect(screen.getByText('安装版本：3.4.1 → 3.4.3')).toBeInTheDocument();
+    }
+  });
   it('keeps runtime errors visible alongside pending acceptance and removes restriction after acceptance', () => {
     const view = render(
       <ServiceInfoHeader service={{ ...service, serviceStateCode: 4 }} />,

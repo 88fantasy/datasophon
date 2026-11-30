@@ -70,6 +70,7 @@ elif [ -n "${r"$MASTER_HOME"}" ]; then
 elif [ -n "${r"$WORKER_HOME"}" ]; then
   export DS_ROLE=worker-server
   export SERVER_PORT=${workerServerPort}
+  export WORKER_TENANT_CONFIG_DEFAULT_TENANT_ENABLED=true
 elif [ -n "${r"$ALERT_HOME"}" ]; then
   export DS_ROLE=alert-server
   export SERVER_PORT=${alertServerPort}

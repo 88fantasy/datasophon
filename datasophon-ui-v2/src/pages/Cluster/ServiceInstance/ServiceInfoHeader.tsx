@@ -1,5 +1,7 @@
 import { Alert, Badge, Space, Tag } from 'antd';
-import DsUpgradePhaseTag from '@/components/DsUpgradePhaseTag';
+import DsUpgradePhaseTag, {
+  isAcceptedUpgrade,
+} from '@/components/DsUpgradePhaseTag';
 import { serviceStatePresentation } from '@/utils/serviceState';
 
 export default function ServiceInfoHeader({
@@ -34,7 +36,7 @@ export default function ServiceInfoHeader({
             operationKind={summary.operationKind}
           />
         )}
-        {summary && (
+        {summary && !isAcceptedUpgrade(summary) && (
           <>
             <span>
               {summary.operationKind === 'INSTALL' ? '安装' : '升级'}版本：

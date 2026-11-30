@@ -128,9 +128,11 @@ describe('DS upgrade acceptance', () => {
     await act(async () => {
       pending.resolve(response(accepted));
     });
-    expect(await screen.findByText(/验收人：operator/)).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.queryByLabelText('DS 升级验收')).not.toBeInTheDocument(),
+    );
     expect(screen.queryByText('升级验收通过')).not.toBeInTheDocument();
-    expect(refresh).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
     expect(
       screen.queryByRole('button', { name: '确认验收' }),
     ).not.toBeInTheDocument();
@@ -167,7 +169,6 @@ describe('DS upgrade acceptance', () => {
     'FAILED',
     'INDETERMINATE',
     'STOPPED_OPERATOR',
-    'SUCCEEDED',
     'ROLLED_BACK',
   ])('does not offer acceptance during %s', async (phase) => {
     vi.mocked(getCurrentDsUpgrade).mockResolvedValue(
@@ -178,6 +179,30 @@ describe('DS upgrade acceptance', () => {
     expect(
       screen.queryByRole('button', { name: '确认验收' }),
     ).not.toBeInTheDocument();
+  });
+
+  it('hides all upgrade details and controls when loading an accepted upgrade', async () => {
+    vi.mocked(getCurrentDsUpgrade).mockResolvedValue(response(accepted));
+    render(view());
+    await waitFor(() =>
+      expect(screen.queryByLabelText('DS 升级验收')).not.toBeInTheDocument(),
+    );
+    expect(screen.queryByText('3.4.1 → 3.4.3')).not.toBeInTheDocument();
+    expect(screen.queryByText('数据库：3.4.3')).not.toBeInTheDocument();
+    expect(screen.queryByText(/验收人/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
+    expect(confirmDsUpgradeAcceptance).not.toHaveBeenCalled();
+  });
+
+  it('keeps completed installation details visible', async () => {
+    vi.mocked(getCurrentDsUpgrade).mockResolvedValue(
+      response({ ...accepted, operationKind: 'INSTALL' }),
+    );
+    render(view());
+    expect(await screen.findByText('安装完成')).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: '刷新状态' }),
+    ).toBeInTheDocument();
   });
 
   it('does not offer acceptance for an INSTALL attempt', async () => {
@@ -219,7 +244,9 @@ describe('DS upgrade acceptance', () => {
       .mockResolvedValue(response(accepted));
     render(view());
     fireEvent.click(await screen.findByRole('button', { name: '确认验收' }));
-    expect(await screen.findByText(/验收人：operator/)).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.queryByLabelText('DS 升级验收')).not.toBeInTheDocument(),
+    );
     expect(screen.queryByText('升级验收通过')).not.toBeInTheDocument();
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(confirmDsUpgradeAcceptance).not.toHaveBeenCalled();
@@ -332,7 +359,10 @@ describe('DS upgrade acceptance', () => {
         '验收已通过，但服务详情或侧栏刷新失败，请刷新页面',
       ),
     ).toBeInTheDocument();
-    expect(screen.getByText(/验收人：operator/)).toBeInTheDocument();
+    expect(screen.queryByText(/验收人：operator/)).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: '刷新状态' }),
+    ).not.toBeInTheDocument();
     expect(screen.queryByText('升级验收通过')).not.toBeInTheDocument();
   });
 
@@ -365,7 +395,9 @@ it('closes stale confirmation and reads back controls when polling observes an e
   fireEvent.click(within(dialog).getByRole('checkbox'));
   vi.mocked(getCurrentDsUpgrade).mockResolvedValue(response(accepted));
   view.rerender(polledView('SUCCEEDED'));
-  expect(await screen.findByText(/验收人：operator/)).toBeInTheDocument();
+  await waitFor(() =>
+    expect(screen.queryByLabelText('DS 升级验收')).not.toBeInTheDocument(),
+  );
   expect(screen.queryByText('升级验收通过')).not.toBeInTheDocument();
   // happy-dom retains antd's leaving animation; even its old button must be inert.
   fireEvent.click(within(dialog).getByRole('button', { name: '确认通过验收' }));

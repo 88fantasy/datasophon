@@ -31,6 +31,9 @@ interface DsDagGraphProps {
   dag: DATASOPHON.DsDag;
 }
 
+const NODE_WIDTH = 290;
+const NODE_HEIGHT = 145;
+
 const STATE_COLORS: Record<string, string> = {
   SUCCESS: '#52c41a',
   RUNNING_EXECUTION: '#1677ff',
@@ -150,8 +153,20 @@ const DsDagGraph: React.FC<DsDagGraphProps> = ({ dag }) => {
         location,
       ]),
     );
-    const hasPinnedLayout = appliedDag.nodes.every((node) =>
-      locations.has(node.taskCode),
+    const positions = appliedDag.nodes.map((node) =>
+      locations.get(node.taskCode),
+    );
+    const hasPinnedLayout = positions.every(
+      (position, index) =>
+        position != null &&
+        positions
+          .slice(index + 1)
+          .every(
+            (other) =>
+              other != null &&
+              (Math.abs(position.x - other.x) >= NODE_WIDTH ||
+                Math.abs(position.y - other.y) >= NODE_HEIGHT),
+          ),
     );
     const data = {
       nodes: appliedDag.nodes.map((node) => {
@@ -159,7 +174,10 @@ const DsDagGraph: React.FC<DsDagGraphProps> = ({ dag }) => {
         return {
           id: String(node.taskCode),
           data: node,
-          style: location ? { x: location.x, y: location.y } : undefined,
+          style:
+            hasPinnedLayout && location
+              ? { x: location.x, y: location.y }
+              : undefined,
         };
       }),
       edges: appliedDag.edges.map((edge) => ({
@@ -181,7 +199,7 @@ const DsDagGraph: React.FC<DsDagGraphProps> = ({ dag }) => {
       node: {
         type: 'rect',
         style: {
-          size: [290, 145],
+          size: [NODE_WIDTH, NODE_HEIGHT],
           radius: 10,
           fill: '#ffffff',
           stroke: (datum) =>
