@@ -281,7 +281,22 @@ flowchart TB
 
 - **DAGExecutor**(`datasophon-api/master/DAGExecutor.java`)负责物理集群多服务的依赖编排,使用 `RepoDAG`(自实现的拓扑排序 + 任务调度器)。
 - **K8SDAGExecutor** 负责 K8s 集群:节点动作改为 `kubectl apply` / Helm Chart 操作,通过 `datasophon-k8s-agent` 落地。
-- **服务粒度**与**角色粒度**分两层:DAG 节点是服务(如 HDFS),节点内部串行 `master → worker → client` 三类角色;每个角色实例发到对应主机执行。
+- **服务粒度**与**角色粒度**分两层:DAG 节点是服务(如 HDFS)。`DAGExecutor` 先匹配 `ServiceLifecycleStrategy`:一个匹配时交给该策略执行,多个匹配时报错;没有匹配时由 `ServiceRoleExecutor` 执行角色流程。角色动作通过 Worker 通信落到对应主机。
+
+#### DolphinScheduler 服务级升级
+
+DS 的安装、升级和常用服务启停由 `DsServiceLifecycleStrategy` 匹配,并由 `DsUpgradeService` 管理升级尝试、准入与阶段记录。升级要求外部备份引用及可恢复性确认;平台持久化确认信息,不因此自动验证外部备份。运维需在升级前暂停调度和新提交、排空并准备备份。
+
+```text
+备份确认 → 停齐旧角色 → 单节点迁移并核验 schema → 准备节点
+         → 分发安装 → 配置 → 验证目标 → 启动 → AWAITING_ACCEPTANCE
+```
+
+控制面核对源实例、库、角色、目标包和节点计划,调用 Worker 的 DS 专用 gRPC 操作;Worker 负责暂存目标包、执行官方 schema 脚本、验证结构以及节点部署/恢复。旧角色退出和迁移结果不明确时阻断后续分发和启动。新装走初始化 schema 分支;升级启动后等待受保护的人工验收,验收后才完成升级状态和目标版本绑定。
+
+回滚分两次确认:先停止新版角色,再由运维恢复数据库备份;第二次确认后执行节点程序、链接和配置恢复。节点归属和部分失败记录用于约束恢复范围,不应盲目删除来源不明的目录。备份可恢复性、回滚演练和现场验收必须各自有证据,不能由流程代码或成功启动推断。
+
+`ServiceHookDispatcher` 是独立的异步后置扩展,当前在安装 DAG 节点成功后分发 `POST_INSTALL`;条件不满足、未就绪或未知 action 会跳过,异常只记录警告而不改变 DAG 状态。因此它不承担 DS schema 迁移、启动放行或回滚等需要同步失败传播的门禁。
 
 #### Worker 端策略
 
