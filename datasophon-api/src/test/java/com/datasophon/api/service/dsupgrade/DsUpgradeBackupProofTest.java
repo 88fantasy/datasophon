@@ -52,6 +52,7 @@ import com.datasophon.dao.entity.ClusterServiceRoleInstanceEntity;
 import com.datasophon.dao.entity.DsUpgradeAttemptEntity;
 import com.datasophon.dao.entity.FrameServiceEntity;
 import com.datasophon.dao.entity.FrameServiceRoleEntity;
+import com.datasophon.dao.enums.ClusterArchType;
 import com.datasophon.grpc.api.DsUpgradeOperation;
 import com.datasophon.grpc.api.DsUpgradeReply;
 import com.datasophon.grpc.api.DsUpgradeResult;
@@ -120,6 +121,20 @@ class DsUpgradeBackupProofTest {
     }
 
     @Test
+    void k8sClusterIsRejectedBeforeLoadingDefinitionsOrContactingAWorker() {
+        Fixture f = new Fixture();
+        f.baseline();
+        ClusterInfoEntity cluster = new ClusterInfoEntity();
+        cluster.setClusterFrame("physical");
+        cluster.setArchType(ClusterArchType.k8s);
+        when(f.clusters.getById(CLUSTER)).thenReturn(cluster);
+
+        assertThatThrownBy(() -> f.service().prepare(CLUSTER, request(), "operator"))
+                .isInstanceOf(BusinessException.class).hasMessageContaining("仅支持物理集群");
+        verifyNoInteractions(f.frames, f.roles, f.worker, f.attempts);
+    }
+
+    @Test
     void legacyReferenceWithoutExplicitProofCannotBindAnUpgradeAfterServiceRecreation() {
         Fixture f = new Fixture();
         f.baseline();
@@ -171,6 +186,7 @@ class DsUpgradeBackupProofTest {
             when(instances.getById(INSTANCE)).thenReturn(instance);
             ClusterInfoEntity cluster = new ClusterInfoEntity();
             cluster.setClusterFrame("physical");
+            cluster.setArchType(ClusterArchType.physical);
             when(clusters.getById(CLUSTER)).thenReturn(cluster);
             FrameServiceEntity source = frame(1, "3.4.1");
             target = frame(2, "3.4.3");

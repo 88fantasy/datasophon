@@ -59,6 +59,9 @@ import java.util.ArrayList;
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
 
@@ -126,6 +129,38 @@ class DsUpgradeRollbackSafetyTest {
         Fixture fixture = new Fixture("{}", List.of());
         fixture.attempt.setPhase(DsUpgradePhase.ROLLBACK_WAIT_BACKUP_RESTORE.name());
         fixture.service.confirmRollbackStop(CLUSTER_ID, UPGRADE_ID, true, "operator");
+        verify(fixture.attempts, never()).beginRollbackAfterAdmission(any());
+        verify(fixture.workerCalls, never()).executeDsUpgrade(any(), any(), anyLong());
+    }
+
+    @Test
+    void preparedAttemptCannotTriggerRollbackEvenIfThePlanHasAlreadyBeenPinned() {
+        Fixture fixture = new Fixture("{}", List.of());
+        fixture.attempt.setPhase(DsUpgradePhase.PREPARED.name());
+
+        try (MockedStatic<ServiceLifecycleUtils> lifecycle = mockStatic(ServiceLifecycleUtils.class)) {
+            BusinessException exception = assertThrows(BusinessException.class,
+                    () -> fixture.service.confirmRollbackStop(CLUSTER_ID, UPGRADE_ID, true, "operator"));
+            assertEquals("DS 升级尚未进入可回滚阶段", exception.getMessage());
+            lifecycle.verifyNoInteractions();
+        }
+        verify(fixture.attempts, never()).beginRollbackAfterAdmission(any());
+        verify(fixture.workerCalls, never()).executeDsUpgrade(any(), any(), anyLong());
+    }
+
+    @ParameterizedTest
+    @NullAndEmptySource
+    @ValueSource(strings = {"{}", "invalid"})
+    void unusablePlanRejectsRollbackBeforeChangingStateOrStoppingOldRoles(String nodePlan) {
+        Fixture fixture = new Fixture("{}", List.of());
+        fixture.attempt.setNodePlanJson(nodePlan);
+
+        try (MockedStatic<ServiceLifecycleUtils> lifecycle = mockStatic(ServiceLifecycleUtils.class)) {
+            BusinessException exception = assertThrows(BusinessException.class,
+                    () -> fixture.service.confirmRollbackStop(CLUSTER_ID, UPGRADE_ID, true, "operator"));
+            assertEquals("DS 固定节点计划缺失或无效，拒绝开始回滚", exception.getMessage());
+            lifecycle.verifyNoInteractions();
+        }
         verify(fixture.attempts, never()).beginRollbackAfterAdmission(any());
         verify(fixture.workerCalls, never()).executeDsUpgrade(any(), any(), anyLong());
     }
@@ -292,6 +327,10 @@ class DsUpgradeRollbackSafetyTest {
                     + String.join(",", targetRoles) + "]}");
             attempt.setNodeStateJson(nodeStateJson);
             attempt.setOperationHistoryJson("[]");
+            attempt.setNodePlanJson("""
+                    {"a-old-master":{"nodeKind":"EXISTING","currentInstallDir":"ds-3.4.1",\
+                    "targetInstallDir":"ds-3.4.3","stableLink":"ds"}}
+                    """);
 
             FrameServiceEntity source = service(1, "3.4.1", "source-ddl");
             FrameServiceEntity target = service(2, "3.4.3", "target-ddl");

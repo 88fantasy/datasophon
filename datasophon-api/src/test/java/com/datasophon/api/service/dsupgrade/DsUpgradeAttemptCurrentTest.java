@@ -26,7 +26,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 
 import com.datasophon.dao.mapper.ClusterServiceInstanceMapper;
+import com.datasophon.dao.mapper.ClusterServiceRoleInstanceMapper;
 import com.datasophon.dao.mapper.DsUpgradeAttemptMapper;
+import com.datasophon.dao.mapper.FrameServiceMapper;
 import com.datasophon.dao.mapper.cmd.ClusterServiceCommandMapper;
 
 import org.apache.ibatis.mapping.Environment;
@@ -71,7 +73,8 @@ class DsUpgradeAttemptCurrentTest {
         var factory = new MybatisSqlSessionFactoryBuilder().build(configuration);
         try (var session = factory.openSession()) {
             DsUpgradeAttemptStore store = new DsUpgradeAttemptStore(mock(ClusterServiceInstanceMapper.class),
-                    mock(ClusterServiceCommandMapper.class), db);
+                    mock(ClusterServiceCommandMapper.class), mock(ClusterServiceRoleInstanceMapper.class),
+                    mock(FrameServiceMapper.class), db);
             ReflectionTestUtils.setField(store, "baseMapper", session.getMapper(DsUpgradeAttemptMapper.class));
             assertThat(store.findCurrentByInstance(5, 17).getUpgradeId()).isEqualTo("attempt-2");
             var summaries = store.findCurrentSummaries(5, List.of(17, 18, 99));
