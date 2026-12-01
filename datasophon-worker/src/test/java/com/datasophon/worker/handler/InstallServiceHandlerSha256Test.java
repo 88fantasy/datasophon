@@ -26,13 +26,16 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import com.datasophon.common.Constants;
 import com.datasophon.common.command.InstallServiceRoleCommand;
 import com.datasophon.common.storage.PackageStorage;
 import com.datasophon.common.storage.StorageUtils;
 import com.datasophon.common.storage.vo.DownloadResult;
 import com.datasophon.common.utils.ExecResult;
+import com.datasophon.worker.strategy.DsNodeDeployment;
 
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
@@ -91,6 +94,34 @@ class InstallServiceHandlerSha256Test {
         assertThat(result.isSuccess()).isFalse();
         assertThat(result.getExecOut()).contains("解压安装包");
         assertThat(decompressed).isTrue();
+    }
+
+    @Test
+    void rejectsOrdinaryInstallIntoReservedDirectoryBeforeDownload() throws Exception {
+        Path installRoot = Files.createDirectories(Path.of(Constants.INSTALL_PATH));
+        Path target = Files.createTempDirectory(installRoot, "reserved-install-");
+        Path marker = target.resolve(DsNodeDeployment.OWNER_MARKER);
+        try {
+            Files.writeString(marker, "state=RESERVED\n");
+            InstallServiceRoleCommand command = command(null);
+            command.setNormalPkgDir(target.getFileName().toString());
+            command.setDecompressPackageName(command.getNormalPkgDir());
+            PackageStorage storage = storageReturning(packageFile());
+            AtomicBoolean decompressed = new AtomicBoolean();
+            RecordingInstallHandler handler = new RecordingInstallHandler(decompressed);
+            handler.init(command);
+
+            ExecResult result = install(handler, command, storage);
+
+            assertThat(result.isSuccess()).isFalse();
+            assertThat(result.getExecOut()).contains("缺少 upgradeId");
+            assertThat(decompressed).isFalse();
+            verifyNoInteractions(storage);
+            assertThat(Files.readString(marker)).isEqualTo("state=RESERVED\n");
+        } finally {
+            Files.deleteIfExists(marker);
+            Files.deleteIfExists(target);
+        }
     }
 
     private ExecResult install(InstallServiceHandler handler, InstallServiceRoleCommand command, PackageStorage storage) {

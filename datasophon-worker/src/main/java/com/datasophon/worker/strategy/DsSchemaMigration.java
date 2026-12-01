@@ -36,11 +36,13 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.AccessDeniedException;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.PosixFilePermission;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -79,6 +81,8 @@ public final class DsSchemaMigration {
     private static final long ENV_READ_TIMEOUT_SECONDS = 10L;
 
     private static final long MIGRATION_TIMEOUT_SECONDS = 180L;
+
+    private static final long PROCESS_EXIT_TIMEOUT_SECONDS = 5L;
 
     private static final long PACKAGE_STAGING_TIMEOUT_SECONDS = 600L;
 
@@ -189,7 +193,7 @@ public final class DsSchemaMigration {
             String installedVersion = readInstalledVersion(path);
             Version expectedVersion = Version.parse(installedVersion);
             DataSourceSettings settings = environmentResolver.resolve(path);
-            DsUpgradeReply result = databaseAccess.withLock(settings, null,
+            DsUpgradeReply result = withReadySchema(settings, null, "", "",
                     (connection, fingerprint) -> verifyDatabaseVersion(connection, fingerprint, "",
                             expectedVersion, "", DsUpgradeResult.SCHEMA_VERIFIED));
             if (result.getResult() == DsUpgradeResult.SCHEMA_VERIFIED) {
@@ -225,7 +229,8 @@ public final class DsSchemaMigration {
             return reply(spec.upgradeId(), DsUpgradeResult.REJECTED, null, null, null,
                     "schema inspection was cancelled before database access");
         }
-        return databaseAccess.withLock(settings, spec.expectedFingerprint(), (connection, fingerprint) -> {
+        return withReadySchema(settings, spec.expectedFingerprint(), spec.upgradeId(), spec.packageSha256(),
+                (connection, fingerprint) -> {
             if (cancelled.getAsBoolean()) {
                 return reply(spec.upgradeId(), DsUpgradeResult.REJECTED, null, fingerprint, null,
                         "schema inspection was cancelled before database read");
@@ -281,6 +286,18 @@ public final class DsSchemaMigration {
             if (cancelled.getAsBoolean()) {
                 return reply(spec.upgradeId(), DsUpgradeResult.REJECTED, null, fingerprint,
                         spec.packageSha256(), "migration quiescence check was cancelled before database read");
+            }
+            String pending = receiptStore.pendingMigration(fingerprint);
+            if (pending != null) {
+                if (!pending.equals(pendingIdentity(spec.upgradeId(), settings.username()))
+                        || !spec.schemaMutationDispatched()) {
+                    return migrationPending(spec.upgradeId(), fingerprint, spec.packageSha256());
+                }
+                if (!migrationConnectionsClosed(connection, settings.username())) {
+                    return reply(spec.upgradeId(), DsUpgradeResult.INDETERMINATE, null, fingerprint,
+                            spec.packageSha256(), "schema migration database session exit is not confirmed");
+                }
+                receiptStore.clearPending(fingerprint);
             }
             SchemaSnapshot snapshot;
             try {
@@ -372,7 +389,8 @@ public final class DsSchemaMigration {
             if (!sameVersion(target.version(), spec.targetVersion())) {
                 return rejected(spec, null, "target package version does not match the request");
             }
-            return databaseAccess.withLock(settings, spec.expectedFingerprint(), (connection, fingerprint) -> {
+            return withReadySchema(settings, spec.expectedFingerprint(), spec.upgradeId(), spec.packageSha256(),
+                    (connection, fingerprint) -> {
                 if (cancelled.getAsBoolean()) {
                     return reply(spec.upgradeId(), DsUpgradeResult.REJECTED, null, fingerprint,
                             spec.packageSha256(), "schema verification was cancelled after acquiring the database lock");
@@ -386,7 +404,8 @@ public final class DsSchemaMigration {
     private DsUpgradeReply runSchemaScript(RequestSpec spec, Path configDir, DataSourceSettings settings,
             DsSchemaPackage.StagedPackage target, Version expectedSourceVersion, DsUpgradeResult successResult,
             Logger logger, BooleanSupplier cancelled) throws Exception {
-        DsUpgradeReply result = databaseAccess.withLock(settings, spec.expectedFingerprint(), (connection, fingerprint) -> {
+        DsUpgradeReply result = withReadySchema(settings, spec.expectedFingerprint(), spec.upgradeId(), spec.packageSha256(),
+                (connection, fingerprint) -> {
             if (cancelled.getAsBoolean()) {
                 return reply(spec.upgradeId(), DsUpgradeResult.REJECTED, null, fingerprint, spec.packageSha256(),
                         "schema operation was cancelled after acquiring the database lock");
@@ -417,6 +436,7 @@ public final class DsSchemaMigration {
 
             Receipt receipt = Receipt.inProgress(spec, fingerprint);
             receiptStore.write(receipt);
+            receiptStore.reserve(fingerprint, pendingIdentity(spec.upgradeId(), settings.username()));
             requireLockHeld(connection, lockName(fingerprint));
             ScriptOutcome outcome;
             AtomicBoolean receiptUpdateFailed = new AtomicBoolean();
@@ -443,32 +463,32 @@ public final class DsSchemaMigration {
                 });
             } catch (Exception e) {
                 Receipt current = receiptStore.read(spec.upgradeId());
-                if (current != null && current.scriptStarted()) {
+                if (current != null) {
                     receiptStore.write(current.withState("INDETERMINATE", false));
-                    return reply(spec.upgradeId(), DsUpgradeResult.INDETERMINATE, null, fingerprint,
-                            spec.packageSha256(), "schema script result is uncertain; do not retry automatically");
                 }
-                receiptStore.write(receipt.withState("REJECTED", true));
-                return rejected(spec, fingerprint, "schema script could not be started");
+                return reply(spec.upgradeId(), DsUpgradeResult.INDETERMINATE, null, fingerprint,
+                        spec.packageSha256(), "schema script result is uncertain; do not retry automatically");
             }
             Receipt current = receiptStore.read(spec.upgradeId());
             if (current == null) {
-                if (outcome.started() && !outcome.processExited()) {
-                    logger.error("DolphinScheduler schema receipt is missing while its process state is uncertain; retaining the database lock");
-                    while (true) {
-                        sleepQuietly(1000L);
-                    }
-                }
+                logger.error("DolphinScheduler schema receipt is missing; retaining the durable database guard");
                 return reply(spec.upgradeId(), DsUpgradeResult.INDETERMINATE, null, fingerprint,
                         spec.packageSha256(), "schema script receipt could not be read");
             }
             if (!outcome.started()) {
                 receiptStore.write(current.withState("REJECTED", true));
+                receiptStore.clearPending(fingerprint);
                 return rejected(spec, fingerprint, "schema script could not be started");
             }
+            if (!current.scriptStarted()) {
+                return reply(spec.upgradeId(), DsUpgradeResult.INDETERMINATE, null, fingerprint,
+                        spec.packageSha256(), "schema script started without durable process identity");
+            }
             if (!outcome.processExited()) {
-                current = awaitRecordedProcesses(current, logger);
-                receiptStore.write(current.withState("INDETERMINATE", true));
+                current = awaitRecordedProcesses(current);
+                if (current != null) {
+                    receiptStore.write(current.withState("INDETERMINATE", current.processExited()));
+                }
                 return reply(spec.upgradeId(), DsUpgradeResult.INDETERMINATE, null, fingerprint,
                         spec.packageSha256(), "schema script process did not exit; do not retry automatically");
             }
@@ -507,6 +527,7 @@ public final class DsSchemaMigration {
                                 + after.detail());
             }
             receiptStore.write(current.withState("VERIFIED", true).withSchemaVersion(after.version()));
+            receiptStore.clearPending(fingerprint);
             return reply(spec.upgradeId(), successResult, after.version(), fingerprint, spec.packageSha256(),
                     "official DolphinScheduler schema script completed and target schema was verified");
         });
@@ -533,10 +554,6 @@ public final class DsSchemaMigration {
         if ("COMPLETED".equals(prior.state())) {
             return verifyCompletedAttempt(spec, prior, logger, cancelled);
         }
-        if (prior.scriptStarted() && !prior.processExited() && !isRecordedProcessAlive(prior)) {
-            prior = prior.withProcessExited(true);
-            receiptStore.write(prior);
-        }
         DsUpgradeResult result = "REJECTED".equals(prior.state())
                 ? DsUpgradeResult.REJECTED : DsUpgradeResult.INDETERMINATE;
         return reply(spec.upgradeId(), result, prior.schemaVersion(), prior.fingerprint(), prior.packageSha256(),
@@ -554,7 +571,8 @@ public final class DsSchemaMigration {
                     ? receipt.fingerprint() : spec.expectedFingerprint())) {
                 return rejected(spec, receipt.fingerprint(), "schema fingerprint does not match the completed attempt");
             }
-            return databaseAccess.withLock(settings, receipt.fingerprint(), (connection, fingerprint) -> {
+            return withReadySchema(settings, receipt.fingerprint(), spec.upgradeId(), spec.packageSha256(),
+                    (connection, fingerprint) -> {
                 if (cancelled.getAsBoolean()) {
                     return reply(spec.upgradeId(), DsUpgradeResult.REJECTED, null, fingerprint,
                             spec.packageSha256(), "schema verification was cancelled after acquiring the database lock");
@@ -633,6 +651,45 @@ public final class DsSchemaMigration {
         }
         return reply(upgradeId, result, snapshot.version(), fingerprint, packageSha256,
                 "DolphinScheduler package and database schema versions match");
+    }
+
+    private DsUpgradeReply withReadySchema(DataSourceSettings settings, String expectedFingerprint, String upgradeId,
+            String packageSha256, DatabaseOperation operation) throws Exception {
+        return databaseAccess.withLock(settings, expectedFingerprint, (connection, fingerprint) -> {
+            if (receiptStore.pendingMigration(fingerprint) != null) {
+                return migrationPending(upgradeId, fingerprint, packageSha256);
+            }
+            return operation.execute(connection, fingerprint);
+        });
+    }
+
+    private static DsUpgradeReply migrationPending(String upgradeId, String fingerprint, String packageSha256) {
+        return reply(upgradeId, DsUpgradeResult.INDETERMINATE, null, fingerprint, packageSha256,
+                "a prior schema migration for this database still requires reconciliation");
+    }
+
+    private static String pendingIdentity(String upgradeId, String username) {
+        return upgradeId + "\n" + username;
+    }
+
+    private static boolean migrationConnectionsClosed(Connection connection, String username) throws SQLException {
+        // The official script uses the same login. MySQL exposes its own account's sessions without PROCESS.
+        try (Statement statement = connection.createStatement();
+                ResultSet result = statement.executeQuery("SELECT ID = CONNECTION_ID() AS lock_session, USER, DB "
+                        + "FROM information_schema.PROCESSLIST")) {
+            String catalog = connection.getCatalog();
+            boolean lockSessionVisible = false;
+            while (result.next()) {
+                String database = result.getString("DB");
+                if (result.getInt("lock_session") == 1) {
+                    lockSessionVisible = username.equals(result.getString("USER")) && catalog != null
+                            && catalog.equals(database);
+                } else if (username.equals(result.getString("USER")) && (database == null || database.equals(catalog))) {
+                    return false;
+                }
+            }
+            return lockSessionVisible;
+        }
     }
 
     private static SchemaSnapshot inspectDatabase(Connection connection) throws SQLException {
@@ -1053,7 +1110,7 @@ public final class DsSchemaMigration {
         }
         if (receipt.pid() > 0) {
             if (!Files.isDirectory(Path.of("/proc"))) {
-                return false;
+                return "Linux".equalsIgnoreCase(System.getProperty("os.name"));
             }
             try {
                 return !processGroupMembers(receipt.pid()).isEmpty();
@@ -1064,31 +1121,24 @@ public final class DsSchemaMigration {
         return false;
     }
 
-    private Receipt awaitRecordedProcesses(Receipt receipt, Logger logger) {
+    private Receipt awaitRecordedProcesses(Receipt receipt) {
         Receipt current = receipt;
-        long lastWarning = System.nanoTime();
-        boolean receiptReadable = true;
-        while (true) {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(PROCESS_EXIT_TIMEOUT_SECONDS);
+        while (System.nanoTime() < deadline) {
             try {
-                Receipt latest = receiptStore.read(current.upgradeId());
-                if (latest == null) {
-                    receiptReadable = false;
-                } else {
-                    current = latest;
-                    receiptReadable = true;
+                current = receiptStore.read(receipt.upgradeId());
+                if (current == null) {
+                    return null;
                 }
             } catch (IOException e) {
-                receiptReadable = false;
+                return null;
             }
-            if (receiptReadable && !isRecordedProcessAlive(current)) {
+            if (current.scriptStarted() && !isRecordedProcessAlive(current)) {
                 return current.withProcessExited(true);
-            }
-            if (System.nanoTime() - lastWarning >= TimeUnit.SECONDS.toNanos(30)) {
-                logger.error("DolphinScheduler schema process state is unconfirmed; retaining the database lock");
-                lastWarning = System.nanoTime();
             }
             sleepQuietly(250L);
         }
+        return current.withProcessExited(false);
     }
 
     static ScriptOutcome runUpgradeScript(DsSchemaPackage.StagedPackage target, Path configDir,
@@ -1129,7 +1179,11 @@ public final class DsSchemaMigration {
                     boolean exited = terminateProcessTree(process, processGroupId, processTree, observer);
                     return new ScriptOutcome(true, exited, -1);
                 }
-                process.waitFor(100L, TimeUnit.MILLISECONDS);
+                if (handle.isAlive()) {
+                    process.waitFor(100L, TimeUnit.MILLISECONDS);
+                } else {
+                    Thread.sleep(100L);
+                }
             }
             boolean exited = terminateProcessTree(process, processGroupId, processTree, observer);
             return new ScriptOutcome(true, exited, -1);
@@ -1185,13 +1239,13 @@ public final class DsSchemaMigration {
             Set<ProcessHandle> descendants, ProcessObserver observer) {
         ProcessHandle root = process.toHandle();
         collectDescendants(root, descendants);
-        boolean groupScanComplete = collectProcessGroupMembersIfAvailable(processGroupId, descendants);
+        collectProcessGroupMembersIfAvailable(processGroupId, descendants);
         descendants.forEach(ProcessHandle::destroy);
         root.destroy();
         long gracefulDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
         while (System.nanoTime() < gracefulDeadline) {
             collectDescendants(root, descendants);
-            groupScanComplete &= collectProcessGroupMembersIfAvailable(processGroupId, descendants);
+            boolean groupScanComplete = collectProcessGroupMembersIfAvailable(processGroupId, descendants);
             if (groupScanComplete && !anyAlive(root, descendants)) {
                 return true;
             }
@@ -1199,7 +1253,7 @@ public final class DsSchemaMigration {
             sleepQuietly(100L);
         }
         collectDescendants(root, descendants);
-        groupScanComplete &= collectProcessGroupMembersIfAvailable(processGroupId, descendants);
+        collectProcessGroupMembersIfAvailable(processGroupId, descendants);
         descendants.forEach(handle -> {
             if (handle.isAlive()) {
                 handle.destroyForcibly();
@@ -1208,14 +1262,10 @@ public final class DsSchemaMigration {
         if (root.isAlive()) {
             root.destroyForcibly();
         }
-        try {
-            process.waitFor(5L, TimeUnit.SECONDS);
-        } catch (InterruptedException e) {
-            // Keep the schema lock until every known script process has exited.
-        }
-        while (true) {
+        long forceDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(PROCESS_EXIT_TIMEOUT_SECONDS);
+        while (System.nanoTime() < forceDeadline) {
             collectDescendants(root, descendants);
-            groupScanComplete &= collectProcessGroupMembersIfAvailable(processGroupId, descendants);
+            boolean groupScanComplete = collectProcessGroupMembersIfAvailable(processGroupId, descendants);
             if (groupScanComplete && !anyAlive(root, descendants)) {
                 return true;
             }
@@ -1227,6 +1277,7 @@ public final class DsSchemaMigration {
             });
             sleepQuietly(250L);
         }
+        return false;
     }
 
     private static Path setsidPath() {
@@ -1267,6 +1318,11 @@ public final class DsSchemaMigration {
                     });
                 } catch (NoSuchFileException e) {
                     // Process exited while /proc was being enumerated.
+                } catch (AccessDeniedException e) {
+                    if (Files.getOwner(processDirectory).equals(Files.getOwner(procRoot.resolve("self")))) {
+                        throw e;
+                    }
+                    // The official script and its Java subprocess run with the Worker's account.
                 } catch (NumberFormatException e) {
                     throw new IOException("Linux process group information is invalid", e);
                 }
@@ -1580,6 +1636,31 @@ public final class DsSchemaMigration {
             this.receiptRoot = installRoot.toAbsolutePath().normalize().resolve(RECEIPT_DIRECTORY);
         }
 
+        void reserve(String fingerprint, String identity) throws IOException {
+            ensureReceiptDirectory();
+            Files.writeString(pendingPath(fingerprint), identity, StandardOpenOption.CREATE_NEW,
+                    StandardOpenOption.WRITE, StandardOpenOption.SYNC);
+        }
+
+        String pendingMigration(String fingerprint) throws IOException {
+            try {
+                return Files.readString(pendingPath(fingerprint));
+            } catch (NoSuchFileException e) {
+                return null;
+            }
+        }
+
+        void clearPending(String fingerprint) throws IOException {
+            Files.deleteIfExists(pendingPath(fingerprint));
+        }
+
+        private Path pendingPath(String fingerprint) throws IOException {
+            if (!isSha256(fingerprint)) {
+                throw new IOException("schema fingerprint is invalid");
+            }
+            return receiptRoot.resolve("pending-" + fingerprint.toLowerCase(Locale.ROOT));
+        }
+
         synchronized Receipt read(String upgradeId) throws IOException {
             Path path = receiptPath(upgradeId);
             if (!Files.isRegularFile(path)) {
@@ -1593,18 +1674,10 @@ public final class DsSchemaMigration {
         }
 
         synchronized void write(Receipt receipt) throws IOException {
-            Files.createDirectories(receiptRoot);
-            try {
-                Files.setPosixFilePermissions(receiptRoot,
-                        EnumSet.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE,
-                                PosixFilePermission.OWNER_EXECUTE));
-            } catch (UnsupportedOperationException ignored) {
-                // Worker targets POSIX systems; the temporary file remains private by its default mode.
-            }
+            ensureReceiptDirectory();
             Path temp = Files.createTempFile(receiptRoot, ".receipt-", ".tmp");
             try {
-                Files.setPosixFilePermissions(temp,
-                        EnumSet.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE));
+                Files.setPosixFilePermissions(temp, EnumSet.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE));
                 Properties properties = receipt.toProperties();
                 try (OutputStream output = new BufferedOutputStream(Files.newOutputStream(temp))) {
                     properties.store(output, "DolphinScheduler schema operation receipt; contains no credentials");
@@ -1617,6 +1690,17 @@ public final class DsSchemaMigration {
                 }
             } finally {
                 Files.deleteIfExists(temp);
+            }
+        }
+
+        private void ensureReceiptDirectory() throws IOException {
+            Files.createDirectories(receiptRoot);
+            try {
+                Files.setPosixFilePermissions(receiptRoot,
+                        EnumSet.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE,
+                                PosixFilePermission.OWNER_EXECUTE));
+            } catch (UnsupportedOperationException ignored) {
+                // Worker targets POSIX systems; the temporary file remains private by its default mode.
             }
         }
 

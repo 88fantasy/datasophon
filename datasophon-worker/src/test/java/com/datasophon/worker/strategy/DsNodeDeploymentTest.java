@@ -35,15 +35,20 @@ import com.datasophon.grpc.api.DsUpgradeResult;
 
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.Properties;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Function;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -135,11 +140,11 @@ class DsNodeDeploymentTest {
         Files.createSymbolicLink(installRoot.resolve("ds"), source.getFileName());
         DsUpgradeRequest inspection = inspectionRequest();
 
-        assertThat(deployment.resolveInspectionSource(inspection)).isSameAs(inspection);
+        assertThat(deployment.withInspectionSource(inspection, Function.identity())).isSameAs(inspection);
         assertThat(deployment.execute(request(DsUpgradeOperation.PREPARE_NODE)).getResult())
                 .isEqualTo(DsUpgradeResult.NODE_PREPARED);
 
-        DsUpgradeRequest relocated = new DsNodeDeployment(installRoot).resolveInspectionSource(inspection);
+        DsUpgradeRequest relocated = new DsNodeDeployment(installRoot).withInspectionSource(inspection, Function.identity());
         assertThat(relocated.getCurrentInstallDir()).isEqualTo("apache-dolphinscheduler-3.4.1");
         assertThat(relocated.getExpectedSchemaFingerprint()).isEqualTo(inspection.getExpectedSchemaFingerprint());
         assertThat(Files.readString(installRoot.resolve(relocated.getCurrentInstallDir())
@@ -147,7 +152,7 @@ class DsNodeDeploymentTest {
 
         assertThat(deployment.execute(request(DsUpgradeOperation.RESTORE_NODE)).getResult())
                 .isEqualTo(DsUpgradeResult.NODE_RESTORED);
-        assertThat(deployment.resolveInspectionSource(inspection)).isSameAs(inspection);
+        assertThat(deployment.withInspectionSource(inspection, Function.identity())).isSameAs(inspection);
     }
 
     @Test
@@ -162,11 +167,27 @@ class DsNodeDeploymentTest {
         assertThat(deployment.execute(request(DsUpgradeOperation.PREPARE_NODE)).getResult())
                 .isEqualTo(DsUpgradeResult.NODE_PREPARED);
 
-        DsUpgradeRequest relocated = new DsNodeDeployment(installRoot).resolveInspectionSource(inspection);
+        DsUpgradeRequest relocated = new DsNodeDeployment(installRoot).withInspectionSource(inspection, Function.identity());
 
         assertThat(relocated.getCurrentInstallDir()).isEqualTo("apache-dolphinscheduler-3.4.1");
         assertThat(relocated.getExpectedSchemaFingerprint()).isEqualTo(inspection.getExpectedSchemaFingerprint());
         assertThat(relocated.getSchemaMutationDispatched()).isTrue();
+    }
+
+    @Test
+    void migrationRetryResolvesRetainedOriginalProgramDirectory() throws Exception {
+        Path source = createOldInstall("apache-dolphinscheduler");
+        Files.createSymbolicLink(installRoot.resolve("ds"), source.getFileName());
+        DsUpgradeRequest migrationRequest = inspectionRequest().toBuilder()
+                .setOperation(DsUpgradeOperation.MIGRATE_SCHEMA)
+                .build();
+        assertThat(deployment.execute(request(DsUpgradeOperation.PREPARE_NODE)).getResult())
+                .isEqualTo(DsUpgradeResult.NODE_PREPARED);
+
+        DsUpgradeRequest relocated = deployment.withInspectionSource(migrationRequest, Function.identity());
+
+        assertThat(relocated.getCurrentInstallDir()).isEqualTo("apache-dolphinscheduler-3.4.1");
+        assertThat(relocated.getExpectedSchemaFingerprint()).isEqualTo(migrationRequest.getExpectedSchemaFingerprint());
     }
 
     @Test
@@ -176,15 +197,68 @@ class DsNodeDeploymentTest {
         assertThat(deployment.execute(request(DsUpgradeOperation.PREPARE_NODE)).getResult())
                 .isEqualTo(DsUpgradeResult.NODE_PREPARED);
         DsUpgradeRequest inspection = inspectionRequest();
-        assertThatThrownBy(() -> deployment.resolveInspectionSource(inspection.toBuilder().setServiceInstanceId(9).build()))
-                .isInstanceOf(java.io.IOException.class)
+        assertThatThrownBy(() -> deployment.withInspectionSource(inspection.toBuilder().setServiceInstanceId(9).build(), Function.identity()))
+                .isInstanceOf(DsNodeDeployment.RejectedException.class)
+                .hasMessageContaining("日志身份不一致");
+        assertThatThrownBy(() -> deployment.withInspectionSource(inspection.toBuilder().setTargetPackageSha256("c".repeat(64)).build(),
+                Function.identity()))
+                .isInstanceOf(DsNodeDeployment.RejectedException.class)
                 .hasMessageContaining("日志身份不一致");
 
         Files.move(installRoot.resolve("apache-dolphinscheduler-3.4.1"), installRoot.resolve("retained-original"));
         createOldInstall("apache-dolphinscheduler-3.4.1");
-        assertThatThrownBy(() -> deployment.resolveInspectionSource(inspection))
-                .isInstanceOf(java.io.IOException.class)
+        assertThatThrownBy(() -> deployment.withInspectionSource(inspection, Function.identity()))
+                .isInstanceOf(DsNodeDeployment.RejectedException.class)
                 .hasMessageContaining("目录身份与 PREPARE 日志不一致");
+    }
+
+    @Test
+    void restoreWaitsUntilInspectionFinishesReadingRetainedProgramDirectory() throws Exception {
+        Path source = createOldInstall("apache-dolphinscheduler");
+        Files.createSymbolicLink(installRoot.resolve("ds"), source.getFileName());
+        assertThat(deployment.execute(request(DsUpgradeOperation.PREPARE_NODE)).getResult())
+                .isEqualTo(DsUpgradeResult.NODE_PREPARED);
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        CountDownLatch reading = new CountDownLatch(1);
+        CountDownLatch restoring = new CountDownLatch(1);
+        CompletableFuture<Void> releaseInspection = new CompletableFuture<>();
+        try {
+            Future<Boolean> inspection = executor.submit(() -> deployment.withInspectionSource(inspectionRequest(), resolved -> {
+                reading.countDown();
+                releaseInspection.join();
+                return Files.isRegularFile(installRoot.resolve(resolved.getCurrentInstallDir())
+                        .resolve("conf/dolphinscheduler_env.sh"));
+            }));
+            assertThat(reading.await(5, TimeUnit.SECONDS)).isTrue();
+            Future<DsUpgradeReply> restore = executor.submit(() -> {
+                restoring.countDown();
+                return deployment.execute(request(DsUpgradeOperation.RESTORE_NODE));
+            });
+            assertThat(restoring.await(5, TimeUnit.SECONDS)).isTrue();
+            assertThatThrownBy(() -> restore.get(250, TimeUnit.MILLISECONDS)).isInstanceOf(TimeoutException.class);
+
+            releaseInspection.complete(null);
+            assertThat(inspection.get(5, TimeUnit.SECONDS)).isTrue();
+            assertThat(restore.get(5, TimeUnit.SECONDS).getResult()).isEqualTo(DsUpgradeResult.NODE_RESTORED);
+            assertThat(source.resolve("conf/dolphinscheduler_env.sh")).exists();
+        } finally {
+            releaseInspection.complete(null);
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    void nodeOperationRejectsBusyFileLockBeforeCreatingTarget() throws Exception {
+        Path lockDirectory = Files.createDirectory(installRoot.resolve(".ds-node-deployments"));
+        try (
+                var channel = FileChannel.open(lockDirectory.resolve("operation.lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+                var ignored = channel.lock()) {
+            DsUpgradeReply reply = deployment.execute(addedRequest(DsUpgradeOperation.PREPARE_NODE));
+
+            assertThat(reply.getResult()).isEqualTo(DsUpgradeResult.REJECTED);
+            assertThat(reply.getDetail()).contains("正在执行");
+            assertThat(installRoot.resolve("apache-dolphinscheduler-3.4.3-bin")).doesNotExist();
+        }
     }
 
     @Test
@@ -283,12 +357,33 @@ class DsNodeDeploymentTest {
     }
 
     @Test
-    void ordinaryLifecycleWithoutPinnedShaMayUseOwnedTarget() throws Exception {
+    void ordinaryLifecycleWithoutPinnedShaCannotUseReservedTargetButCanUseInstalledTarget() throws Exception {
         assertThat(deployment.execute(addedRequest(DsUpgradeOperation.PREPARE_NODE)).getResult())
                 .isEqualTo(DsUpgradeResult.NODE_PREPARED);
+        ServiceRoleOperateCommand command = dsRoleCommand(CommandType.START_SERVICE);
+        command.setDecompressPackageName("apache-dolphinscheduler-3.4.3-bin");
 
-        DsNodeDeployment.rejectMissingUpgradeIdForAttempt(installRoot, "DS", "", "",
-                "apache-dolphinscheduler-3.4.3-bin");
+        assertThatThrownBy(() -> DsNodeDeployment.withUpgradeOwnership(installRoot, command, () -> {
+            Files.writeString(installRoot.resolve("unexpected-start"), "must not run");
+            return null;
+        })).isInstanceOf(IllegalStateException.class).hasMessageContaining("缺少 upgradeId");
+        assertThat(installRoot.resolve("unexpected-start")).doesNotExist();
+
+        Path target = installRoot.resolve(command.getDecompressPackageName());
+        DsNodeDeployment.markTargetInstalled(target, "upgrade-123", SHA256);
+        assertThat(DsNodeDeployment.withUpgradeOwnership(installRoot, command, () -> "started"))
+                .isEqualTo("started");
+    }
+
+    @Test
+    void addedNodeCannotReserveTheStableLinkAsItsTargetDirectory() {
+        DsUpgradeRequest conflicting = addedRequest(DsUpgradeOperation.PREPARE_NODE).toBuilder()
+                .setStableLink("apache-dolphinscheduler-3.4.3-bin")
+                .build();
+
+        assertThat(deployment.execute(conflicting).getResult()).isEqualTo(DsUpgradeResult.REJECTED);
+        assertThat(installRoot.resolve(conflicting.getTargetInstallDir())).doesNotExist();
+        assertThat(installRoot.resolve(".ds-node-deployments/upgrade-123.properties")).doesNotExist();
     }
 
     @Test

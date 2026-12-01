@@ -36,6 +36,7 @@ import com.datasophon.common.utils.PkgInstallPathUtils;
 import com.datasophon.common.utils.PlaceholderUtils;
 import com.datasophon.common.utils.PropertyUtils;
 import com.datasophon.common.utils.ShellUtils;
+import com.datasophon.grpc.api.DsUpgradeOperation;
 import com.datasophon.grpc.api.DsUpgradeReply;
 import com.datasophon.grpc.api.DsUpgradeRequest;
 import com.datasophon.grpc.api.DsUpgradeResult;
@@ -74,6 +75,10 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.TreeSet;
 import java.util.concurrent.Callable;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.SynchronousQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -116,13 +121,23 @@ public class WorkerCommandGrpcService extends WorkerCommandServiceGrpc.WorkerCom
 
     private static final Logger log = LoggerFactory.getLogger(WorkerCommandGrpcService.class);
 
-    private final DsSchemaMigration dsSchemaMigration = new DsSchemaMigration();
+    private final DsSchemaMigration dsSchemaMigration;
     private final DsNodeDeployment dsNodeDeployment = new DsNodeDeployment();
+    private final ThreadPoolExecutor dsMutationExecutor = new ThreadPoolExecutor(0, 1, 30, TimeUnit.SECONDS,
+            new SynchronousQueue<>(), Thread.ofPlatform().daemon().name("ds-schema-mutation-", 0).factory());
 
     /** 用于反序列化 ServiceRoleRequest.json_payload 的 ObjectMapper（Worker 无 Spring 容器）。 */
     private static final ObjectMapper MAPPER = new ObjectMapper()
             .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false)
             .configure(SerializationFeature.FAIL_ON_EMPTY_BEANS, false);
+
+    public WorkerCommandGrpcService() {
+        this(new DsSchemaMigration());
+    }
+
+    WorkerCommandGrpcService(DsSchemaMigration dsSchemaMigration) {
+        this.dsSchemaMigration = dsSchemaMigration;
+    }
 
     // ─── Phase 1: Ping ────────────────────────────────────────────────────────
 
@@ -419,14 +434,35 @@ public class WorkerCommandGrpcService extends WorkerCommandServiceGrpc.WorkerCom
     @Override
     public void executeDsUpgrade(DsUpgradeRequest request, StreamObserver<DsUpgradeReply> obs) {
         Context context = Context.current();
+        if (request.getOperation() == DsUpgradeOperation.MIGRATE_SCHEMA
+                || request.getOperation() == DsUpgradeOperation.INITIALIZE_SCHEMA) {
+            try {
+                dsMutationExecutor.execute(context.wrap(() -> replyToDsUpgrade(request, obs, context)));
+            } catch (RejectedExecutionException e) {
+                obs.onNext(DsUpgradeReply.newBuilder().setUpgradeId(request.getUpgradeId())
+                        .setTargetPackageSha256(request.getTargetPackageSha256())
+                        .setResult(DsUpgradeResult.REJECTED).setDetail("Worker schema mutation executor is busy").build());
+                obs.onCompleted();
+            }
+            return;
+        }
+        replyToDsUpgrade(request, obs, context);
+    }
+
+    private void replyToDsUpgrade(DsUpgradeRequest request, StreamObserver<DsUpgradeReply> obs, Context context) {
         DsUpgradeReply reply;
         try {
             reply = switch (request.getOperation()) {
                 case PREPARE_NODE, RESTORE_NODE -> dsNodeDeployment.execute(request, context::isCancelled);
-                case INSPECT_SCHEMA, VERIFY_MIGRATION_QUIESCENCE -> dsSchemaMigration.execute(dsNodeDeployment.resolveInspectionSource(request),
-                        log, context::isCancelled);
+                case INSPECT_SCHEMA, VERIFY_MIGRATION_QUIESCENCE, MIGRATE_SCHEMA ->
+                    dsNodeDeployment.withInspectionSource(request,
+                            resolved -> dsSchemaMigration.execute(resolved, log, context::isCancelled));
                 default -> dsSchemaMigration.execute(request, log, context::isCancelled);
             };
+        } catch (DsNodeDeployment.RejectedException e) {
+            reply = DsUpgradeReply.newBuilder().setUpgradeId(request.getUpgradeId())
+                    .setTargetPackageSha256(request.getTargetPackageSha256())
+                    .setResult(DsUpgradeResult.REJECTED).setDetail(e.getMessage()).build();
         } catch (Exception e) {
             log.error("DolphinScheduler upgrade RPC failed ({})", e.getClass().getSimpleName());
             reply = DsUpgradeReply.newBuilder()

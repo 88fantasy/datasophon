@@ -34,6 +34,7 @@ import com.datasophon.worker.strategy.DsNodeDeployment;
 import com.datasophon.worker.utils.TaskConstants;
 
 import java.io.File;
+import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -193,7 +194,7 @@ public class InstallServiceHandler {
         return !md5.equalsIgnoreCase(content);
     }
 
-    private void validatePinnedInstall(InstallServiceRoleCommand command, String upgradeId, String expectedSha256) {
+    private void validatePinnedInstall(InstallServiceRoleCommand command, String upgradeId, String expectedSha256) throws IOException {
         boolean hasUpgradeId = upgradeId != null && !upgradeId.isBlank();
         boolean hasExpectedSha = expectedSha256 != null && !expectedSha256.isBlank();
         if (hasUpgradeId && (!isDsInstall(command) || !hasExpectedSha)) {
@@ -202,13 +203,8 @@ public class InstallServiceHandler {
         if (hasExpectedSha && !SHA256.matcher(expectedSha256).matches()) {
             throw new IllegalArgumentException("expectedPackageSha256 必须是 64 位十六进制 SHA-256");
         }
-        if (isDsInstall(command) && !hasUpgradeId && hasExpectedSha) {
-            Path installDir = Paths.get(Constants.INSTALL_PATH, command.getNormalPkgDir());
-            Path marker = installDir.resolve(DsNodeDeployment.OWNER_MARKER);
-            if (!Files.notExists(marker, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
-                throw new IllegalArgumentException("DS 安装目标带有升级尝试标记，当前命令缺少 upgradeId");
-            }
-        }
+        DsNodeDeployment.rejectMissingUpgradeIdForAttempt(Paths.get(Constants.INSTALL_PATH), command.getServiceName(),
+                upgradeId, expectedSha256, command.getNormalPkgDir());
     }
 
     private boolean isDsInstall(InstallServiceRoleCommand command) {

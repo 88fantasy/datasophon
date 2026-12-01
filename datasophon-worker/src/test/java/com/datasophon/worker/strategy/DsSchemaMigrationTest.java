@@ -24,9 +24,11 @@ package com.datasophon.worker.strategy;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -46,6 +48,7 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.Statement;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -68,6 +71,42 @@ class DsSchemaMigrationTest {
         if (url != null) {
             System.setProperty("commonPropertiesLocation", url.getPath());
         }
+    }
+
+    @Test
+    void missingProcessReceiptReturnsUncertainAndBlocksTheDatabaseAfterRestart(@TempDir Path receiptRoot) throws Exception {
+        Path sourceDir = installedProgram("3.4.1");
+        String fingerprint = "b".repeat(64);
+        DsSchemaMigration.DatabaseAccess database = (settings, expected, operation) -> operation.execute(
+                schemaConnectionUnchecked(coreTables(), "3.4.1"), fingerprint);
+        DsSchemaMigration migration = new DsSchemaMigration(
+                installDir -> settings(), database,
+                (name, sha, installDir, version, id, logger) -> stagedPackage(receiptRoot, installDir, version),
+                (target, configDir, settings, cancelled, observer) -> {
+                    observer.started(new DsSchemaMigration.ProcessIdentity(98765L, 1000L));
+                    try (var receipts = Files.list(receiptRoot.resolve(".ds-schema-upgrades"))) {
+                        for (Path receipt : receipts.filter(path -> path.toString().endsWith(".properties")).toList()) {
+                            Files.delete(receipt);
+                        }
+                    }
+                    return new DsSchemaMigration.ScriptOutcome(true, false, -1);
+                }, new DsSchemaMigration.ReceiptStore(receiptRoot));
+        DsUpgradeRequest mutation = migrationRequest("3.4.1", "3.4.1").toBuilder()
+                .setUpgradeId("lost-process-receipt")
+                .setCurrentInstallDir(sourceDir.getFileName().toString())
+                .clearBlockedSourceRanges().build();
+
+        DsUpgradeReply result = assertTimeoutPreemptively(Duration.ofSeconds(3),
+                () -> migration.execute(mutation, LoggerFactory.getLogger(getClass())));
+        assertThat(result.getResult()).isEqualTo(DsUpgradeResult.INDETERMINATE);
+        assertThat(result.getDetail()).contains("receipt could not be read");
+        DsSchemaMigration rebuilt = readOnlyMigration(database, new DsSchemaMigration.ReceiptStore(receiptRoot));
+        assertThat(rebuilt.verifyInstalledSchema(sourceDir.toFile(), LoggerFactory.getLogger(getClass())).isSuccess())
+                .isFalse();
+        DsUpgradeReply quiescence = rebuilt.execute(
+                quiescenceRequest(sourceDir.getFileName().toString(), mutation.getUpgradeId(), true),
+                LoggerFactory.getLogger(getClass()));
+        assertThat(quiescence.getResult()).isEqualTo(DsUpgradeResult.INDETERMINATE);
     }
 
     private final List<Path> installDirectories = new ArrayList<>();
@@ -269,6 +308,8 @@ class DsSchemaMigrationTest {
 
             assertThat(inspection.getResult()).isEqualTo(DsUpgradeResult.INDETERMINATE);
             assertThat(quiescence.getResult()).isEqualTo(DsUpgradeResult.INDETERMINATE);
+            assertThat(rebuilt.verifyInstalledSchema(sourceDir.toFile(), LoggerFactory.getLogger(getClass()))
+                    .isSuccess()).isFalse();
             assertThat(scriptRuns).hasValue(1);
         } finally {
             Process process = launchedProcess.get();
@@ -305,6 +346,17 @@ class DsSchemaMigrationTest {
         DsSchemaMigration rebuilt = readOnlyMigration(
                 (settings, expected, operation) -> operation.execute(connection, "b".repeat(64)), receiptStore);
 
+        Statement statement = connection.createStatement();
+        String processList = "SELECT ID = CONNECTION_ID() AS lock_session, USER, DB FROM information_schema.PROCESSLIST";
+        Map<String, Object> lockSession = Map.of("lock_session", 1, "USER", settings().username(),
+                "DB", connection.getCatalog());
+        ResultSet busySessions = rows(List.of(lockSession,
+                Map.of("lock_session", 0, "USER", settings().username(), "DB", connection.getCatalog())));
+        ResultSet quietSessions = rows(List.of(lockSession));
+        doReturn(busySessions, quietSessions).when(statement).executeQuery(processList);
+        DsUpgradeReply writerSessionStillOpen = rebuilt.execute(
+                quiescenceRequest(sourceDir.getFileName().toString(), upgradeId, true),
+                LoggerFactory.getLogger(getClass()));
         DsUpgradeReply quiescence = rebuilt.execute(
                 quiescenceRequest(sourceDir.getFileName().toString(), upgradeId, true),
                 LoggerFactory.getLogger(getClass()));
@@ -323,6 +375,8 @@ class DsSchemaMigrationTest {
                 LoggerFactory.getLogger(getClass()));
 
         assertThat(failedMigration.getResult()).isEqualTo(DsUpgradeResult.INDETERMINATE);
+        assertThat(writerSessionStillOpen.getResult()).isEqualTo(DsUpgradeResult.INDETERMINATE);
+        assertThat(writerSessionStillOpen.getDetail()).contains("database session exit");
         assertThat(quiescence.getResult()).isEqualTo(DsUpgradeResult.MIGRATION_QUIESCENT);
         assertThat(quiescence.getDetail()).isNotBlank();
         assertThat(inspection.getResult()).isEqualTo(DsUpgradeResult.REJECTED);

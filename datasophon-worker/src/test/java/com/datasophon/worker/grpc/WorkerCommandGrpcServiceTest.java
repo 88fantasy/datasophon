@@ -26,7 +26,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.spy;
 
 import com.datasophon.common.Constants;
 import com.datasophon.common.command.ServiceRoleOperateCommand;
@@ -43,12 +46,14 @@ import com.datasophon.grpc.api.GetLogRequest;
 import com.datasophon.grpc.api.PingRequest;
 import com.datasophon.grpc.api.ServiceRoleRequest;
 import com.datasophon.grpc.api.WorkerCommandServiceGrpc;
+import com.datasophon.worker.strategy.DsSchemaMigration;
 
 import java.io.IOException;
 import java.net.URL;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.AfterEach;
@@ -93,6 +98,7 @@ class WorkerCommandGrpcServiceTest {
     private Server server;
     private ManagedChannel channel;
     private WorkerCommandServiceGrpc.WorkerCommandServiceBlockingStub stub;
+    private DsSchemaMigration schemaMigration;
     private final Path nodeLockDirectory = Path.of(Constants.INSTALL_PATH, ".ds-node-deployments");
     private boolean nodeLockDirectoryExisted;
     private boolean nodeLockFileExisted;
@@ -104,9 +110,10 @@ class WorkerCommandGrpcServiceTest {
         Files.createDirectories(Path.of(Constants.INSTALL_PATH));
         nodeLockDirectoryExisted = Files.exists(nodeLockDirectory);
         nodeLockFileExisted = Files.exists(nodeLockDirectory.resolve("operation.lock"));
+        schemaMigration = spy(new DsSchemaMigration());
         server = InProcessServerBuilder.forName(SERVER_NAME)
                 .directExecutor()
-                .addService(new WorkerCommandGrpcService())
+                .addService(new WorkerCommandGrpcService(schemaMigration))
                 .build()
                 .start();
         channel = InProcessChannelBuilder.forName(SERVER_NAME)
@@ -287,6 +294,39 @@ class WorkerCommandGrpcServiceTest {
 
         assertThat(reply.getResult()).isEqualTo(DsUpgradeResult.REJECTED);
         assertThat(reply.getDetail()).contains("operation");
+    }
+
+    @Test
+    void schemaMutationDoesNotOccupyTheRpcExecutorOrQueueAnotherWriter() throws Exception {
+        DsUpgradeRequest request = DsUpgradeRequest.newBuilder()
+                .setOperation(DsUpgradeOperation.INITIALIZE_SCHEMA).setUpgradeId("first-writer").build();
+        CountDownLatch writerStarted = new CountDownLatch(1);
+        CountDownLatch writerFinished = new CountDownLatch(1);
+        DsUpgradeReply firstReply = DsUpgradeReply.newBuilder().setUpgradeId(request.getUpgradeId())
+                .setResult(DsUpgradeResult.SCHEMA_INITIALIZED).build();
+        doAnswer(call -> {
+            writerStarted.countDown();
+            if (!writerFinished.await(5, TimeUnit.SECONDS)) {
+                throw new AssertionError("schema writer was not released");
+            }
+            return firstReply;
+        }).when(schemaMigration).execute(eq(request), any(), any());
+
+        var first = WorkerCommandServiceGrpc.newFutureStub(channel).withDeadlineAfter(8, TimeUnit.SECONDS)
+                .executeDsUpgrade(request);
+        try {
+            assertThat(writerStarted.await(3, TimeUnit.SECONDS)).isTrue();
+            assertThat(first.isDone()).isFalse();
+            assertThat(stub.withDeadlineAfter(2, TimeUnit.SECONDS).ping(PingRequest.getDefaultInstance())
+                    .getExecResult()).isTrue();
+            DsUpgradeReply other = stub.withDeadlineAfter(2, TimeUnit.SECONDS).executeDsUpgrade(
+                    request.toBuilder().setUpgradeId("second-writer").build());
+            assertThat(other.getResult()).isEqualTo(DsUpgradeResult.REJECTED);
+            assertThat(other.getDetail()).contains("executor is busy");
+        } finally {
+            writerFinished.countDown();
+        }
+        assertThat(first.get(3, TimeUnit.SECONDS)).isEqualTo(firstReply);
     }
 
     @Test
