@@ -61,6 +61,7 @@ import com.datasophon.dao.entity.ClusterServiceRoleInstanceWebuis;
 import com.datasophon.dao.entity.DsUpgradeAttemptEntity;
 import com.datasophon.dao.entity.FrameServiceEntity;
 import com.datasophon.dao.entity.FrameServiceRoleEntity;
+import com.datasophon.dao.enums.ClusterArchType;
 import com.datasophon.dao.enums.ServiceRoleState;
 import com.datasophon.grpc.api.DsNodeKind;
 import com.datasophon.grpc.api.DsUpgradeOperation;
@@ -85,6 +86,7 @@ import org.springframework.stereotype.Service;
 
 import com.alibaba.fastjson2.JSON;
 import com.alibaba.fastjson2.JSONArray;
+import com.alibaba.fastjson2.JSONException;
 import com.alibaba.fastjson2.JSONObject;
 
 import cn.hutool.core.util.IdUtil;
@@ -124,7 +126,7 @@ public class DsUpgradeService {
             throw new BusinessException("DS 服务实例缺少当前版本定义，不能推断旧程序目录");
         }
 
-        ClusterInfoEntity cluster = clusters.getById(clusterId);
+        ClusterInfoEntity cluster = requirePhysicalCluster(clusterId);
         FrameServiceEntity source = frameServices.getById(instance.getFrameServiceId());
         FrameServiceEntity target = frameServices.getById(request.getTargetFrameServiceId());
         validateDefinitions(cluster, source, target);
@@ -240,10 +242,7 @@ public class DsUpgradeService {
                 || !isDs(instance.getServiceName())) {
             throw new BusinessException("DS 服务实例不存在或不属于指定集群");
         }
-        ClusterInfoEntity cluster = clusters.getById(clusterId);
-        if (cluster == null || cluster.getArchType() != com.datasophon.dao.enums.ClusterArchType.physical) {
-            throw new BusinessException("DS 升级验收仅支持物理集群");
-        }
+        requirePhysicalCluster(clusterId);
         DsUpgradeAttemptEntity attempt = attempts.findCurrentByInstance(clusterId, serviceInstanceId);
         return attempt == null ? null : DsUpgradeStatusResponse.from(attempt);
     }
@@ -256,11 +255,47 @@ public class DsUpgradeService {
         return DsUpgradeStatusResponse.from(attempt);
     }
 
+    public DsUpgradeStatusResponse cancel(Integer clusterId, String upgradeId, String username) {
+        DsUpgradeAttemptEntity attempt = requireRecoveryAttempt(clusterId, upgradeId, "UPGRADE", username);
+        return attempts.withRollbackExecutionLock(attempt.getServiceInstanceId(), () -> DsUpgradeStatusResponse.from(
+                attempts.cancelPrepared(clusterId, attempt.getServiceInstanceId(), upgradeId, username.trim())));
+    }
+
+    public DsUpgradeStatusResponse closeFailedInstall(Integer clusterId, String upgradeId, Boolean confirmed, String username) {
+        if (!Boolean.TRUE.equals(confirmed)) {
+            throw new BusinessException("必须明确确认收口 DS 失败新装尝试");
+        }
+        DsUpgradeAttemptEntity attempt = requireRecoveryAttempt(clusterId, upgradeId, "INSTALL", username);
+        return attempts.withRollbackExecutionLock(attempt.getServiceInstanceId(), () -> DsUpgradeStatusResponse.from(
+                attempts.closeFailedInstall(clusterId, attempt.getServiceInstanceId(), upgradeId, username.trim())));
+    }
+
+    private DsUpgradeAttemptEntity requireRecoveryAttempt(Integer clusterId, String upgradeId, String operationKind,
+                                                          String username) {
+        DsUpgradeAttemptEntity attempt = requireAttempt(upgradeId);
+        if (!Objects.equals(attempt.getClusterId(), clusterId) || !operationKind.equals(attempt.getOperationKind())
+                || StringUtils.isBlank(username)) {
+            throw new BusinessException("DS 收口请求的集群、尝试类型或操作人不匹配");
+        }
+        return attempt;
+    }
+
     public DsUpgradeStatusResponse accept(Integer clusterId, String upgradeId, Boolean confirmed, String username) {
+        DsUpgradeAttemptEntity attempt = requireAcceptanceAttempt(clusterId, upgradeId);
+        return attempts.withRollbackExecutionLock(attempt.getServiceInstanceId(),
+                () -> acceptLocked(clusterId, upgradeId, confirmed, username));
+    }
+
+    private DsUpgradeAttemptEntity requireAcceptanceAttempt(Integer clusterId, String upgradeId) {
         DsUpgradeAttemptEntity attempt = requireAttempt(upgradeId);
         if (!Objects.equals(attempt.getClusterId(), clusterId) || !"UPGRADE".equals(attempt.getOperationKind())) {
             throw new BusinessException("DS 升级尝试不属于指定集群或不是升级操作");
         }
+        return attempt;
+    }
+
+    private DsUpgradeStatusResponse acceptLocked(Integer clusterId, String upgradeId, Boolean confirmed, String username) {
+        DsUpgradeAttemptEntity attempt = requireAcceptanceAttempt(clusterId, upgradeId);
         if (DsUpgradePhase.valueOf(attempt.getPhase()) != DsUpgradePhase.AWAITING_ACCEPTANCE
                 || !Objects.equals(attempt.getActiveServiceInstanceId(), attempt.getServiceInstanceId())
                 || !Boolean.TRUE.equals(confirmed) || StringUtils.isBlank(username)) {
@@ -355,7 +390,7 @@ public class DsUpgradeService {
         attempt.setRoleSnapshotJson("{\"source\":[],\"target\":[]}");
         attempt.setNodeStateJson("{}");
         attempt.setOperationHistoryJson("[]");
-        attempts.create(attempt);
+        attempts.createInstallAfterAdmission(attempt);
     }
 
     public void verifySourceBeforeMutation(DsUpgradeAttemptEntity attempt) {
@@ -611,7 +646,22 @@ public class DsUpgradeService {
             role = new JSONObject();
             node.put(roleName == null ? "_service" : roleName, role);
         }
-        role.put(operation, result);
+        boolean recoveringOriginal = "RECOVER_NODE_ORIGINAL_STATE".equals(operation);
+        role.put(recoveringOriginal ? "PREPARE_NODE" : operation, result);
+        if (("PREPARE_NODE".equals(operation) || recoveringOriginal) && "NODE_PREPARED".equals(result)) {
+            if (roleName != null || reply == null || reply.getResult() != DsUpgradeResult.NODE_PREPARED
+                    || !upgradeId.equals(reply.getUpgradeId())
+                    || !StringUtils.equalsIgnoreCase(attempt.getTargetPackageSha256(), reply.getTargetPackageSha256())
+                    || !nodeReceiptMatches(attempt, hostname, DsUpgradeOperation.PREPARE_NODE, reply)) {
+                throw new BusinessException("DS 节点准备回执与固定尝试不匹配");
+            }
+            JSONObject original = JSON.parseObject(reply.getNodeStateJson());
+            JSONObject saved = role.getJSONObject("nodeOriginalState");
+            if (saved != null && !saved.equals(original)) {
+                throw new BusinessException("DS 节点原状与已保存证据冲突");
+            }
+            role.put("nodeOriginalState", original);
+        }
 
         List<JSONObject> history = parseHistory(attempt.getOperationHistoryJson());
         JSONObject event = new JSONObject();
@@ -736,6 +786,47 @@ public class DsUpgradeService {
         service.put("nodeOriginalState", JSON.parseObject(reply.getNodeStateJson()));
         attempts.updateReceipts(upgradeId, JSON.toJSONString(nodes), attempt.getOperationHistoryJson(),
                 attempt.getLastReceiptJson(), attempt.getLastOperation(), attempt.getLastResult(), "");
+    }
+
+    private void recoverPreparedNodeEvidence(DsUpgradeAttemptEntity attempt, String hostname) {
+        JSONObject node = parseObjectOrEmpty(attempt.getNodeStateJson()).getJSONObject(hostname);
+        JSONObject service = node == null ? null : node.getJSONObject("_service");
+        if (service == null || service.getJSONObject("nodeOriginalState") != null) {
+            return;
+        }
+        DsUpgradeReply recovered = null;
+        for (JSONObject event : parseHistory(attempt.getOperationHistoryJson())) {
+            if (!"PREPARE_NODE".equals(event.getString("operation"))
+                    || !hostname.equals(event.getString("hostname"))
+                    || !"NODE_PREPARED".equals(event.getString("result"))) {
+                continue;
+            }
+            JSONObject receipt = event.getJSONObject("receipt");
+            if (receipt == null) {
+                continue;
+            }
+            try {
+                DsUpgradeReply candidate = DsUpgradeReply.newBuilder()
+                        .setUpgradeId(receipt.getString("upgradeId"))
+                        .setTargetPackageSha256(receipt.getString("targetPackageSha256"))
+                        .setResult(DsUpgradeResult.NODE_PREPARED)
+                        .setNodeKind(DsNodeKind.valueOf(receipt.getString("nodeKind")))
+                        .setNodeStateJson(receipt.getString("nodeStateJson")).build();
+                if (!attempt.getUpgradeId().equals(candidate.getUpgradeId())
+                        || !attempt.getTargetPackageSha256().equalsIgnoreCase(candidate.getTargetPackageSha256())
+                        || !nodeReceiptMatches(attempt, hostname, DsUpgradeOperation.PREPARE_NODE, candidate)
+                        || recovered != null && !recovered.equals(candidate)) {
+                    throw new BusinessException("DS 历史节点回执冲突，拒绝补录原状");
+                }
+                recovered = candidate;
+            } catch (IllegalArgumentException | NullPointerException e) {
+                throw new BusinessException("DS 历史节点回执不完整，拒绝补录原状");
+            }
+        }
+        if (recovered == null) {
+            throw new BusinessException("DS 历史节点原状证据缺失，拒绝恢复");
+        }
+        recordOperation(attempt.getUpgradeId(), "RECOVER_NODE_ORIGINAL_STATE", hostname, null, "NODE_PREPARED", recovered);
     }
 
     public boolean beginTargetRoleMetadataSave(DsUpgradeAttemptEntity attempt, ServiceRoleInfo role) {
@@ -1164,18 +1255,6 @@ public class DsUpgradeService {
         return request.build();
     }
 
-    public void confirmRollbackStarted(String upgradeId, String user) {
-        attempts.beginRollbackAfterAdmission(upgradeId);
-    }
-
-    public void finishRollbackStop(String upgradeId, String user, String result) {
-        attempts.finishRollbackStop(upgradeId, user, new Date(), "ROLLBACK_STOP_TARGET", result);
-    }
-
-    public void beginBackupRestore(String upgradeId, String user) {
-        attempts.beginBackupRestore(upgradeId, user, new Date());
-    }
-
     public DsUpgradeStatusResponse confirmRollbackStop(Integer clusterId, String upgradeId,
                                                        Boolean confirmed, String username) {
         DsUpgradeAttemptEntity attempt = requireAttempt(upgradeId);
@@ -1197,11 +1276,15 @@ public class DsUpgradeService {
                 || phase == DsUpgradePhase.ROLLBACK_STARTING_OLD || phase == DsUpgradePhase.ROLLED_BACK) {
             return DsUpgradeStatusResponse.from(attempt);
         }
-        if (attempts.findActive(attempt.getServiceInstanceId()) != null
-                && !Objects.equals(attempts.findActive(attempt.getServiceInstanceId()).getUpgradeId(), upgradeId)) {
+        if (phase == DsUpgradePhase.PREPARED || phase.isTerminal()) {
+            throw new BusinessException("DS 升级尚未进入可回滚阶段");
+        }
+        requireRollbackNodePlan(attempt);
+        DsUpgradeAttemptEntity active = attempts.findActive(attempt.getServiceInstanceId());
+        if (active != null && !Objects.equals(active.getUpgradeId(), upgradeId)) {
             throw new BusinessException("该 DS 实例已有其他未收口尝试，不能开始回滚");
         }
-        confirmRollbackStarted(upgradeId, username);
+        attempts.beginRollbackAfterAdmission(upgradeId);
         attempt = requireAttempt(upgradeId);
         List<ServiceRoleInfo> sources = sourceRoles(attempt);
         List<ServiceRoleInfo> targets = targetRoles(attempt);
@@ -1249,7 +1332,7 @@ public class DsUpgradeService {
             stopWithFailure(upgradeId, true, "ROLLBACK_INSPECT_SCHEMA", "INDETERMINATE");
             throw new BusinessException("DS 数据库身份或迁移静默状态无法证明，回滚停止关口保持关闭");
         }
-        finishRollbackStop(upgradeId, username,
+        attempts.finishRollbackStop(upgradeId, username, new Date(), "ROLLBACK_STOP_TARGET",
                 targetsToStop.isEmpty() ? "NO_TARGET_START_DISPATCHED" : "DS_STOP_VERIFIED");
         return DsUpgradeStatusResponse.from(requireAttempt(upgradeId));
     }
@@ -1372,23 +1455,24 @@ public class DsUpgradeService {
         if (phase == DsUpgradePhase.ROLLED_BACK) {
             return DsUpgradeStatusResponse.from(attempt);
         }
+        JSONObject plan = phase == DsUpgradePhase.ROLLBACK_STARTING_OLD ? null : requireRollbackNodePlan(attempt);
         List<ServiceRoleInfo> sources = sourceRoles(attempt);
         List<ServiceRoleInfo> targets = targetRoles(attempt);
         ServiceRoleInfo sourceMaster = sourceMaster(attempt);
         if (phase == DsUpgradePhase.ROLLBACK_WAIT_BACKUP_RESTORE) {
-            beginBackupRestore(upgradeId, username);
+            attempts.beginBackupRestore(upgradeId, username, new Date());
         }
         attempt = requireAttempt(upgradeId);
 
-        if (phase != DsUpgradePhase.ROLLBACK_STARTING_OLD) {
+        if (plan != null) {
+            for (String hostname : new TreeSet<>(plan.keySet())) {
+                if ("NODE_PREPARED".equals(operationState(attempt, hostname, "_service", "PREPARE_NODE"))) {
+                    recoverPreparedNodeEvidence(requireAttempt(upgradeId), hostname);
+                }
+            }
             Map<String, ServiceRoleInfo> targetRoleByHost = new HashMap<>();
             for (ServiceRoleInfo role : targets) {
                 targetRoleByHost.putIfAbsent(role.getHostname(), role);
-            }
-            JSONObject plan = parseObjectOrEmpty(attempt.getNodePlanJson());
-            if (plan.isEmpty()) {
-                stopWithFailure(upgradeId, true, "RESTORE_NODE", "INDETERMINATE");
-                throw new BusinessException("DS 固定节点计划缺失，拒绝推断回滚范围");
             }
             for (String hostname : new TreeSet<>(plan.keySet())) {
                 String prepared = operationState(attempt, hostname, "_service", "PREPARE_NODE");
@@ -1441,7 +1525,10 @@ public class DsUpgradeService {
             attempts.transition(upgradeId, DsUpgradePhase.ROLLBACK_RESTORING_NODES,
                     DsUpgradePhase.ROLLBACK_STARTING_OLD, "ROLLBACK_START_OLD", "IN_PROGRESS", "");
         }
-        for (ServiceRoleInfo role : sources) {
+        List<ServiceRoleInfo> orderedSources = new ArrayList<>(sources);
+        orderedSources.sort(Comparator.comparing(ServiceRoleInfo::getSortNum,
+                Comparator.nullsLast(Comparator.naturalOrder())));
+        for (ServiceRoleInfo role : orderedSources) {
             role.setCommandType(CommandType.START_SERVICE);
             role.setUpgradeId(null);
             role.setExpectedPackageSha256(null);
@@ -1483,10 +1570,6 @@ public class DsUpgradeService {
         }
         attempts.finishRollback(upgradeId);
         return DsUpgradeStatusResponse.from(requireAttempt(upgradeId));
-    }
-
-    public void confirmBackupRestored(String upgradeId, String user) {
-        attempts.setRollbackConfirmation(upgradeId, user, new Date(), true);
     }
 
     public void assertCommandAllowed(Integer serviceInstanceId, String commandId, CommandType commandType) {
@@ -1682,8 +1765,16 @@ public class DsUpgradeService {
         return attempt;
     }
 
+    private ClusterInfoEntity requirePhysicalCluster(Integer clusterId) {
+        ClusterInfoEntity cluster = clusters.getById(clusterId);
+        if (cluster == null || cluster.getArchType() != ClusterArchType.physical) {
+            throw new BusinessException("DS 升级仅支持物理集群");
+        }
+        return cluster;
+    }
+
     private void validateDefinitions(ClusterInfoEntity cluster, FrameServiceEntity source, FrameServiceEntity target) {
-        if (cluster == null || source == null || target == null
+        if (source == null || target == null
                 || !isDs(source.getServiceName()) || !isDs(target.getServiceName())
                 || !Objects.equals(cluster.getClusterFrame(), source.getFrameCode())
                 || !Objects.equals(cluster.getClusterFrame(), target.getFrameCode())) {
@@ -1850,6 +1941,18 @@ public class DsUpgradeService {
         if (!Objects.equals(clusterId, attempt.getClusterId()) || !"UPGRADE".equals(attempt.getOperationKind())) {
             throw new BusinessException("DS 回滚尝试不属于指定集群或不是升级操作");
         }
+    }
+
+    private JSONObject requireRollbackNodePlan(DsUpgradeAttemptEntity attempt) {
+        try {
+            JSONObject plan = parseObjectOrEmpty(attempt.getNodePlanJson());
+            if (!plan.isEmpty()) {
+                return plan;
+            }
+        } catch (JSONException ignored) {
+            // Invalid persisted data cannot be used to infer the rollback scope.
+        }
+        throw new BusinessException("DS 固定节点计划缺失或无效，拒绝开始回滚");
     }
 
     private DsUpgradeReply inspectSchema(DsUpgradeAttemptEntity attempt, ServiceRoleInfo master, String operation) {

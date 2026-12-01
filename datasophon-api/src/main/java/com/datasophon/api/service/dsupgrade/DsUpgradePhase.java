@@ -37,6 +37,7 @@ public enum DsUpgradePhase {
     STOPPING_OPERATOR,
     STOPPED_OPERATOR,
     SUCCEEDED,
+    CANCELLED,
     FAILED,
     INDETERMINATE,
     ROLLBACK_STOPPING_TARGET,
@@ -46,6 +47,6 @@ public enum DsUpgradePhase {
     ROLLED_BACK;
 
     public boolean isTerminal() {
-        return this == SUCCEEDED || this == ROLLED_BACK;
+        return this == SUCCEEDED || this == ROLLED_BACK || this == CANCELLED;
     }
 }

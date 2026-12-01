@@ -58,6 +58,7 @@ import com.datasophon.grpc.api.DsUpgradeReply;
 import com.datasophon.grpc.api.DsUpgradeRequest;
 import com.datasophon.grpc.api.DsUpgradeResult;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -104,6 +105,27 @@ class DsUpgradeMixedNodeRollbackTest {
     }
 
     @Test
+    void backupRestoreRecoversHistoricallyHalfWrittenNodeStateBeforeAnyRestoreRpc() throws Exception {
+        assertBackupRestoreFromPhase(DsUpgradePhase.ROLLBACK_RESTORING_NODES, null, null, null,
+                new LegacyPrepareEvidence(List.of(prepareEvent(EXISTING_HOST, originalState(EXISTING_HOST))), null));
+    }
+
+    @Test
+    void conflictingHistoricalNodeStatesBlockAllRestoreRpcs() throws Exception {
+        JSONObject conflicting = JSON.parseObject(originalState(EXISTING_HOST));
+        conflicting.put("originalLinkTarget", "/another/dolphinscheduler-3.4.1");
+        assertBackupRestoreFromPhase(DsUpgradePhase.ROLLBACK_RESTORING_NODES, null, null, null,
+                new LegacyPrepareEvidence(List.of(prepareEvent(EXISTING_HOST, originalState(EXISTING_HOST)),
+                        prepareEvent(EXISTING_HOST, conflicting.toJSONString())), "历史节点回执冲突"));
+    }
+
+    @Test
+    void historicalReceiptFromAnotherHostCannotUnblockAnyRestoreRpc() throws Exception {
+        assertBackupRestoreFromPhase(DsUpgradePhase.ROLLBACK_RESTORING_NODES, null, null, null,
+                new LegacyPrepareEvidence(List.of(prepareEvent(ADDED_HOST, originalState(ADDED_HOST))), "历史节点原状证据缺失"));
+    }
+
+    @Test
     void oldRoleAlreadyRunningAfterLostStartReceiptIsNotStartedAgain() throws Exception {
         assertBackupRestoreFromPhase(DsUpgradePhase.ROLLBACK_STARTING_OLD, "IN_PROGRESS", ExecResult.success("running"), null);
     }
@@ -111,6 +133,44 @@ class DsUpgradeMixedNodeRollbackTest {
     @Test
     void oldRoleKnownStoppedAfterFailedStartCanResume() throws Exception {
         assertBackupRestoreFromPhase(DsUpgradePhase.ROLLBACK_STARTING_OLD, "IN_PROGRESS", ExecResult.error("DS_STOP_VERIFIED"), null);
+    }
+
+    @Test
+    void successfulPrepareWritesTheOriginalStateAndTheHistoryInOneUpdate() {
+        DsUpgradeAttemptEntity attempt = attempt();
+        attempt.setNodeStateJson("{}");
+        DsUpgradeAttemptStore attempts = mock(DsUpgradeAttemptStore.class);
+        when(attempts.findByUpgradeId(UPGRADE_ID)).thenReturn(attempt);
+        DsUpgradeService service = new DsUpgradeService(attempts, mock(ClusterServiceInstanceService.class),
+                mock(ClusterServiceRoleInstanceService.class), mock(ClusterInfoService.class),
+                mock(FrameServiceService.class), mock(FrameServiceRoleService.class), mock(ClusterHostService.class),
+                mock(WorkerCallAdapter.class), mock(ClusterServiceRoleInstanceWebuisService.class));
+        DsUpgradeReply prepared = DsUpgradeReply.newBuilder().setUpgradeId(UPGRADE_ID)
+                .setTargetPackageSha256(PACKAGE_SHA).setResult(DsUpgradeResult.NODE_PREPARED)
+                .setNodeKind(DsNodeKind.EXISTING).setNodeStateJson(originalState(EXISTING_HOST)).build();
+
+        service.recordOperation(UPGRADE_ID, "PREPARE_NODE", EXISTING_HOST, null, "NODE_PREPARED", prepared);
+
+        ArgumentCaptor<String> state = ArgumentCaptor.forClass(String.class);
+        ArgumentCaptor<String> history = ArgumentCaptor.forClass(String.class);
+        org.mockito.Mockito.verify(attempts).updateReceipts(eq(UPGRADE_ID), state.capture(), history.capture(),
+                anyString(), eq("PREPARE_NODE"), eq("NODE_PREPARED"), eq(""));
+        JSONObject node = JSON.parseObject(state.getValue()).getJSONObject(EXISTING_HOST).getJSONObject("_service");
+        assertThat(node.getString("PREPARE_NODE")).isEqualTo("NODE_PREPARED");
+        assertThat(node.getJSONObject("nodeOriginalState")).isEqualTo(JSON.parseObject(originalState(EXISTING_HOST)));
+        assertThat(JSON.parseArray(history.getValue()).getJSONObject(0).getString("operation")).isEqualTo("PREPARE_NODE");
+
+        org.mockito.Mockito.clearInvocations(attempts);
+        for (DsUpgradeReply invalid : List.of(
+                prepared.toBuilder().setUpgradeId("another-upgrade").build(),
+                prepared.toBuilder().setTargetPackageSha256("c".repeat(64)).build(),
+                prepared.toBuilder().setNodeKind(DsNodeKind.ADDED).build())) {
+            org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.recordOperation(
+                    UPGRADE_ID, "PREPARE_NODE", EXISTING_HOST, null, "NODE_PREPARED", invalid))
+                    .hasMessageContaining("固定尝试不匹配");
+        }
+        org.mockito.Mockito.verify(attempts, org.mockito.Mockito.never()).updateReceipts(
+                anyString(), anyString(), anyString(), anyString(), anyString(), anyString(), anyString());
     }
 
     @Test
@@ -180,12 +240,60 @@ class DsUpgradeMixedNodeRollbackTest {
         assertBackupRestoreFromPhase(DsUpgradePhase.ROLLBACK_STARTING_OLD, "IN_PROGRESS", ExecResult.error("unavailable"), null);
     }
 
+    @Test
+    void rollbackStartsOldRolesInAscendingSortOrder() throws Exception {
+        DsUpgradeAttemptEntity attempt = attempt();
+        attempt.setPhase(DsUpgradePhase.ROLLBACK_STARTING_OLD.name());
+        attempt.setBackupRestoreConfirmedBy("operator");
+        attempt.setBackupRestoreConfirmedTime(new java.util.Date());
+        DsUpgradeAttemptStore attempts = mock(DsUpgradeAttemptStore.class);
+        when(attempts.findByUpgradeId(UPGRADE_ID)).thenReturn(attempt);
+        when(attempts.withRollbackExecutionLock(eq(SERVICE_INSTANCE_ID), any()))
+                .thenAnswer(invocation -> ((java.util.function.Supplier<?>) invocation.getArgument(1)).get());
+        WorkerCallAdapter worker = mock(WorkerCallAdapter.class);
+        when(worker.executeDsUpgrade(eq(EXISTING_HOST), any(), anyLong())).thenReturn(DsUpgradeReply.newBuilder()
+                .setUpgradeId(UPGRADE_ID).setResult(DsUpgradeResult.SCHEMA_VERSION_READ)
+                .setSchemaVersion("3.4.1").setSchemaFingerprint(FINGERPRINT).build());
+        DsUpgradeService service = spy(new DsUpgradeService(attempts, mock(ClusterServiceInstanceService.class),
+                mock(ClusterServiceRoleInstanceService.class), mock(ClusterInfoService.class),
+                mock(FrameServiceService.class), mock(FrameServiceRoleService.class), mock(ClusterHostService.class),
+                worker, mock(ClusterServiceRoleInstanceWebuisService.class)));
+        ServiceRoleInfo master = role(EXISTING_HOST, "MasterServer", ServiceRoleType.MASTER);
+        master.setSortNum(10);
+        ServiceRoleInfo workerRole = role("old-worker", "Worker", ServiceRoleType.WORKER);
+        workerRole.setSortNum(20);
+        org.mockito.Mockito.doReturn(List.of(workerRole, master)).when(service).sourceRoles(attempt);
+        org.mockito.Mockito.doReturn(List.of()).when(service).targetRoles(attempt);
+        org.mockito.Mockito.doReturn(master).when(service).sourceMaster(attempt);
+
+        List<String> started = new ArrayList<>();
+        try (
+                MockedStatic<ServiceLifecycleUtils> lifecycle = mockStatic(ServiceLifecycleUtils.class);
+                MockedStatic<ServiceCommandUtils> commandUtils = mockStatic(ServiceCommandUtils.class);
+                MockedConstruction<ServiceStatusHandler> status = mockConstruction(ServiceStatusHandler.class,
+                        (handler, context) -> when(handler.handlerRequest(any())).thenReturn(ExecResult.success("running")))) {
+            lifecycle.when(() -> ServiceLifecycleUtils.startService(any(ServiceRoleInfo.class), eq(false)))
+                    .thenAnswer(invocation -> {
+                        ServiceRoleInfo role = invocation.getArgument(0);
+                        started.add(role.getName());
+                        return ExecResult.success("started");
+                    });
+            service.confirmBackupRestored(CLUSTER_ID, UPGRADE_ID, true, "backup-17", "operator");
+        }
+        assertThat(started).containsExactly("MasterServer", "Worker");
+    }
+
     private void assertBackupRestoreFromPhase(DsUpgradePhase phase) throws Exception {
         assertBackupRestoreFromPhase(phase, null, null, null);
     }
 
     private void assertBackupRestoreFromPhase(DsUpgradePhase phase, String previousStart,
                                               ExecResult priorStatus, String previousRestore) throws Exception {
+        assertBackupRestoreFromPhase(phase, previousStart, priorStatus, previousRestore, null);
+    }
+
+    private void assertBackupRestoreFromPhase(DsUpgradePhase phase, String previousStart, ExecResult priorStatus,
+                                              String previousRestore, LegacyPrepareEvidence legacy) throws Exception {
         DsUpgradeAttemptEntity attempt = attempt();
         attempt.setPhase(phase.name());
         attempt.setBackupRestoreConfirmedBy("operator");
@@ -196,6 +304,10 @@ class DsUpgradeMixedNodeRollbackTest {
         }
         if (previousRestore != null) {
             initialNodes.getJSONObject(EXISTING_HOST).getJSONObject("_service").put("RESTORE_NODE", previousRestore);
+        }
+        if (legacy != null) {
+            initialNodes.getJSONObject(EXISTING_HOST).getJSONObject("_service").remove("nodeOriginalState");
+            attempt.setOperationHistoryJson(JSON.toJSONString(legacy.events()));
         }
         attempt.setNodeStateJson(initialNodes.toJSONString());
         DsUpgradeAttemptStore attempts = mock(DsUpgradeAttemptStore.class);
@@ -257,6 +369,9 @@ class DsUpgradeMixedNodeRollbackTest {
                     String hostname = invocation.getArgument(0);
                     DsUpgradeRequest request = invocation.getArgument(1);
                     if (request.getOperation() == DsUpgradeOperation.RESTORE_NODE) {
+                        if (legacy != null) {
+                            assertRecoveredOriginalState(attempt);
+                        }
                         DsNodeKind kind = request.getNodeKind();
                         return DsUpgradeReply.newBuilder().setUpgradeId(UPGRADE_ID)
                                 .setResult(DsUpgradeResult.NODE_RESTORED)
@@ -280,6 +395,18 @@ class DsUpgradeMixedNodeRollbackTest {
             lifecycle.when(() -> ServiceLifecycleUtils.startService(sourceMaster, false))
                     .thenReturn(ExecResult.success("started"));
 
+            if (legacy != null && legacy.rejection() != null) {
+                org.assertj.core.api.Assertions.assertThatThrownBy(() -> upgrades.confirmBackupRestored(
+                        CLUSTER_ID, UPGRADE_ID, true, "backup-17", "operator"))
+                        .hasMessageContaining(legacy.rejection());
+                org.mockito.Mockito.verifyNoInteractions(workerCalls);
+                lifecycle.verifyNoInteractions();
+                assertThat(attempt.getPhase()).isEqualTo(DsUpgradePhase.ROLLBACK_RESTORING_NODES.name());
+                JSONObject master = JSON.parseObject(attempt.getNodeStateJson()).getJSONObject(EXISTING_HOST)
+                        .getJSONObject("_service");
+                assertThat(master.getJSONObject("nodeOriginalState")).isNull();
+                return;
+            }
             if (previousStart != null && !priorStatus.isSuccess() && !"DS_STOP_VERIFIED".equals(priorStatus.getExecOut())) {
                 org.assertj.core.api.Assertions.assertThatThrownBy(() -> upgrades.confirmBackupRestored(
                         CLUSTER_ID, UPGRADE_ID, true, "backup-17", "operator"))
@@ -316,6 +443,36 @@ class DsUpgradeMixedNodeRollbackTest {
                 .containsExactly(DsNodeKind.ADDED, DsNodeKind.EXISTING);
         assertThat(requests.getAllValues().get(0).getCurrentInstallDir()).isEmpty();
         assertThat(requests.getAllValues().get(1).getCurrentInstallDir()).isEqualTo("dolphinscheduler-3.4.1");
+    }
+
+    private static void assertRecoveredOriginalState(DsUpgradeAttemptEntity attempt) {
+        JSONObject master = JSON.parseObject(attempt.getNodeStateJson()).getJSONObject(EXISTING_HOST)
+                .getJSONObject("_service");
+        assertThat(master.getJSONObject("nodeOriginalState")).isEqualTo(JSON.parseObject(originalState(EXISTING_HOST)));
+        assertThat(JSON.parseArray(attempt.getOperationHistoryJson()).stream().map(JSONObject.class::cast)
+                .filter(event -> "RECOVER_NODE_ORIGINAL_STATE".equals(event.getString("operation"))).toList())
+                .singleElement().satisfies(event -> {
+                    assertThat(event.getString("hostname")).isEqualTo(EXISTING_HOST);
+                    assertThat(event.getString("result")).isEqualTo("NODE_PREPARED");
+                    assertThat(event.getDate("recordedAt")).isNotNull();
+                    assertThat(event.getJSONObject("receipt").getString("upgradeId")).isEqualTo(UPGRADE_ID);
+                });
+    }
+
+    private static JSONObject prepareEvent(String hostname, String state) {
+        JSONObject receipt = new JSONObject(Map.of(
+                "upgradeId", UPGRADE_ID,
+                "targetPackageSha256", PACKAGE_SHA,
+                "nodeKind", EXISTING_HOST.equals(hostname) ? "EXISTING" : "ADDED",
+                "nodeStateJson", state));
+        return new JSONObject(Map.of(
+                "operation", "PREPARE_NODE",
+                "hostname", hostname,
+                "result", "NODE_PREPARED",
+                "receipt", receipt));
+    }
+
+    private record LegacyPrepareEvidence(List<JSONObject> events, String rejection) {
     }
 
     private static DsUpgradeAttemptEntity attempt() {

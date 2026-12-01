@@ -46,7 +46,7 @@ import org.springframework.web.bind.annotation.RestController;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 
-/** Authenticated DS upgrade preparation, status and two-step rollback API. */
+/** Authenticated DS upgrade preparation, status and recovery API. */
 @RestController
 @RequestMapping("/v2/cluster/{clusterId}/ds-upgrade")
 @RequiredArgsConstructor
@@ -78,6 +78,25 @@ public class DsUpgradeV2Controller extends ApiController {
                                                         @RequestAttribute(Constants.SESSION_USER) UserInfoEntity user) {
         requireClusterManager(clusterId, user);
         return ApiResponse.ok(dsUpgradeService.current(clusterId, instanceId));
+    }
+
+    @ImportedReadOnly("取消未执行的 DS 升级")
+    @PostMapping("/{upgradeId}/cancel")
+    public ApiResponse<DsUpgradeStatusResponse> cancel(@PathVariable Integer clusterId, @PathVariable String upgradeId,
+                                                       @RequestAttribute(Constants.SESSION_USER) UserInfoEntity user) {
+        requireClusterManager(clusterId, user);
+        return ApiResponse.ok(dsUpgradeService.cancel(clusterId, upgradeId, user.getUsername()));
+    }
+
+    @ImportedReadOnly("收口 DS 失败新装尝试")
+    @PostMapping("/{upgradeId}/close-failed-install")
+    public ApiResponse<DsUpgradeStatusResponse> closeFailedInstall(
+                                                                   @PathVariable Integer clusterId, @PathVariable String upgradeId,
+                                                                   @Valid @RequestBody DsUpgradeConfirmationRequest request,
+                                                                   @RequestAttribute(Constants.SESSION_USER) UserInfoEntity user) {
+        requireClusterManager(clusterId, user);
+        return ApiResponse.ok(dsUpgradeService.closeFailedInstall(clusterId, upgradeId,
+                request.getConfirmed(), user.getUsername()));
     }
 
     @ImportedReadOnly("确认停止新版 DS 角色")

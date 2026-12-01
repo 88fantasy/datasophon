@@ -414,9 +414,6 @@ public class DsServiceLifecycleStrategy implements ServiceLifecycleStrategy {
                     unknown ? "INDETERMINATE" : "REJECTED");
             throw new BusinessException("DS " + op + " 回执与固定尝试不匹配，阻断后续阶段");
         }
-        if (nodeOperation) {
-            dsUpgradeService.recordNodeOriginalState(attempt.getUpgradeId(), hostname, operation, reply);
-        }
         return reply;
     }
 

@@ -30,6 +30,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -41,6 +42,7 @@ import com.datasophon.common.Constants;
 import com.datasophon.dao.entity.UserInfoEntity;
 
 import org.junit.jupiter.api.Test;
+import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 class DsUpgradeV2ControllerTest {
@@ -95,6 +97,28 @@ class DsUpgradeV2ControllerTest {
         manager.setUsername("cluster-manager");
         controller.confirmAcceptance(5, "upgrade-17", request, manager);
         verify(service).accept(5, "upgrade-17", true, "cluster-manager");
+    }
+
+    @Test
+    void recoveryEndpointsCheckClusterPermissionAndUseAuthenticatedActor() throws Exception {
+        var request = new com.datasophon.api.dto.dsupgrade.DsUpgradeConfirmationRequest();
+        request.setConfirmed(true);
+        assertThatThrownBy(() -> controller.cancel(5, "upgrade-17", user(9)))
+                .isInstanceOf(BusinessException.class);
+        assertThatThrownBy(() -> controller.closeFailedInstall(5, "install-17", request, user(9)))
+                .isInstanceOf(BusinessException.class);
+        verifyNoInteractions(service);
+        when(managers.isClusterManager(7, "5")).thenReturn(true);
+        var manager = user(7);
+        manager.setUsername("cluster-manager");
+        var mvc = MockMvcBuilders.standaloneSetup(controller).build();
+        mvc.perform(post("/v2/cluster/5/ds-upgrade/upgrade-17/cancel")
+                .requestAttr(Constants.SESSION_USER, manager)).andExpect(status().isOk());
+        mvc.perform(post("/v2/cluster/5/ds-upgrade/install-17/close-failed-install")
+                .requestAttr(Constants.SESSION_USER, manager).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"confirmed\":true}")).andExpect(status().isOk());
+        verify(service).cancel(5, "upgrade-17", "cluster-manager");
+        verify(service).closeFailedInstall(5, "install-17", true, "cluster-manager");
     }
 
     private static UserInfoEntity user(int id) {

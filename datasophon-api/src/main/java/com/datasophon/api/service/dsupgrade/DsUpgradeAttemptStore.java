@@ -23,13 +23,21 @@
 package com.datasophon.api.service.dsupgrade;
 
 import com.datasophon.api.exceptions.BusinessException;
+import com.datasophon.common.enums.CommandType;
 import com.datasophon.dao.entity.ClusterServiceInstanceEntity;
+import com.datasophon.dao.entity.ClusterServiceRoleInstanceEntity;
 import com.datasophon.dao.entity.DsUpgradeAttemptEntity;
+import com.datasophon.dao.entity.FrameServiceEntity;
 import com.datasophon.dao.entity.cmd.ClusterServiceCommandEntity;
 import com.datasophon.dao.enums.CommandState;
+import com.datasophon.dao.enums.ServiceState;
 import com.datasophon.dao.mapper.ClusterServiceInstanceMapper;
+import com.datasophon.dao.mapper.ClusterServiceRoleInstanceMapper;
 import com.datasophon.dao.mapper.DsUpgradeAttemptMapper;
+import com.datasophon.dao.mapper.FrameServiceMapper;
 import com.datasophon.dao.mapper.cmd.ClusterServiceCommandMapper;
+
+import org.apache.commons.lang3.StringUtils;
 
 import java.sql.Connection;
 import java.sql.PreparedStatement;
@@ -39,6 +47,7 @@ import java.util.Date;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.TreeSet;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
@@ -49,6 +58,10 @@ import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.alibaba.fastjson2.JSON;
+import com.alibaba.fastjson2.JSONArray;
+import com.alibaba.fastjson2.JSONException;
+import com.alibaba.fastjson2.JSONObject;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
@@ -59,15 +72,20 @@ import lombok.RequiredArgsConstructor;
 @RequiredArgsConstructor
 public class DsUpgradeAttemptStore extends ServiceImpl<DsUpgradeAttemptMapper, DsUpgradeAttemptEntity> {
 
+    private static final String CANCEL_PREPARED = "CANCEL_PREPARED";
+    private static final String CLOSE_FAILED_INSTALL = "CLOSE_FAILED_INSTALL";
+
     private final ClusterServiceInstanceMapper serviceInstanceMapper;
     private final ClusterServiceCommandMapper commandMapper;
+    private final ClusterServiceRoleInstanceMapper roleInstanceMapper;
+    private final FrameServiceMapper frameServiceMapper;
     private final DataSource dataSource;
 
     private final ThreadLocal<RollbackLock> rollbackLock = new ThreadLocal<>();
 
     /** Dedicated session lock: remote calls never hold a transaction containing their durable receipts. */
     public <T> T withRollbackExecutionLock(Integer serviceInstanceId, Supplier<T> action) {
-        String name = "datasophon-ds-rollback-" + serviceInstanceId;
+        String name = rollbackExecutionLockName(serviceInstanceId);
         try (Connection connection = dataSource.getConnection()) {
             try (PreparedStatement statement = connection.prepareStatement("SELECT GET_LOCK(?, 0)")) {
                 statement.setString(1, name);
@@ -94,6 +112,18 @@ public class DsUpgradeAttemptStore extends ServiceImpl<DsUpgradeAttemptMapper, D
         } catch (SQLException e) {
             throw new BusinessException("DS 回滚执行锁连接不可用，执行结果需读回确认");
         }
+    }
+
+    private static String rollbackExecutionLockName(Integer serviceInstanceId) {
+        return "datasophon-ds-rollback-" + serviceInstanceId;
+    }
+
+    private void requireRollbackExecutionLock(Integer serviceInstanceId) {
+        RollbackLock lock = rollbackLock.get();
+        if (lock == null || !lock.name().equals(rollbackExecutionLockName(serviceInstanceId))) {
+            throw new BusinessException("DS 操作缺少实例执行锁，拒绝写入状态");
+        }
+        assertRollbackExecutionLock();
     }
 
     private void assertRollbackExecutionLock() {
@@ -212,10 +242,51 @@ public class DsUpgradeAttemptStore extends ServiceImpl<DsUpgradeAttemptMapper, D
         if (hasPendingCommand(attempt.getServiceInstanceId())) {
             throw new BusinessException("DS 服务已有等待或执行中的命令，拒绝创建升级尝试");
         }
+        lockPinnedDefinitions(attempt);
         return create(attempt);
     }
 
-    public DsUpgradeAttemptEntity create(DsUpgradeAttemptEntity attempt) {
+    @Transactional
+    public void createInstallAfterAdmission(DsUpgradeAttemptEntity attempt) {
+        ClusterServiceInstanceEntity instance = lockServiceInstance(attempt.getServiceInstanceId());
+        if (!"DS".equalsIgnoreCase(instance.getServiceName())
+                || !Objects.equals(attempt.getClusterId(), instance.getClusterId())
+                || instance.getServiceState() != ServiceState.WAIT_INSTALL) {
+            throw new BusinessException("DS 实例已离开待安装状态，拒绝创建新装尝试");
+        }
+        lockPinnedDefinitions(attempt);
+        create(attempt);
+    }
+
+    private void lockPinnedDefinitions(DsUpgradeAttemptEntity attempt) {
+        Integer sourceId = attempt.getSourceFrameServiceId();
+        Integer targetId = attempt.getTargetFrameServiceId();
+        if (targetId == null) {
+            throw new BusinessException("DS 尝试缺少固定目标定义");
+        }
+        TreeSet<Integer> definitionIds = new TreeSet<>();
+        definitionIds.add(targetId);
+        if (sourceId != null) {
+            definitionIds.add(sourceId);
+        }
+        for (Integer id : definitionIds) {
+            FrameServiceEntity definition = frameServiceMapper.selectByIdForUpdate(id);
+            if (definition == null || !"DS".equalsIgnoreCase(definition.getServiceName())
+                    || (id.equals(sourceId) && !matchesPinnedDefinition(definition,
+                            attempt.getSourceProgramVersion(), attempt.getSourceDdlMd5()))
+                    || (id.equals(targetId) && !matchesPinnedDefinition(definition,
+                            attempt.getTargetProgramVersion(), attempt.getTargetDdlMd5()))) {
+                throw new BusinessException("DS 固定服务定义已变化或被删除，拒绝创建尝试");
+            }
+        }
+    }
+
+    private boolean matchesPinnedDefinition(FrameServiceEntity definition, String version, String md5) {
+        return StringUtils.isNotBlank(md5) && Objects.equals(version, definition.getServiceVersion())
+                && Objects.equals(md5, definition.getServiceJsonMd5());
+    }
+
+    private DsUpgradeAttemptEntity create(DsUpgradeAttemptEntity attempt) {
         Date now = new Date();
         attempt.setActiveServiceInstanceId(attempt.getServiceInstanceId());
         attempt.setPhase(DsUpgradePhase.PREPARED.name());
@@ -248,6 +319,8 @@ public class DsUpgradeAttemptStore extends ServiceImpl<DsUpgradeAttemptMapper, D
         if (attempt.getCommandId() == null) {
             boolean updated = update(new LambdaUpdateWrapper<DsUpgradeAttemptEntity>()
                     .eq(DsUpgradeAttemptEntity::getUpgradeId, upgradeId)
+                    .eq(DsUpgradeAttemptEntity::getPhase, DsUpgradePhase.PREPARED.name())
+                    .eq(DsUpgradeAttemptEntity::getActiveServiceInstanceId, attempt.getServiceInstanceId())
                     .isNull(DsUpgradeAttemptEntity::getCommandId)
                     .set(DsUpgradeAttemptEntity::getCommandId, commandId)
                     .set(DsUpgradeAttemptEntity::getUpdateTime, new Date()));
@@ -255,6 +328,133 @@ public class DsUpgradeAttemptStore extends ServiceImpl<DsUpgradeAttemptMapper, D
                 throw new BusinessException("DS 升级尝试已被另一个部署命令认领");
             }
         }
+    }
+
+    @Transactional
+    public DsUpgradeAttemptEntity cancelPrepared(Integer clusterId, Integer instanceId, String upgradeId, String operator) {
+        requireRollbackExecutionLock(instanceId);
+        ClusterServiceInstanceEntity instance = lockServiceInstance(instanceId);
+        DsUpgradeAttemptEntity attempt = requireClosureAttempt(instance, clusterId, upgradeId, "UPGRADE");
+        if (wasClosed(attempt, CANCEL_PREPARED)) {
+            return attempt;
+        }
+        if (!DsUpgradePhase.PREPARED.name().equals(attempt.getPhase()) || attempt.getCommandId() != null
+                || attempt.getOperatorStopCommandId() != null) {
+            throw new BusinessException("DS 仅可取消未绑定命令的待执行升级尝试");
+        }
+        verifyIdleAttempt(attempt);
+        JSONArray history = undispatchedHistory(attempt);
+        if (history.size() != 1 || !(history.getFirst() instanceof JSONObject event)
+                || !"INSPECT_SCHEMA".equals(event.getString("operation"))
+                || !"INSPECT_SCHEMA".equals(attempt.getLastOperation())) {
+            throw new BusinessException("DS 升级尝试有未知或已派发操作，保留实例占位");
+        }
+        return finishClosure(attempt, history, CANCEL_PREPARED, "CANCELLED", operator);
+    }
+
+    @Transactional
+    public DsUpgradeAttemptEntity closeFailedInstall(Integer clusterId, Integer instanceId, String upgradeId, String operator) {
+        requireRollbackExecutionLock(instanceId);
+        ClusterServiceInstanceEntity instance = lockServiceInstance(instanceId);
+        DsUpgradeAttemptEntity attempt = requireClosureAttempt(instance, clusterId, upgradeId, "INSTALL");
+        if (wasClosed(attempt, CLOSE_FAILED_INSTALL)) {
+            return attempt;
+        }
+        DsUpgradePhase phase = DsUpgradePhase.valueOf(attempt.getPhase());
+        if (instance.getServiceState() != ServiceState.WAIT_INSTALL || StringUtils.isBlank(attempt.getCommandId())
+                || (phase != DsUpgradePhase.PREPARED && phase != DsUpgradePhase.INSTALLING_TARGET
+                        && phase != DsUpgradePhase.FAILED && phase != DsUpgradePhase.INDETERMINATE)) {
+            throw new BusinessException("DS 新装尝试未处于可核对的失败阶段");
+        }
+        verifyIdleAttempt(attempt);
+        ClusterServiceCommandEntity command = commandMapper.selectById(attempt.getCommandId());
+        if (command == null || !Objects.equals(command.getClusterId(), clusterId)
+                || !Objects.equals(command.getServiceInstanceId(), instanceId)
+                || !"DS".equalsIgnoreCase(command.getServiceName())
+                || !Objects.equals(command.getCommandType(), CommandType.INSTALL_SERVICE.getValue())
+                || (command.getCommandState() != CommandState.FAILED && command.getCommandState() != CommandState.CANCEL)) {
+            throw new BusinessException("DS 新装绑定命令未确认失败或取消，保留实例占位");
+        }
+        JSONArray history = undispatchedHistory(attempt);
+        if (!history.isEmpty() || attempt.getObservedSchemaVersion() != null || attempt.getSchemaFingerprint() != null
+                || roleInstanceMapper.selectCount(new LambdaQueryWrapper<ClusterServiceRoleInstanceEntity>()
+                        .eq(ClusterServiceRoleInstanceEntity::getServiceId, instanceId)) > 0) {
+            throw new BusinessException("DS 新装存在已派发或不明确的节点、库或角色变更，保留实例占位");
+        }
+        return finishClosure(attempt, history, CLOSE_FAILED_INSTALL, "NO_SIDE_EFFECTS_CONFIRMED", operator);
+    }
+
+    private DsUpgradeAttemptEntity requireClosureAttempt(ClusterServiceInstanceEntity instance, Integer clusterId,
+                                                         String upgradeId, String operationKind) {
+        DsUpgradeAttemptEntity attempt = findByUpgradeId(upgradeId);
+        if (attempt == null || !Objects.equals(instance.getClusterId(), clusterId)
+                || !Objects.equals(attempt.getClusterId(), clusterId)
+                || !Objects.equals(attempt.getServiceInstanceId(), instance.getId())
+                || !"DS".equalsIgnoreCase(instance.getServiceName()) || !operationKind.equals(attempt.getOperationKind())) {
+            throw new BusinessException("DS 尝试不属于指定集群、服务实例或操作类型");
+        }
+        return attempt;
+    }
+
+    private boolean wasClosed(DsUpgradeAttemptEntity attempt, String operation) {
+        return DsUpgradePhase.CANCELLED.name().equals(attempt.getPhase())
+                && attempt.getActiveServiceInstanceId() == null && operation.equals(attempt.getLastOperation());
+    }
+
+    private void verifyIdleAttempt(DsUpgradeAttemptEntity attempt) {
+        if (!Objects.equals(attempt.getServiceInstanceId(), attempt.getActiveServiceInstanceId())
+                || hasPendingCommand(attempt.getServiceInstanceId())) {
+            throw new BusinessException("DS 尝试已失去占位或仍有在途命令，不能收口");
+        }
+    }
+
+    private JSONArray undispatchedHistory(DsUpgradeAttemptEntity attempt) {
+        try {
+            JSONObject nodes = JSON.parseObject(attempt.getNodeStateJson());
+            JSONArray history = JSON.parseArray(attempt.getOperationHistoryJson());
+            if (nodes != null && nodes.isEmpty() && history != null) {
+                return history;
+            }
+        } catch (JSONException ignored) {
+            // Unreadable evidence cannot establish that no operation was dispatched.
+        }
+        throw new BusinessException("DS 节点回执有操作记录或无法核对，保留实例占位");
+    }
+
+    private DsUpgradeAttemptEntity finishClosure(DsUpgradeAttemptEntity attempt, JSONArray history,
+                                                 String operation, String result, String operator) {
+        assertRollbackExecutionLock();
+        Date now = new Date();
+        JSONObject event = new JSONObject();
+        event.put("operation", operation);
+        event.put("result", result);
+        event.put("operator", operator);
+        event.put("recordedAt", now);
+        event.put("previousPhase", attempt.getPhase());
+        event.put("previousOperation", attempt.getLastOperation());
+        event.put("previousResult", attempt.getLastResult());
+        event.put("previousError", attempt.getLastError());
+        history.add(event);
+        String commandId = attempt.getCommandId();
+        int updated = baseMapper.update(null, new LambdaUpdateWrapper<DsUpgradeAttemptEntity>()
+                .eq(DsUpgradeAttemptEntity::getUpgradeId, attempt.getUpgradeId())
+                .eq(DsUpgradeAttemptEntity::getActiveServiceInstanceId, attempt.getServiceInstanceId())
+                .eq(DsUpgradeAttemptEntity::getPhase, attempt.getPhase())
+                .isNull(commandId == null, DsUpgradeAttemptEntity::getCommandId)
+                .eq(commandId != null, DsUpgradeAttemptEntity::getCommandId, commandId)
+                .eq(DsUpgradeAttemptEntity::getNodeStateJson, attempt.getNodeStateJson())
+                .eq(DsUpgradeAttemptEntity::getOperationHistoryJson, attempt.getOperationHistoryJson())
+                .set(DsUpgradeAttemptEntity::getPhase, DsUpgradePhase.CANCELLED.name())
+                .set(DsUpgradeAttemptEntity::getActiveServiceInstanceId, null)
+                .set(DsUpgradeAttemptEntity::getLastOperation, operation)
+                .set(DsUpgradeAttemptEntity::getLastResult, result)
+                .set(DsUpgradeAttemptEntity::getLastError, "")
+                .set(DsUpgradeAttemptEntity::getOperationHistoryJson, JSON.toJSONString(history))
+                .set(DsUpgradeAttemptEntity::getUpdateTime, now));
+        if (updated != 1) {
+            throw new BusinessException("DS 收口前尝试或派发记录已变化，拒绝释放实例占位");
+        }
+        return findByUpgradeId(attempt.getUpgradeId());
     }
 
     public void transition(String upgradeId, DsUpgradePhase expected, DsUpgradePhase next,
@@ -281,6 +481,7 @@ public class DsUpgradeAttemptStore extends ServiceImpl<DsUpgradeAttemptMapper, D
         assertRollbackExecutionLock();
         boolean updated = update(new LambdaUpdateWrapper<DsUpgradeAttemptEntity>()
                 .eq(DsUpgradeAttemptEntity::getUpgradeId, upgradeId)
+                .ne(DsUpgradeAttemptEntity::getPhase, DsUpgradePhase.CANCELLED.name())
                 .set(DsUpgradeAttemptEntity::getNodeStateJson, nodeStateJson)
                 .set(DsUpgradeAttemptEntity::getOperationHistoryJson, operationHistoryJson)
                 .set(DsUpgradeAttemptEntity::getLastReceiptJson, receiptJson)
@@ -290,22 +491,6 @@ public class DsUpgradeAttemptStore extends ServiceImpl<DsUpgradeAttemptMapper, D
                 .set(DsUpgradeAttemptEntity::getUpdateTime, new Date()));
         if (!updated) {
             throw new BusinessException("DS 升级尝试状态记录写入失败");
-        }
-    }
-
-    public void setRollbackConfirmation(String upgradeId, String user, Date confirmedAt, boolean backupRestored) {
-        LambdaUpdateWrapper<DsUpgradeAttemptEntity> update = new LambdaUpdateWrapper<DsUpgradeAttemptEntity>()
-                .eq(DsUpgradeAttemptEntity::getUpgradeId, upgradeId)
-                .set(DsUpgradeAttemptEntity::getUpdateTime, new Date());
-        if (backupRestored) {
-            update.set(DsUpgradeAttemptEntity::getBackupRestoreConfirmedBy, user)
-                    .set(DsUpgradeAttemptEntity::getBackupRestoreConfirmedTime, confirmedAt);
-        } else {
-            update.set(DsUpgradeAttemptEntity::getRollbackStopConfirmedBy, user)
-                    .set(DsUpgradeAttemptEntity::getRollbackStopConfirmedTime, confirmedAt);
-        }
-        if (!update(update)) {
-            throw new BusinessException("DS 回滚确认记录写入失败");
         }
     }
 
@@ -334,7 +519,7 @@ public class DsUpgradeAttemptStore extends ServiceImpl<DsUpgradeAttemptMapper, D
         }
     }
 
-    public void beginRollback(String upgradeId) {
+    private void beginRollback(String upgradeId) {
         assertRollbackExecutionLock();
         DsUpgradeAttemptEntity attempt = findByUpgradeId(upgradeId);
         if (attempt == null || !"UPGRADE".equals(attempt.getOperationKind())) {
@@ -344,7 +529,7 @@ public class DsUpgradeAttemptStore extends ServiceImpl<DsUpgradeAttemptMapper, D
         if (phase == DsUpgradePhase.ROLLBACK_STOPPING_TARGET) {
             return;
         }
-        if (phase.isTerminal() || phase.name().startsWith("ROLLBACK_")) {
+        if (phase == DsUpgradePhase.PREPARED || phase.isTerminal() || phase.name().startsWith("ROLLBACK_")) {
             throw new BusinessException("该 DS 尝试已收口或进入回滚流程，禁止重复执行");
         }
         LambdaUpdateWrapper<DsUpgradeAttemptEntity> update = new LambdaUpdateWrapper<DsUpgradeAttemptEntity>()
@@ -364,6 +549,7 @@ public class DsUpgradeAttemptStore extends ServiceImpl<DsUpgradeAttemptMapper, D
         if (attempt == null) {
             throw new BusinessException("DS 回滚尝试不存在");
         }
+        requireRollbackExecutionLock(attempt.getServiceInstanceId());
         lockServiceInstance(attempt.getServiceInstanceId());
         if (hasPendingCommand(attempt.getServiceInstanceId())) {
             throw new BusinessException("DS 仍有等待或执行中的命令，暂不能开始回滚确认");
@@ -453,10 +639,12 @@ public class DsUpgradeAttemptStore extends ServiceImpl<DsUpgradeAttemptMapper, D
             throw new BusinessException("DS 升级尝试未通过 L06 验收或已离开待验收状态");
         }
 
+        requireRollbackExecutionLock(attempt.getServiceInstanceId());
         lockServiceInstance(attempt.getServiceInstanceId());
         if (hasPendingCommand(attempt.getServiceInstanceId())) {
             throw new BusinessException("DS 仍有等待或执行中的命令，暂不能完成验收写回");
         }
+        assertRollbackExecutionLock();
 
         int serviceUpdated = serviceInstanceMapper.update(null,
                 new LambdaUpdateWrapper<ClusterServiceInstanceEntity>()

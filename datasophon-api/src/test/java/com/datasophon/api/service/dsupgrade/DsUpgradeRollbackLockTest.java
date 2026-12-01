@@ -25,13 +25,27 @@ package com.datasophon.api.service.dsupgrade;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.datasophon.api.exceptions.BusinessException;
+import com.datasophon.api.master.transport.WorkerCallAdapter;
+import com.datasophon.api.service.ClusterInfoService;
+import com.datasophon.api.service.ClusterServiceInstanceService;
+import com.datasophon.api.service.ClusterServiceRoleInstanceService;
+import com.datasophon.api.service.ClusterServiceRoleInstanceWebuisService;
+import com.datasophon.api.service.FrameServiceRoleService;
+import com.datasophon.api.service.FrameServiceService;
+import com.datasophon.api.service.host.ClusterHostService;
+import com.datasophon.dao.entity.DsUpgradeAttemptEntity;
 import com.datasophon.dao.mapper.ClusterServiceInstanceMapper;
+import com.datasophon.dao.mapper.ClusterServiceRoleInstanceMapper;
+import com.datasophon.dao.mapper.FrameServiceMapper;
 import com.datasophon.dao.mapper.cmd.ClusterServiceCommandMapper;
 
 import java.sql.Connection;
@@ -58,7 +72,19 @@ class DsUpgradeRollbackLockTest {
         DataSource dataSource = mock(DataSource.class);
         AtomicBoolean locked = new AtomicBoolean();
         when(dataSource.getConnection()).thenAnswer(invocation -> lockConnection(locked, false));
-        DsUpgradeAttemptStore store = store(dataSource);
+        DsUpgradeAttemptStore store = spy(store(dataSource));
+        DsUpgradeAttemptEntity attempt = new DsUpgradeAttemptEntity();
+        attempt.setClusterId(5);
+        attempt.setServiceInstanceId(17);
+        attempt.setActiveServiceInstanceId(17);
+        attempt.setOperationKind("UPGRADE");
+        attempt.setPhase(DsUpgradePhase.AWAITING_ACCEPTANCE.name());
+        doReturn(attempt).when(store).findByUpgradeId("upgrade-17");
+        WorkerCallAdapter worker = mock(WorkerCallAdapter.class);
+        DsUpgradeService service = new DsUpgradeService(store, mock(ClusterServiceInstanceService.class),
+                mock(ClusterServiceRoleInstanceService.class), mock(ClusterInfoService.class),
+                mock(FrameServiceService.class), mock(FrameServiceRoleService.class), mock(ClusterHostService.class),
+                worker, mock(ClusterServiceRoleInstanceWebuisService.class));
         CountDownLatch entered = new CountDownLatch(1);
         CountDownLatch finish = new CountDownLatch(1);
         CompletableFuture<String> first = CompletableFuture.supplyAsync(() -> store.withRollbackExecutionLock(17, () -> {
@@ -72,10 +98,9 @@ class DsUpgradeRollbackLockTest {
         }));
         try {
             assertThat(entered.await(2, TimeUnit.SECONDS)).isTrue();
-            AtomicBoolean secondRan = new AtomicBoolean();
-            assertThatThrownBy(() -> store.withRollbackExecutionLock(17, () -> secondRan.getAndSet(true)))
+            assertThatThrownBy(() -> service.accept(5, "upgrade-17", true, "operator"))
                     .isInstanceOf(BusinessException.class).hasMessageContaining("拒绝并发确认");
-            assertThat(secondRan).isFalse();
+            verifyNoInteractions(worker);
         } finally {
             finish.countDown();
         }
@@ -118,10 +143,11 @@ class DsUpgradeRollbackLockTest {
 
     private static DsUpgradeAttemptStore store(DataSource dataSource) {
         return new DsUpgradeAttemptStore(mock(ClusterServiceInstanceMapper.class),
-                mock(ClusterServiceCommandMapper.class), dataSource);
+                mock(ClusterServiceCommandMapper.class), mock(ClusterServiceRoleInstanceMapper.class),
+                mock(FrameServiceMapper.class), dataSource);
     }
 
-    private static Connection lockConnection(AtomicBoolean locked, boolean ownershipLost) throws Exception {
+    static Connection lockConnection(AtomicBoolean locked, boolean ownershipLost) throws Exception {
         Connection connection = mock(Connection.class);
         when(connection.prepareStatement("SELECT GET_LOCK(?, 0)")).thenAnswer(invocation -> {
             PreparedStatement statement = mock(PreparedStatement.class);
