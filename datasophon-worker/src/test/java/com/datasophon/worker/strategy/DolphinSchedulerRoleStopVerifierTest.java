@@ -23,12 +23,15 @@
 package com.datasophon.worker.strategy;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.CALLS_REAL_METHODS;
+import static org.mockito.Mockito.mockStatic;
 
 import com.datasophon.common.command.ServiceRoleOperateCommand;
 import com.datasophon.common.model.ServiceRoleRunner;
 import com.datasophon.common.utils.ExecResult;
 
 import java.io.IOException;
+import java.nio.file.AccessDeniedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -165,6 +168,26 @@ class DolphinSchedulerRoleStopVerifierTest {
     }
 
     @Test
+    void startAcceptsControlScriptAndStillRequiresExactRoleArguments(@TempDir Path tempDir) throws Exception {
+        fixture = new Fixture(tempDir, "WorkerServer");
+        fixture.stopped();
+        fixture.onStart = () -> fixture.running(4130L, 9005L);
+        ServiceRoleRunner start = fixture.command.getStartRunner();
+        start.setProgram("bin/control_ds.sh");
+        start.setArgs(List.of("start", "master-server"));
+
+        assertThat(fixture.verifier.startRole(fixture.command, LoggerFactory.getLogger(getClass())).isSuccess()).isFalse();
+        assertThat(fixture.actions).isEmpty();
+
+        start.setArgs(List.of("start", "worker-server"));
+        ExecResult result = fixture.verifier.startRole(fixture.command, LoggerFactory.getLogger(getClass()));
+
+        assertThat(fixture.actions).containsExactly("status", "start", "status");
+        assertThat(result.isSuccess()).isTrue();
+        assertThat(result.getExecOut()).contains("worker-server [ RUNNING ]");
+    }
+
+    @Test
     void restartRequiresNewProcessIdentity(@TempDir Path tempDir) throws Exception {
         fixture = new Fixture(tempDir, "AlertServer");
         fixture.running(4131L, 9006L);
@@ -203,6 +226,68 @@ class DolphinSchedulerRoleStopVerifierTest {
     }
 
     @Test
+    void launcherScriptMustResolveFromAnAbsolutePathToThePhysicalRoleScript(@TempDir Path tempDir) throws Exception {
+        Path oldBin = Files.createDirectories(tempDir.resolve("old/alert-server/bin"));
+        Path newBin = Files.createDirectories(tempDir.resolve("new/alert-server/bin"));
+        Path startScript = Files.createFile(oldBin.resolve("start.sh")).toRealPath();
+        Files.createFile(newBin.resolve("start.sh"));
+        Path stableLink = Files.createSymbolicLink(tempDir.resolve("ds"), tempDir.resolve("old"));
+        String stableStart = stableLink.resolve("alert-server/bin/start.sh").toString();
+
+        assertThat(DolphinSchedulerRoleStopVerifier.matchesLauncherScript(startScript, stableStart)).isTrue();
+        assertThat(DolphinSchedulerRoleStopVerifier.matchesLauncherScript(startScript, "bin/start.sh")).isFalse();
+
+        Files.delete(stableLink);
+        Files.createSymbolicLink(stableLink, tempDir.resolve("new"));
+        assertThat(DolphinSchedulerRoleStopVerifier.matchesLauncherScript(startScript, stableStart)).isFalse();
+    }
+
+    @Test
+    void unreadableCommandLineCanBeSkippedOnlyForAProvablyUnrelatedProcess(@TempDir Path procRoot) throws Exception {
+        Path process = Files.createDirectory(procRoot.resolve("1234"));
+        Path executable = Files.createSymbolicLink(process.resolve("exe"), Path.of("/bin/bash"));
+        Path cmdline = process.resolve("cmdline");
+        String mainClass = "org.apache.dolphinscheduler.alert.AlertServer";
+        try (var files = mockStatic(Files.class, CALLS_REAL_METHODS)) {
+            files.when(() -> Files.readAllBytes(cmdline)).thenThrow(new AccessDeniedException(cmdline.toString()));
+            assertThat(DolphinSchedulerRoleStopVerifier.inspectLinuxProcesses(procRoot, mainClass, null).known())
+                    .isTrue();
+            assertThat(DolphinSchedulerRoleStopVerifier.inspectLinuxProcesses(procRoot, mainClass, 1234L).known())
+                    .isFalse();
+
+            files.when(() -> Files.readSymbolicLink(executable))
+                    .thenThrow(new AccessDeniedException(executable.toString()));
+            assertThat(DolphinSchedulerRoleStopVerifier.inspectLinuxProcesses(procRoot, mainClass, null).known())
+                    .isFalse();
+        }
+    }
+
+    @Test
+    void processWithMatchingRoleMainClassAndUnreadableExecutableKeepsSnapshotUnknown(@TempDir Path procRoot) throws Exception {
+        Path process = Files.createDirectory(procRoot.resolve("1234"));
+        Path executable = process.resolve("exe");
+        String mainClass = "org.apache.dolphinscheduler.alert.AlertServer";
+        Files.writeString(process.resolve("cmdline"), "java\0" + mainClass + "\0");
+        try (var files = mockStatic(Files.class, CALLS_REAL_METHODS)) {
+            files.when(() -> Files.readSymbolicLink(executable))
+                    .thenThrow(new AccessDeniedException(executable.toString()));
+            assertThat(DolphinSchedulerRoleStopVerifier.inspectLinuxProcesses(procRoot, mainClass, null).known())
+                    .isFalse();
+        }
+    }
+
+    @Test
+    void unavailableWorkingDirectoryDoesNotProveAMatchingLiveJvmExited(@TempDir Path procRoot) throws Exception {
+        Path process = Files.createDirectory(procRoot.resolve(Long.toString(ProcessHandle.current().pid())));
+        Files.createSymbolicLink(process.resolve("exe"), Path.of(System.getProperty("java.home"), "bin/java"));
+        String mainClass = "org.apache.dolphinscheduler.alert.AlertServer";
+        Files.writeString(process.resolve("cmdline"), "java\0" + mainClass + "\0");
+
+        assertThat(DolphinSchedulerRoleStopVerifier.inspectLinuxProcesses(procRoot, mainClass, null).known())
+                .isFalse();
+    }
+
+    @Test
     void commandRunnerPreservesOfficialOutputAndNonzeroExitCode(@TempDir Path tempDir) throws Exception {
         Path installDir = tempDir.resolve("program");
         Files.createDirectories(installDir.resolve("bin"));
@@ -234,6 +319,18 @@ class DolphinSchedulerRoleStopVerifierTest {
 
     @Test
     @EnabledOnOs(OS.LINUX)
+    void stableLinkLauncherIsVerifiedBeforeStop(@TempDir Path tempDir) throws Exception {
+        runLinuxFixture(tempDir, "stable-link");
+    }
+
+    @Test
+    @EnabledOnOs(OS.LINUX)
+    void launcherWithDeletedBashExecutableStillIdentifiesItsRoleJvm(@TempDir Path tempDir) throws Exception {
+        runLinuxFixture(tempDir, "deleted-bash");
+    }
+
+    @Test
+    @EnabledOnOs(OS.LINUX)
     void unrelatedLauncherCannotAuthorizeStatusStartOrStop(@TempDir Path tempDir) throws Exception {
         runLinuxFixture(tempDir, "wrong-parent");
     }
@@ -243,6 +340,7 @@ class DolphinSchedulerRoleStopVerifierTest {
     void launcherMustUseTheOfficialScriptAndRoleWorkingDirectory(@TempDir Path tempDir) throws Exception {
         runLinuxFixture(Files.createDirectory(tempDir.resolve("script")), "wrong-script");
         runLinuxFixture(Files.createDirectory(tempDir.resolve("cwd")), "wrong-cwd");
+        runLinuxFixture(Files.createDirectory(tempDir.resolve("retargeted")), "wrong-retargeted-link");
     }
 
     @Test
@@ -375,8 +473,14 @@ class DolphinSchedulerRoleStopVerifierTest {
             Path launchScript = script;
             if ("wrong-script".equals(scenario)) {
                 launchScript = Files.copy(script, role.resolve("bin/unrelated.sh"));
+            } else if ("stable-link".equals(scenario) || "wrong-retargeted-link".equals(scenario)) {
+                launchScript = root.resolve("ds/alert-server/bin/start.sh");
             }
-            Process launcher = new ProcessBuilder("bash", launchScript.toString())
+            Path bash = Path.of("/bin/bash");
+            if ("deleted-bash".equals(scenario)) {
+                bash = Files.copy(bash, root.resolve("bash"), StandardCopyOption.COPY_ATTRIBUTES);
+            }
+            Process launcher = new ProcessBuilder(bash.toString(), launchScript.toString())
                     .directory(("wrong-cwd".equals(scenario) ? root : role).toFile())
                     .redirectErrorStream(true).redirectOutput(root.resolve("role.log").toFile()).start();
             Process unrelated = null;
@@ -394,6 +498,13 @@ class DolphinSchedulerRoleStopVerifierTest {
                 assertThat(jvm).as("real role JVM is a direct child of the launcher").isNotNull();
                 assertThat(jvm.pid()).isNotEqualTo(launcher.pid());
                 created.add(jvm);
+                if ("deleted-bash".equals(scenario)) {
+                    Files.delete(bash);
+                } else if ("wrong-retargeted-link".equals(scenario)) {
+                    Path otherInstall = Files.createDirectory(root.resolve("apache-dolphinscheduler-3.4.3-bin"));
+                    Files.delete(root.resolve("ds"));
+                    Files.createSymbolicLink(root.resolve("ds"), otherInstall);
+                }
                 ServiceRoleOperateCommand command = command("AlertServer", install.getFileName().toString(), "alert-server");
                 var logger = LoggerFactory.getLogger(LinuxProcessFixture.class);
                 if ("direct-java".equals(scenario)) {
@@ -413,6 +524,13 @@ class DolphinSchedulerRoleStopVerifierTest {
                     assertThat(jvm.isAlive()).isTrue();
                 } else {
                     assertThat(status.getExecResult()).withFailMessage(status.getExecOut()).isTrue();
+                }
+                if ("stable-link".equals(scenario)) {
+                    ExecResult stopped = DolphinSchedulerRoleStopVerifier.stop(command, logger);
+                    assertThat(stopped.getExecResult()).withFailMessage(stopped.getExecOut()).isTrue();
+                    assertThat(stopped.getExecOut()).isEqualTo(DolphinSchedulerRoleStopVerifier.VERIFIED_STOP);
+                    assertThat(launcher.isAlive()).isFalse();
+                    assertThat(jvm.isAlive()).isFalse();
                 }
                 if ("lifecycle".equals(scenario) || official) {
                     ExecResult stopped = DolphinSchedulerRoleStopVerifier.stop(command, logger);
@@ -569,7 +687,7 @@ class DolphinSchedulerRoleStopVerifierTest {
                     return success();
                 }
                 return new DolphinSchedulerRoleStopVerifier.CommandOutcome(false, -1, "", false, true);
-            }, className -> new DolphinSchedulerRoleStopVerifier.ProcessSnapshot(processesKnown.get(), processes.get()),
+            }, (className, daemonPid) -> new DolphinSchedulerRoleStopVerifier.ProcessSnapshot(processesKnown.get(), processes.get()),
                     root, 1, Duration.ZERO);
         }
 

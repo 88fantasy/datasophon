@@ -21,7 +21,7 @@
       "runAs": {},
       "startRunner": {
         "timeout": "60",
-        "program": "bin/dolphinscheduler-daemon.sh",
+        "program": "bin/control_ds.sh",
         "args": [
           "start",
           "api-server"
@@ -179,7 +179,7 @@
       "runAs": {},
       "startRunner": {
         "timeout": "60",
-        "program": "bin/dolphinscheduler-daemon.sh",
+        "program": "bin/control_ds.sh",
         "args": [
           "start",
           "master-server"
@@ -341,7 +341,7 @@
       "runAs": {},
       "startRunner": {
         "timeout": "60",
-        "program": "bin/dolphinscheduler-daemon.sh",
+        "program": "bin/control_ds.sh",
         "args": [
           "start",
           "worker-server"
@@ -505,7 +505,7 @@
       "runAs": {},
       "startRunner": {
         "timeout": "60",
-        "program": "bin/dolphinscheduler-daemon.sh",
+        "program": "bin/control_ds.sh",
         "args": [
           "start",
           "alert-server"

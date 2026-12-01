@@ -33,10 +33,12 @@ import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
+
 class DolphinschedulerControlScriptTest {
 
     @Test
-    void restartUsesDaemonScriptFromPackageBinDirectoryForAllRoles(@TempDir Path tempDir) throws Exception {
+    void configuredStartAndRestartUsePackageLauncherForAllRoles(@TempDir Path tempDir) throws Exception {
         Path binDir = Files.createDirectories(tempDir.resolve("bin"));
         Path controlScript = binDir.resolve("control_ds.sh");
         Files.copy(controlScriptSource(), controlScript);
@@ -45,24 +47,38 @@ class DolphinschedulerControlScriptTest {
         Files.writeString(daemonScript, fakeDaemonScript());
         assertThat(daemonScript.toFile().setExecutable(true)).isTrue();
 
-        for (String roleName : List.of("api-server", "master-server", "worker-server", "alert-server")) {
-            Files.writeString(stateFile, "RUNNING");
-            ProcessBuilder builder = new ProcessBuilder("bash", controlScript.toString(), "restart", roleName);
-            builder.directory(tempDir.toFile());
-            builder.environment().put("DS_FAKE_STATE_FILE", stateFile.toString());
-            builder.environment().put("HADOOP_HOME", "");
-            builder.redirectErrorStream(true);
-            Process process = builder.start();
-            boolean completed = process.waitFor(10, TimeUnit.SECONDS);
-            if (!completed) {
-                process.destroyForcibly();
-            }
-            String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        var roles = new ObjectMapper().readTree(controlScriptSource().resolveSibling("../service_ddl.json")
+                .normalize().toFile()).path("roles");
+        assertThat(roles).hasSize(4);
+        for (var role : roles) {
+            String roleName = role.path("statusRunner").path("args").path(1).asText();
+            for (String action : List.of("start", "restart")) {
+                var runner = role.path(action + "Runner");
+                assertThat(runner.path("program").asText()).as("%s %s program", roleName, action).isEqualTo("bin/control_ds.sh");
+                assertThat(runner.path("args").path(0).asText()).isEqualTo(action);
+                assertThat(runner.path("args").path(1).asText()).isEqualTo(roleName);
+                Files.writeString(stateFile, "restart".equals(action) ? "RUNNING" : "STOP");
+                ProcessBuilder builder = new ProcessBuilder("bash", tempDir.resolve(runner.path("program").asText()).toString(),
+                        action, roleName);
+                builder.directory(tempDir.toFile());
+                builder.environment().put("DS_FAKE_STATE_FILE", stateFile.toString());
+                builder.environment().put("HADOOP_HOME", "");
+                builder.redirectErrorStream(true);
+                Process process = builder.start();
+                boolean completed = process.waitFor(10, TimeUnit.SECONDS);
+                if (!completed) {
+                    process.destroyForcibly();
+                }
+                String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
 
-            assertThat(completed).as(roleName).isTrue();
-            assertThat(process.exitValue()).as(roleName).isZero();
-            assertThat(Files.readString(stateFile).trim()).as(roleName).isEqualTo("RUNNING");
-            assertThat(output).contains("Begin stop " + roleName, "Begin start " + roleName);
+                assertThat(completed).as("%s %s command", roleName, action).isTrue();
+                assertThat(process.exitValue()).as("%s %s exit code", roleName, action).isZero();
+                assertThat(Files.readString(stateFile).trim()).as(roleName).isEqualTo("RUNNING");
+                assertThat(output).contains("Begin start " + roleName);
+                if ("restart".equals(action)) {
+                    assertThat(output).contains("Begin stop " + roleName);
+                }
+            }
         }
     }
 
