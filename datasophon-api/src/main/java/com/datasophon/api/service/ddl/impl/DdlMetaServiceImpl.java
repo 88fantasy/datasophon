@@ -163,6 +163,7 @@ public class DdlMetaServiceImpl implements DdlMetaService {
     }
 
     @Override
+    @Transactional
     public FrameServiceEntity loadServicePhysicalDdl(List<ClusterInfoEntity> clusters, FrameInfoEntity frameInfo, String serviceName, String serviceDdl) {
         ServiceInfo serviceInfo = JSONObject.parseObject(serviceDdl, new TypeReference<ServiceInfo>() {
         });
@@ -193,6 +194,20 @@ public class DdlMetaServiceImpl implements DdlMetaService {
         }
         log.info("arch:{}", serviceInfo.getArch());
 
+        String serviceInfoMd5 = SecureUtil.md5(serviceDdl);
+        boolean dsService = DsManagedConfig.SERVICE_NAME.equalsIgnoreCase(serviceName);
+        FrameServiceEntity existing = dsService
+                ? frameServiceService.getServiceByFrameIdAndServiceNameAndVersion(frameInfo.getId(), serviceName, serviceInfo.getVersion())
+                : frameServiceService.getServiceByFrameIdAndServiceName(frameInfo.getId(), serviceName);
+        boolean pinned = false;
+        if (dsService && existing != null) {
+            existing = frameServiceService.lockDefinition(existing.getId());
+            pinned = frameServiceService.isReferencedByActiveUpgrade(existing.getId());
+            if (pinned && !Objects.equals(existing.getServiceJsonMd5(), serviceInfoMd5)) {
+                throw new BusinessHintException("DS 服务定义已被活动升级固定，拒绝覆盖。");
+            }
+        }
+
         // save service config
         List<ServiceConfig> allParameters = serviceInfo.getParameters();
         Map<String, ServiceConfig> map = allParameters.stream().collect(
@@ -206,9 +221,10 @@ public class DdlMetaServiceImpl implements DdlMetaService {
         putServiceHomeToVariable(frameInfo.getFrameCode(), clusters, serviceName, representativeDcp);
 
         // save service and service config
-        FrameServiceEntity serviceEntity = saveFrameService(frameInfo, serviceName, serviceDdl, serviceInfo, configFileMap);
+        FrameServiceEntity serviceEntity = saveFrameService(frameInfo, serviceName, serviceDdl, serviceInfo,
+                serviceInfoMd5, configFileMap, existing, pinned);
         // save frame service role
-        saveFrameServiceRole(frameInfo.getFrameCode(), serviceName, serviceInfo, serviceEntity);
+        saveFrameServiceRole(frameInfo.getFrameCode(), serviceName, serviceInfo, serviceEntity, pinned);
         return serviceEntity;
     }
 
@@ -260,7 +276,8 @@ public class DdlMetaServiceImpl implements DdlMetaService {
                 .orElse(null);
     }
 
-    private void saveFrameServiceRole(String frameCode, String serviceName, ServiceInfo serviceInfo, FrameServiceEntity serviceEntity) {
+    private void saveFrameServiceRole(String frameCode, String serviceName, ServiceInfo serviceInfo,
+                                      FrameServiceEntity serviceEntity, boolean pinned) {
         List<ServiceRoleInfo> serviceRoles = serviceInfo.getRoles();
 
         for (int i = 0; i < serviceRoles.size(); i++) {
@@ -270,6 +287,9 @@ public class DdlMetaServiceImpl implements DdlMetaService {
             log.info("put {} {} {} service role info into cache", frameCode, serviceName, serviceRole.getName());
             ServiceRoleMap.put(key, serviceRole);
             serviceRole.setFrameCode(frameCode);
+            if (pinned) {
+                continue;
+            }
             String serviceRoleJson = JSONObject.toJSONString(serviceRole, JSONWriter.Feature.IgnoreErrorGetter);
             String serviceRoleJsonMd5 = SecureUtil.md5(serviceRoleJson);
             // 持久化服务角色元信息至数据库
@@ -293,21 +313,19 @@ public class DdlMetaServiceImpl implements DdlMetaService {
     }
 
     private FrameServiceEntity saveFrameService(FrameInfoEntity frameInfo, String serviceName, String serviceDdl,
-                                                ServiceInfo serviceInfo, Map<Generators, List<ServiceConfig>> configFileMap) {
+                                                ServiceInfo serviceInfo, String serviceInfoMd5,
+                                                Map<Generators, List<ServiceConfig>> configFileMap,
+                                                FrameServiceEntity serviceEntity, boolean pinned) {
         List<ServiceConfig> allParameters = serviceInfo.getParameters();
-        String serviceInfoMd5 = SecureUtil.md5(serviceDdl);
-        FrameServiceEntity serviceEntity = DsManagedConfig.SERVICE_NAME.equals(serviceName)
-                ? frameServiceService.getServiceByFrameIdAndServiceNameAndVersion(frameInfo.getId(), serviceName, serviceInfo.getVersion())
-                : frameServiceService.getServiceByFrameIdAndServiceName(frameInfo.getId(), serviceName);
         if (Objects.isNull(serviceEntity)) {
             serviceEntity = new FrameServiceEntity();
             buildServiceEntity(frameInfo, serviceName, serviceDdl, serviceInfo, serviceInfoMd5, serviceEntity, configFileMap);
             frameServiceService.save(serviceEntity);
-        } else {
+        } else if (!pinned) {
             String configMapStr = JSONObject.toJSONString(configFileMap);
             String configFileMapStrMd5 = SecureUtil.md5(configMapStr);
             boolean configChange = !configFileMapStrMd5.equals(serviceEntity.getConfigFileJsonMd5());
-            boolean needUpdate = configChange || !serviceEntity.getServiceJsonMd5().equals(serviceInfoMd5);
+            boolean needUpdate = configChange || !Objects.equals(serviceEntity.getServiceJsonMd5(), serviceInfoMd5);
             if (needUpdate) {
                 if (configChange) {
                     // update config
@@ -511,9 +529,18 @@ public class DdlMetaServiceImpl implements DdlMetaService {
     }
 
     @Override
+    @Transactional
     public void updateServicePhysicalDdl(Integer serviceId, String serviceDdl) {
-        FrameServiceEntity service = frameServiceService.getById(serviceId);
-        Objects.requireNonNull(service);
+        FrameServiceEntity service = frameServiceService.lockDefinition(serviceId);
+        if (DsManagedConfig.SERVICE_NAME.equalsIgnoreCase(service.getServiceName())) {
+            if (frameServiceService.isReferencedByActiveUpgrade(service.getId())) {
+                throw new BusinessHintException("DS 服务定义已被活动升级固定，拒绝覆盖。");
+            }
+            ServiceInfo requestedDefinition = JSONObject.parseObject(serviceDdl, ServiceInfo.class);
+            if (requestedDefinition == null || !Objects.equals(service.getServiceVersion(), requestedDefinition.getVersion())) {
+                throw new BusinessHintException("编辑 DS 定义时必须保持版本一致，新版本请通过元数据刷新加载。");
+            }
+        }
         FrameInfoEntity frameInfo = frameInfoService.getById(service.getFrameId());
         List<ClusterInfoEntity> clusters = clusterInfoService.list();
         loadServicePhysicalDdl(clusters, frameInfo, service.getServiceName(), serviceDdl);

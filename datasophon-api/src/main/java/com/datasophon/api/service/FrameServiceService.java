@@ -25,6 +25,7 @@ package com.datasophon.api.service;
 import com.datasophon.common.utils.Result;
 import com.datasophon.dao.entity.FrameServiceEntity;
 
+import java.io.Serializable;
 import java.util.List;
 
 import com.baomidou.mybatisplus.extension.service.IService;
@@ -57,4 +58,10 @@ public interface FrameServiceService extends IService<FrameServiceEntity> {
     List<FrameServiceEntity> listSimpleService(List<String> clusterFrames);
 
     FrameServiceEntity getNewestDefByName(String frameCode, String serviceName);
+
+    /** Reads and locks a physical definition for the duration of the caller's transaction. */
+    FrameServiceEntity lockDefinition(Serializable id);
+
+    /** Requires the caller to hold the definition row lock. */
+    boolean isReferencedByActiveUpgrade(Integer frameServiceId);
 }

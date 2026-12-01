@@ -26,9 +26,11 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
+import com.datasophon.api.exceptions.BusinessHintException;
 import com.datasophon.api.service.*;
 import com.datasophon.api.service.impl.FrameServiceServiceImpl;
 import com.datasophon.dao.entity.*;
+import com.datasophon.dao.mapper.DsUpgradeAttemptMapper;
 import com.datasophon.dao.mapper.FrameServiceMapper;
 
 import org.apache.ibatis.builder.MapperBuilderAssistant;
@@ -41,11 +43,15 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.env.PropertyResolver;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import com.alibaba.fastjson2.JSON;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.conditions.Wrapper;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import com.baomidou.mybatisplus.core.toolkit.support.SFunction;
+import com.baomidou.mybatisplus.extension.conditions.query.LambdaQueryChainWrapper;
+import com.baomidou.mybatisplus.extension.conditions.update.LambdaUpdateChainWrapper;
 
 import jakarta.validation.Validator;
 
@@ -56,10 +62,12 @@ class DsVersionedDdlPersistenceTest {
     private final Map<Integer, FrameServiceEntity> services = new LinkedHashMap<>();
     private final Map<String, FrameServiceRoleEntity> roles = new LinkedHashMap<>();
     private final FrameServiceMapper mapper = mock(FrameServiceMapper.class, CALLS_REAL_METHODS);
+    private final DsUpgradeAttemptMapper attempts = mock(DsUpgradeAttemptMapper.class);
     private final FrameServiceRoleService roleService = mock(FrameServiceRoleService.class);
     private final ClusterServiceInstanceService instances = mock(ClusterServiceInstanceService.class);
     private final ClusterInfoService clusters = mock(ClusterInfoService.class);
     private final DdlMetaServiceImpl loader = new DdlMetaServiceImpl();
+    private FrameServiceServiceImpl service;
     private FrameInfoEntity frame;
     private String targetDdl;
 
@@ -67,13 +75,17 @@ class DsVersionedDdlPersistenceTest {
     @SuppressWarnings("unchecked")
     void setup() throws Exception {
         TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new MybatisConfiguration(), "test"), FrameServiceEntity.class);
-        FrameServiceServiceImpl service = new FrameServiceServiceImpl() {
+        TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new MybatisConfiguration(), "test"), DsUpgradeAttemptEntity.class);
+        service = new FrameServiceServiceImpl() {
             @Override
             public Class<FrameServiceEntity> getEntityClass() {
                 return FrameServiceEntity.class;
             }
         };
         ReflectionTestUtils.setField(service, "baseMapper", mapper);
+        ReflectionTestUtils.setField(service, "upgradeAttemptMapper", attempts);
+        ReflectionTestUtils.setField(service, "clusterServiceInstanceService", instances);
+        ReflectionTestUtils.setField(service, "frameServiceRoleService", roleService);
         when(mapper.selectList(any(Wrapper.class))).thenAnswer(inv -> {
             Wrapper<FrameServiceEntity> query = inv.getArgument(0);
             String sql = query.getSqlSegment();
@@ -81,6 +93,7 @@ class DsVersionedDdlPersistenceTest {
             return services.values().stream().filter(e -> !sql.contains("service_version") || params.containsValue(e.getServiceVersion())).toList();
         });
         when(mapper.selectById(any(java.io.Serializable.class))).thenAnswer(inv -> services.get(inv.getArgument(0)));
+        doAnswer(inv -> services.get(inv.getArgument(0))).when(mapper).selectByIdForUpdate(any(java.io.Serializable.class));
         when(mapper.insert(any(FrameServiceEntity.class))).thenAnswer(inv -> {
             FrameServiceEntity e = inv.getArgument(0);
             e.setId(100 + services.size());
@@ -179,5 +192,106 @@ class DsVersionedDdlPersistenceTest {
         assertEquals(old.getId(), updated.getId());
         assertEquals(1, services.size());
         assertEquals("3.4.3", updated.getServiceVersion());
+    }
+
+    @Test
+    void activeAttemptKeepsSourceAndTargetDefinitionsAndTheirRolesUnchanged() {
+        String sourceDdl = targetDdl.replace("3.4.3", "3.4.1");
+        FrameServiceEntity source = loader.loadServicePhysicalDdl(List.of(), frame, "DS", sourceDdl);
+        FrameServiceEntity target = loader.loadServicePhysicalDdl(List.of(), frame, "DS", targetDdl);
+        pinActiveUpgrade(source, target);
+        Map<Integer, String> digests = Map.of(source.getId(), source.getServiceJsonMd5(), target.getId(), target.getServiceJsonMd5());
+        clearInvocations(mapper, roleService, attempts);
+
+        assertThrows(BusinessHintException.class,
+                () -> loader.loadServicePhysicalDdl(List.of(), frame, "DS", sourceDdl + "\n "));
+        assertThrows(BusinessHintException.class,
+                () -> loader.loadServicePhysicalDdl(List.of(), frame, "DS", targetDdl + "\n "));
+        assertEquals(target.getId(), loader.loadServicePhysicalDdl(List.of(), frame, "DS", targetDdl).getId());
+        assertThrows(BusinessHintException.class,
+                () -> loader.loadServicePhysicalDdl(List.of(), frame, "ds", sourceDdl.replace("\"DS\"", "\"ds\"")));
+
+        var lockOrder = inOrder(mapper, attempts);
+        lockOrder.verify(mapper).selectByIdForUpdate(source.getId());
+        lockOrder.verify(attempts).selectList(any());
+        lockOrder.verify(mapper, times(2)).selectByIdForUpdate(target.getId());
+        assertEquals(digests.get(source.getId()), source.getServiceJsonMd5());
+        assertEquals(digests.get(target.getId()), target.getServiceJsonMd5());
+        verify(mapper, never()).updateById(any(FrameServiceEntity.class));
+        verifyNoInteractions(roleService);
+    }
+
+    @Test
+    void activeTargetCannotBeDeletedOrEditedDirectly() {
+        FrameServiceEntity source = loader.loadServicePhysicalDdl(List.of(), frame, "DS", targetDdl.replace("3.4.3", "3.4.1"));
+        FrameServiceEntity target = loader.loadServicePhysicalDdl(List.of(), frame, "DS", targetDdl);
+        pinActiveUpgrade(source, target);
+        stubDefinitionDeletion(target.getId());
+        clearInvocations(mapper, roleService);
+
+        assertThrows(BusinessHintException.class, () -> service.removeById(target.getId()));
+        assertThrows(BusinessHintException.class, () -> loader.updateServicePhysicalDdl(target.getId(), targetDdl));
+
+        verify(mapper, never()).deleteById(any(java.io.Serializable.class));
+        verifyNoInteractions(roleService);
+    }
+
+    @Test
+    void directEditCannotWriteAnotherDsVersionThroughTheSelectedDefinitionId() {
+        FrameServiceEntity source = loader.loadServicePhysicalDdl(List.of(), frame, "DS", targetDdl.replace("3.4.3", "3.4.1"));
+        clearInvocations(mapper, roleService);
+
+        BusinessHintException error = assertThrows(BusinessHintException.class,
+                () -> loader.updateServicePhysicalDdl(source.getId(), targetDdl));
+
+        assertTrue(error.getMessage().contains("保持版本一致"));
+        assertEquals(1, services.size());
+        verify(mapper, never()).insert(any(FrameServiceEntity.class));
+        verify(mapper, never()).updateById(any(FrameServiceEntity.class));
+        verifyNoInteractions(roleService);
+    }
+
+    @Test
+    void deletingUnreferencedDefinitionDoesNotScheduleSharedNexusDeletion() {
+        FrameServiceEntity target = loader.loadServicePhysicalDdl(List.of(), frame, "DS", targetDdl);
+        var roleRemoval = stubDefinitionDeletion(target.getId());
+
+        TransactionSynchronizationManager.initSynchronization();
+        try {
+            assertTrue(service.removeById(target.getId()));
+            assertTrue(TransactionSynchronizationManager.getSynchronizations().isEmpty());
+            verify(roleRemoval).remove();
+        } finally {
+            TransactionSynchronizationManager.clearSynchronization();
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private LambdaUpdateChainWrapper<FrameServiceRoleEntity> stubDefinitionDeletion(Integer id) {
+        LambdaQueryChainWrapper<ClusterServiceInstanceEntity> instanceReferences = mock(LambdaQueryChainWrapper.class);
+        when(instances.lambdaQuery()).thenReturn(instanceReferences);
+        when(instanceReferences.eq(any(SFunction.class), eq(id))).thenReturn(instanceReferences);
+        LambdaUpdateChainWrapper<FrameServiceRoleEntity> roleRemoval = mock(LambdaUpdateChainWrapper.class);
+        when(roleService.lambdaUpdate()).thenReturn(roleRemoval);
+        when(roleRemoval.eq(any(SFunction.class), eq(id))).thenReturn(roleRemoval);
+        doReturn(1).when(mapper).deleteById(eq(id));
+        return roleRemoval;
+    }
+
+    @SuppressWarnings("unchecked")
+    private void pinActiveUpgrade(FrameServiceEntity source, FrameServiceEntity target) {
+        var attempt = new DsUpgradeAttemptEntity();
+        attempt.setSourceFrameServiceId(source.getId());
+        attempt.setTargetFrameServiceId(target.getId());
+        when(attempts.selectList(any(Wrapper.class))).thenAnswer(inv -> {
+            var query = (com.baomidou.mybatisplus.core.conditions.AbstractWrapper<?, ?, ?>) inv.getArgument(0);
+            String where = query.getSqlSegment();
+            assertTrue(where.contains("active_service_instance_id IS NOT NULL"));
+            assertTrue(where.contains("source_frame_service_id"));
+            assertTrue(where.contains("target_frame_service_id"));
+            assertTrue(where.endsWith("LIMIT 1 FOR UPDATE"));
+            Collection<Object> values = query.getParamNameValuePairs().values();
+            return values.contains(source.getId()) || values.contains(target.getId()) ? List.of(attempt) : List.of();
+        });
     }
 }

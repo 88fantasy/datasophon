@@ -27,19 +27,17 @@ import com.datasophon.api.service.ClusterServiceInstanceService;
 import com.datasophon.api.service.FrameServiceRoleService;
 import com.datasophon.api.service.FrameServiceService;
 import com.datasophon.api.service.ddl.DdlMetaService;
-import com.datasophon.api.utils.ServicePkgNameUtils;
 import com.datasophon.common.Constants;
-import com.datasophon.common.storage.MetaStorage;
-import com.datasophon.common.storage.PackageStorage;
-import com.datasophon.common.storage.StorageUtils;
 import com.datasophon.common.utils.Result;
 import com.datasophon.dao.entity.ClusterInfoEntity;
 import com.datasophon.dao.entity.ClusterServiceInstanceEntity;
+import com.datasophon.dao.entity.DsUpgradeAttemptEntity;
 import com.datasophon.dao.entity.FrameInfoEntity;
 import com.datasophon.dao.entity.FrameServiceEntity;
 import com.datasophon.dao.entity.FrameServiceRoleEntity;
 import com.datasophon.dao.enums.ServiceState;
 import com.datasophon.dao.mapper.ClusterInfoMapper;
+import com.datasophon.dao.mapper.DsUpgradeAttemptMapper;
 import com.datasophon.dao.mapper.FrameInfoMapper;
 import com.datasophon.dao.mapper.FrameServiceMapper;
 
@@ -58,10 +56,10 @@ import java.util.stream.Collectors;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 
@@ -86,6 +84,9 @@ public class FrameServiceServiceImpl extends ServiceImpl<FrameServiceMapper, Fra
     private ClusterServiceInstanceService clusterServiceInstanceService;
     @Autowired
     private DdlMetaService ddlMetaService;
+
+    @Autowired
+    private DsUpgradeAttemptMapper upgradeAttemptMapper;
 
     @Override
     public List<FrameServiceEntity> getFrameServiceList(Integer clusterId) {
@@ -222,11 +223,33 @@ public class FrameServiceServiceImpl extends ServiceImpl<FrameServiceMapper, Fra
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
-    public boolean removeById(Serializable id) {
-        final FrameServiceEntity serviceEntity = getById(id);
+    @Transactional(propagation = Propagation.MANDATORY)
+    public FrameServiceEntity lockDefinition(Serializable id) {
+        FrameServiceEntity serviceEntity = baseMapper.selectByIdForUpdate(id);
         if (serviceEntity == null) {
             throw new BusinessHintException("Service 组件不存在。");
+        }
+        return serviceEntity;
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public boolean isReferencedByActiveUpgrade(Integer frameServiceId) {
+        // Use a current read, since a refresh may have started with a consistent read before waiting for the definition lock.
+        return !upgradeAttemptMapper.selectList(new LambdaQueryWrapper<DsUpgradeAttemptEntity>()
+                .select(DsUpgradeAttemptEntity::getId)
+                .isNotNull(DsUpgradeAttemptEntity::getActiveServiceInstanceId)
+                .and(query -> query.eq(DsUpgradeAttemptEntity::getSourceFrameServiceId, frameServiceId)
+                        .or().eq(DsUpgradeAttemptEntity::getTargetFrameServiceId, frameServiceId))
+                .last("LIMIT 1 FOR UPDATE")).isEmpty();
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public boolean removeById(Serializable id) {
+        FrameServiceEntity serviceEntity = lockDefinition(id);
+        if (isReferencedByActiveUpgrade(serviceEntity.getId())) {
+            throw new BusinessHintException("服务定义已被活动升级固定，拒绝删除。");
         }
         final boolean exists = clusterServiceInstanceService.lambdaQuery()
                 .eq(ClusterServiceInstanceEntity::getFrameServiceId, serviceEntity.getId())
@@ -236,24 +259,6 @@ public class FrameServiceServiceImpl extends ServiceImpl<FrameServiceMapper, Fra
         }
         // 删除配置
         frameServiceRoleService.lambdaUpdate().eq(FrameServiceRoleEntity::getServiceId, id).remove();
-        boolean success = super.removeById(id);
-
-        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-            @Override
-            public void afterCommit() {
-                new Thread(() -> {
-                    PackageStorage packageStorage = StorageUtils.getPackageStorage();
-                    // 按 arch 逐一删除各架构的安装包（去重，避免 common/x86/arm 同名时重复删除）
-                    ServicePkgNameUtils.getArchInfo(serviceEntity).values().stream()
-                            .map(archInfo -> archInfo.getPackageName())
-                            .distinct()
-                            .forEach(packageStorage::deletePackage);
-
-                    MetaStorage metaStorage = StorageUtils.getMetaStorage();
-                    metaStorage.removePhysicalMeta(serviceEntity.getFrameCode(), serviceEntity.getServiceName());
-                }).start();
-            }
-        });
-        return success;
+        return super.removeById(id);
     }
 }
