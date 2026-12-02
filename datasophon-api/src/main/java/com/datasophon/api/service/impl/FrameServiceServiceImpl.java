@@ -39,11 +39,13 @@ import com.datasophon.dao.entity.DsUpgradeAttemptEntity;
 import com.datasophon.dao.entity.FrameInfoEntity;
 import com.datasophon.dao.entity.FrameServiceEntity;
 import com.datasophon.dao.entity.FrameServiceRoleEntity;
+import com.datasophon.dao.entity.ServiceUpgradeAttemptEntity;
 import com.datasophon.dao.enums.ServiceState;
 import com.datasophon.dao.mapper.ClusterInfoMapper;
 import com.datasophon.dao.mapper.DsUpgradeAttemptMapper;
 import com.datasophon.dao.mapper.FrameInfoMapper;
 import com.datasophon.dao.mapper.FrameServiceMapper;
+import com.datasophon.dao.mapper.ServiceUpgradeAttemptMapper;
 
 import org.apache.commons.lang3.StringUtils;
 import org.apache.hadoop.util.VersionUtil;
@@ -99,6 +101,9 @@ public class FrameServiceServiceImpl extends ServiceImpl<FrameServiceMapper, Fra
 
     @Autowired
     private DsUpgradeAttemptMapper upgradeAttemptMapper;
+
+    @Autowired(required = false)
+    private ServiceUpgradeAttemptMapper serviceUpgradeAttemptMapper;
 
     @Override
     public List<FrameServiceEntity> getFrameServiceList(Integer clusterId) {
@@ -248,6 +253,16 @@ public class FrameServiceServiceImpl extends ServiceImpl<FrameServiceMapper, Fra
     @Transactional(propagation = Propagation.MANDATORY)
     public boolean isReferencedByActiveUpgrade(Integer frameServiceId) {
         // Use a current read, since a refresh may have started with a consistent read before waiting for the definition lock.
+        if (serviceUpgradeAttemptMapper != null && !serviceUpgradeAttemptMapper.selectList(
+                new LambdaQueryWrapper<ServiceUpgradeAttemptEntity>()
+                        .select(ServiceUpgradeAttemptEntity::getId)
+                        .isNotNull(ServiceUpgradeAttemptEntity::getActiveServiceInstanceId)
+                        .and(query -> query.eq(ServiceUpgradeAttemptEntity::getSourceFrameServiceId, frameServiceId)
+                                .or().eq(ServiceUpgradeAttemptEntity::getTargetFrameServiceId, frameServiceId))
+                        .last("LIMIT 1 FOR UPDATE"))
+                .isEmpty()) {
+            return true;
+        }
         return !upgradeAttemptMapper.selectList(new LambdaQueryWrapper<DsUpgradeAttemptEntity>()
                 .select(DsUpgradeAttemptEntity::getId)
                 .isNotNull(DsUpgradeAttemptEntity::getActiveServiceInstanceId)

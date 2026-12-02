@@ -1,0 +1,654 @@
+/*
+ * MIT License
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
+
+package com.datasophon.api.service.upgrade.impl;
+
+import com.datasophon.api.dto.upgrade.ServiceUpgradeReconcileResponse;
+import com.datasophon.api.dto.upgrade.ServiceUpgradeReconcileResponse.Check;
+import com.datasophon.api.dto.upgrade.ServiceUpgradeStatusResponse;
+import com.datasophon.api.exceptions.BusinessException;
+import com.datasophon.api.load.GlobalVariables;
+import com.datasophon.api.master.handler.service.ServiceStartHandler;
+import com.datasophon.api.master.handler.service.ServiceStatusHandler;
+import com.datasophon.api.master.strategy.ServiceRoleExecutor;
+import com.datasophon.api.master.transport.WorkerCallAdapter;
+import com.datasophon.api.service.ClusterServiceRoleInstanceService;
+import com.datasophon.api.service.ClusterServiceRoleInstanceWebuisService;
+import com.datasophon.api.service.upgrade.ServiceMigrationAdapter;
+import com.datasophon.api.service.upgrade.ServiceRoleStopHelper;
+import com.datasophon.api.service.upgrade.ServiceUpgradeAdmissionService;
+import com.datasophon.api.service.upgrade.ServiceUpgradeAttemptStore;
+import com.datasophon.api.service.upgrade.ServiceUpgradeAttemptStore.ReconciliationSnapshot;
+import com.datasophon.api.service.upgrade.ServiceUpgradePhase;
+import com.datasophon.api.service.upgrade.ServiceUpgradeRecoveryService;
+import com.datasophon.api.service.upgrade.UpgradeJson;
+import com.datasophon.api.utils.ServiceCommandUtils;
+import com.datasophon.api.utils.ServiceConfigUtils;
+import com.datasophon.common.Constants;
+import com.datasophon.common.enums.CommandType;
+import com.datasophon.common.enums.ServiceRoleType;
+import com.datasophon.common.model.DsCommandIdentity;
+import com.datasophon.common.model.ServiceRoleInfo;
+import com.datasophon.common.model.ServiceUpgradePolicy;
+import com.datasophon.common.model.upgrade.NodePlanEntry;
+import com.datasophon.common.model.upgrade.RoleSnapshotPayload;
+import com.datasophon.common.model.upgrade.RoleSnapshotPayload.RoleSnapshotItem;
+import com.datasophon.common.utils.ExecResult;
+import com.datasophon.dao.entity.ClusterServiceRoleInstanceEntity;
+import com.datasophon.dao.entity.ClusterServiceRoleInstanceWebuis;
+import com.datasophon.dao.entity.ServiceUpgradeAttemptEntity;
+import com.datasophon.dao.enums.ServiceRoleState;
+import com.datasophon.grpc.api.DsUpgradeOperation;
+import com.datasophon.grpc.api.DsUpgradeReply;
+import com.datasophon.grpc.api.DsUpgradeRequest;
+import com.datasophon.grpc.api.DsUpgradeResult;
+
+import org.apache.commons.lang3.StringUtils;
+
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.Date;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+
+import org.springframework.context.annotation.Lazy;
+import org.springframework.stereotype.Service;
+
+import com.fasterxml.jackson.core.type.TypeReference;
+
+import lombok.RequiredArgsConstructor;
+
+/**
+ * Upgrade acceptance, safe cancellation, failed-install closure, interrupted reconciliation,
+ * two-phase stateful rollback, and single-step stateless rollback.
+ */
+@Service
+@RequiredArgsConstructor
+public class ServiceUpgradeRecoveryServiceImpl implements ServiceUpgradeRecoveryService {
+
+    private final ServiceUpgradeAttemptStore attempts;
+    private final ServiceUpgradeAdmissionService admission;
+    private final WorkerCallAdapter workerCalls;
+    private final ClusterServiceRoleInstanceService roleInstances;
+    private final ClusterServiceRoleInstanceWebuisService roleWebuis;
+    @Lazy
+    private final ServiceRoleExecutor serviceRoleExecutor;
+
+    @Override
+    public ServiceUpgradeStatusResponse cancel(Integer clusterId, String upgradeId, String username) {
+        ServiceUpgradeAttemptEntity attempt = requireRecoveryAttempt(clusterId, upgradeId, "UPGRADE", username);
+        return attempts.withExecutionLock(attempt.getServiceInstanceId(), () -> ServiceUpgradeStatusResponse.from(
+                attempts.cancelPrepared(clusterId, attempt.getServiceInstanceId(), upgradeId, username.trim())));
+    }
+
+    @Override
+    public ServiceUpgradeStatusResponse closeFailedInstall(Integer clusterId, String upgradeId,
+                                                           Boolean confirmed, String username) {
+        if (!Boolean.TRUE.equals(confirmed)) {
+            throw new BusinessException("必须明确确认收口失败新装尝试");
+        }
+        ServiceUpgradeAttemptEntity attempt = requireRecoveryAttempt(clusterId, upgradeId, "INSTALL", username);
+        return attempts.withExecutionLock(attempt.getServiceInstanceId(), () -> ServiceUpgradeStatusResponse.from(
+                attempts.closeFailedInstall(clusterId, attempt.getServiceInstanceId(), upgradeId, username.trim())));
+    }
+
+    @Override
+    public ServiceUpgradeReconcileResponse reconcileInterrupted(Integer clusterId, String upgradeId, String commandId,
+                                                                Boolean confirmed, String username) {
+        ServiceUpgradeAttemptEntity attempt = admission.requireAttempt(upgradeId);
+        if (!Boolean.TRUE.equals(confirmed) || StringUtils.isAnyBlank(commandId, username)
+                || !Objects.equals(clusterId, attempt.getClusterId())) {
+            throw new BusinessException("中断核对必须明确确认同一集群、尝试、命令和操作人");
+        }
+        return attempts.withExecutionLock(attempt.getServiceInstanceId(), () -> {
+            List<Check> checks = new ArrayList<>();
+            ReconciliationSnapshot snapshot;
+            try {
+                snapshot = attempts.reconciliationSnapshot(clusterId, upgradeId, commandId);
+            } catch (BusinessException e) {
+                checks.add(new Check("ADMISSION", null, false, e.getMessage()));
+                return reconcileResponse(upgradeId, commandId, false, checks);
+            }
+            if (snapshot.alreadyReconciled()) {
+                checks.add(new Check("COMMAND", null, true, "ALREADY_RECONCILED"));
+                return reconcileResponse(upgradeId, commandId, true, checks);
+            }
+            Map<String, DsUpgradeReply> nodeReplies = new HashMap<>();
+            if (snapshot.beforeDispatch()) {
+                checks.add(new Check("DISPATCH", null, true, "DURABLE_ORDER_PROVES_NO_SERVICE_MUTATION"));
+            } else {
+                for (String hostname : snapshot.hosts()) {
+                    try {
+                        attempts.assertExecutionLockHeld(attempt.getServiceInstanceId());
+                        DsUpgradeReply reply = workerCalls.executeDsUpgrade(hostname, DsUpgradeRequest.newBuilder()
+                                .setOperation(DsUpgradeOperation.REVOKE_COMMAND)
+                                .setServiceName(attempt.getServiceName())
+                                .setUpgradeId(upgradeId)
+                                .setCommandId(commandId)
+                                .setClusterId(clusterId)
+                                .setServiceInstanceId(attempt.getServiceInstanceId())
+                                .setTargetPackageSha256(attempt.getTargetPackageSha256())
+                                .build(), 30);
+                        boolean safe = reply != null && reply.getResult() == DsUpgradeResult.COMMAND_REVOKED_QUIESCENT
+                                && commandId.equals(reply.getCommandId()) && upgradeId.equals(reply.getUpgradeId())
+                                && StringUtils.equalsIgnoreCase(attempt.getTargetPackageSha256(),
+                                        reply.getTargetPackageSha256());
+                        checks.add(new Check("REVOKE_COMMAND", hostname, safe, safe ? "RPC_CHAINS_EXITED" : "UNPROVEN"));
+                    } catch (Exception e) {
+                        checks.add(new Check("REVOKE_COMMAND", hostname, false, "UNREACHABLE_OR_UNCERTAIN"));
+                    }
+                }
+                if (checks.stream().allMatch(Check::verified)) {
+                    inspectReconciliationState(snapshot.attempt(), commandId, checks, nodeReplies);
+                }
+            }
+            if (checks.stream().anyMatch(check -> !check.verified())) {
+                return reconcileResponse(upgradeId, commandId, false, checks);
+            }
+            try {
+                attempts.finishReconciliation(snapshot, username.trim(), checks, nodeReplies);
+            } catch (BusinessException e) {
+                checks.add(new Check("COMMIT", null, false, e.getMessage()));
+                return reconcileResponse(upgradeId, commandId, false, checks);
+            }
+            return reconcileResponse(upgradeId, commandId, true, checks);
+        });
+    }
+
+    @Override
+    public ServiceUpgradeStatusResponse accept(Integer clusterId, String upgradeId, Boolean confirmed, String username) {
+        if (!Boolean.TRUE.equals(confirmed) || StringUtils.isBlank(username)) {
+            throw new BusinessException("升级验收必须明确确认且提供操作人");
+        }
+        ServiceUpgradeAttemptEntity initial = admission.requireAttempt(upgradeId);
+        if (!Objects.equals(clusterId, initial.getClusterId()) || !"UPGRADE".equals(initial.getOperationKind())) {
+            throw new BusinessException("升级尝试不属于指定集群或不是升级操作");
+        }
+        return attempts.withExecutionLock(initial.getServiceInstanceId(), () -> {
+            attempts.lockServiceInstance(initial.getServiceInstanceId());
+            if (attempts.hasPendingCommand(initial.getServiceInstanceId())) {
+                throw new BusinessException("服务仍有等待或执行中的命令，不能执行验收");
+            }
+            ServiceUpgradeAttemptEntity attempt = admission.requireAttempt(upgradeId);
+            if (ServiceUpgradePhase.valueOf(attempt.getPhase()) != ServiceUpgradePhase.AWAITING_ACCEPTANCE) {
+                throw new BusinessException("升级尝试当前不在待验收阶段：" + attempt.getPhase());
+            }
+            verifyRolesForAcceptance(attempt, admission.sourceRoles(attempt), true);
+            List<ServiceRoleInfo> targetRoles = admission.targetRoles(attempt);
+            verifyRolesForAcceptance(attempt, targetRoles, false);
+
+            ServiceUpgradePolicy policy = admission.resolveTargetPolicy(attempt);
+            ServiceMigrationAdapter adapter = admission.resolveMigrationAdapter(attempt.getServiceName(), policy);
+            if (adapter != null) {
+                adapter.verifyPostMigration(attempt, targetRoles, policy, attempts::recordOperation);
+            }
+            attempts.finalizeAcceptance(upgradeId, username.trim(), new Date());
+            return ServiceUpgradeStatusResponse.from(admission.requireAttempt(upgradeId));
+        });
+    }
+
+    @Override
+    public ServiceUpgradeStatusResponse confirmRollbackStop(Integer clusterId, String upgradeId,
+                                                            Boolean confirmed, String username) {
+        if (!Boolean.TRUE.equals(confirmed) || StringUtils.isBlank(username)) {
+            throw new BusinessException("必须先明确确认停止新版服务再开始回滚");
+        }
+        ServiceUpgradeAttemptEntity initial = requireUpgradeAttempt(clusterId, upgradeId);
+        if (ServiceUpgradePolicy.UpgradeMode.STATELESS_DIRECT.name().equals(initial.getUpgradeMode())) {
+            throw new BusinessException("无状态直接更新模式请调用一键回滚接口");
+        }
+        return attempts.withExecutionLock(initial.getServiceInstanceId(), () -> {
+            ServiceUpgradeAttemptEntity current = admission.requireAttempt(upgradeId);
+            assertRollbackScopeInitialized(current);
+            attempts.beginRollbackAfterAdmission(upgradeId);
+            ServiceUpgradeAttemptEntity locked = admission.requireAttempt(upgradeId);
+            if (ServiceUpgradePhase.valueOf(locked.getPhase()) == ServiceUpgradePhase.ROLLBACK_WAIT_BACKUP_RESTORE) {
+                return ServiceUpgradeStatusResponse.from(locked);
+            }
+            List<ServiceRoleInfo> targetsToStop = rolesToStopForRollback(locked);
+            stopRolesAndEnsureQuiescent(locked, targetsToStop, "ROLLBACK_STOP_TARGET");
+            ensureSourceRolesStopped(locked);
+
+            ServiceUpgradePolicy policy = admission.resolveTargetPolicy(locked);
+            ServiceMigrationAdapter adapter = admission.resolveMigrationAdapter(locked.getServiceName(), policy);
+            if (adapter != null) {
+                ServiceRoleInfo anchor = admission.sourceMaster(locked);
+                DsUpgradeReply schema = adapter.verifyQuiescence(locked, anchor, policy);
+                boolean quiet = schema != null && schema.getResult() == DsUpgradeResult.MIGRATION_QUIESCENT
+                        && locked.getUpgradeId().equals(schema.getUpgradeId())
+                        && StringUtils.equalsIgnoreCase(locked.getSchemaFingerprint(), schema.getSchemaFingerprint())
+                        && StringUtils.equalsIgnoreCase(locked.getTargetPackageSha256(), schema.getTargetPackageSha256());
+                attempts.recordOperation(locked.getUpgradeId(), "ROLLBACK_VERIFY_QUIESCENCE", anchor.getHostname(),
+                        null, schema == null ? "INDETERMINATE" : schema.getResult().name(), schema);
+                if (!quiet) {
+                    attempts.stopWithFailure(locked.getUpgradeId(), true, "ROLLBACK_STOP_TARGET", "INDETERMINATE");
+                    throw new BusinessException("数据库迁移活动尚未完全停止，禁止进入备份恢复");
+                }
+            }
+            markRoleInstancesStopped(locked, targetsToStop);
+            attempts.finishRollbackStop(locked.getUpgradeId(), username.trim(), new Date(),
+                    "ROLLBACK_STOP_TARGET", "STOPPED");
+            return ServiceUpgradeStatusResponse.from(admission.requireAttempt(upgradeId));
+        });
+    }
+
+    @Override
+    public ServiceUpgradeStatusResponse confirmBackupRestored(Integer clusterId, String upgradeId, Boolean confirmed,
+                                                              String backupReference, String username) {
+        if (!Boolean.TRUE.equals(confirmed) || StringUtils.isBlank(username) || StringUtils.isBlank(backupReference)) {
+            throw new BusinessException("必须提供备份恢复确认人及备份标识");
+        }
+        ServiceUpgradeAttemptEntity initial = requireUpgradeAttempt(clusterId, upgradeId);
+        return attempts.withExecutionLock(initial.getServiceInstanceId(), () -> {
+            ServiceUpgradeAttemptEntity current = admission.requireAttempt(upgradeId);
+            assertRollbackScopeInitialized(current);
+            attempts.beginBackupRestore(upgradeId, username.trim(), new Date());
+
+            ServiceUpgradeAttemptEntity attempt = admission.requireAttempt(upgradeId);
+            if (!Objects.equals(attempt.getBackupReference(), backupReference.trim())) {
+                throw new BusinessException("回滚备份标识与升级前记录不匹配");
+            }
+            ServiceUpgradePolicy policy = admission.resolveTargetPolicy(attempt);
+            ServiceMigrationAdapter adapter = admission.resolveMigrationAdapter(attempt.getServiceName(), policy);
+            if (adapter != null) {
+                ServiceRoleInfo anchor = admission.sourceMaster(attempt);
+                DsUpgradeReply reply = adapter.verifyRollbackSource(attempt, anchor, policy);
+                boolean versionMatches = reply != null && upgradeId.equals(reply.getUpgradeId())
+                        && reply.getResult() == DsUpgradeResult.SCHEMA_VERSION_READ
+                        && Objects.equals(attempt.getSchemaFingerprint(), reply.getSchemaFingerprint())
+                        && Objects.equals(attempt.getSourceSchemaVersion(), reply.getSchemaVersion());
+                attempts.recordOperation(upgradeId, "ROLLBACK_VERIFY_BACKUP_RESTORE", anchor.getHostname(), null,
+                        versionMatches ? "SCHEMA_RESTORED" : "INDETERMINATE", reply);
+                if (!versionMatches) {
+                    attempts.stopWithFailure(upgradeId, true, "ROLLBACK_VERIFY_BACKUP_RESTORE", "INDETERMINATE");
+                    throw new BusinessException("恢复后数据库版本或库身份与旧版记录不一致，拒绝启动旧服务");
+                }
+            }
+            restoreNodesMetadataAndStartOldRoles(attempt);
+            attempts.finishRollback(upgradeId);
+            return ServiceUpgradeStatusResponse.from(admission.requireAttempt(upgradeId));
+        });
+    }
+
+    @Override
+    public ServiceUpgradeStatusResponse rollbackStateless(Integer clusterId, String upgradeId,
+                                                          Boolean confirmed, String username) {
+        if (!Boolean.TRUE.equals(confirmed) || StringUtils.isBlank(username)) {
+            throw new BusinessException("无状态一键回滚必须明确确认并提供操作人");
+        }
+        ServiceUpgradeAttemptEntity initial = requireUpgradeAttempt(clusterId, upgradeId);
+        if (!ServiceUpgradePolicy.UpgradeMode.STATELESS_DIRECT.name().equals(initial.getUpgradeMode())) {
+            throw new BusinessException("有状态服务必须执行停服与备份恢复两步回滚");
+        }
+        return attempts.withExecutionLock(initial.getServiceInstanceId(), () -> {
+            ServiceUpgradeAttemptEntity attempt = admission.requireAttempt(upgradeId);
+            assertRollbackScopeInitialized(attempt);
+            attempts.beginRollbackAfterAdmission(upgradeId);
+            ServiceUpgradeAttemptEntity locked = admission.requireAttempt(upgradeId);
+            List<ServiceRoleInfo> targetsToStop = rolesToStopForRollback(locked);
+            stopRolesAndEnsureQuiescent(locked, targetsToStop, "STATELESS_ROLLBACK_STOP");
+            markRoleInstancesStopped(locked, targetsToStop);
+            attempts.transition(upgradeId, ServiceUpgradePhase.ROLLBACK_STOPPING_TARGET,
+                    ServiceUpgradePhase.ROLLBACK_RESTORING_NODES, "STATELESS_ROLLBACK", "RESTORING", "");
+            restoreNodesMetadataAndStartOldRoles(admission.requireAttempt(upgradeId));
+            attempts.finishRollback(upgradeId);
+            return ServiceUpgradeStatusResponse.from(admission.requireAttempt(upgradeId));
+        });
+    }
+
+    private void restoreNodesMetadataAndStartOldRoles(ServiceUpgradeAttemptEntity attempt) {
+        String upgradeId = attempt.getUpgradeId();
+        List<ServiceRoleInfo> targetRoles = admission.targetRoles(attempt);
+        List<ServiceRoleInfo> sourceRoles = admission.sourceRoles(attempt);
+        if (sourceRoles.isEmpty()) {
+            attempts.stopWithFailure(upgradeId, true, "ROLLBACK_RESTORE", "NO_SOURCE_ROLES");
+            throw new BusinessException("升级尝试缺少源角色快照，无法回滚启动旧服务");
+        }
+
+        // 1. Restore node directories & symlinks under strict original state verification.
+        Map<String, NodePlanEntry> plan = UpgradeJson.fromJson(attempt.getNodePlanJson(), new TypeReference<>() {
+        });
+        Map<String, Object> nodeStates = UpgradeJson.parseObjectOrEmpty(attempt.getNodeStateJson());
+        for (String hostname : plan.keySet().stream().sorted().toList()) {
+            ServiceRoleInfo anyRole = targetRoles.stream()
+                    .filter(r -> hostname.equals(r.getHostname())).findFirst()
+                    .orElseGet(() -> sourceRoles.stream().filter(r -> hostname.equals(r.getHostname()))
+                            .findFirst().orElseThrow());
+            boolean prepareTouched = hasNodePrepareEvidence(nodeStates, hostname);
+            DsUpgradeOperation op = prepareTouched ? DsUpgradeOperation.RESTORE_NODE : DsUpgradeOperation.INSPECT_NODE;
+            DsUpgradeRequest request = admission.nodeRequest(attempt, op, anyRole);
+            attempts.recordOperation(upgradeId, op.name(), hostname, null, "IN_PROGRESS", null);
+            DsUpgradeReply reply;
+            try {
+                reply = workerCalls.executeDsUpgrade(hostname, request, 60);
+            } catch (RuntimeException e) {
+                attempts.recordOperation(upgradeId, op.name(), hostname, null, "INDETERMINATE", null);
+                attempts.stopWithFailure(upgradeId, true, op.name(), "INDETERMINATE");
+                throw new BusinessException("节点目录恢复 RPC 结果不确定：" + hostname);
+            }
+            boolean matched;
+            if (prepareTouched) {
+                matched = reply != null && upgradeId.equals(reply.getUpgradeId())
+                        && reply.getResult() == DsUpgradeResult.NODE_RESTORED
+                        && attempts.nodeReceiptMatches(upgradeId, hostname, DsUpgradeOperation.RESTORE_NODE, reply);
+                attempts.recordOperation(upgradeId, "RESTORE_NODE", hostname, null,
+                        matched ? "NODE_RESTORED" : "INDETERMINATE", reply);
+            } else {
+                matched = reply != null && upgradeId.equals(reply.getUpgradeId())
+                        && reply.getResult() == DsUpgradeResult.NODE_UNTOUCHED;
+                attempts.recordOperation(upgradeId, "INSPECT_NODE", hostname, null,
+                        matched ? "NODE_UNTOUCHED" : "INDETERMINATE", reply);
+            }
+            if (!matched) {
+                attempts.stopWithFailure(upgradeId, true, op.name(), "INDETERMINATE");
+                throw new BusinessException("节点目录恢复回执与原状不一致：" + hostname);
+            }
+        }
+
+        // 2. Roll back target-only role metadata and restore global variables/WebUIs.
+        attempts.rollbackMetadata(() -> removeCreatedTargetRoleMetadata(attempt, targetRoles));
+        restoreSourceMetadata(attempt, sourceRoles);
+
+        // 3. Advance to ROLLBACK_STARTING_OLD and start old roles sorted ASCENDING by sortNum (SP-17).
+        ServiceUpgradeAttemptEntity current = admission.requireAttempt(upgradeId);
+        ServiceUpgradePhase currentPhase = ServiceUpgradePhase.valueOf(current.getPhase());
+        if (currentPhase != ServiceUpgradePhase.ROLLBACK_STARTING_OLD) {
+            attempts.transition(upgradeId, currentPhase, ServiceUpgradePhase.ROLLBACK_STARTING_OLD,
+                    "ROLLBACK_START_OLD", "IN_PROGRESS", "");
+        }
+        List<ServiceRoleInfo> sortedSources = new ArrayList<>(sourceRoles);
+        sortedSources.sort(Comparator.comparing(ServiceRoleInfo::getSortNum,
+                Comparator.nullsLast(Comparator.naturalOrder())));
+        for (ServiceRoleInfo role : sortedSources) {
+            role.setCommandType(CommandType.START_SERVICE);
+            role.setUpgradeId(null);
+            role.setExpectedPackageSha256(null);
+            serviceRoleExecutor.prepareRoleInfo(role);
+            attempts.recordOperation(upgradeId, "ROLLBACK_START_OLD_ROLE", role.getHostname(), role.getName(),
+                    "IN_PROGRESS", null);
+            boolean ok;
+            try {
+                ExecResult started = new ServiceStartHandler().handlerRequest(role);
+                ExecResult checked = started != null && started.isSuccess()
+                        ? new ServiceStatusHandler().handlerRequest(role)
+                        : started;
+                ok = checked != null && checked.isSuccess();
+            } catch (Exception e) {
+                attempts.recordOperation(upgradeId, "ROLLBACK_START_OLD_ROLE", role.getHostname(), role.getName(),
+                        "INDETERMINATE", null);
+                attempts.stopWithFailure(upgradeId, true, "ROLLBACK_START_OLD_ROLE", "INDETERMINATE");
+                throw new BusinessException("回滚启动旧版角色 RPC 结果不确定：" + role.getName() + " @ " + role.getHostname());
+            }
+            attempts.recordOperation(upgradeId, "ROLLBACK_START_OLD_ROLE", role.getHostname(), role.getName(),
+                    ok ? "RUNNING" : "INDETERMINATE", null);
+            if (!ok) {
+                attempts.stopWithFailure(upgradeId, true, "ROLLBACK_START_OLD_ROLE", "INDETERMINATE");
+                throw new BusinessException("回滚启动旧版角色失败：" + role.getName() + " @ " + role.getHostname());
+            }
+            ServiceCommandUtils.updateServiceRoleState(CommandType.START_SERVICE, role.getName(),
+                    role.getHostname(), role.getClusterId(), ServiceRoleState.RUNNING);
+        }
+    }
+
+    private void removeCreatedTargetRoleMetadata(ServiceUpgradeAttemptEntity attempt, List<ServiceRoleInfo> targetRoles) {
+        RoleSnapshotPayload snapshot = UpgradeJson.fromJson(attempt.getRoleSnapshotJson(), RoleSnapshotPayload.class);
+        Set<String> sourceKeys = new HashSet<>();
+        if (snapshot != null && snapshot.source() != null) {
+            for (RoleSnapshotItem item : snapshot.source()) {
+                sourceKeys.add(item.roleName() + "@" + item.hostname());
+            }
+        }
+        for (ServiceRoleInfo target : targetRoles) {
+            if (sourceKeys.contains(target.getName() + "@" + target.getHostname())) {
+                continue;
+            }
+            ClusterServiceRoleInstanceEntity roleInstance = roleInstances.getOneServiceRole(
+                    target.getName(), target.getHostname(), attempt.getClusterId());
+            if (roleInstance != null && Objects.equals(roleInstance.getServiceId(), attempt.getServiceInstanceId())) {
+                ClusterServiceRoleInstanceWebuis webui = roleWebuis.getRoleInstanceWebUi(roleInstance.getId());
+                if (webui != null) {
+                    roleWebuis.removeById(webui.getId());
+                }
+                roleInstances.removeById(roleInstance.getId());
+            }
+        }
+    }
+
+    private void restoreSourceMetadata(ServiceUpgradeAttemptEntity attempt, List<ServiceRoleInfo> sourceRoles) {
+        Map<String, NodePlanEntry> plan = UpgradeJson.fromJson(attempt.getNodePlanJson(), new TypeReference<>() {
+        });
+        for (ServiceRoleInfo role : sourceRoles) {
+            NodePlanEntry node = plan.get(role.getHostname());
+            String installDir = node == null ? null : node.currentInstallDir();
+            if (StringUtils.isBlank(installDir)) {
+                attempts.stopWithFailure(attempt.getUpgradeId(), true, "RESTORE_SOURCE_METADATA", "INDETERMINATE");
+                throw new BusinessException("原角色缺少固定安装目录：" + role.getHostname());
+            }
+            String installHome = Constants.INSTALL_PATH + Constants.SLASH + installDir;
+            ServiceConfigUtils.generateClusterVariable(attempt.getClusterId(), GlobalVariables.ROOT,
+                    attempt.getServiceName() + "." + GlobalVariables.INSTALL_PATH, installHome);
+            ServiceConfigUtils.generateClusterVariable(attempt.getClusterId(), attempt.getServiceName(),
+                    role.getName() + "." + GlobalVariables.INSTALL_PATH, installHome);
+        }
+    }
+
+    private void inspectReconciliationState(ServiceUpgradeAttemptEntity attempt, String commandId,
+                                            List<Check> checks, Map<String, DsUpgradeReply> nodeReplies) {
+        try {
+            if (!"UPGRADE".equals(attempt.getOperationKind())) {
+                checks.add(new Check("INSTALL_SIDE_EFFECTS", null, false, "REQUIRES_VERIFIED_MANUAL_RECOVERY"));
+                return;
+            }
+            List<ServiceRoleInfo> sources = admission.sourceRoles(attempt);
+            List<ServiceRoleInfo> targets = admission.targetRoles(attempt);
+            ServiceUpgradePolicy policy = admission.resolveTargetPolicy(attempt);
+            ServiceMigrationAdapter adapter = admission.resolveMigrationAdapter(attempt.getServiceName(), policy);
+            boolean schemaQuiet = true;
+            if (adapter != null) {
+                ServiceRoleInfo master = admission.sourceMaster(attempt);
+                DsUpgradeReply schema = adapter.verifyQuiescence(attempt, master, policy);
+                schemaQuiet = schema != null && schema.getResult() == DsUpgradeResult.MIGRATION_QUIESCENT
+                        && attempt.getUpgradeId().equals(schema.getUpgradeId())
+                        && commandId.equals(schema.getCommandId())
+                        && StringUtils.equalsIgnoreCase(attempt.getSchemaFingerprint(), schema.getSchemaFingerprint())
+                        && StringUtils.equalsIgnoreCase(attempt.getTargetPackageSha256(),
+                                schema.getTargetPackageSha256());
+                checks.add(new Check("MIGRATION_QUIESCENCE", master.getHostname(), schemaQuiet,
+                        schemaQuiet ? "QUIESCENT" : "UNPROVEN"));
+            }
+            for (ServiceRoleInfo source : sources) {
+                inspectReconciliationRole(attempt, commandId, source, true, !schemaQuiet, checks);
+            }
+            for (ServiceRoleInfo target : targets) {
+                if (!nodeReplies.containsKey(target.getHostname())) {
+                    DsUpgradeRequest req = admission.nodeRequest(attempt, DsUpgradeOperation.INSPECT_NODE, target)
+                            .toBuilder().setCommandId(commandId).build();
+                    DsUpgradeReply reply = workerCalls.executeDsUpgrade(target.getHostname(), req, 30);
+                    boolean prepared = reply != null && reply.getResult() == DsUpgradeResult.NODE_PREPARED
+                            && attempts.nodeReceiptMatches(attempt.getUpgradeId(), target.getHostname(),
+                                    DsUpgradeOperation.PREPARE_NODE, reply);
+                    boolean untouched = reply != null && reply.getResult() == DsUpgradeResult.NODE_UNTOUCHED
+                            && attempts.nodeReceiptMatches(attempt.getUpgradeId(), target.getHostname(),
+                                    DsUpgradeOperation.PREPARE_NODE, reply);
+                    boolean matching = reply != null && attempt.getUpgradeId().equals(reply.getUpgradeId())
+                            && commandId.equals(reply.getCommandId())
+                            && StringUtils.equalsIgnoreCase(attempt.getTargetPackageSha256(),
+                                    reply.getTargetPackageSha256());
+                    boolean verified = matching && (prepared || untouched);
+                    checks.add(new Check("INSPECT_NODE", target.getHostname(), verified,
+                            verified ? reply.getResult().name() : "UNPROVEN"));
+                    if (verified) {
+                        nodeReplies.put(target.getHostname(), reply);
+                    }
+                }
+                boolean operatorStop = Objects.equals(commandId, attempt.getOperatorStopCommandId());
+                if (operatorStop || ServiceUpgradePhase.AWAITING_ACCEPTANCE.name().equals(attempt.getPhase())) {
+                    inspectReconciliationRole(attempt, commandId, target, false, operatorStop, checks);
+                }
+            }
+        } catch (Exception e) {
+            checks.add(new Check("READBACK", null, false, "EVIDENCE_UNAVAILABLE"));
+        }
+    }
+
+    private void inspectReconciliationRole(ServiceUpgradeAttemptEntity attempt, String commandId,
+                                           ServiceRoleInfo role, boolean source, boolean stoppedRequired,
+                                           List<Check> checks) throws Exception {
+        if (role.getRoleType() == ServiceRoleType.CLIENT) {
+            checks.add(new Check("ROLE_STATUS", role.getHostname(), true, "CLIENT_NO_PROCESS"));
+            return;
+        }
+        ExecResult status = new ServiceStatusHandler().handlerRequest(role,
+                new DsCommandIdentity(attempt.getClusterId(), attempt.getServiceInstanceId(),
+                        attempt.getUpgradeId(), commandId));
+        boolean strictDs = "DS".equalsIgnoreCase(attempt.getServiceName());
+        boolean stopped = status != null && !status.isSuccess()
+                && (!strictDs || ServiceRoleStopHelper.DS_STOP_VERIFIED.equals(status.getExecOut()));
+        boolean running = status != null && status.isSuccess();
+        boolean known = stopped || (running && !stoppedRequired);
+        if (!source && ServiceUpgradePhase.AWAITING_ACCEPTANCE.name().equals(attempt.getPhase())) {
+            known &= running;
+        }
+        checks.add(new Check(source ? "SOURCE_ROLE_STATUS" : "TARGET_ROLE_STATUS", role.getHostname(), known,
+                stopped ? role.getName() + ":STOPPED" : running ? role.getName() + ":RUNNING" : role.getName() + ":UNPROVEN"));
+    }
+
+    private void verifyRolesForAcceptance(ServiceUpgradeAttemptEntity attempt, List<ServiceRoleInfo> roles,
+                                          boolean expectStopped) {
+        boolean strictDs = "DS".equalsIgnoreCase(attempt.getServiceName());
+        for (ServiceRoleInfo role : roles) {
+            if (role.getRoleType() == ServiceRoleType.CLIENT) {
+                continue;
+            }
+            try {
+                ExecResult status = new ServiceStatusHandler().handlerRequest(role);
+                if (expectStopped) {
+                    boolean stopped = status != null && !status.isSuccess()
+                            && (!strictDs || ServiceRoleStopHelper.DS_STOP_VERIFIED.equals(status.getExecOut()));
+                    if (!stopped) {
+                        throw new BusinessException("旧版本角色仍在运行或状态不明确：" + role.getName() + " @ " + role.getHostname());
+                    }
+                } else if (status == null || !status.isSuccess()) {
+                    throw new BusinessException("目标版本角色未健康运行：" + role.getName() + " @ " + role.getHostname());
+                }
+            } catch (BusinessException e) {
+                throw e;
+            } catch (Exception e) {
+                throw new BusinessException("验收角色状态读回失败：" + role.getName() + " @ " + role.getHostname());
+            }
+        }
+    }
+
+    private void stopRolesAndEnsureQuiescent(ServiceUpgradeAttemptEntity attempt,
+                                             List<ServiceRoleInfo> roles,
+                                             String operation) {
+        ServiceRoleStopHelper.stopRolesReverseSorted(
+                roles,
+                attempt.getServiceName(),
+                attempt.getUpgradeId(),
+                attempt.getTargetPackageSha256(),
+                operation,
+                (op, host, roleName, result) -> attempts.recordOperation(attempt.getUpgradeId(), op, host, roleName, result, null),
+                (op, outcome) -> attempts.stopWithFailure(attempt.getUpgradeId(), true, op, outcome));
+    }
+
+    private void ensureSourceRolesStopped(ServiceUpgradeAttemptEntity attempt) {
+        stopRolesAndEnsureQuiescent(attempt, admission.sourceRoles(attempt), "ROLLBACK_ENSURE_SOURCE_STOPPED");
+    }
+
+    private void markRoleInstancesStopped(ServiceUpgradeAttemptEntity attempt, List<ServiceRoleInfo> roles) {
+        for (ServiceRoleInfo role : roles) {
+            if (role.getRoleType() != ServiceRoleType.CLIENT) {
+                ServiceCommandUtils.updateServiceRoleState(CommandType.STOP_SERVICE, role.getName(),
+                        role.getHostname(), attempt.getClusterId(), ServiceRoleState.STOP);
+            }
+        }
+    }
+
+    private List<ServiceRoleInfo> rolesToStopForRollback(ServiceUpgradeAttemptEntity attempt) {
+        List<ServiceRoleInfo> targets = admission.targetRoles(attempt);
+        if (!targets.isEmpty()) {
+            return targets;
+        }
+        return admission.sourceRoles(attempt);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static boolean hasNodePrepareEvidence(Map<String, Object> nodeStates, String hostname) {
+        if (nodeStates == null || !(nodeStates.get(hostname) instanceof Map<?, ?> hostMap)) {
+            return false;
+        }
+        if (!(hostMap.get("_service") instanceof Map<?, ?> serviceMap)) {
+            return false;
+        }
+        if (serviceMap.containsKey("nodeOriginalState")) {
+            return true;
+        }
+        Object prepareState = serviceMap.get("PREPARE_NODE");
+        return prepareState != null && !"NODE_UNTOUCHED".equals(prepareState)
+                && !"REJECTED_UNTOUCHED".equals(prepareState);
+    }
+
+    /** SP-04 / S1: block rollback if PREPARED or nodePlanJson is missing/empty before any side-effect RPC. */
+    private void assertRollbackScopeInitialized(ServiceUpgradeAttemptEntity attempt) {
+        ServiceUpgradePhase phase = ServiceUpgradePhase.valueOf(attempt.getPhase());
+        if (phase == ServiceUpgradePhase.PREPARED || phase.isTerminal()) {
+            throw new BusinessException("未进入执行阶段或已收口的升级尝试禁止发起回滚（可执行取消）");
+        }
+        Map<String, Object> plan = UpgradeJson.parseObjectOrEmpty(attempt.getNodePlanJson());
+        if (plan.isEmpty()) {
+            throw new BusinessException("升级节点计划缺失或为空，拒绝发起回滚");
+        }
+    }
+
+    private ServiceUpgradeAttemptEntity requireUpgradeAttempt(Integer clusterId, String upgradeId) {
+        ServiceUpgradeAttemptEntity attempt = admission.requireAttempt(upgradeId);
+        if (!Objects.equals(clusterId, attempt.getClusterId()) || !"UPGRADE".equals(attempt.getOperationKind())) {
+            throw new BusinessException("回滚尝试不属于指定集群或不是升级操作");
+        }
+        return attempt;
+    }
+
+    private ServiceUpgradeAttemptEntity requireRecoveryAttempt(Integer clusterId, String upgradeId,
+                                                               String operationKind, String username) {
+        ServiceUpgradeAttemptEntity attempt = admission.requireAttempt(upgradeId);
+        if (!Objects.equals(attempt.getClusterId(), clusterId)
+                || !operationKind.equals(attempt.getOperationKind())
+                || StringUtils.isBlank(username)) {
+            throw new BusinessException("尝试不属于指定集群、操作类型或缺少操作人");
+        }
+        return attempt;
+    }
+
+    private ServiceUpgradeReconcileResponse reconcileResponse(String upgradeId, String commandId,
+                                                              boolean reconciled, List<Check> checks) {
+        return new ServiceUpgradeReconcileResponse(
+                reconciled,
+                commandId,
+                ServiceUpgradeStatusResponse.from(admission.requireAttempt(upgradeId)),
+                checks);
+    }
+}

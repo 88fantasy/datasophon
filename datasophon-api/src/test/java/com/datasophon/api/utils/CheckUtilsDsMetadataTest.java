@@ -17,17 +17,17 @@ import com.datasophon.api.service.ClusterServiceInstanceService;
 import com.datasophon.api.service.ClusterServiceRoleInstanceService;
 import com.datasophon.api.service.FrameServiceRoleService;
 import com.datasophon.api.service.FrameServiceService;
-import com.datasophon.api.service.dsupgrade.DsUpgradeAttemptStore;
 import com.datasophon.api.service.frame.ServiceDefinitionResolver;
 import com.datasophon.api.service.frame.impl.ServiceDefinitionResolverImpl;
+import com.datasophon.api.service.upgrade.ServiceUpgradeAttemptStore;
 import com.datasophon.common.model.ServiceRoleInfo;
 import com.datasophon.common.utils.ExecResult;
 import com.datasophon.dao.entity.ClusterInfoEntity;
 import com.datasophon.dao.entity.ClusterServiceInstanceEntity;
 import com.datasophon.dao.entity.ClusterServiceRoleInstanceEntity;
-import com.datasophon.dao.entity.DsUpgradeAttemptEntity;
 import com.datasophon.dao.entity.FrameServiceEntity;
 import com.datasophon.dao.entity.FrameServiceRoleEntity;
+import com.datasophon.dao.entity.ServiceUpgradeAttemptEntity;
 import com.datasophon.dao.enums.ServiceRoleState;
 
 import java.util.List;
@@ -60,7 +60,7 @@ class CheckUtilsDsMetadataTest {
     @Test
     void statusCheckLeavesActiveUpgradeToUpgradeLifecycle() {
         Fixture fixture = new Fixture();
-        when(fixture.attempts.findActive(29)).thenReturn(new DsUpgradeAttemptEntity());
+        when(fixture.attempts.findActive(29)).thenReturn(new ServiceUpgradeAttemptEntity());
 
         fixture.checker.checkStatusRunner(fixture.role);
 
@@ -69,7 +69,7 @@ class CheckUtilsDsMetadataTest {
 
     private static class Fixture {
         private final WorkerCommandClient worker = mock(WorkerCommandClient.class);
-        private final DsUpgradeAttemptStore attempts = mock(DsUpgradeAttemptStore.class);
+        private final ServiceUpgradeAttemptStore attempts = mock(ServiceUpgradeAttemptStore.class);
         private final ClusterInfoService clusters = mock(ClusterInfoService.class);
         private final ClusterServiceInstanceService instances = mock(ClusterServiceInstanceService.class);
         private final FrameServiceService frameServices = mock(FrameServiceService.class);

@@ -45,7 +45,8 @@ import com.datasophon.api.service.ClusterServiceRoleInstanceWebuisService;
 import com.datasophon.api.service.FrameInfoService;
 import com.datasophon.api.service.FrameServiceRoleService;
 import com.datasophon.api.service.FrameServiceService;
-import com.datasophon.api.service.dsupgrade.DsUpgradeMutationGuard;
+import com.datasophon.api.service.upgrade.ServiceUpgradeMutationGuard;
+import com.datasophon.api.service.upgrade.impl.ServiceUpgradeMutationGuardImpl;
 import com.datasophon.common.Constants;
 import com.datasophon.common.cache.CacheUtils;
 import com.datasophon.common.model.ServiceRoleHostMapping;
@@ -54,15 +55,15 @@ import com.datasophon.dao.entity.ClusterServiceInstanceEntity;
 import com.datasophon.dao.entity.ClusterServiceInstanceRoleGroup;
 import com.datasophon.dao.entity.ClusterServiceRoleGroupConfig;
 import com.datasophon.dao.entity.ClusterServiceRoleInstanceEntity;
-import com.datasophon.dao.entity.DsUpgradeAttemptEntity;
 import com.datasophon.dao.entity.FrameInfoEntity;
 import com.datasophon.dao.entity.FrameServiceEntity;
+import com.datasophon.dao.entity.ServiceUpgradeAttemptEntity;
 import com.datasophon.dao.enums.NeedRestart;
 import com.datasophon.dao.enums.ServiceRoleState;
 import com.datasophon.dao.enums.ServiceState;
 import com.datasophon.dao.mapper.ClusterServiceInstanceMapper;
 import com.datasophon.dao.mapper.ClusterServiceRoleInstanceMapper;
-import com.datasophon.dao.mapper.DsUpgradeAttemptMapper;
+import com.datasophon.dao.mapper.ServiceUpgradeAttemptMapper;
 
 import org.apache.ibatis.builder.MapperBuilderAssistant;
 
@@ -84,14 +85,14 @@ class DsUpgradeMutationGuardTest {
     private static final String CLUSTER_CODE = "ds-mutation-guard-test-cluster";
 
     private final ClusterServiceInstanceMapper instances = mock(ClusterServiceInstanceMapper.class);
-    private final DsUpgradeAttemptMapper attempts = mock(DsUpgradeAttemptMapper.class);
-    private final DsUpgradeMutationGuard guard = new DsUpgradeMutationGuard(instances, attempts);
+    private final ServiceUpgradeAttemptMapper attempts = mock(ServiceUpgradeAttemptMapper.class);
+    private final ServiceUpgradeMutationGuard guard = new ServiceUpgradeMutationGuardImpl(instances, attempts);
     private final ClusterServiceInstanceEntity ds = new ClusterServiceInstanceEntity();
 
     @BeforeAll
     static void initializeMyBatisMappings() {
         var assistant = new MapperBuilderAssistant(new MybatisConfiguration(), "guard");
-        TableInfoHelper.initTableInfo(assistant, DsUpgradeAttemptEntity.class);
+        TableInfoHelper.initTableInfo(assistant, ServiceUpgradeAttemptEntity.class);
         TableInfoHelper.initTableInfo(assistant, ClusterServiceInstanceRoleGroup.class);
         TableInfoHelper.initTableInfo(assistant, ClusterServiceRoleInstanceEntity.class);
     }
@@ -111,7 +112,7 @@ class DsUpgradeMutationGuardTest {
         ClusterServiceInstanceServiceImpl subject = new ClusterServiceInstanceServiceImpl();
         ClusterServiceRoleInstanceMapper roles = mock(ClusterServiceRoleInstanceMapper.class);
         ClusterServiceInstanceRoleGroupService groups = mock(ClusterServiceInstanceRoleGroupService.class);
-        ReflectionTestUtils.setField(subject, "dsUpgradeMutationGuard", guard);
+        ReflectionTestUtils.setField(subject, "serviceUpgradeMutationGuard", guard);
         ReflectionTestUtils.setField(subject, "roleInstanceMapper", roles);
         ReflectionTestUtils.setField(subject, "roleGroupService", groups);
 
@@ -123,7 +124,7 @@ class DsUpgradeMutationGuardTest {
 
     @Test
     void roleDeletionIsBlockedDuringAttemptAndWorksAfterItCloses() {
-        DsUpgradeAttemptEntity active = activeUpgrade();
+        ServiceUpgradeAttemptEntity active = activeUpgrade();
         ClusterAlertHistoryService alerts = mock(ClusterAlertHistoryService.class);
         ClusterServiceRoleInstanceWebuisService webuis = mock(ClusterServiceRoleInstanceWebuisService.class);
         ClusterServiceRoleInstanceMapper roles = mock(ClusterServiceRoleInstanceMapper.class);
@@ -152,7 +153,7 @@ class DsUpgradeMutationGuardTest {
         var subject = spy(new ClusterServiceInstanceRoleGroupServiceImpl());
         ClusterServiceRoleInstanceMapper roles = mock(ClusterServiceRoleInstanceMapper.class);
         ClusterServiceRoleGroupConfigService configs = mock(ClusterServiceRoleGroupConfigService.class);
-        ReflectionTestUtils.setField(subject, "dsUpgradeMutationGuard", guard);
+        ReflectionTestUtils.setField(subject, "upgradeMutationGuard", guard);
         ReflectionTestUtils.setField(subject, "roleInstanceMapper", roles);
         ReflectionTestUtils.setField(subject, "roleGroupConfigService", configs);
         ClusterServiceInstanceRoleGroup group = new ClusterServiceInstanceRoleGroup();
@@ -182,7 +183,7 @@ class DsUpgradeMutationGuardTest {
         var subject = spy(new ClusterServiceInstanceRoleGroupServiceImpl());
         ClusterServiceRoleInstanceMapper roles = mock(ClusterServiceRoleInstanceMapper.class);
         ClusterServiceRoleGroupConfigService configs = mock(ClusterServiceRoleGroupConfigService.class);
-        ReflectionTestUtils.setField(subject, "dsUpgradeMutationGuard", guard);
+        ReflectionTestUtils.setField(subject, "upgradeMutationGuard", guard);
         ReflectionTestUtils.setField(subject, "roleInstanceMapper", roles);
         ReflectionTestUtils.setField(subject, "roleGroupConfigService", configs);
         ClusterServiceInstanceRoleGroup group = new ClusterServiceInstanceRoleGroup();
@@ -214,7 +215,7 @@ class DsUpgradeMutationGuardTest {
         var subject = spy(new ClusterServiceInstanceRoleGroupServiceImpl());
         ClusterServiceRoleInstanceMapper roles = mock(ClusterServiceRoleInstanceMapper.class);
         ClusterServiceRoleGroupConfigService configs = mock(ClusterServiceRoleGroupConfigService.class);
-        ReflectionTestUtils.setField(subject, "dsUpgradeMutationGuard", guard);
+        ReflectionTestUtils.setField(subject, "upgradeMutationGuard", guard);
         ReflectionTestUtils.setField(subject, "roleInstanceMapper", roles);
         ReflectionTestUtils.setField(subject, "roleGroupConfigService", configs);
         ClusterServiceInstanceRoleGroup group = new ClusterServiceInstanceRoleGroup();
@@ -268,7 +269,7 @@ class DsUpgradeMutationGuardTest {
 
     @Test
     void onlyMatchingUnboundDeploymentMayWriteDuringPreparedPhase() {
-        DsUpgradeAttemptEntity active = activeUpgrade();
+        ServiceUpgradeAttemptEntity active = activeUpgrade();
         ServiceInstallServiceImpl service = installService();
         String key = CLUSTER_CODE + Constants.UNDERLINE + Constants.SERVICE_ROLE_HOST_MAPPING;
         CacheUtils.removeKey(key);
@@ -308,10 +309,12 @@ class DsUpgradeMutationGuardTest {
         order.verify(attempts).selectOne(any());
     }
 
-    private DsUpgradeAttemptEntity activeUpgrade() {
-        DsUpgradeAttemptEntity active = new DsUpgradeAttemptEntity();
+    private ServiceUpgradeAttemptEntity activeUpgrade() {
+        ServiceUpgradeAttemptEntity active = new ServiceUpgradeAttemptEntity();
         active.setServiceInstanceId(INSTANCE_ID);
         active.setClusterId(CLUSTER_ID);
+        active.setServiceName("DS");
+        active.setUpgradeMode("STATEFUL_FULL_STOP");
         active.setOperationKind("UPGRADE");
         active.setPhase("PREPARED");
         active.setTargetFrameServiceId(21);

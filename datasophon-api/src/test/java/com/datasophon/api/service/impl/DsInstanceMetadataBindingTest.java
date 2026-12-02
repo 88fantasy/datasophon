@@ -13,6 +13,7 @@ import com.datasophon.api.load.GlobalVariables;
 import com.datasophon.api.service.ClusterInfoService;
 import com.datasophon.api.service.ClusterServiceInstanceService;
 import com.datasophon.api.service.FrameServiceRoleService;
+import com.datasophon.api.service.frame.ServiceDefinitionResolver;
 import com.datasophon.api.service.log.impl.PhysicalProductServiceImpl;
 import com.datasophon.common.utils.ExecResult;
 import com.datasophon.dao.entity.ClusterInfoEntity;
@@ -66,6 +67,8 @@ class DsInstanceMetadataBindingTest {
     private FrameServiceRoleMapper roles;
     @Mock
     private FrameServiceRoleService roleDefinitions;
+    @Mock
+    private ServiceDefinitionResolver serviceDefinitionResolver;
     @Mock
     private WorkerCommandClient worker;
     @InjectMocks
@@ -150,6 +153,13 @@ class DsInstanceMetadataBindingTest {
         FrameServiceRoleEntity newRole = definition("new.log");
         when(roleDefinitions.getServiceRoleByServiceIdAndServiceRoleName(4, "MasterServer")).thenReturn(oldRole);
         when(roleDefinitions.getServiceRoleByFrameCodeAndServiceRoleName("datacluster-physical", "MasterServer")).thenReturn(newRole);
+        when(serviceDefinitionResolver.resolveRoleForInstance(any(), anyString())).thenAnswer(invocation -> {
+            ClusterServiceInstanceEntity inst = invocation.getArgument(0);
+            String roleName = invocation.getArgument(1);
+            return inst != null && inst.getFrameServiceId() != null
+                    ? roleDefinitions.getServiceRoleByServiceIdAndServiceRoleName(inst.getFrameServiceId(), roleName)
+                    : null;
+        });
         when(worker.getLog(eq("old-master"), anyString(), anyString()))
                 .thenAnswer(invocation -> ExecResult.success("old.log".equals(invocation.getArgument(1)) ? "old log" : "new log"));
     }

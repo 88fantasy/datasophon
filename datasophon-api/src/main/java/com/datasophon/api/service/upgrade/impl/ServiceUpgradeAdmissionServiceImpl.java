@@ -1,0 +1,1441 @@
+/*
+ * MIT License
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
+
+package com.datasophon.api.service.upgrade.impl;
+
+import com.datasophon.api.dag.model.DagDefinition;
+import com.datasophon.api.dto.upgrade.ServiceUpgradeCandidateResponse;
+import com.datasophon.api.dto.upgrade.ServiceUpgradeCandidateResponse.Candidate;
+import com.datasophon.api.dto.upgrade.ServiceUpgradeConfigPreviewResponse;
+import com.datasophon.api.dto.upgrade.ServiceUpgradeExecuteResponse;
+import com.datasophon.api.dto.upgrade.ServiceUpgradePrepareRequest;
+import com.datasophon.api.dto.upgrade.ServiceUpgradeStatusResponse;
+import com.datasophon.api.exceptions.BusinessException;
+import com.datasophon.api.load.GlobalVariables;
+import com.datasophon.api.master.DAGExecutor;
+import com.datasophon.api.master.transport.WorkerCallAdapter;
+import com.datasophon.api.service.ClusterInfoService;
+import com.datasophon.api.service.ClusterServiceInstanceRoleGroupService;
+import com.datasophon.api.service.ClusterServiceInstanceService;
+import com.datasophon.api.service.ClusterServiceRoleGroupConfigService;
+import com.datasophon.api.service.ClusterServiceRoleInstanceService;
+import com.datasophon.api.service.FrameServiceRoleService;
+import com.datasophon.api.service.FrameServiceService;
+import com.datasophon.api.service.cmd.ClusterServiceCommandHostCommandService;
+import com.datasophon.api.service.cmd.ClusterServiceCommandHostService;
+import com.datasophon.api.service.cmd.ClusterServiceCommandService;
+import com.datasophon.api.service.dag.DAGService;
+import com.datasophon.api.service.host.ClusterHostService;
+import com.datasophon.api.service.upgrade.ServiceMigrationAdapter;
+import com.datasophon.api.service.upgrade.ServiceUpgradeAdmissionService;
+import com.datasophon.api.service.upgrade.ServiceUpgradeAttemptStore;
+import com.datasophon.api.service.upgrade.ServiceUpgradeConfigMerger;
+import com.datasophon.api.service.upgrade.ServiceUpgradePhase;
+import com.datasophon.api.service.upgrade.UpgradeJson;
+import com.datasophon.api.strategy.ServiceRoleStrategyContext;
+import com.datasophon.api.utils.ServiceCommandUtils;
+import com.datasophon.api.utils.ServiceConfigUtils;
+import com.datasophon.api.utils.ServicePkgNameUtils;
+import com.datasophon.common.Constants;
+import com.datasophon.common.cache.CacheUtils;
+import com.datasophon.common.cache.Namespace;
+import com.datasophon.common.command.ServiceRoleResource;
+import com.datasophon.common.command.dag.DAGExecCommand;
+import com.datasophon.common.enums.CommandType;
+import com.datasophon.common.enums.ServiceRoleType;
+import com.datasophon.common.model.ArchInfo;
+import com.datasophon.common.model.Generators;
+import com.datasophon.common.model.ServiceConfig;
+import com.datasophon.common.model.ServiceInfo;
+import com.datasophon.common.model.ServiceNode;
+import com.datasophon.common.model.ServiceRoleInfo;
+import com.datasophon.common.model.ServiceUpgradePolicy;
+import com.datasophon.common.model.upgrade.NodePlanEntry;
+import com.datasophon.common.model.upgrade.RoleSnapshotPayload;
+import com.datasophon.common.model.upgrade.RoleSnapshotPayload.RoleSnapshotItem;
+import com.datasophon.common.utils.PkgInstallPathUtils;
+import com.datasophon.common.utils.PlaceholderUtils;
+import com.datasophon.common.utils.SemanticVersionUtils;
+import com.datasophon.dao.entity.ClusterHostDO;
+import com.datasophon.dao.entity.ClusterInfoEntity;
+import com.datasophon.dao.entity.ClusterServiceInstanceEntity;
+import com.datasophon.dao.entity.ClusterServiceInstanceRoleGroup;
+import com.datasophon.dao.entity.ClusterServiceRoleGroupConfig;
+import com.datasophon.dao.entity.ClusterServiceRoleInstanceEntity;
+import com.datasophon.dao.entity.FrameServiceEntity;
+import com.datasophon.dao.entity.FrameServiceRoleEntity;
+import com.datasophon.dao.entity.ServiceUpgradeAttemptEntity;
+import com.datasophon.dao.entity.cmd.ClusterServiceCommandEntity;
+import com.datasophon.dao.entity.cmd.ClusterServiceCommandHostCommandEntity;
+import com.datasophon.dao.entity.cmd.ClusterServiceCommandHostEntity;
+import com.datasophon.dao.entity.dag.NodeDefinitionEntity;
+import com.datasophon.dao.enums.ClusterArchType;
+import com.datasophon.dao.enums.CommandState;
+import com.datasophon.dao.enums.ServiceState;
+import com.datasophon.grpc.api.DsSourceVersionRange;
+import com.datasophon.grpc.api.DsUpgradeOperation;
+import com.datasophon.grpc.api.DsUpgradeReply;
+import com.datasophon.grpc.api.DsUpgradeRequest;
+import com.datasophon.grpc.api.DsUpgradeResult;
+
+import org.apache.commons.lang3.StringUtils;
+
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.Date;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.TreeSet;
+import java.util.concurrent.CompletableFuture;
+
+import org.springframework.context.annotation.Lazy;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+
+import com.fasterxml.jackson.core.type.TypeReference;
+
+import cn.hutool.core.collection.CollectionUtil;
+import cn.hutool.core.date.DatePattern;
+import cn.hutool.core.date.DateUtil;
+import cn.hutool.core.util.IdUtil;
+import cn.hutool.crypto.SecureUtil;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+
+/**
+ * Generic physical-cluster upgrade admission, preview, preparation, and standalone execution service.
+ */
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class ServiceUpgradeAdmissionServiceImpl implements ServiceUpgradeAdmissionService {
+
+    private static final String DEFAULT_ROLE_GROUP_TYPE = "default";
+
+    private final ServiceUpgradeAttemptStore attempts;
+    private final ClusterInfoService clusters;
+    private final ClusterServiceInstanceService serviceInstances;
+    private final ClusterServiceRoleInstanceService roleInstances;
+    private final ClusterServiceInstanceRoleGroupService roleGroups;
+    private final ClusterServiceRoleGroupConfigService roleGroupConfigs;
+    private final FrameServiceService frameServices;
+    private final FrameServiceRoleService frameServiceRoles;
+    private final ClusterHostService hosts;
+    private final ClusterServiceCommandService commandService;
+    private final ClusterServiceCommandHostService commandHostService;
+    private final ClusterServiceCommandHostCommandService hostCommandService;
+    private final DAGService dagService;
+    @Lazy
+    private final DAGExecutor dagExecutor;
+    private final WorkerCallAdapter workerCalls;
+    private final List<ServiceMigrationAdapter> migrationAdapters;
+
+    @Override
+    public ServiceUpgradeCandidateResponse candidates(Integer clusterId, Integer serviceInstanceId) {
+        ClusterInfoEntity cluster = requirePhysicalCluster(clusterId);
+        ClusterServiceInstanceEntity instance = requireClusterInstance(clusterId, serviceInstanceId);
+        FrameServiceEntity current = frameServices.getById(instance.getFrameServiceId());
+        if (current == null) {
+            throw new BusinessException("服务实例当前绑定版本定义不存在");
+        }
+        List<FrameServiceEntity> versions = frameServices.lambdaQuery()
+                .eq(FrameServiceEntity::getFrameCode, cluster.getClusterFrame())
+                .eq(FrameServiceEntity::getServiceName, instance.getServiceName())
+                .list();
+
+        List<Candidate> candidateList = new ArrayList<>();
+        for (FrameServiceEntity target : versions) {
+            if (Objects.equals(target.getId(), current.getId())) {
+                continue;
+            }
+            ServiceUpgradePolicy policy = resolvePolicy(target);
+            ServiceUpgradePolicy.UpgradeMode mode = effectiveMode(target.getServiceName(), policy);
+            boolean requiresBackup = mode == ServiceUpgradePolicy.UpgradeMode.STATEFUL_FULL_STOP
+                    || (policy != null && policy.isRequiresBackup());
+            boolean requiresAcceptance = policy == null || policy.isRequiresAcceptance()
+                    || mode == ServiceUpgradePolicy.UpgradeMode.STATEFUL_FULL_STOP;
+            String incompatibleReason = checkCompatibilityReason(current.getServiceVersion(), target, policy);
+            candidateList.add(new Candidate(
+                    target.getId(),
+                    target.getServiceVersion(),
+                    mode,
+                    requiresBackup,
+                    requiresAcceptance,
+                    incompatibleReason == null,
+                    incompatibleReason));
+        }
+        candidateList.sort((a, b) -> compareVersionsSafe(b.getVersion(), a.getVersion()));
+        return new ServiceUpgradeCandidateResponse(
+                instance.getId(),
+                instance.getServiceName(),
+                current.getId(),
+                current.getServiceVersion(),
+                candidateList);
+    }
+
+    @Override
+    public ServiceUpgradeConfigPreviewResponse configPreview(Integer clusterId, Integer serviceInstanceId,
+                                                             Integer targetFrameServiceId) {
+        ClusterInfoEntity cluster = requirePhysicalCluster(clusterId);
+        ClusterServiceInstanceEntity instance = requireClusterInstance(clusterId, serviceInstanceId);
+        FrameServiceEntity source = frameServices.getById(instance.getFrameServiceId());
+        FrameServiceEntity target = requireMatchingDefinition(cluster, instance.getServiceName(), targetFrameServiceId, "目标");
+        ClusterServiceRoleGroupConfig saved = roleGroupConfigs.getConfigByRoleGroupId(
+                requireDefaultRoleGroup(serviceInstanceId).getId());
+        return ServiceUpgradeConfigMerger.preview(serviceInstanceId, source, target, saved);
+    }
+
+    @Override
+    public ServiceUpgradeStatusResponse prepare(Integer clusterId, ServiceUpgradePrepareRequest request, String username) {
+        if (!Boolean.TRUE.equals(request.getSchedulingDrained()) || StringUtils.isBlank(username)) {
+            throw new BusinessException("升级准备必须确认业务调度已排空并提供操作人");
+        }
+        requirePhysicalCluster(clusterId);
+        return attempts.withExecutionLock(request.getServiceInstanceId(), () -> prepareUnderLock(clusterId, request, username));
+    }
+
+    private ServiceUpgradeStatusResponse prepareUnderLock(Integer clusterId,
+                                                          ServiceUpgradePrepareRequest request,
+                                                          String username) {
+        ClusterServiceInstanceEntity instance = attempts.lockServiceInstance(request.getServiceInstanceId());
+        if (instance == null || !Objects.equals(instance.getClusterId(), clusterId)) {
+            throw new BusinessException("服务实例不存在或不属于指定集群");
+        }
+        requirePhysicalCluster(clusterId);
+        if (ServiceState.WAIT_INSTALL.equals(instance.getServiceState())) {
+            throw new BusinessException("未完成首次安装的服务不能发起升级");
+        }
+        if (attempts.hasPendingCommand(instance.getId())) {
+            throw new BusinessException("服务实例仍有在途命令，拒绝准备升级");
+        }
+        if (attempts.findActive(instance.getId()) != null) {
+            throw new BusinessException("服务实例已有未收口升级尝试");
+        }
+
+        ClusterInfoEntity cluster = requirePhysicalCluster(clusterId);
+        FrameServiceEntity source = requireMatchingDefinition(cluster, instance.getServiceName(),
+                instance.getFrameServiceId(), "源");
+        FrameServiceEntity target = requireMatchingDefinition(cluster, instance.getServiceName(),
+                request.getTargetFrameServiceId(), "目标");
+        if (Objects.equals(source.getId(), target.getId())) {
+            throw new BusinessException("目标版本与当前绑定版本相同");
+        }
+        validateDdlDigests(source, target);
+
+        ServiceInfo sourceInfo = parseServiceInfo(source);
+        ServiceInfo targetInfo = parseServiceInfo(target);
+        ServiceUpgradePolicy policy = resolvePolicy(target);
+        ServiceUpgradePolicy.UpgradeMode mode = effectiveMode(instance.getServiceName(), policy);
+        String incompatibleReason = checkCompatibilityReason(sourceInfo.getVersion(), target, policy);
+        if (incompatibleReason != null) {
+            throw new BusinessException(incompatibleReason);
+        }
+
+        boolean backupRequired = mode == ServiceUpgradePolicy.UpgradeMode.STATEFUL_FULL_STOP
+                || (policy != null && policy.isRequiresBackup());
+        if (backupRequired && (!Boolean.TRUE.equals(request.getBackupRecoverabilityConfirmed())
+                || StringUtils.isBlank(request.getBackupReference()))) {
+            throw new BusinessException("有状态或强备升级必须提供备份标识并确认可恢复性");
+        }
+
+        List<ClusterServiceRoleInstanceEntity> installedRoles = roleInstances
+                .getServiceRoleInstanceListByServiceId(instance.getId());
+        if (installedRoles.isEmpty()) {
+            throw new BusinessException("服务实例缺少已安装角色记录");
+        }
+
+        Map<String, FrameServiceRoleEntity> sourceDefinitions = roleDefinitions(source.getId());
+        List<RoleSnapshotItem> sourceSnapshot = new ArrayList<>();
+        TreeSet<String> currentInstallDirs = new TreeSet<>();
+        TreeSet<String> targetInstallDirs = new TreeSet<>();
+        TreeSet<String> stableLinks = new TreeSet<>();
+        for (ClusterServiceRoleInstanceEntity roleInstance : installedRoles) {
+            ServiceRoleInfo sourceRole = sourceRoleInfo(source, sourceDefinitions, roleInstance, clusterId, instance.getId());
+            PackageRef sourcePkg = packageFor(source, sourceRole, roleInstance.getHostname());
+            String installDir = sourcePkg.decompressPackageName();
+            currentInstallDirs.add(installDir);
+            sourceSnapshot.add(new RoleSnapshotItem(
+                    roleInstance.getId(),
+                    roleInstance.getRoleGroupId(),
+                    roleInstance.getServiceRoleName(),
+                    roleInstance.getHostname(),
+                    roleInstance.getRoleType() == null ? null : roleInstance.getRoleType().name(),
+                    installDir));
+        }
+
+        Map<String, FrameServiceRoleEntity> targetDefinitions = roleDefinitions(target.getId());
+        for (RoleSnapshotItem item : sourceSnapshot) {
+            if (targetDefinitions.containsKey(item.roleName())) {
+                ServiceRoleInfo targetRole = parseRoleInfo(target, targetDefinitions.get(item.roleName()),
+                        clusterId, instance.getId(), item.hostname());
+                PackageRef targetPkg = packageFor(target, targetRole, item.hostname());
+                targetInstallDirs.add(targetPkg.decompressPackageName());
+                stableLinks.add(PkgInstallPathUtils.getLinkDirName(targetPkg));
+            }
+        }
+        if (currentInstallDirs.size() != 1 || targetInstallDirs.size() != 1 || stableLinks.size() != 1) {
+            throw new BusinessException("服务当前或目标程序目录在各主机不一致，拒绝升级");
+        }
+        String currentInstallDir = currentInstallDirs.first();
+        String targetInstallDir = targetInstallDirs.first();
+        String stableLink = stableLinks.first();
+        String targetPackageSha256 = resolveTargetPackageSha256(mode, target, targetInstallDir, policy);
+
+        String upgradeId = IdUtil.fastSimpleUUID();
+        Date preparedAt = new Date();
+        String observedSchemaVersion = sourceInfo.getVersion();
+        String schemaFingerprint = null;
+        String lastOperation = "PREPARE_ADMISSION";
+        String lastResult = "PREPARED";
+        Map<String, Object> receiptMap = new LinkedHashMap<>();
+        receiptMap.put("operation", lastOperation);
+        receiptMap.put("result", lastResult);
+        receiptMap.put("recordedAt", preparedAt);
+
+        List<Map<String, Object>> history = new ArrayList<>();
+        ServiceMigrationAdapter adapter = resolveMigrationAdapter(instance.getServiceName(), policy);
+        if (adapter != null) {
+            RoleSnapshotItem masterItem = sourceSnapshot.stream()
+                    .filter(item -> "MASTER".equalsIgnoreCase(item.roleType()))
+                    .findFirst()
+                    .orElse(sourceSnapshot.getFirst());
+            DsUpgradeReply reply = adapter.inspectBeforeMutation(
+                    masterItem.hostname(),
+                    upgradeId,
+                    clusterId,
+                    instance.getId(),
+                    currentInstallDir,
+                    sourceInfo.getVersion(),
+                    null,
+                    policy);
+            if (!Objects.equals(sourceInfo.getVersion(), reply.getSchemaVersion())) {
+                throw new BusinessException("组件实测 Schema 版本与当前安装定义不一致，拒绝开工");
+            }
+            observedSchemaVersion = reply.getSchemaVersion();
+            schemaFingerprint = reply.getSchemaFingerprint();
+            lastOperation = "INSPECT_SCHEMA";
+            lastResult = reply.getResult().name();
+            receiptMap.put("operation", lastOperation);
+            receiptMap.put("result", lastResult);
+            receiptMap.put("schemaVersion", observedSchemaVersion);
+            receiptMap.put("schemaFingerprint", schemaFingerprint);
+            receiptMap.put("targetPackageSha256", reply.getTargetPackageSha256());
+
+            Map<String, Object> event = new LinkedHashMap<>();
+            event.put("operation", lastOperation);
+            event.put("result", lastResult);
+            event.put("schemaVersion", observedSchemaVersion);
+            event.put("schemaFingerprint", schemaFingerprint);
+            event.put("recordedAt", preparedAt);
+            history.add(event);
+        } else {
+            Map<String, Object> event = new LinkedHashMap<>();
+            event.put("operation", lastOperation);
+            event.put("result", lastResult);
+            event.put("upgradeMode", mode.name());
+            event.put("recordedAt", preparedAt);
+            history.add(event);
+        }
+
+        String mergedOverridesJson = request.getConfigOverrides() == null || request.getConfigOverrides().isEmpty()
+                ? null
+                : UpgradeJson.toJson(request.getConfigOverrides());
+
+        ServiceUpgradeAttemptEntity attempt = new ServiceUpgradeAttemptEntity();
+        attempt.setUpgradeId(upgradeId);
+        attempt.setClusterId(clusterId);
+        attempt.setServiceInstanceId(instance.getId());
+        attempt.setServiceName(instance.getServiceName());
+        attempt.setUpgradeMode(mode.name());
+        attempt.setOperationKind("UPGRADE");
+        attempt.setSourceFrameServiceId(source.getId());
+        attempt.setSourceDdlMd5(source.getServiceJsonMd5());
+        attempt.setTargetFrameServiceId(target.getId());
+        attempt.setSourceProgramVersion(sourceInfo.getVersion());
+        attempt.setSourceSchemaVersion(observedSchemaVersion);
+        attempt.setObservedSchemaVersion(observedSchemaVersion);
+        attempt.setTargetProgramVersion(targetInfo.getVersion());
+        attempt.setTargetDdlMd5(target.getServiceJsonMd5());
+        attempt.setTargetPackageSha256(targetPackageSha256);
+        attempt.setCurrentInstallDir(currentInstallDir);
+        attempt.setTargetInstallDir(targetInstallDir);
+        attempt.setStableLink(stableLink);
+        attempt.setSchemaFingerprint(schemaFingerprint);
+        attempt.setBackupReference(StringUtils.trimToNull(request.getBackupReference()));
+        attempt.setBackupRecoverabilityConfirmed(Boolean.TRUE.equals(request.getBackupRecoverabilityConfirmed()));
+        attempt.setBackupConfirmedBy(Boolean.TRUE.equals(request.getBackupRecoverabilityConfirmed()) ? username.trim() : null);
+        attempt.setBackupConfirmedTime(Boolean.TRUE.equals(request.getBackupRecoverabilityConfirmed()) ? preparedAt : null);
+        attempt.setDrainConfirmed(true);
+        attempt.setPreparedBy(username.trim());
+        attempt.setPreparedTime(preparedAt);
+        attempt.setLastOperation(lastOperation);
+        attempt.setLastResult(lastResult);
+        attempt.setLastReceiptJson(UpgradeJson.toJson(receiptMap));
+        attempt.setRoleSnapshotJson(UpgradeJson.toJson(new RoleSnapshotPayload(sourceSnapshot, List.of())));
+        attempt.setMergedConfigJson(mergedOverridesJson);
+        attempt.setNodeStateJson("{}");
+        attempt.setOperationHistoryJson(UpgradeJson.toJson(history));
+        return ServiceUpgradeStatusResponse.from(attempts.createAfterAdmission(attempt));
+    }
+
+    @Override
+    public ServiceUpgradeExecuteResponse executeUpgrade(Integer clusterId, String upgradeId, String username) {
+        if (StringUtils.isBlank(username)) {
+            throw new BusinessException("执行升级必须提供操作人");
+        }
+        ClusterInfoEntity cluster = requirePhysicalCluster(clusterId);
+        ServiceUpgradeAttemptEntity initial = requireAttempt(upgradeId);
+        if (!Objects.equals(clusterId, initial.getClusterId())) {
+            throw new BusinessException("升级尝试不属于指定集群");
+        }
+        return attempts.withExecutionLock(initial.getServiceInstanceId(), () -> {
+            ClusterServiceInstanceEntity instance = attempts.lockServiceInstance(initial.getServiceInstanceId());
+            ServiceUpgradeAttemptEntity attempt = requireAttempt(upgradeId);
+            if (!"UPGRADE".equals(attempt.getOperationKind())
+                    || ServiceUpgradePhase.valueOf(attempt.getPhase()) != ServiceUpgradePhase.PREPARED
+                    || StringUtils.isNotBlank(attempt.getCommandId())) {
+                throw new BusinessException("当前升级尝试不处于可启动执行状态");
+            }
+            if (attempts.hasPendingCommand(instance.getId())) {
+                throw new BusinessException("服务实例仍有在途命令，拒绝发起升级");
+            }
+            FrameServiceEntity target = frameServices.getById(attempt.getTargetFrameServiceId());
+            if (target == null || !Objects.equals(target.getServiceJsonMd5(), attempt.getTargetDdlMd5())) {
+                throw new BusinessException("目标版本 DDL 已变化或不可读，拒绝执行升级");
+            }
+
+            ClusterServiceInstanceRoleGroup defaultRoleGroup = requireDefaultRoleGroup(instance.getId());
+            CacheUtils.put("UseRoleGroup_" + instance.getId(), defaultRoleGroup.getId());
+
+            List<ClusterServiceRoleInstanceEntity> existingRoles = roleInstances
+                    .getServiceRoleInstanceListByServiceId(instance.getId());
+            Map<String, List<String>> roleHostsByRoleName = resolveUpgradeRoleHostMapping(cluster, existingRoles);
+
+            ClusterServiceCommandEntity cmd = ServiceCommandUtils.generateCommandEntity(
+                    clusterId, CommandType.UPGRADE_SERVICE, instance.getServiceName());
+            cmd.setServiceInstanceId(instance.getId());
+            cmd.setCommandState(CommandState.RUNNING);
+            cmd.setCommandProgress(0);
+            commandService.save(cmd);
+
+            attempts.bindDeployment(attempt.getUpgradeId(), target.getId(),
+                    target.getServiceVersion(), target.getServiceJsonMd5(), cmd.getCommandId());
+
+            List<FrameServiceRoleEntity> targetRoles = frameServiceRoles.getAllServiceRoleList(target.getId());
+            targetRoles.sort(Comparator.comparing(FrameServiceRoleEntity::getSortNum,
+                    Comparator.nullsLast(Comparator.naturalOrder())));
+
+            Set<String> existingRoleHosts = new HashSet<>();
+            for (ClusterServiceRoleInstanceEntity roleInstance : existingRoles) {
+                existingRoleHosts.add(roleInstance.getServiceRoleName() + "@" + roleInstance.getHostname());
+            }
+
+            Set<String> hostnames = new HashSet<>();
+            for (FrameServiceRoleEntity roleDef : targetRoles) {
+                hostnames.addAll(roleHostsByRoleName.getOrDefault(roleDef.getServiceRoleName(), List.of()));
+            }
+            if (hostnames.isEmpty()) {
+                throw new BusinessException("服务缺少可升级角色主机拓扑");
+            }
+
+            List<ClusterServiceCommandHostEntity> hostEntities = new ArrayList<>();
+            Map<String, ClusterServiceCommandHostEntity> hostMap = new HashMap<>();
+            for (String hostname : hostnames) {
+                ClusterServiceCommandHostEntity hostEntity = ServiceCommandUtils
+                        .generateCommandHostEntity(cmd.getCommandId(), hostname);
+                hostEntity.setCommandState(CommandState.RUNNING);
+                hostEntities.add(hostEntity);
+                hostMap.put(hostname, hostEntity);
+            }
+            commandHostService.saveBatch(hostEntities);
+
+            List<ClusterServiceCommandHostCommandEntity> hostCommands = new ArrayList<>();
+            for (FrameServiceRoleEntity roleDef : targetRoles) {
+                List<String> roleHosts = roleHostsByRoleName.getOrDefault(roleDef.getServiceRoleName(), List.of());
+                for (int i = 0; i < roleHosts.size(); i++) {
+                    String hostname = roleHosts.get(i);
+                    boolean exists = existingRoleHosts.contains(roleDef.getServiceRoleName() + "@" + hostname);
+                    CommandType roleCmdType = exists ? CommandType.UPGRADE_SERVICE : CommandType.INSTALL_SERVICE;
+                    ClusterServiceCommandHostCommandEntity hostCmd = ServiceCommandUtils
+                            .generateCommandHostCommandEntity(
+                                    roleCmdType,
+                                    cmd.getCommandId(),
+                                    roleDef.getServiceRoleName(),
+                                    roleDef.getServiceRoleType(),
+                                    hostMap.get(hostname));
+                    hostCmd.setCommandState(CommandState.RUNNING);
+                    hostCmd.setSort(i);
+                    hostCommands.add(hostCmd);
+                }
+            }
+            if (hostCommands.isEmpty()) {
+                throw new BusinessException("未生成任何可执行的升级主机子命令");
+            }
+            hostCommandService.saveBatch(hostCommands);
+
+            ServiceInfo targetInfo = parseServiceInfo(target);
+            Map<String, FrameServiceRoleEntity> roleDefMap = roleDefinitions(target.getId());
+            List<ServiceRoleInfo> masterRoles = new ArrayList<>();
+            List<ServiceRoleInfo> workerRoles = new ArrayList<>();
+            List<ServiceRoleInfo> clientRoles = new ArrayList<>();
+            List<ServiceRoleInfo> allTargetRoles = new ArrayList<>();
+            for (ClusterServiceCommandHostCommandEntity hostCmd : hostCommands) {
+                FrameServiceRoleEntity roleDef = roleDefMap.get(hostCmd.getServiceRoleName());
+                ServiceRoleInfo roleInfo = parseRoleInfo(target, roleDef, clusterId, instance.getId(), hostCmd.getHostname());
+                roleInfo.setHostCommandId(hostCmd.getHostCommandId());
+                roleInfo.setCommandType(CommandType.ofCode(hostCmd.getCommandType()));
+                roleInfo.setUpgradeId(attempt.getUpgradeId());
+                roleInfo.setExpectedPackageSha256(attempt.getTargetPackageSha256());
+                Optional.ofNullable(ServiceRoleStrategyContext.getServiceRoleHandler(roleInfo.getName()))
+                        .ifPresent(handler -> handler.handlerServiceRoleInfo(roleInfo, hostCmd.getHostname()));
+                allTargetRoles.add(roleInfo);
+                if (ServiceRoleType.MASTER.equals(roleInfo.getRoleType())) {
+                    masterRoles.add(roleInfo);
+                } else if (ServiceRoleType.WORKER.equals(roleInfo.getRoleType())) {
+                    workerRoles.add(roleInfo);
+                } else if (ServiceRoleType.CLIENT.equals(roleInfo.getRoleType())) {
+                    clientRoles.add(roleInfo);
+                }
+            }
+
+            bindTargetRoles(attempt.getUpgradeId(), allTargetRoles);
+
+            ServiceNode serviceNode = new ServiceNode();
+            serviceNode.setCommandId(cmd.getCommandId());
+            serviceNode.setServiceName(instance.getServiceName());
+            serviceNode.setCommandType(CommandType.UPGRADE_SERVICE);
+            serviceNode.setMasterRoles(masterRoles);
+            serviceNode.setWorkerRoles(workerRoles);
+            serviceNode.setClientRoles(clientRoles);
+            serviceNode.setServiceHooks(targetInfo.getServiceHooks());
+
+            NodeDefinitionEntity nodeEntity = new NodeDefinitionEntity();
+            nodeEntity.setNodeName(targetInfo.getName());
+            nodeEntity.setNodeConfig(UpgradeJson.toJson(serviceNode));
+
+            DagDefinition definition = new DagDefinition();
+            definition.setDagName(String.format("升级服务-%s-%s",
+                    instance.getServiceName(),
+                    DateUtil.format(new Date(), DatePattern.NORM_DATETIME_PATTERN)));
+            definition.setDescription("升级服务:" + targetInfo.getName() + "->" + target.getServiceVersion());
+            String dagId = dagService.saveDAG(clusterId, definition);
+            dagService.saveNodes(dagId, List.of(nodeEntity));
+
+            dispatchDagExecution(dagId, cmd.getCommandId());
+            ServiceUpgradeAttemptEntity updatedAttempt = requireAttempt(attempt.getUpgradeId());
+            return new ServiceUpgradeExecuteResponse(
+                    updatedAttempt.getUpgradeId(),
+                    updatedAttempt.getServiceInstanceId(),
+                    updatedAttempt.getUpgradeMode(),
+                    updatedAttempt.getPhase(),
+                    updatedAttempt.getCommandId(),
+                    dagId);
+        });
+    }
+
+    @Override
+    public ServiceUpgradeStatusResponse current(Integer clusterId, Integer serviceInstanceId) {
+        ClusterServiceInstanceEntity instance = serviceInstances.getById(serviceInstanceId);
+        if (instance == null || !Objects.equals(instance.getClusterId(), clusterId)) {
+            throw new BusinessException("服务实例不存在或不属于指定集群");
+        }
+        requirePhysicalCluster(clusterId);
+        ServiceUpgradeAttemptEntity attempt = attempts.findCurrentByInstance(clusterId, serviceInstanceId);
+        return attempt == null ? null : ServiceUpgradeStatusResponse.from(attempt);
+    }
+
+    @Override
+    public ServiceUpgradeStatusResponse status(Integer clusterId, String upgradeId) {
+        ServiceUpgradeAttemptEntity attempt = requireAttempt(upgradeId);
+        if (!Objects.equals(attempt.getClusterId(), clusterId)) {
+            throw new BusinessException("升级尝试不属于指定集群");
+        }
+        return ServiceUpgradeStatusResponse.from(attempt);
+    }
+
+    @Override
+    public ClusterServiceInstanceEntity lockInstanceForCommand(ClusterServiceInstanceEntity instance) {
+        if (instance == null) {
+            return null;
+        }
+        return attempts.lockServiceInstance(instance.getId());
+    }
+
+    @Override
+    public void assertDeploymentAdmission(ClusterServiceInstanceEntity instance, FrameServiceEntity target,
+                                          CommandType commandType) {
+        if (instance == null) {
+            return;
+        }
+        attempts.lockServiceInstance(instance.getId());
+        if (attempts.hasPendingCommand(instance.getId())) {
+            throw new BusinessException("服务实例仍有等待或执行中的命令，拒绝创建部署命令");
+        }
+        ServiceUpgradeAttemptEntity active = attempts.findActive(instance.getId());
+        if (active == null) {
+            return;
+        }
+        boolean preparedUpgrade = CommandType.UPGRADE_SERVICE.equals(commandType)
+                && "UPGRADE".equals(active.getOperationKind())
+                && ServiceUpgradePhase.valueOf(active.getPhase()) == ServiceUpgradePhase.PREPARED
+                && Objects.equals(active.getTargetFrameServiceId(), target.getId());
+        if (!preparedUpgrade) {
+            throw new BusinessException("服务存在未收口升级尝试，拒绝创建新的部署命令");
+        }
+    }
+
+    @Override
+    public void registerDeployment(ClusterServiceInstanceEntity instance, FrameServiceEntity target,
+                                   CommandType commandType, String commandId) {
+        if (instance == null || target == null || StringUtils.isBlank(commandId)) {
+            return;
+        }
+        if (CommandType.INSTALL_SERVICE.equals(commandType)) {
+            registerInstallAttempt(instance, target, commandId);
+            return;
+        }
+        if (CommandType.UPGRADE_SERVICE.equals(commandType)) {
+            ServiceUpgradeAttemptEntity active = attempts.findActive(instance.getId());
+            if (active == null) {
+                return;
+            }
+            if (!"UPGRADE".equals(active.getOperationKind())
+                    || ServiceUpgradePhase.valueOf(active.getPhase()) != ServiceUpgradePhase.PREPARED) {
+                throw new BusinessException("活动升级尝试不处于 PREPARED 阶段，拒绝绑定升级命令");
+            }
+            attempts.bindDeployment(active.getUpgradeId(), target.getId(),
+                    target.getServiceVersion(), target.getServiceJsonMd5(), commandId);
+        }
+    }
+
+    private void registerInstallAttempt(ClusterServiceInstanceEntity instance, FrameServiceEntity target, String commandId) {
+        ServiceUpgradePolicy policy = resolvePolicy(target);
+        ServiceUpgradePolicy.UpgradeMode mode = effectiveMode(instance.getServiceName(), policy);
+        // Only enroll new installs for services opting into managed lifecycle (DS / explicit stateful policy).
+        if (!"DS".equalsIgnoreCase(instance.getServiceName())
+                && mode != ServiceUpgradePolicy.UpgradeMode.STATEFUL_FULL_STOP) {
+            return;
+        }
+        validateDdlDigests(null, target);
+        ServiceInfo info = parseServiceInfo(target);
+        String targetInstallDir = resolveSingleInstallDir(target, instance.getClusterId(), instance.getId());
+        String stableLink = PkgInstallPathUtils.getLinkDirName(
+                new PackageRef(instance.getServiceName(), instance.getServiceName(), targetInstallDir, targetInstallDir));
+        String targetSha = resolveTargetPackageSha256(mode, target, targetInstallDir, policy);
+
+        ServiceUpgradeAttemptEntity attempt = new ServiceUpgradeAttemptEntity();
+        attempt.setUpgradeId(IdUtil.fastSimpleUUID());
+        attempt.setClusterId(instance.getClusterId());
+        attempt.setServiceInstanceId(instance.getId());
+        attempt.setServiceName(instance.getServiceName());
+        attempt.setUpgradeMode(mode.name());
+        attempt.setOperationKind("INSTALL");
+        attempt.setCommandId(commandId);
+        attempt.setTargetFrameServiceId(target.getId());
+        attempt.setTargetProgramVersion(info.getVersion());
+        attempt.setTargetDdlMd5(target.getServiceJsonMd5());
+        attempt.setTargetPackageSha256(targetSha);
+        attempt.setTargetInstallDir(targetInstallDir);
+        attempt.setStableLink(stableLink);
+        attempt.setPreparedBy("SYSTEM");
+        attempt.setPreparedTime(new Date());
+        attempt.setRoleSnapshotJson(UpgradeJson.toJson(new RoleSnapshotPayload(List.of(), List.of())));
+        attempt.setNodeStateJson("{}");
+        attempt.setOperationHistoryJson("[]");
+        attempts.createInstallAfterAdmission(attempt);
+    }
+
+    @Override
+    public void assertCommandAdmission(ClusterServiceInstanceEntity instance, CommandType commandType, String commandId) {
+        if (instance == null) {
+            return;
+        }
+        attempts.lockServiceInstance(instance.getId());
+        ServiceUpgradeAttemptEntity active = attempts.findActive(instance.getId());
+        if (active == null) {
+            return;
+        }
+        if (CommandType.STOP_SERVICE.equals(commandType)
+                && ServiceUpgradePhase.valueOf(active.getPhase()) == ServiceUpgradePhase.AWAITING_ACCEPTANCE) {
+            if (attempts.hasPendingCommand(instance.getId())) {
+                throw new BusinessException("服务仍有等待或执行中的命令，拒绝创建停止命令");
+            }
+            attempts.reserveOperatorStop(active.getUpgradeId(), instance.getId(), commandId);
+            return;
+        }
+        throw new BusinessException("服务存在未收口升级尝试，当前操作被互斥保护阻止");
+    }
+
+    @Override
+    public void assertReplayAdmission(ServiceNode serviceNode) {
+        if (serviceNode == null) {
+            return;
+        }
+        Integer serviceInstanceId = serviceInstanceId(serviceNode);
+        if (serviceInstanceId == null) {
+            return;
+        }
+        attempts.lockServiceInstance(serviceInstanceId);
+        assertCommandAllowed(serviceInstanceId, serviceNode.getCommandId(), serviceNode.getCommandType());
+        ServiceUpgradeAttemptEntity active = attempts.findActive(serviceInstanceId);
+        if (active != null && (CommandType.INSTALL_SERVICE.equals(serviceNode.getCommandType())
+                || CommandType.UPGRADE_SERVICE.equals(serviceNode.getCommandType()))) {
+            attempts.requireCommandFenceEnrollment(active.getUpgradeId(), serviceNode.getCommandId());
+        }
+    }
+
+    @Override
+    public void assertCommandAllowed(Integer serviceInstanceId, String commandId, CommandType commandType) {
+        if (serviceInstanceId == null) {
+            return;
+        }
+        ServiceUpgradeAttemptEntity active = attempts.findActive(serviceInstanceId);
+        if (active == null) {
+            return;
+        }
+        boolean isDeploymentCommand = CommandType.INSTALL_SERVICE.equals(commandType)
+                || CommandType.UPGRADE_SERVICE.equals(commandType);
+        boolean matchesAttempt = isDeploymentCommand
+                && Objects.equals(active.getCommandId(), commandId)
+                && ServiceUpgradePhase.valueOf(active.getPhase()) == ServiceUpgradePhase.PREPARED
+                && Objects.equals(active.getOperationKind(),
+                        CommandType.INSTALL_SERVICE.equals(commandType) ? "INSTALL" : "UPGRADE");
+        if (matchesAttempt) {
+            return;
+        }
+        boolean matchesOperatorStop = CommandType.STOP_SERVICE.equals(commandType)
+                && ServiceUpgradePhase.valueOf(active.getPhase()) == ServiceUpgradePhase.STOPPING_OPERATOR
+                && Objects.equals(active.getOperatorStopCommandId(), commandId);
+        if (matchesOperatorStop) {
+            return;
+        }
+        throw new BusinessException("服务存在未收口升级尝试，当前操作被互斥保护阻止");
+    }
+
+    @Override
+    public void bindTargetRoles(String upgradeId, List<ServiceRoleInfo> targetRoles) {
+        if (StringUtils.isBlank(upgradeId) || targetRoles == null || targetRoles.isEmpty()) {
+            return;
+        }
+        ServiceUpgradeAttemptEntity attempt = requireAttempt(upgradeId);
+        FrameServiceEntity target = frameServices.getById(attempt.getTargetFrameServiceId());
+        RoleSnapshotPayload current = UpgradeJson.fromJson(attempt.getRoleSnapshotJson(), RoleSnapshotPayload.class);
+        List<RoleSnapshotItem> sourceItems = current == null || current.source() == null ? List.of() : current.source();
+        List<RoleSnapshotItem> targetItems = new ArrayList<>();
+        for (ServiceRoleInfo role : targetRoles) {
+            PackageRef pkg = packageFor(target, role, role.getHostname());
+            targetItems.add(new RoleSnapshotItem(
+                    null,
+                    null,
+                    role.getName(),
+                    role.getHostname(),
+                    role.getRoleType() == null ? null : role.getRoleType().name(),
+                    pkg.decompressPackageName()));
+        }
+        attempts.updateRoleSnapshot(upgradeId, UpgradeJson.toJson(new RoleSnapshotPayload(sourceItems, targetItems)));
+    }
+
+    @Override
+    public ServiceUpgradeAttemptEntity operatorStopAttempt(Integer serviceInstanceId, String commandId) {
+        ServiceUpgradeAttemptEntity attempt = attempts.findActiveByOperatorStopCommand(commandId);
+        if (attempt == null || !Objects.equals(attempt.getServiceInstanceId(), serviceInstanceId)
+                || !Objects.equals(attempt.getActiveServiceInstanceId(), serviceInstanceId)
+                || ServiceUpgradePhase.valueOf(attempt.getPhase()) != ServiceUpgradePhase.STOPPING_OPERATOR) {
+            return null;
+        }
+        return attempt;
+    }
+
+    @Override
+    public List<ServiceRoleInfo> targetRolesForOperatorStop(ServiceUpgradeAttemptEntity attempt,
+                                                            List<String> selectedRoleHosts) {
+        List<ServiceRoleInfo> target = targetRoles(attempt);
+        List<String> sourceRoleHosts = sourceRoles(attempt).stream()
+                .map(role -> role.getName() + "@" + role.getHostname())
+                .toList();
+        boolean allSourceSelected = sourceRoleHosts.stream().allMatch(selectedRoleHosts::contains);
+        if (allSourceSelected) {
+            target.forEach(role -> role.setCommandType(CommandType.STOP_SERVICE));
+            return target;
+        }
+        List<ServiceRoleInfo> selected = target.stream()
+                .filter(role -> selectedRoleHosts.contains(role.getName() + "@" + role.getHostname()))
+                .toList();
+        if (selected.size() != selectedRoleHosts.size()) {
+            throw new BusinessException("待验收停止选择的角色与固定目标定义不匹配");
+        }
+        selected.forEach(role -> role.setCommandType(CommandType.STOP_SERVICE));
+        return selected;
+    }
+
+    @Override
+    public void finishOperatorStop(Integer serviceInstanceId, String commandId) {
+        ServiceUpgradeAttemptEntity attempt = operatorStopAttempt(serviceInstanceId, commandId);
+        if (attempt == null) {
+            throw new BusinessException("普通停止没有对应的受保护升级尝试");
+        }
+        attempts.finishOperatorStop(attempt.getUpgradeId(), commandId);
+    }
+
+    @Override
+    public ServiceUpgradeAttemptEntity findByCommandId(String commandId) {
+        return attempts.lambdaQuery()
+                .eq(ServiceUpgradeAttemptEntity::getCommandId, commandId)
+                .last("LIMIT 1")
+                .one();
+    }
+
+    @Override
+    public String upgradeIdForCommand(String commandId) {
+        ServiceUpgradeAttemptEntity attempt = findByCommandId(commandId);
+        return attempt == null ? null : attempt.getUpgradeId();
+    }
+
+    @Override
+    public String packageShaForCommand(String commandId) {
+        ServiceUpgradeAttemptEntity attempt = findByCommandId(commandId);
+        return attempt == null ? null : attempt.getTargetPackageSha256();
+    }
+
+    @Override
+    public boolean isUpgradeCommand(String commandId) {
+        ServiceUpgradeAttemptEntity attempt = findByCommandId(commandId);
+        return attempt != null && "UPGRADE".equals(attempt.getOperationKind());
+    }
+
+    @Override
+    public ServiceUpgradeAttemptEntity requireAttempt(String upgradeId) {
+        ServiceUpgradeAttemptEntity attempt = attempts.findByUpgradeId(upgradeId);
+        if (attempt == null) {
+            throw new BusinessException("升级尝试不存在: " + upgradeId);
+        }
+        return attempt;
+    }
+
+    @Override
+    public ServiceUpgradePolicy resolvePolicy(FrameServiceEntity service) {
+        if (service == null || StringUtils.isBlank(service.getServiceJson())) {
+            return null;
+        }
+        return parseServiceInfo(service).resolveUpgradePolicy();
+    }
+
+    @Override
+    public ServiceUpgradePolicy resolveTargetPolicy(ServiceUpgradeAttemptEntity attempt) {
+        if (attempt == null || attempt.getTargetFrameServiceId() == null) {
+            return null;
+        }
+        return resolvePolicy(frameServices.getById(attempt.getTargetFrameServiceId()));
+    }
+
+    @Override
+    public ServiceMigrationAdapter resolveMigrationAdapter(String serviceName, ServiceUpgradePolicy policy) {
+        if (migrationAdapters == null) {
+            return null;
+        }
+        String selector = policy != null && StringUtils.isNotBlank(policy.getMigrationAdapter())
+                ? policy.getMigrationAdapter()
+                : serviceName;
+        for (ServiceMigrationAdapter adapter : migrationAdapters) {
+            if (adapter.supports(selector) || adapter.supports(serviceName)) {
+                return adapter;
+            }
+        }
+        return null;
+    }
+
+    @Override
+    public List<ServiceRoleInfo> sourceRoles(ServiceUpgradeAttemptEntity attempt) {
+        return rolesFromSnapshot(attempt, true);
+    }
+
+    @Override
+    public List<ServiceRoleInfo> targetRoles(ServiceUpgradeAttemptEntity attempt) {
+        return rolesFromSnapshot(attempt, false);
+    }
+
+    @Override
+    public ServiceRoleInfo sourceMaster(ServiceUpgradeAttemptEntity attempt) {
+        return sourceRoles(attempt).stream()
+                .filter(role -> ServiceRoleType.MASTER == role.getRoleType())
+                .findFirst()
+                .orElseThrow(() -> new BusinessException("源服务快照缺少 MASTER 角色"));
+    }
+
+    @Override
+    public void assertTargetRolesMatch(ServiceUpgradeAttemptEntity attempt, List<ServiceRoleInfo> roles) {
+        List<ServiceRoleInfo> pinnedRoles = targetRoles(attempt);
+        if (pinnedRoles.isEmpty() || roles == null || roles.isEmpty()) {
+            throw new BusinessException("服务节点目标角色与固定快照不完整");
+        }
+        TreeSet<String> pinned = new TreeSet<>();
+        pinnedRoles.forEach(role -> pinned.add(role.getName() + "@" + role.getHostname()));
+        TreeSet<String> actual = new TreeSet<>();
+        roles.forEach(role -> actual.add(role.getName() + "@" + role.getHostname()));
+        if (!pinned.equals(actual)) {
+            throw new BusinessException("服务节点目标角色与持久化目标快照不匹配");
+        }
+    }
+
+    @Override
+    public void pinNodePlan(ServiceUpgradeAttemptEntity attempt) {
+        if (attempt == null || ServiceUpgradePhase.valueOf(attempt.getPhase()) != ServiceUpgradePhase.PREPARED) {
+            throw new BusinessException("节点计划必须在 PREPARED 阶段固定");
+        }
+        RoleSnapshotPayload snapshot = UpgradeJson.fromJson(attempt.getRoleSnapshotJson(), RoleSnapshotPayload.class);
+        TreeMap<String, NodePlanBuilder> nodes = new TreeMap<>();
+        if (snapshot != null && snapshot.source() != null) {
+            for (RoleSnapshotItem item : snapshot.source()) {
+                if (item == null || StringUtils.isAnyBlank(item.hostname(), item.roleName(), item.installDir())) {
+                    throw new BusinessException("源角色快照缺少主机、角色或安装目录");
+                }
+                NodePlanBuilder builder = nodes.computeIfAbsent(item.hostname(), ignored -> new NodePlanBuilder());
+                builder.sourceRoleNames.add(item.roleName());
+                builder.currentInstallDirs.add(item.installDir());
+            }
+        }
+        if (snapshot != null && snapshot.target() != null) {
+            for (RoleSnapshotItem item : snapshot.target()) {
+                if (item == null || StringUtils.isAnyBlank(item.hostname(), item.roleName(), item.installDir())) {
+                    throw new BusinessException("目标角色快照缺少主机、角色或安装目录");
+                }
+                nodes.computeIfAbsent(item.hostname(), ignored -> new NodePlanBuilder()).targetRoleNames.add(item.roleName());
+            }
+        }
+        FrameServiceEntity targetService = frameServices.getById(attempt.getTargetFrameServiceId());
+        for (ServiceRoleInfo role : targetRoles(attempt)) {
+            NodePlanBuilder builder = nodes.get(role.getHostname());
+            if (builder == null) {
+                throw new BusinessException("目标角色不在节点计划中");
+            }
+            PackageRef packageRef = packageFor(targetService, role, role.getHostname());
+            builder.targetInstallDirs.add(packageRef.decompressPackageName());
+            builder.stableLinks.add(PkgInstallPathUtils.getLinkDirName(packageRef));
+        }
+
+        TreeMap<String, NodePlanEntry> plan = new TreeMap<>();
+        for (Map.Entry<String, NodePlanBuilder> entry : nodes.entrySet()) {
+            NodePlanBuilder builder = entry.getValue();
+            if (builder.currentInstallDirs.size() > 1 || builder.targetInstallDirs.size() > 1
+                    || builder.stableLinks.size() > 1) {
+                throw new BusinessException("节点存在多个程序目录或稳定链接，拒绝合并计划：" + entry.getKey());
+            }
+            boolean added = builder.sourceRoleNames.isEmpty();
+            if (!builder.targetRoleNames.isEmpty()
+                    && (builder.targetInstallDirs.isEmpty() || builder.stableLinks.isEmpty())) {
+                throw new BusinessException("目标节点缺少目标程序目录或稳定链接：" + entry.getKey());
+            }
+            if (!added && builder.currentInstallDirs.isEmpty()) {
+                throw new BusinessException("原有节点缺少原程序目录：" + entry.getKey());
+            }
+            plan.put(entry.getKey(), new NodePlanEntry(
+                    added ? "ADDED" : "EXISTING",
+                    added ? "" : builder.currentInstallDirs.first(),
+                    builder.targetInstallDirs.isEmpty() ? null : builder.targetInstallDirs.first(),
+                    builder.stableLinks.isEmpty() ? null : builder.stableLinks.first(),
+                    List.copyOf(builder.sourceRoleNames),
+                    List.copyOf(builder.targetRoleNames)));
+        }
+        if (plan.isEmpty()) {
+            throw new BusinessException("服务节点没有可固定的节点计划");
+        }
+        String json = UpgradeJson.toJson(plan);
+        attempts.updateNodePlan(attempt.getUpgradeId(), json);
+        attempt.setNodePlanJson(json);
+    }
+
+    @Override
+    public void openCommandFence(ServiceUpgradeAttemptEntity requested, String commandId) {
+        ServiceUpgradeAttemptEntity attempt = attempts.requireCommandFenceEnrollment(requested.getUpgradeId(), commandId);
+        attempts.assertExecutionLockHeld(attempt.getServiceInstanceId());
+        boolean deployment = Objects.equals(commandId, attempt.getCommandId())
+                && ServiceUpgradePhase.PREPARED.name().equals(attempt.getPhase());
+        boolean operatorStop = Objects.equals(commandId, attempt.getOperatorStopCommandId())
+                && ServiceUpgradePhase.STOPPING_OPERATOR.name().equals(attempt.getPhase());
+        if (!deployment && !operatorStop) {
+            throw new BusinessException("协议确认只能在绑定命令首次派发前执行");
+        }
+        Map<String, Object> plan = UpgradeJson.parseObjectOrEmpty(attempt.getNodePlanJson());
+        if (plan.isEmpty() || plan.keySet().stream().anyMatch(StringUtils::isBlank)) {
+            throw new BusinessException("派发前缺少固定节点计划，拒绝服务变更");
+        }
+        List<String> hosts = plan.keySet().stream().sorted().toList();
+        for (String hostname : hosts) {
+            attempts.assertExecutionLockHeld(attempt.getServiceInstanceId());
+            DsUpgradeRequest request = DsUpgradeRequest.newBuilder()
+                    .setOperation(DsUpgradeOperation.OPEN_COMMAND)
+                    .setServiceName(attempt.getServiceName())
+                    .setUpgradeId(attempt.getUpgradeId())
+                    .setCommandId(commandId)
+                    .setClusterId(attempt.getClusterId())
+                    .setServiceInstanceId(attempt.getServiceInstanceId())
+                    .setTargetPackageSha256(attempt.getTargetPackageSha256())
+                    .build();
+            DsUpgradeReply reply = workerCalls.executeDsUpgrade(hostname, request, 30);
+            if (reply == null || reply.getResult() != DsUpgradeResult.COMMAND_FENCE_READY
+                    || !Objects.equals(reply.getCommandId(), commandId)
+                    || !Objects.equals(reply.getUpgradeId(), attempt.getUpgradeId())
+                    || !StringUtils.equalsIgnoreCase(reply.getTargetPackageSha256(), attempt.getTargetPackageSha256())) {
+                throw new BusinessException("Worker 未确认命令持久撤销协议，拒绝服务变更：" + hostname);
+            }
+        }
+        attempts.assertExecutionLockHeld(attempt.getServiceInstanceId());
+        attempts.pinCommandFenceReady(attempt.getUpgradeId(), commandId, attempt.getNodePlanJson(), hosts);
+    }
+
+    @Override
+    public Map<Generators, List<ServiceConfig>> targetConfigFileMap(ServiceUpgradeAttemptEntity attempt,
+                                                                    ClusterServiceRoleGroupConfig savedConfig) {
+        FrameServiceEntity target = frameServices.getById(attempt.getTargetFrameServiceId());
+        if (target == null || !Objects.equals(target.getServiceJsonMd5(), attempt.getTargetDdlMd5())) {
+            throw new BusinessException("目标服务 DDL 已变化或不可读");
+        }
+        if (savedConfig == null || !StringUtils.equalsIgnoreCase(savedConfig.getServiceName(), attempt.getServiceName())
+                || !Objects.equals(savedConfig.getClusterId(), attempt.getClusterId())
+                || StringUtils.isBlank(savedConfig.getConfigJson())) {
+            throw new BusinessException("目标配置缺少同集群已保存的服务配置");
+        }
+        Map<String, Object> overrides = StringUtils.isBlank(attempt.getMergedConfigJson())
+                ? Map.of()
+                : UpgradeJson.fromJson(attempt.getMergedConfigJson(), new TypeReference<>() {
+                });
+        Map<Generators, List<ServiceConfig>> targetTemplate = ServiceUpgradeConfigMerger
+                .mergeFiles(target, savedConfig, overrides);
+        ClusterServiceRoleGroupConfig merged = new ClusterServiceRoleGroupConfig();
+        merged.setServiceName(attempt.getServiceName());
+        merged.setConfigFileJson(UpgradeJson.serializeConfigFileMap(targetTemplate));
+        Map<Generators, List<ServiceConfig>> result = new HashMap<>();
+        ServiceConfigUtils.generateConfigFileMap(result, merged, attempt.getClusterId());
+        Map<String, String> variables = GlobalVariables.getVariables(attempt.getClusterId());
+        result.keySet().forEach(generator -> generator.setOutputDirectory(PlaceholderUtils.replacePlaceholders(
+                generator.getOutputDirectory(), variables, Constants.REGEX_VARIABLE)));
+        return result;
+    }
+
+    @Override
+    public DsUpgradeRequest nodeRequest(ServiceUpgradeAttemptEntity attempt, DsUpgradeOperation operation,
+                                        ServiceRoleInfo role) {
+        Map<String, NodePlanEntry> plan = UpgradeJson.fromJson(attempt.getNodePlanJson(), new TypeReference<>() {
+        });
+        NodePlanEntry entry = plan == null || role == null ? null : plan.get(role.getHostname());
+        if (entry == null || StringUtils.isBlank(entry.nodeKind())) {
+            throw new BusinessException("服务节点缺少固定节点计划：" + (role == null ? null : role.getHostname()));
+        }
+        DsUpgradeRequest.Builder builder = DsUpgradeRequest.newBuilder()
+                .setOperation(operation)
+                .setServiceName(attempt.getServiceName())
+                .setUpgradeId(attempt.getUpgradeId())
+                .setClusterId(attempt.getClusterId())
+                .setServiceInstanceId(attempt.getServiceInstanceId())
+                .setTargetPackageSha256(attempt.getTargetPackageSha256())
+                .setStableLink(StringUtils.defaultString(entry.stableLink()))
+                .setCurrentInstallDir(StringUtils.defaultString(entry.currentInstallDir()))
+                .setTargetInstallDir(StringUtils.defaultString(entry.targetInstallDir()))
+                .setTargetVersion(attempt.getTargetProgramVersion())
+                .setSourceProgramVersion(StringUtils.defaultString(attempt.getSourceProgramVersion()))
+                .setSourceSchemaVersion(StringUtils.defaultString(attempt.getSourceSchemaVersion()))
+                .setExpectedSchemaFingerprint(StringUtils.defaultString(attempt.getSchemaFingerprint()))
+                .setNodeKind("ADDED".equalsIgnoreCase(entry.nodeKind())
+                        ? com.datasophon.grpc.api.DsNodeKind.ADDED
+                        : com.datasophon.grpc.api.DsNodeKind.EXISTING);
+        if (StringUtils.isNotBlank(attempt.getCommandId())) {
+            builder.setCommandId(attempt.getCommandId());
+        }
+        ServiceUpgradePolicy policy = resolveTargetPolicy(attempt);
+        if (policy != null) {
+            if (StringUtils.isNotBlank(policy.getMinSourceVersion())) {
+                builder.setMinimumSourceVersion(policy.getMinSourceVersion());
+            }
+            if (policy.getBlockedSourceRanges() != null) {
+                policy.getBlockedSourceRanges().stream()
+                        .map(range -> DsSourceVersionRange.newBuilder()
+                                .setMinimumInclusive(StringUtils.defaultString(range.getMinimumInclusive()))
+                                .setMaximumExclusive(StringUtils.defaultString(range.getMaximumExclusive()))
+                                .setReason(StringUtils.defaultString(range.getReason()))
+                                .build())
+                        .forEach(builder::addBlockedSourceRanges);
+            }
+        }
+        return builder.build();
+    }
+
+    private List<ServiceRoleInfo> rolesFromSnapshot(ServiceUpgradeAttemptEntity attempt, boolean source) {
+        Integer frameServiceId = source ? attempt.getSourceFrameServiceId() : attempt.getTargetFrameServiceId();
+        if (frameServiceId == null) {
+            return List.of();
+        }
+        FrameServiceEntity service = frameServices.getById(frameServiceId);
+        String pinnedMd5 = source ? attempt.getSourceDdlMd5() : attempt.getTargetDdlMd5();
+        if (service == null || StringUtils.isBlank(pinnedMd5) || !Objects.equals(service.getServiceJsonMd5(), pinnedMd5)) {
+            throw new BusinessException((source ? "源" : "目标") + "服务 DDL 已变化或不可读");
+        }
+        ServiceInfo serviceInfo = parseServiceInfo(service);
+        Map<String, FrameServiceRoleEntity> definitions = roleDefinitions(frameServiceId);
+        RoleSnapshotPayload payload = UpgradeJson.fromJson(attempt.getRoleSnapshotJson(), RoleSnapshotPayload.class);
+        List<RoleSnapshotItem> items = payload == null ? null : (source ? payload.source() : payload.target());
+        if (items == null || items.isEmpty()) {
+            return List.of();
+        }
+        List<ServiceRoleInfo> roles = new ArrayList<>();
+        for (RoleSnapshotItem item : items) {
+            FrameServiceRoleEntity definition = definitions.get(item.roleName());
+            if (definition == null || StringUtils.isBlank(definition.getServiceRoleJson())) {
+                throw new BusinessException((source ? "旧" : "目标") + "服务 DDL 缺少已记录角色定义：" + item.roleName());
+            }
+            ServiceRoleInfo role = UpgradeJson.fromJson(definition.getServiceRoleJson(), ServiceRoleInfo.class);
+            role.setName(item.roleName());
+            role.setParentName(attempt.getServiceName());
+            role.setFrameCode(service.getFrameCode());
+            role.setClusterId(attempt.getClusterId());
+            role.setServiceInstanceId(attempt.getServiceInstanceId());
+            role.setHostname(item.hostname());
+            role.setArchInfoMap(ServicePkgNameUtils.getArchInfo(service));
+            role.setCreateDecompressDir(serviceInfo.getCreateDecompressDir());
+            role.setUpgradeId(!source && "UPGRADE".equals(attempt.getOperationKind()) ? attempt.getUpgradeId() : null);
+            role.setExpectedPackageSha256(source ? null : attempt.getTargetPackageSha256());
+            Optional.ofNullable(ServiceRoleStrategyContext.getServiceRoleHandler(item.roleName()))
+                    .ifPresent(strategy -> strategy.handlerServiceRoleInfo(role, item.hostname()));
+            roles.add(role);
+        }
+        return roles;
+    }
+
+    private void dispatchDagExecution(String dagId, String commandId) {
+        Runnable launch = () -> CompletableFuture.runAsync(() -> {
+            try {
+                DAGExecCommand execCmd = new DAGExecCommand();
+                execCmd.setDagId(dagId);
+                execCmd.setRestart(false);
+                dagExecutor.execDAG(execCmd);
+            } catch (Exception e) {
+                log.error("execute upgrade dagId: {} commandId: {} fail: {}", dagId, commandId, e.getMessage(), e);
+            }
+        });
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    launch.run();
+                }
+            });
+        } else {
+            launch.run();
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private Map<String, List<String>> resolveUpgradeRoleHostMapping(ClusterInfoEntity cluster,
+                                                                    List<ClusterServiceRoleInstanceEntity> existingRoles) {
+        Map<String, List<String>> cached = (Map<String, List<String>>) CacheUtils.get(
+                Namespace.of(cluster.getClusterCode(), Constants.SERVICE_ROLE_HOST_MAPPING));
+        Map<String, List<String>> result = new LinkedHashMap<>();
+        if (cached != null) {
+            cached.forEach((role, list) -> {
+                if (CollectionUtil.isNotEmpty(list)) {
+                    result.put(role, list);
+                }
+            });
+        }
+        for (ClusterServiceRoleInstanceEntity role : existingRoles) {
+            result.computeIfAbsent(role.getServiceRoleName(), ignored -> new ArrayList<>());
+            if (!cachedContains(cached, role.getServiceRoleName())) {
+                List<String> list = result.get(role.getServiceRoleName());
+                if (!list.contains(role.getHostname())) {
+                    list.add(role.getHostname());
+                }
+            }
+        }
+        return result;
+    }
+
+    private static boolean cachedContains(Map<String, List<String>> cached, String roleName) {
+        return cached != null && CollectionUtil.isNotEmpty(cached.get(roleName));
+    }
+
+    private ClusterInfoEntity requirePhysicalCluster(Integer clusterId) {
+        ClusterInfoEntity cluster = clusters.getById(clusterId);
+        if (cluster == null || cluster.getArchType() != ClusterArchType.physical) {
+            throw new BusinessException("服务升级仅支持物理集群");
+        }
+        return cluster;
+    }
+
+    private ClusterServiceInstanceEntity requireClusterInstance(Integer clusterId, Integer serviceInstanceId) {
+        ClusterServiceInstanceEntity instance = serviceInstances.getById(serviceInstanceId);
+        if (instance == null || !Objects.equals(instance.getClusterId(), clusterId)) {
+            throw new BusinessException("服务实例不存在或不属于指定集群");
+        }
+        return instance;
+    }
+
+    private FrameServiceEntity requireMatchingDefinition(ClusterInfoEntity cluster, String serviceName,
+                                                         Integer frameServiceId, String label) {
+        FrameServiceEntity service = frameServices.getById(frameServiceId);
+        if (service == null
+                || !StringUtils.equalsIgnoreCase(service.getServiceName(), serviceName)
+                || !Objects.equals(cluster.getClusterFrame(), service.getFrameCode())) {
+            throw new BusinessException(label + "服务定义与集群框架或服务名称不匹配");
+        }
+        return service;
+    }
+
+    private ClusterServiceInstanceRoleGroup requireDefaultRoleGroup(Integer serviceInstanceId) {
+        ClusterServiceInstanceRoleGroup defaultGroup = roleGroups.getDefaultRoleGroupByServiceInstanceId(serviceInstanceId);
+        if (defaultGroup == null) {
+            defaultGroup = roleGroups.listRoleGroupByServiceInstanceId(serviceInstanceId).stream()
+                    .findFirst()
+                    .orElseThrow(() -> new BusinessException("服务实例缺少默认角色组配置"));
+        }
+        return defaultGroup;
+    }
+
+    private static void validateDdlDigests(FrameServiceEntity source, FrameServiceEntity target) {
+        if ((source != null && StringUtils.isBlank(source.getServiceJsonMd5()))
+                || target == null || StringUtils.isBlank(target.getServiceJsonMd5())) {
+            throw new BusinessException("服务 DDL 缺少固定摘要");
+        }
+    }
+
+    private static ServiceUpgradePolicy.UpgradeMode effectiveMode(String serviceName, ServiceUpgradePolicy policy) {
+        if (policy != null && policy.getMode() != null) {
+            return policy.getMode();
+        }
+        return "DS".equalsIgnoreCase(serviceName)
+                ? ServiceUpgradePolicy.UpgradeMode.STATEFUL_FULL_STOP
+                : ServiceUpgradePolicy.UpgradeMode.STATELESS_DIRECT;
+    }
+
+    private String checkCompatibilityReason(String currentVersion, FrameServiceEntity target, ServiceUpgradePolicy policy) {
+        String targetVersion = target.getServiceVersion();
+        if (StringUtils.isAnyBlank(currentVersion, targetVersion)) {
+            return "源版本或目标版本为空";
+        }
+        if (compareVersionsSafe(currentVersion, targetVersion) >= 0) {
+            return "目标版本必须高于当前版本 (" + currentVersion + " -> " + targetVersion + ")";
+        }
+        if (policy == null) {
+            return null;
+        }
+        if (StringUtils.isNotBlank(policy.getMinSourceVersion())
+                && compareVersionsSafe(currentVersion, policy.getMinSourceVersion()) < 0) {
+            return "当前版本低于目标允许的最低源版本 " + policy.getMinSourceVersion();
+        }
+        if (StringUtils.isNotBlank(policy.getMaxSourceVersionExclusive())
+                && compareVersionsSafe(currentVersion, policy.getMaxSourceVersionExclusive()) >= 0) {
+            return "当前版本不满足目标版本上限 < " + policy.getMaxSourceVersionExclusive();
+        }
+        if (policy.getBlockedSourceRanges() != null) {
+            for (ServiceUpgradePolicy.BlockedSourceRange range : policy.getBlockedSourceRanges()) {
+                if (range == null || StringUtils.isAnyBlank(range.getMinimumInclusive(), range.getMaximumExclusive())) {
+                    return "升级策略包含无效的 blockedSourceRanges";
+                }
+                if (compareVersionsSafe(currentVersion, range.getMinimumInclusive()) >= 0
+                        && compareVersionsSafe(currentVersion, range.getMaximumExclusive()) < 0) {
+                    return StringUtils.defaultIfBlank(range.getReason(), "当前版本处于受阻升级区间内");
+                }
+            }
+        }
+        return null;
+    }
+
+    private static int compareVersionsSafe(String left, String right) {
+        if (SemanticVersionUtils.isValid(left) && SemanticVersionUtils.isValid(right)) {
+            return SemanticVersionUtils.compare(left, right);
+        }
+        String[] leftParts = StringUtils.defaultString(left).split("[.-]");
+        String[] rightParts = StringUtils.defaultString(right).split("[.-]");
+        int max = Math.max(leftParts.length, rightParts.length);
+        for (int i = 0; i < max; i++) {
+            String l = i < leftParts.length ? leftParts[i] : "0";
+            String r = i < rightParts.length ? rightParts[i] : "0";
+            int cmp;
+            if (l.matches("\\d+") && r.matches("\\d+")) {
+                cmp = Integer.compare(Integer.parseInt(l), Integer.parseInt(r));
+            } else {
+                cmp = l.compareToIgnoreCase(r);
+            }
+            if (cmp != 0) {
+                return cmp;
+            }
+        }
+        return 0;
+    }
+
+    private String resolveTargetPackageSha256(ServiceUpgradePolicy.UpgradeMode mode,
+                                              FrameServiceEntity target,
+                                              String targetInstallDir,
+                                              ServiceUpgradePolicy policy) {
+        if (policy != null && StringUtils.isNotBlank(policy.getPackageSha256())) {
+            if (!policy.getPackageSha256().matches("(?i)[0-9a-f]{64}")) {
+                throw new BusinessException("目标 DDL 制品 SHA-256 格式无效");
+            }
+            return policy.getPackageSha256();
+        }
+        if (mode == ServiceUpgradePolicy.UpgradeMode.STATEFUL_FULL_STOP) {
+            throw new BusinessException("有状态服务升级 DDL 缺少有效制品 SHA-256");
+        }
+        return SecureUtil.sha256(target.getServiceName() + ":" + target.getServiceVersion()
+                + ":" + targetInstallDir + ":" + target.getServiceJsonMd5());
+    }
+
+    private String resolveSingleInstallDir(FrameServiceEntity service, Integer clusterId, Integer serviceInstanceId) {
+        List<FrameServiceRoleEntity> roles = frameServiceRoles.getAllServiceRoleList(service.getId());
+        if (roles == null || roles.isEmpty()) {
+            throw new BusinessException("目标服务定义缺少角色");
+        }
+        Map<String, ArchInfo> archInfo = ServicePkgNameUtils.getArchInfo(service);
+        ArchInfo first = archInfo.values().stream().findFirst().orElse(null);
+        if (first == null || StringUtils.isBlank(first.getDecompressPackageName())) {
+            throw new BusinessException("目标服务定义缺少安装包解压目录");
+        }
+        return first.getDecompressPackageName();
+    }
+
+    private ServiceInfo parseServiceInfo(FrameServiceEntity service) {
+        if (service == null || StringUtils.isBlank(service.getServiceJson())) {
+            throw new BusinessException("服务定义内容为空");
+        }
+        ServiceInfo info = UpgradeJson.fromJson(service.getServiceJson(), ServiceInfo.class);
+        if (info == null || StringUtils.isBlank(info.getName()) || StringUtils.isBlank(info.getVersion())) {
+            throw new BusinessException("服务定义名称或版本无效");
+        }
+        if (!Objects.equals(service.getServiceVersion(), info.getVersion())) {
+            throw new BusinessException("服务定义版本与数据库索引不一致");
+        }
+        return info;
+    }
+
+    private Map<String, FrameServiceRoleEntity> roleDefinitions(Integer frameServiceId) {
+        List<FrameServiceRoleEntity> definitions = frameServiceRoles.getAllServiceRoleList(frameServiceId);
+        Map<String, FrameServiceRoleEntity> byName = new HashMap<>();
+        if (definitions != null) {
+            for (FrameServiceRoleEntity definition : definitions) {
+                byName.put(definition.getServiceRoleName(), definition);
+            }
+        }
+        return byName;
+    }
+
+    private ServiceRoleInfo sourceRoleInfo(FrameServiceEntity source,
+                                           Map<String, FrameServiceRoleEntity> definitions,
+                                           ClusterServiceRoleInstanceEntity installedRole,
+                                           Integer clusterId, Integer serviceInstanceId) {
+        FrameServiceRoleEntity definition = definitions.get(installedRole.getServiceRoleName());
+        if (definition == null || StringUtils.isBlank(definition.getServiceRoleJson())) {
+            throw new BusinessException("源服务 DDL 缺少已安装角色定义：" + installedRole.getServiceRoleName());
+        }
+        return parseRoleInfo(source, definition, clusterId, serviceInstanceId, installedRole.getHostname());
+    }
+
+    private ServiceRoleInfo parseRoleInfo(FrameServiceEntity service,
+                                          FrameServiceRoleEntity definition,
+                                          Integer clusterId, Integer serviceInstanceId,
+                                          String hostname) {
+        ServiceRoleInfo roleInfo = UpgradeJson.fromJson(definition.getServiceRoleJson(), ServiceRoleInfo.class);
+        roleInfo.setName(definition.getServiceRoleName());
+        roleInfo.setParentName(service.getServiceName());
+        roleInfo.setFrameCode(service.getFrameCode());
+        roleInfo.setClusterId(clusterId);
+        roleInfo.setServiceInstanceId(serviceInstanceId);
+        roleInfo.setHostname(hostname);
+        roleInfo.setArchInfoMap(ServicePkgNameUtils.getArchInfo(service));
+        return roleInfo;
+    }
+
+    private PackageRef packageFor(FrameServiceEntity service, ServiceRoleInfo role, String hostname) {
+        ClusterHostDO host = hosts.getClusterHostByHostname(hostname);
+        Map<String, ArchInfo> serviceArchInfo = ServicePkgNameUtils.getArchInfo(service);
+        ArchInfo archInfo = host != null && StringUtils.isNotBlank(host.getCpuArchitecture())
+                ? serviceArchInfo.get(host.getCpuArchitecture())
+                : null;
+        if (archInfo == null) {
+            archInfo = serviceArchInfo.get(ServicePkgNameUtils.COMMON_ARCH);
+        }
+        if (archInfo == null && serviceArchInfo.size() == 1) {
+            archInfo = serviceArchInfo.values().iterator().next();
+        }
+        if (archInfo == null || StringUtils.isAnyBlank(archInfo.getPackageName(), archInfo.getDecompressPackageName())) {
+            throw new BusinessException("服务 DDL 缺少主机架构对应的包名或解压目录：" + hostname);
+        }
+        return new PackageRef(service.getServiceName(), role.getName(),
+                archInfo.getPackageName(), archInfo.getDecompressPackageName());
+    }
+
+    private static Integer serviceInstanceId(ServiceNode serviceNode) {
+        List<List<ServiceRoleInfo>> groups = new ArrayList<>();
+        if (serviceNode.getMasterRoles() != null) {
+            groups.add(serviceNode.getMasterRoles());
+        }
+        if (serviceNode.getWorkerRoles() != null) {
+            groups.add(serviceNode.getWorkerRoles());
+        }
+        if (serviceNode.getClientRoles() != null) {
+            groups.add(serviceNode.getClientRoles());
+        }
+        for (List<ServiceRoleInfo> roles : groups) {
+            for (ServiceRoleInfo role : roles) {
+                if (role.getServiceInstanceId() != null) {
+                    return role.getServiceInstanceId();
+                }
+            }
+        }
+        return null;
+    }
+
+    private static final class NodePlanBuilder {
+        private final TreeSet<String> sourceRoleNames = new TreeSet<>();
+        private final TreeSet<String> targetRoleNames = new TreeSet<>();
+        private final TreeSet<String> currentInstallDirs = new TreeSet<>();
+        private final TreeSet<String> targetInstallDirs = new TreeSet<>();
+        private final TreeSet<String> stableLinks = new TreeSet<>();
+    }
+
+    private record PackageRef(String serviceName, String serviceRoleName, String packageName,
+                              String decompressPackageName) implements ServiceRoleResource {
+    @Override
+    public String getServiceName() {
+        return serviceName;
+    }
+
+    @Override
+    public String getServiceRoleName() {
+        return serviceRoleName;
+    }
+
+    @Override
+    public String getPackageName() {
+        return packageName;
+    }
+
+    @Override
+    public String getDecompressPackageName() {
+        return decompressPackageName;
+    }
+}}

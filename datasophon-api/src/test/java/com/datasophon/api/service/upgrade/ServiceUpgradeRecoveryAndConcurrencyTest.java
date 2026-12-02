@@ -1,0 +1,502 @@
+/*
+ * MIT License
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
+
+package com.datasophon.api.service.upgrade;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+
+import com.datasophon.api.dto.upgrade.ServiceUpgradeReconcileResponse;
+import com.datasophon.api.exceptions.BusinessException;
+import com.datasophon.api.master.strategy.ServiceRoleExecutor;
+import com.datasophon.api.master.transport.WorkerCallAdapter;
+import com.datasophon.api.service.ClusterServiceRoleInstanceService;
+import com.datasophon.api.service.ClusterServiceRoleInstanceWebuisService;
+import com.datasophon.api.service.upgrade.impl.ServiceUpgradeAttemptStoreImpl;
+import com.datasophon.api.service.upgrade.impl.ServiceUpgradeRecoveryServiceImpl;
+import com.datasophon.common.enums.CommandType;
+import com.datasophon.common.model.Generators;
+import com.datasophon.common.model.ServiceConfig;
+import com.datasophon.dao.entity.ClusterServiceInstanceEntity;
+import com.datasophon.dao.entity.ClusterServiceInstanceRoleGroup;
+import com.datasophon.dao.entity.ClusterServiceRoleGroupConfig;
+import com.datasophon.dao.entity.FrameServiceEntity;
+import com.datasophon.dao.entity.ServiceUpgradeAttemptEntity;
+import com.datasophon.dao.entity.cmd.ClusterServiceCommandEntity;
+import com.datasophon.dao.enums.CommandState;
+import com.datasophon.dao.enums.NeedRestart;
+import com.datasophon.dao.enums.ServiceState;
+import com.datasophon.dao.mapper.ClusterServiceInstanceMapper;
+import com.datasophon.dao.mapper.ClusterServiceInstanceRoleGroupMapper;
+import com.datasophon.dao.mapper.ClusterServiceRoleGroupConfigMapper;
+import com.datasophon.dao.mapper.ClusterServiceRoleInstanceMapper;
+import com.datasophon.dao.mapper.FrameServiceMapper;
+import com.datasophon.dao.mapper.ServiceUpgradeAttemptMapper;
+import com.datasophon.dao.mapper.cmd.ClusterServiceCommandHostCommandMapper;
+import com.datasophon.dao.mapper.cmd.ClusterServiceCommandHostMapper;
+import com.datasophon.dao.mapper.cmd.ClusterServiceCommandMapper;
+import com.datasophon.grpc.api.DsNodeKind;
+import com.datasophon.grpc.api.DsUpgradeReply;
+import com.datasophon.grpc.api.DsUpgradeResult;
+
+import org.apache.ibatis.mapping.Environment;
+import org.apache.ibatis.session.SqlSession;
+import org.apache.ibatis.transaction.jdbc.JdbcTransactionFactory;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.util.Date;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+import javax.sql.DataSource;
+
+import org.h2.jdbcx.JdbcDataSource;
+import org.junit.jupiter.api.Test;
+import org.springframework.test.util.ReflectionTestUtils;
+
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.MybatisSqlSessionFactoryBuilder;
+
+/**
+ * Verifies SP-03 / SP-04 / SP-05 / SP-08 / SP-09 / SP-16 recovery, concurrency,
+ * and optimistic CAS invariants directly against H2 {@code t_ddh_service_upgrade_attempt}.
+ */
+class ServiceUpgradeRecoveryAndConcurrencyTest {
+
+    private static final int CLUSTER_ID = 5;
+    private static final int INSTANCE_ID = 17;
+    private static final int SOURCE_FRAME_ID = 10;
+    private static final int TARGET_FRAME_ID = 20;
+    private static final String SHA256 = "a".repeat(64);
+
+    @Test
+    void preparedAttemptCanCancelAndRejectsRollbackBeforeAnyWorkerRpc() throws Exception {
+        try (Fixture f = new Fixture()) {
+            f.mapper.insert(f.attempt("upg-prep", "UPGRADE", ServiceUpgradePhase.PREPARED, null, "{}"));
+
+            assertThatThrownBy(() -> f.recovery.confirmRollbackStop(CLUSTER_ID, "upg-prep", true, "admin"))
+                    .isInstanceOf(BusinessException.class)
+                    .hasMessageContaining("未进入执行阶段");
+            verifyNoInteractions(f.workers);
+
+            var cancelled = f.recovery.cancel(CLUSTER_ID, "upg-prep", "admin-1");
+            assertThat(cancelled.getPhase()).isEqualTo("CANCELLED");
+            assertThat(cancelled.getCancelledBy()).isEqualTo("admin-1");
+            assertThat(cancelled.getCancelledTime()).isNotNull();
+            assertThat(f.store.findActive(INSTANCE_ID)).isNull();
+        }
+    }
+
+    @Test
+    void closesFailedInstallWithoutSideEffectsSoRetryCanProceed() throws Exception {
+        try (Fixture f = new Fixture()) {
+            f.instance.setServiceState(ServiceState.WAIT_INSTALL);
+            f.instanceMapper.updateById(f.instance);
+            f.mapper.insert(f.attempt("inst-fail", "INSTALL", ServiceUpgradePhase.FAILED, "cmd-inst", "{}"));
+            f.insertCommand("cmd-inst", CommandType.INSTALL_SERVICE, CommandState.FAILED);
+
+            var closed = f.recovery.closeFailedInstall(CLUSTER_ID, "inst-fail", true, "admin");
+            assertThat(closed.getPhase()).isEqualTo("CANCELLED");
+            assertThat(f.store.findActive(INSTANCE_ID)).isNull();
+
+            ServiceUpgradeAttemptEntity retry = f.attempt("inst-retry", "INSTALL", ServiceUpgradePhase.PREPARED,
+                    "cmd-inst-2", "{}");
+            retry.setActiveServiceInstanceId(null);
+            f.store.createInstallAfterAdmission(retry);
+            assertThat(f.store.findActive(INSTANCE_ID).getUpgradeId()).isEqualTo("inst-retry");
+        }
+    }
+
+    @Test
+    void reconcilesInterruptedBeforeDispatchCommandIntoFailedWhileRetainingAttempt() throws Exception {
+        try (Fixture f = new Fixture()) {
+            ServiceUpgradeAttemptEntity attempt = f.attempt("upg-int", "UPGRADE",
+                    ServiceUpgradePhase.PREPARED, "cmd-upg",
+                    "{\"node-1\":{\"nodeKind\":\"EXISTING\",\"currentInstallDir\":\"ds-3.4.1\","
+                            + "\"targetInstallDir\":\"ds-3.4.3\",\"stableLink\":\"ds\"}}");
+            attempt.setOperationHistoryJson(UpgradeJson.toJson(List.of(Map.of(
+                    "operation", "COMMAND_FENCE_V1_REQUIRED",
+                    "commandId", "cmd-upg",
+                    "upgradeId", "upg-int",
+                    "clusterId", CLUSTER_ID,
+                    "serviceInstanceId", INSTANCE_ID,
+                    "protocolVersion", 1))));
+            f.mapper.insert(attempt);
+            f.insertCommand("cmd-upg", CommandType.UPGRADE_SERVICE, CommandState.RUNNING);
+
+            ServiceUpgradeReconcileResponse response = f.recovery.reconcileInterrupted(
+                    CLUSTER_ID, "upg-int", "cmd-upg", true, "reconciler-1");
+
+            assertThat(response.reconciled()).isTrue();
+            assertThat(response.attempt().getReconciledBy()).isEqualTo("reconciler-1");
+            assertThat(response.attempt().getReconciledTime()).isNotNull();
+            assertThat(f.store.findActive(INSTANCE_ID)).isNotNull();
+            assertThat(f.commandMapper.selectById("cmd-upg").getCommandState()).isEqualTo(CommandState.FAILED);
+        }
+    }
+
+    @Test
+    void recordOperationPersistsNodeOriginalStateAtomicallyAndRejectsConflict() throws Exception {
+        try (Fixture f = new Fixture()) {
+            ServiceUpgradeAttemptEntity attempt = f.attempt("upg-orig", "UPGRADE",
+                    ServiceUpgradePhase.PREPARING_NODES, "cmd-1",
+                    "{\"node-1\":{\"nodeKind\":\"EXISTING\",\"currentInstallDir\":\"ds-3.4.1\","
+                            + "\"targetInstallDir\":\"ds-3.4.3\",\"stableLink\":\"ds\"}}");
+            f.mapper.insert(attempt);
+
+            String stateJson = "{\"nodeKind\":\"EXISTING\",\"currentInstallDir\":\"ds-3.4.1\","
+                    + "\"targetInstallDir\":\"ds-3.4.3\",\"stableLink\":\"ds\",\"targetWasAbsent\":true,"
+                    + "\"sourceExisted\":true,\"stableLinkExisted\":true,\"originalLinkTarget\":\"/opt/ds-3.4.1\"}";
+            DsUpgradeReply reply = DsUpgradeReply.newBuilder()
+                    .setUpgradeId("upg-orig")
+                    .setResult(DsUpgradeResult.NODE_PREPARED)
+                    .setNodeKind(DsNodeKind.EXISTING)
+                    .setTargetPackageSha256(SHA256)
+                    .setNodeStateJson(stateJson)
+                    .build();
+
+            f.store.withExecutionLock(INSTANCE_ID, () -> {
+                f.store.recordOperation("upg-orig", "PREPARE_NODE", "node-1", null, "NODE_PREPARED", reply);
+                return null;
+            });
+
+            ServiceUpgradeAttemptEntity persisted = f.store.findByUpgradeId("upg-orig");
+            assertThat(persisted.getLockVersion()).isEqualTo(1);
+            Map<String, Object> nodeStates = UpgradeJson.parseObjectOrEmpty(persisted.getNodeStateJson());
+            assertThat(nodeStates).containsKey("node-1");
+            assertThat(persisted.getNodeStateJson()).contains("nodeOriginalState").contains("/opt/ds-3.4.1");
+
+            DsUpgradeReply driftingReply = reply.toBuilder()
+                    .setNodeStateJson(stateJson.replace("/opt/ds-3.4.1", "/opt/other"))
+                    .build();
+            assertThatThrownBy(() -> f.store.withExecutionLock(INSTANCE_ID, () -> {
+                f.store.recordOperation("upg-orig", "PREPARE_NODE", "node-1", null, "NODE_PREPARED", driftingReply);
+                return null;
+            })).isInstanceOf(BusinessException.class).hasMessageContaining("冲突");
+        }
+    }
+
+    @Test
+    void acceptancePersistsMergedTargetConfigsAndExecutionLockSerializesConcurrentAcceptVsRollback() throws Exception {
+        try (Fixture f = new Fixture()) {
+            ServiceUpgradeAttemptEntity awaiting = f.attempt("upg-acc", "UPGRADE",
+                    ServiceUpgradePhase.AWAITING_ACCEPTANCE, "cmd-1",
+                    "{\"node-1\":{\"nodeKind\":\"EXISTING\",\"currentInstallDir\":\"zk-3.6\","
+                            + "\"targetInstallDir\":\"zk-3.8\",\"stableLink\":\"zookeeper\"}}");
+            awaiting.setMergedConfigJson(UpgradeJson.toJson(Map.of("newFlag", "custom-enabled")));
+            f.mapper.insert(awaiting);
+
+            CountDownLatch enteredLock = new CountDownLatch(1);
+            CountDownLatch allowProceed = new CountDownLatch(1);
+            var pool = Executors.newFixedThreadPool(2);
+            try {
+                Future<?> acceptFuture = pool.submit(() -> f.store.withExecutionLock(INSTANCE_ID, () -> {
+                    enteredLock.countDown();
+                    try {
+                        allowProceed.await();
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                    f.store.finalizeAcceptance("upg-acc", "accepter-1", new Date());
+                    return null;
+                }));
+                enteredLock.await();
+                // While accept holds the named execution lock, rollback admission must immediately fail busy.
+                assertThatThrownBy(() -> f.recovery.confirmRollbackStop(CLUSTER_ID, "upg-acc", true, "rollback-1"))
+                        .isInstanceOf(ServiceUpgradeAttemptStore.ExecutionLockBusyException.class);
+                allowProceed.countDown();
+                acceptFuture.get();
+            } finally {
+                pool.shutdownNow();
+            }
+
+            ServiceUpgradeAttemptEntity succeeded = f.store.findByUpgradeId("upg-acc");
+            assertThat(succeeded.getPhase()).isEqualTo("SUCCEEDED");
+            assertThat(succeeded.getActiveServiceInstanceId()).isNull();
+            assertThat(succeeded.getAcceptedBy()).isEqualTo("accepter-1");
+            assertThat(f.instanceMapper.selectById(INSTANCE_ID).getFrameServiceId()).isEqualTo(TARGET_FRAME_ID);
+
+            // SP-16: merged version-2 config persisted cleanly with custom preserved + override.
+            List<ClusterServiceRoleGroupConfig> configs = f.roleGroupConfigMapper.selectList(null);
+            assertThat(configs).hasSize(2);
+            ClusterServiceRoleGroupConfig newest = configs.stream()
+                    .max((a, b) -> Integer.compare(a.getConfigVersion(), b.getConfigVersion()))
+                    .orElseThrow();
+            assertThat(newest.getConfigVersion()).isEqualTo(2);
+            assertThat(newest.getConfigJson()).contains("live-tick").contains("custom-enabled");
+            assertThat(newest.getConfigFileJson()).contains("custom-enabled");
+        }
+    }
+
+    private static class Fixture implements AutoCloseable {
+
+        private final SqlSession session;
+        private final ServiceUpgradeAttemptMapper mapper;
+        private final ClusterServiceInstanceMapper instanceMapper;
+        private final FrameServiceMapper frameMapper;
+        private final ClusterServiceCommandMapper commandMapper;
+        private final ClusterServiceInstanceRoleGroupMapper roleGroupMapper;
+        private final ClusterServiceRoleGroupConfigMapper roleGroupConfigMapper;
+        private final ClusterServiceInstanceEntity instance = new ClusterServiceInstanceEntity();
+        private final WorkerCallAdapter workers = mock(WorkerCallAdapter.class);
+        private final ServiceUpgradeAttemptStoreImpl store;
+        private final ServiceUpgradeAdmissionService admission = mock(ServiceUpgradeAdmissionService.class);
+        private final ServiceUpgradeRecoveryServiceImpl recovery;
+
+        private Fixture() throws Exception {
+            JdbcDataSource db = new JdbcDataSource();
+            db.setURL("jdbc:h2:mem:srv-upgrade-test-" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1");
+            try (var conn = db.getConnection(); var st = conn.createStatement()) {
+                st.execute(Files.readString(Path.of("src/main/resources/db/migration/2.3.5/V2.3.5__DDL.sql")));
+                st.execute("""
+                        CREATE TABLE t_ddh_cluster_service_instance (
+                          id int NOT NULL AUTO_INCREMENT, cluster_id int NOT NULL, service_name varchar(64) NOT NULL,
+                          label varchar(64), service_state int, frame_service_id int, sort_num int,
+                          need_restart int, create_time datetime(3), update_time datetime(3), PRIMARY KEY (id)
+                        )""");
+                st.execute("""
+                        CREATE TABLE t_ddh_frame_service (
+                          id int NOT NULL AUTO_INCREMENT, frame_id int, frame_code varchar(64), service_name varchar(64),
+                          label varchar(64), service_version varchar(64), service_desc varchar(255), arch longtext,
+                          dependencies varchar(255), decompress_package_name varchar(255), sort_num int, type varchar(64),
+                          service_config longtext, config_file_json longtext, config_file_json_md5 varchar(64), service_json longtext, service_json_md5 varchar(64),
+                          installed int, PRIMARY KEY (id)
+                        )""");
+                st.execute("""
+                        CREATE TABLE t_ddh_cluster_service_command (
+                          command_id varchar(64) NOT NULL, cluster_id int, command_name varchar(255), service_name varchar(64),
+                          command_type int, command_state int, command_progress int, create_by varchar(64),
+                          create_time datetime(3), end_time datetime(3), service_instance_id int,
+                          duration_time bigint, PRIMARY KEY (command_id)
+                        )""");
+                st.execute("""
+                        CREATE TABLE t_ddh_cluster_service_instance_role_group (
+                          id int NOT NULL AUTO_INCREMENT, role_group_name varchar(64), service_instance_id int,
+                          service_name varchar(64), cluster_id int, role_group_type varchar(32),
+                          need_restart int, PRIMARY KEY (id)
+                        )""");
+                st.execute("""
+                        CREATE TABLE t_ddh_cluster_service_role_group_config (
+                          id int NOT NULL AUTO_INCREMENT, role_group_id int, config_json longtext,
+                          config_json_md5 varchar(64), config_file_json longtext, config_file_json_md5 varchar(64),
+                          cluster_id int, service_name varchar(64), config_version int,
+                          create_time datetime(3), update_time datetime(3), PRIMARY KEY (id)
+                        )""");
+            }
+            MybatisConfiguration cfg = new MybatisConfiguration();
+            cfg.setEnvironment(new Environment("test", new JdbcTransactionFactory(), db));
+            cfg.addMapper(ServiceUpgradeAttemptMapper.class);
+            cfg.addMapper(ClusterServiceInstanceMapper.class);
+            cfg.addMapper(FrameServiceMapper.class);
+            cfg.addMapper(ClusterServiceCommandMapper.class);
+            cfg.addMapper(ClusterServiceCommandHostMapper.class);
+            cfg.addMapper(ClusterServiceCommandHostCommandMapper.class);
+            cfg.addMapper(ClusterServiceInstanceRoleGroupMapper.class);
+            cfg.addMapper(ClusterServiceRoleGroupConfigMapper.class);
+            cfg.addMapper(ClusterServiceRoleInstanceMapper.class);
+            session = new MybatisSqlSessionFactoryBuilder().build(cfg).openSession(true);
+
+            mapper = session.getMapper(ServiceUpgradeAttemptMapper.class);
+            instanceMapper = session.getMapper(ClusterServiceInstanceMapper.class);
+            frameMapper = session.getMapper(FrameServiceMapper.class);
+            commandMapper = session.getMapper(ClusterServiceCommandMapper.class);
+            roleGroupMapper = session.getMapper(ClusterServiceInstanceRoleGroupMapper.class);
+            roleGroupConfigMapper = session.getMapper(ClusterServiceRoleGroupConfigMapper.class);
+            ClusterServiceRoleInstanceMapper roleInstanceMapper = mock(ClusterServiceRoleInstanceMapper.class);
+            when(roleInstanceMapper.selectCount(any())).thenReturn(0L);
+
+            seedClusterData();
+
+            AtomicBoolean lockHeld = new AtomicBoolean();
+            DataSource lockSource = mock(DataSource.class);
+            when(lockSource.getConnection()).thenAnswer(inv -> lockConnection(lockHeld));
+
+            store = new ServiceUpgradeAttemptStoreImpl(
+                    instanceMapper, commandMapper, roleInstanceMapper, frameMapper, lockSource);
+            ReflectionTestUtils.setField(store, "baseMapper", mapper);
+            ReflectionTestUtils.setField(store, "roleGroupMapper", roleGroupMapper);
+            ReflectionTestUtils.setField(store, "roleGroupConfigMapper", roleGroupConfigMapper);
+            ReflectionTestUtils.setField(store, "commandHostMapper", mock(ClusterServiceCommandHostMapper.class));
+            ReflectionTestUtils.setField(store, "hostCommandMapper", mock(ClusterServiceCommandHostCommandMapper.class));
+
+            when(admission.requireAttempt(any())).thenAnswer(inv -> store.findByUpgradeId(inv.getArgument(0)));
+            recovery = new ServiceUpgradeRecoveryServiceImpl(
+                    store, admission, workers,
+                    mock(ClusterServiceRoleInstanceService.class),
+                    mock(ClusterServiceRoleInstanceWebuisService.class),
+                    mock(ServiceRoleExecutor.class));
+        }
+
+        private void seedClusterData() {
+            instance.setId(INSTANCE_ID);
+            instance.setClusterId(CLUSTER_ID);
+            instance.setServiceName("ZOOKEEPER");
+            instance.setFrameServiceId(SOURCE_FRAME_ID);
+            instance.setServiceState(ServiceState.RUNNING);
+            instance.setNeedRestart(NeedRestart.NO);
+            instanceMapper.insert(instance);
+
+            FrameServiceEntity source = new FrameServiceEntity()
+                    .setId(SOURCE_FRAME_ID)
+                    .setFrameCode("DDH")
+                    .setServiceName("ZOOKEEPER")
+                    .setServiceVersion("3.6.3")
+                    .setServiceJsonMd5("source-ddl");
+            FrameServiceEntity target = new FrameServiceEntity()
+                    .setId(TARGET_FRAME_ID)
+                    .setFrameCode("DDH")
+                    .setServiceName("ZOOKEEPER")
+                    .setServiceVersion("3.8.4")
+                    .setServiceJsonMd5("target-ddl");
+            Generators gen = new Generators();
+            gen.setFilename("zoo.cfg");
+            gen.setOutputDirectory("/opt/zk/conf");
+            ServiceConfig p1 = config("tickTime", "2000");
+            ServiceConfig p2 = config("newFlag", "default");
+            target.setServiceConfig(UpgradeJson.toJson(List.of(p1, p2)));
+            target.setConfigFileJson(UpgradeJson.serializeConfigFileMap(Map.of(gen, List.of(p1, p2))));
+            frameMapper.insert(source);
+            frameMapper.insert(target);
+
+            ClusterServiceInstanceRoleGroup group = new ClusterServiceInstanceRoleGroup();
+            group.setId(88);
+            group.setClusterId(CLUSTER_ID);
+            group.setServiceInstanceId(INSTANCE_ID);
+            group.setServiceName("ZOOKEEPER");
+            group.setRoleGroupType("default");
+            group.setRoleGroupName("默认");
+            group.setNeedRestart(NeedRestart.NO);
+            roleGroupMapper.insert(group);
+
+            ClusterServiceRoleGroupConfig saved = new ClusterServiceRoleGroupConfig();
+            saved.setRoleGroupId(88);
+            saved.setClusterId(CLUSTER_ID);
+            saved.setServiceName("ZOOKEEPER");
+            saved.setConfigVersion(1);
+            saved.setConfigJson(UpgradeJson.toJson(List.of(config("tickTime", "live-tick"))));
+            saved.setConfigJsonMd5("md5");
+            roleGroupConfigMapper.insert(saved);
+        }
+
+        private void insertCommand(String id, CommandType type, CommandState state) {
+            ClusterServiceCommandEntity cmd = new ClusterServiceCommandEntity();
+            cmd.setCommandId(id);
+            cmd.setClusterId(CLUSTER_ID);
+            cmd.setServiceInstanceId(INSTANCE_ID);
+            cmd.setServiceName("ZOOKEEPER");
+            cmd.setCommandType(type.getValue());
+            cmd.setCommandState(state);
+            commandMapper.insert(cmd);
+        }
+
+        private ServiceUpgradeAttemptEntity attempt(String upgradeId, String opKind, ServiceUpgradePhase phase,
+                                                    String commandId, String nodePlanJson) {
+            Date now = new Date();
+            ServiceUpgradeAttemptEntity entity = new ServiceUpgradeAttemptEntity();
+            entity.setUpgradeId(upgradeId);
+            entity.setClusterId(CLUSTER_ID);
+            entity.setServiceInstanceId(INSTANCE_ID);
+            entity.setActiveServiceInstanceId(INSTANCE_ID);
+            entity.setServiceName("ZOOKEEPER");
+            entity.setUpgradeMode("STATEFUL_FULL_STOP");
+            entity.setOperationKind(opKind);
+            entity.setCommandId(commandId);
+            entity.setSourceFrameServiceId(SOURCE_FRAME_ID);
+            entity.setSourceDdlMd5("source-ddl");
+            entity.setTargetFrameServiceId(TARGET_FRAME_ID);
+            entity.setSourceProgramVersion("3.6.3");
+            entity.setTargetProgramVersion("3.8.4");
+            entity.setTargetDdlMd5("target-ddl");
+            entity.setTargetPackageSha256(SHA256);
+            entity.setTargetInstallDir("zk-3.8.4");
+            entity.setStableLink("zookeeper");
+            entity.setPhase(phase.name());
+            entity.setLockVersion(0);
+            entity.setDrainConfirmed(true);
+            entity.setBackupRecoverabilityConfirmed(true);
+            entity.setPreparedBy("admin");
+            entity.setPreparedTime(now);
+            entity.setNodePlanJson(nodePlanJson);
+            entity.setNodeStateJson("{}");
+            entity.setOperationHistoryJson("[]");
+            entity.setCreateTime(now);
+            entity.setUpdateTime(now);
+            return entity;
+        }
+
+        private static ServiceConfig config(String name, Object value) {
+            ServiceConfig c = new ServiceConfig();
+            c.setName(name);
+            c.setValue(value);
+            c.setDefaultValue(value);
+            c.setType("input");
+            return c;
+        }
+
+        @Override
+        public void close() {
+            session.close();
+        }
+    }
+
+    private static Connection lockConnection(AtomicBoolean lockHeld) throws Exception {
+        Connection conn = mock(Connection.class);
+        when(conn.prepareStatement("SELECT GET_LOCK(?, 0)")).thenAnswer(inv -> {
+            PreparedStatement st = mock(PreparedStatement.class);
+            ResultSet rs = mock(ResultSet.class);
+            when(rs.next()).thenReturn(true, false);
+            when(rs.getInt(1)).thenAnswer(i -> lockHeld.compareAndSet(false, true) ? 1 : 0);
+            when(st.executeQuery()).thenReturn(rs);
+            return st;
+        });
+        when(conn.prepareStatement("SELECT IS_USED_LOCK(?) = CONNECTION_ID()")).thenAnswer(inv -> {
+            PreparedStatement st = mock(PreparedStatement.class);
+            ResultSet rs = mock(ResultSet.class);
+            when(rs.next()).thenReturn(true, false);
+            when(rs.getInt(1)).thenAnswer(i -> lockHeld.get() ? 1 : 0);
+            when(st.executeQuery()).thenReturn(rs);
+            return st;
+        });
+        when(conn.prepareStatement("SELECT RELEASE_LOCK(?)")).thenAnswer(inv -> {
+            PreparedStatement st = mock(PreparedStatement.class);
+            ResultSet rs = mock(ResultSet.class);
+            when(rs.next()).thenReturn(true, false);
+            when(rs.getInt(1)).thenAnswer(i -> lockHeld.compareAndSet(true, false) ? 1 : 0);
+            when(st.executeQuery()).thenReturn(rs);
+            return st;
+        });
+        return conn;
+    }
+}

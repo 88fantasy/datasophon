@@ -352,7 +352,8 @@ public class ServiceRoleExecutor {
                 getCommandPostAction(srvInfo).run();
             }
             return execResult;
-        } catch (ExecutionLockException e) {
+        } catch (com.datasophon.api.service.upgrade.ServiceUpgradeAttemptStore.ExecutionLockException
+                | ExecutionLockException e) {
             throw e;
         } catch (Exception e) {
             log.error(e.getMessage(), e);

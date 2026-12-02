@@ -52,9 +52,15 @@ import com.datasophon.api.service.ClusterServiceRoleInstanceWebuisService;
 import com.datasophon.api.service.FrameServiceRoleService;
 import com.datasophon.api.service.FrameServiceService;
 import com.datasophon.api.service.cmd.ClusterServiceCommandHostCommandService;
-import com.datasophon.api.service.dsupgrade.DsUpgradeAttemptStore;
-import com.datasophon.api.service.dsupgrade.DsUpgradeService;
+import com.datasophon.api.service.cmd.ClusterServiceCommandHostService;
+import com.datasophon.api.service.cmd.ClusterServiceCommandService;
+import com.datasophon.api.service.dag.DAGService;
 import com.datasophon.api.service.host.ClusterHostService;
+import com.datasophon.api.service.upgrade.ServiceUpgradeAdmissionService;
+import com.datasophon.api.service.upgrade.ServiceUpgradeAttemptStore;
+import com.datasophon.api.service.upgrade.ServiceUpgradeRecoveryService;
+import com.datasophon.api.service.upgrade.impl.ServiceUpgradeAdmissionServiceImpl;
+import com.datasophon.api.service.upgrade.impl.ServiceUpgradeServiceImpl;
 import com.datasophon.api.utils.ServiceCommandUtils;
 import com.datasophon.api.utils.ServiceConfigUtils;
 import com.datasophon.api.utils.ServiceLifecycleUtils;
@@ -71,8 +77,8 @@ import com.datasophon.common.utils.ExecResult;
 import com.datasophon.dao.entity.ClusterHostDO;
 import com.datasophon.dao.entity.ClusterServiceRoleGroupConfig;
 import com.datasophon.dao.entity.ClusterServiceRoleInstanceEntity;
-import com.datasophon.dao.entity.DsUpgradeAttemptEntity;
 import com.datasophon.dao.entity.FrameServiceEntity;
+import com.datasophon.dao.entity.ServiceUpgradeAttemptEntity;
 import com.datasophon.dao.enums.NeedRestart;
 import com.datasophon.grpc.api.DsUpgradeOperation;
 import com.datasophon.grpc.api.DsUpgradeReply;
@@ -178,15 +184,24 @@ class DsTargetConfigurationLifecycleTest {
         private final ClusterServiceRoleInstanceService roles = mock(ClusterServiceRoleInstanceService.class);
         private final ClusterServiceRoleGroupConfigService configs = mock(ClusterServiceRoleGroupConfigService.class);
         private final ClusterHostService hosts = mock(ClusterHostService.class);
-        private final DsUpgradeService upgrades = spy(new DsUpgradeService(mock(DsUpgradeAttemptStore.class),
-                mock(ClusterServiceInstanceService.class), roles, mock(ClusterInfoService.class), definitions,
-                mock(FrameServiceRoleService.class), hosts, worker, mock(ClusterServiceRoleInstanceWebuisService.class)));
+        private final ServiceUpgradeAttemptStore attemptStore = mock(ServiceUpgradeAttemptStore.class);
+        private final ServiceUpgradeAdmissionService admission = new ServiceUpgradeAdmissionServiceImpl(
+                attemptStore, mock(ClusterInfoService.class), mock(ClusterServiceInstanceService.class),
+                roles, mock(com.datasophon.api.service.ClusterServiceInstanceRoleGroupService.class),
+                configs, definitions, mock(FrameServiceRoleService.class), hosts,
+                mock(ClusterServiceCommandService.class), mock(ClusterServiceCommandHostService.class),
+                mock(ClusterServiceCommandHostCommandService.class), mock(DAGService.class),
+                null, worker, List.of());
+        private final ServiceUpgradeServiceImpl upgrades = spy(new ServiceUpgradeServiceImpl(
+                attemptStore, admission, mock(ServiceUpgradeRecoveryService.class),
+                roles, mock(ClusterServiceRoleInstanceWebuisService.class)));
         private final ServiceRoleExecutor executor = new ServiceRoleExecutor(
                 mock(ClusterServiceCommandHostCommandService.class), roles, configs);
-        private final DsServiceLifecycleStrategy strategy = new DsServiceLifecycleStrategy(upgrades, worker, executor, configs);
+        private final StatefulFullStopUpgradeStrategy strategy = new StatefulFullStopUpgradeStrategy(
+                upgrades, worker, executor, configs);
         private final ClusterServiceRoleGroupConfig saved = new ClusterServiceRoleGroupConfig();
         private final FrameServiceEntity target = new FrameServiceEntity();
-        private final DsUpgradeAttemptEntity attempt = new DsUpgradeAttemptEntity();
+        private final ServiceUpgradeAttemptEntity attempt = new ServiceUpgradeAttemptEntity();
         private final ServiceRoleInfo role = new ServiceRoleInfo();
         private final ServiceNode node = new ServiceNode();
 
@@ -194,6 +209,8 @@ class DsTargetConfigurationLifecycleTest {
             attempt.setUpgradeId(UPGRADE_ID);
             attempt.setClusterId(CLUSTER_ID);
             attempt.setServiceInstanceId(INSTANCE_ID);
+            attempt.setServiceName("DS");
+            attempt.setUpgradeMode("STATEFUL_FULL_STOP");
             attempt.setOperationKind(operation);
             attempt.setTargetFrameServiceId(8);
             attempt.setTargetProgramVersion("3.4.3");
@@ -257,7 +274,6 @@ class DsTargetConfigurationLifecycleTest {
                     nullable(String.class), anyString(), nullable(DsUpgradeReply.class));
             doNothing().when(upgrades).updateObservedSchema(anyString(), anyString(), anyString());
             doNothing().when(upgrades).stopWithFailure(anyString(), anyBoolean(), anyString(), anyString());
-            doNothing().when(upgrades).recordNodeOriginalState(anyString(), anyString(), any(), any());
             doReturn(true).when(upgrades).nodeReceiptMatches(eq(attempt), anyString(), any(), any());
             doReturn(false).when(upgrades).beginTargetRoleMetadataSave(eq(attempt), any());
             doAnswer(invocation -> DsUpgradeRequest.newBuilder()

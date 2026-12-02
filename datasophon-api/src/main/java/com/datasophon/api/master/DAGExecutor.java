@@ -147,7 +147,9 @@ public class DAGExecutor {
     }
 
     private static boolean isExecutionLockFailure(Throwable throwable) {
-        return ExceptionUtils.indexOfType(throwable, ExecutionLockException.class) >= 0;
+        return ExceptionUtils.indexOfType(throwable,
+                com.datasophon.api.service.upgrade.ServiceUpgradeAttemptStore.ExecutionLockException.class) >= 0
+                || ExceptionUtils.indexOfType(throwable, ExecutionLockException.class) >= 0;
     }
 
     private void updateCmdState(ServiceNode serviceNode, CommandState commandState) {

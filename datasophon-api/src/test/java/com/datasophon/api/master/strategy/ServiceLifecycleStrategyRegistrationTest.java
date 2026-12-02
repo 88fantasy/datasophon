@@ -24,14 +24,16 @@ package com.datasophon.api.master.strategy;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import com.datasophon.api.master.transport.WorkerCallAdapter;
 import com.datasophon.api.service.ClusterServiceRoleGroupConfigService;
 import com.datasophon.api.service.ClusterServiceRoleInstanceService;
 import com.datasophon.api.service.cmd.ClusterServiceCommandHostCommandService;
-import com.datasophon.api.service.dsupgrade.DsUpgradeService;
+import com.datasophon.api.service.upgrade.ServiceUpgradeService;
 import com.datasophon.common.enums.CommandType;
 import com.datasophon.common.model.ServiceNode;
+import com.datasophon.dao.entity.ServiceUpgradeAttemptEntity;
 
 import java.util.List;
 
@@ -41,10 +43,11 @@ import org.springframework.context.annotation.AnnotationConfigApplicationContext
 class ServiceLifecycleStrategyRegistrationTest {
 
     @Test
-    void componentScanRegistersOneRealDsLifecycleStrategyThatSupportsDs() {
+    void componentScanRegistersDualModeUpgradeStrategiesWithMutuallyExclusiveRouting() {
+        ServiceUpgradeService upgradeService = mock(ServiceUpgradeService.class);
         try (AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext()) {
             context.scan("com.datasophon.api.master.strategy");
-            context.registerBean(DsUpgradeService.class, () -> mock(DsUpgradeService.class));
+            context.registerBean(ServiceUpgradeService.class, () -> upgradeService);
             context.registerBean(WorkerCallAdapter.class, () -> mock(WorkerCallAdapter.class));
             context.registerBean(ClusterServiceCommandHostCommandService.class,
                     () -> mock(ClusterServiceCommandHostCommandService.class));
@@ -56,11 +59,26 @@ class ServiceLifecycleStrategyRegistrationTest {
 
             List<ServiceLifecycleStrategy> strategies = List.copyOf(
                     context.getBeansOfType(ServiceLifecycleStrategy.class).values());
-            assertThat(strategies).singleElement().isInstanceOf(DsServiceLifecycleStrategy.class);
-            ServiceNode node = new ServiceNode();
-            node.setServiceName("DS");
-            node.setCommandType(CommandType.START_SERVICE);
-            assertThat(strategies.getFirst().supports(node)).isTrue();
+            assertThat(strategies).hasSize(2);
+            assertThat(strategies).hasAtLeastOneElementOfType(StatefulFullStopUpgradeStrategy.class);
+            assertThat(strategies).hasAtLeastOneElementOfType(StatelessDirectUpgradeStrategy.class);
+
+            ServiceNode dsNode = new ServiceNode();
+            dsNode.setServiceName("DS");
+            dsNode.setCommandType(CommandType.START_SERVICE);
+            assertThat(strategies.stream().filter(s -> s.supports(dsNode)).toList())
+                    .singleElement().isInstanceOf(StatefulFullStopUpgradeStrategy.class);
+
+            ServiceUpgradeAttemptEntity statelessAttempt = new ServiceUpgradeAttemptEntity();
+            statelessAttempt.setUpgradeMode("STATELESS_DIRECT");
+            when(upgradeService.findByCommandId("stateless-cmd")).thenReturn(statelessAttempt);
+
+            ServiceNode statelessNode = new ServiceNode();
+            statelessNode.setServiceName("ZOOKEEPER");
+            statelessNode.setCommandType(CommandType.UPGRADE_SERVICE);
+            statelessNode.setCommandId("stateless-cmd");
+            assertThat(strategies.stream().filter(s -> s.supports(statelessNode)).toList())
+                    .singleElement().isInstanceOf(StatelessDirectUpgradeStrategy.class);
         }
     }
 }

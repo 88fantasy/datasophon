@@ -33,10 +33,10 @@ import com.datasophon.api.service.ClusterServiceRoleInstanceService;
 import com.datasophon.api.service.ClusterServiceRoleInstanceWebuisService;
 import com.datasophon.api.service.FrameServiceRoleService;
 import com.datasophon.api.service.FrameServiceService;
-import com.datasophon.api.service.dsupgrade.DsUpgradeMutationGuard;
 import com.datasophon.api.service.extrepo.ExtRepoInstallDelegateService;
 import com.datasophon.api.service.extrepo.PhysicalProductInstallService;
 import com.datasophon.api.service.frame.ServiceDefinitionResolver;
+import com.datasophon.api.service.upgrade.ServiceUpgradeMutationGuard;
 import com.datasophon.api.utils.WorkerFanOutUtils;
 import com.datasophon.common.Constants;
 import com.datasophon.common.command.GetLogCommand;
@@ -117,7 +117,7 @@ public class ClusterServiceRoleInstanceServiceImpl
 
     private final ClusterServiceRoleInstanceWebuisService webuisService;
 
-    private final DsUpgradeMutationGuard dsUpgradeMutationGuard;
+    private final ServiceUpgradeMutationGuard upgradeMutationGuard;
 
     private final ServiceDefinitionResolver serviceDefinitionResolver;
 
@@ -133,10 +133,10 @@ public class ClusterServiceRoleInstanceServiceImpl
                                                  WorkerCommandClient workerCommandClient,
                                                  @Lazy ClusterAlertHistoryService alertHistoryService,
                                                  @Lazy ClusterServiceRoleInstanceWebuisService webuisService,
-                                                 DsUpgradeMutationGuard dsUpgradeMutationGuard) {
+                                                 ServiceUpgradeMutationGuard upgradeMutationGuard) {
         this(clusterInfoService, frameServiceRoleService, frameService, extRepoInstallDelegateService,
                 physicalProductActionService, roleGroupService, roleInstanceMapper, serviceInstanceMapper,
-                workerCommandClient, alertHistoryService, webuisService, dsUpgradeMutationGuard, null);
+                workerCommandClient, alertHistoryService, webuisService, upgradeMutationGuard, null);
     }
 
     @Autowired
@@ -152,7 +152,7 @@ public class ClusterServiceRoleInstanceServiceImpl
                                                  WorkerCommandClient workerCommandClient,
                                                  @Lazy ClusterAlertHistoryService alertHistoryService,
                                                  @Lazy ClusterServiceRoleInstanceWebuisService webuisService,
-                                                 DsUpgradeMutationGuard dsUpgradeMutationGuard,
+                                                 ServiceUpgradeMutationGuard upgradeMutationGuard,
                                                  @Lazy ServiceDefinitionResolver serviceDefinitionResolver) {
         this.clusterInfoService = clusterInfoService;
         this.frameServiceRoleService = frameServiceRoleService;
@@ -165,7 +165,7 @@ public class ClusterServiceRoleInstanceServiceImpl
         this.workerCommandClient = workerCommandClient;
         this.alertHistoryService = alertHistoryService;
         this.webuisService = webuisService;
-        this.dsUpgradeMutationGuard = dsUpgradeMutationGuard;
+        this.upgradeMutationGuard = upgradeMutationGuard;
         this.serviceDefinitionResolver = serviceDefinitionResolver;
     }
 
@@ -299,7 +299,7 @@ public class ClusterServiceRoleInstanceServiceImpl
         Map<Integer, Integer> ownerByRole = selected.stream().collect(Collectors.toMap(
                 ClusterServiceRoleInstanceEntity::getId, ClusterServiceRoleInstanceEntity::getServiceId));
         ownerByRole.values().stream().distinct().sorted()
-                .forEach(id -> dsUpgradeMutationGuard.lockMutableInstance(id, "删除服务角色"));
+                .forEach(id -> upgradeMutationGuard.lockMutableInstance(id, "删除服务角色"));
         List<ClusterServiceRoleInstanceEntity> list = roleInstanceMapper.selectList(
                 Wrappers.<ClusterServiceRoleInstanceEntity>lambdaQuery()
                         .in(ClusterServiceRoleInstanceEntity::getId, ownerByRole.keySet()).last("FOR UPDATE"));

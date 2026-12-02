@@ -47,8 +47,9 @@ import com.datasophon.api.master.handler.service.ServiceStatusHandler;
 import com.datasophon.api.master.handler.service.ServiceUpgradeHandler;
 import com.datasophon.api.master.transport.WorkerCallAdapter;
 import com.datasophon.api.service.ClusterServiceRoleGroupConfigService;
-import com.datasophon.api.service.dsupgrade.DsUpgradePhase;
-import com.datasophon.api.service.dsupgrade.DsUpgradeService;
+import com.datasophon.api.service.upgrade.ServiceUpgradePhase;
+import com.datasophon.api.service.upgrade.ServiceUpgradeService;
+import com.datasophon.api.service.upgrade.impl.ServiceUpgradeServiceImpl;
 import com.datasophon.api.utils.ServiceCommandUtils;
 import com.datasophon.api.utils.ServiceLifecycleUtils;
 import com.datasophon.common.enums.CommandType;
@@ -56,7 +57,7 @@ import com.datasophon.common.enums.ServiceRoleType;
 import com.datasophon.common.model.ServiceNode;
 import com.datasophon.common.model.ServiceRoleInfo;
 import com.datasophon.common.utils.ExecResult;
-import com.datasophon.dao.entity.DsUpgradeAttemptEntity;
+import com.datasophon.dao.entity.ServiceUpgradeAttemptEntity;
 import com.datasophon.grpc.api.DsNodeKind;
 import com.datasophon.grpc.api.DsUpgradeOperation;
 import com.datasophon.grpc.api.DsUpgradeReply;
@@ -228,8 +229,8 @@ class DsUpgradeLifecycleBarrierTest {
             assertThat(verified.getTargetPackageSha256()).isEqualTo(PACKAGE_SHA);
         }
 
-        verify(fixture.upgrades).finish(UPGRADE_ID, DsUpgradePhase.STARTING_TARGET,
-                DsUpgradePhase.AWAITING_ACCEPTANCE, "START_TARGET", "AWAITING_ACCEPTANCE");
+        verify(fixture.upgrades).finish(UPGRADE_ID, ServiceUpgradePhase.STARTING_TARGET,
+                ServiceUpgradePhase.AWAITING_ACCEPTANCE, "START_TARGET", "AWAITING_ACCEPTANCE");
         verify(fixture.upgrades, never()).nodeRequest(eq(fixture.attempt),
                 eq(DsUpgradeOperation.INITIALIZE_SCHEMA), any(ServiceRoleInfo.class));
         verify(fixture.workerCalls, never()).executeDsUpgrade(anyString(),
@@ -301,8 +302,8 @@ class DsUpgradeLifecycleBarrierTest {
         verify(fixture.upgrades, never()).nodeRequest(eq(fixture.attempt),
                 eq(DsUpgradeOperation.INITIALIZE_SCHEMA), any(ServiceRoleInfo.class));
         verify(fixture.roleExecutor, never()).prepareRoleInfo(any(ServiceRoleInfo.class));
-        verify(fixture.upgrades, never()).finish(eq(UPGRADE_ID), eq(DsUpgradePhase.STARTING_TARGET),
-                eq(DsUpgradePhase.AWAITING_ACCEPTANCE), anyString(), anyString());
+        verify(fixture.upgrades, never()).finish(eq(UPGRADE_ID), eq(ServiceUpgradePhase.STARTING_TARGET),
+                eq(ServiceUpgradePhase.AWAITING_ACCEPTANCE), anyString(), anyString());
     }
 
     @Test
@@ -369,13 +370,15 @@ class DsUpgradeLifecycleBarrierTest {
         return operation.name() + ":" + hostname;
     }
 
-    private static DsUpgradeAttemptEntity upgradeAttempt() {
-        DsUpgradeAttemptEntity attempt = new DsUpgradeAttemptEntity();
+    private static ServiceUpgradeAttemptEntity upgradeAttempt() {
+        ServiceUpgradeAttemptEntity attempt = new ServiceUpgradeAttemptEntity();
         attempt.setUpgradeId(UPGRADE_ID);
         attempt.setClusterId(CLUSTER_ID);
         attempt.setServiceInstanceId(SERVICE_INSTANCE_ID);
+        attempt.setServiceName("DS");
+        attempt.setUpgradeMode("STATEFUL_FULL_STOP");
         attempt.setOperationKind("UPGRADE");
-        attempt.setPhase(DsUpgradePhase.PREPARED.name());
+        attempt.setPhase(ServiceUpgradePhase.PREPARED.name());
         attempt.setCommandId(COMMAND_ID);
         attempt.setSourceFrameServiceId(21);
         attempt.setSourceDdlMd5("source-ddl-md5");
@@ -439,7 +442,7 @@ class DsUpgradeLifecycleBarrierTest {
         return node;
     }
 
-    private static DsUpgradeRequest request(DsUpgradeAttemptEntity attempt, DsUpgradeOperation operation,
+    private static DsUpgradeRequest request(ServiceUpgradeAttemptEntity attempt, DsUpgradeOperation operation,
                                             ServiceRoleInfo role) {
         DsUpgradeRequest.Builder request = DsUpgradeRequest.newBuilder()
                 .setOperation(operation)
@@ -509,10 +512,10 @@ class DsUpgradeLifecycleBarrierTest {
 
     private static final class Fixture {
 
-        private final DsUpgradeService upgrades = mock(DsUpgradeService.class);
+        private final ServiceUpgradeService upgrades = mock(ServiceUpgradeServiceImpl.class);
         private final WorkerCallAdapter workerCalls = mock(WorkerCallAdapter.class);
         private final ServiceRoleExecutor roleExecutor = mock(ServiceRoleExecutor.class);
-        private final DsUpgradeAttemptEntity attempt = upgradeAttempt();
+        private final ServiceUpgradeAttemptEntity attempt = upgradeAttempt();
         private final ServiceRoleInfo oldMaster = role(OLD_MASTER, "MasterServer", ServiceRoleType.MASTER,
                 10, CommandType.STOP_SERVICE);
         private final ServiceRoleInfo oldWorker = role(OLD_WORKER, "WorkerServer", ServiceRoleType.WORKER,
@@ -524,7 +527,7 @@ class DsUpgradeLifecycleBarrierTest {
         private final ServiceRoleInfo addedWorker = role(NEW_WORKER, "WorkerServer", ServiceRoleType.WORKER,
                 3, CommandType.INSTALL_SERVICE);
         private final ServiceNode node = upgradeNode(targetMaster, targetWorker, addedWorker);
-        private final DsServiceLifecycleStrategy strategy = new DsServiceLifecycleStrategy(
+        private final StatefulFullStopUpgradeStrategy strategy = new StatefulFullStopUpgradeStrategy(
                 upgrades, workerCalls, roleExecutor, mock(ClusterServiceRoleGroupConfigService.class));
         private final List<String> trace = new ArrayList<>();
         private final Map<String, DsUpgradeReply> replyByOperationAndHost = new HashMap<>();
@@ -541,7 +544,6 @@ class DsUpgradeLifecycleBarrierTest {
                         ServiceRoleInfo role = invocation.getArgument(2);
                         return request(attempt, operation, role);
                     });
-            when(upgrades.requireAttempt(UPGRADE_ID)).thenReturn(attempt);
             doCallRealMethod().when(upgrades).assertBackupConfirmation(attempt);
             doAnswer(invocation -> {
                 trace.add("SOURCE_RECHECK");
@@ -549,7 +551,12 @@ class DsUpgradeLifecycleBarrierTest {
             })
                     .when(upgrades).verifySourceBeforeMutation(attempt);
             when(upgrades.nodeReceiptMatches(eq(attempt), anyString(), eq(DsUpgradeOperation.PREPARE_NODE),
-                    any(DsUpgradeReply.class))).thenCallRealMethod();
+                    any(DsUpgradeReply.class))).thenAnswer(invocation -> {
+                        String host = invocation.getArgument(1);
+                        DsUpgradeReply rep = invocation.getArgument(3);
+                        return rep != null && attempt.getUpgradeId().equals(rep.getUpgradeId())
+                                && !host.isBlank();
+                    });
             when(workerCalls.executeDsUpgrade(anyString(), any(DsUpgradeRequest.class), anyLong()))
                     .thenAnswer(invocation -> {
                         String hostname = invocation.getArgument(0);

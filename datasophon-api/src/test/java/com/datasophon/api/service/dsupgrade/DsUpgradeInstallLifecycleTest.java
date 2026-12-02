@@ -42,17 +42,28 @@ import com.datasophon.api.master.handler.service.ServiceConfigureHandler;
 import com.datasophon.api.master.handler.service.ServiceStartHandler;
 import com.datasophon.api.master.handler.service.ServiceStatusHandler;
 import com.datasophon.api.master.handler.service.ServiceUpgradeHandler;
-import com.datasophon.api.master.strategy.DsServiceLifecycleStrategy;
 import com.datasophon.api.master.strategy.ServiceRoleExecutor;
+import com.datasophon.api.master.strategy.StatefulFullStopUpgradeStrategy;
 import com.datasophon.api.master.transport.WorkerCallAdapter;
 import com.datasophon.api.service.ClusterInfoService;
+import com.datasophon.api.service.ClusterServiceInstanceRoleGroupService;
 import com.datasophon.api.service.ClusterServiceInstanceService;
 import com.datasophon.api.service.ClusterServiceRoleGroupConfigService;
 import com.datasophon.api.service.ClusterServiceRoleInstanceService;
 import com.datasophon.api.service.ClusterServiceRoleInstanceWebuisService;
 import com.datasophon.api.service.FrameServiceRoleService;
 import com.datasophon.api.service.FrameServiceService;
+import com.datasophon.api.service.cmd.ClusterServiceCommandHostCommandService;
+import com.datasophon.api.service.cmd.ClusterServiceCommandHostService;
+import com.datasophon.api.service.cmd.ClusterServiceCommandService;
+import com.datasophon.api.service.dag.DAGService;
 import com.datasophon.api.service.host.ClusterHostService;
+import com.datasophon.api.service.upgrade.ServiceUpgradeAdmissionService;
+import com.datasophon.api.service.upgrade.ServiceUpgradeAttemptStore;
+import com.datasophon.api.service.upgrade.ServiceUpgradePhase;
+import com.datasophon.api.service.upgrade.ServiceUpgradeRecoveryService;
+import com.datasophon.api.service.upgrade.impl.ServiceUpgradeAdmissionServiceImpl;
+import com.datasophon.api.service.upgrade.impl.ServiceUpgradeServiceImpl;
 import com.datasophon.api.utils.ServiceCommandUtils;
 import com.datasophon.common.enums.CommandType;
 import com.datasophon.common.enums.ServiceRoleType;
@@ -61,8 +72,8 @@ import com.datasophon.common.model.ServiceRoleInfo;
 import com.datasophon.common.utils.ExecResult;
 import com.datasophon.dao.entity.ClusterHostDO;
 import com.datasophon.dao.entity.ClusterServiceRoleGroupConfig;
-import com.datasophon.dao.entity.DsUpgradeAttemptEntity;
 import com.datasophon.dao.entity.FrameServiceEntity;
+import com.datasophon.dao.entity.ServiceUpgradeAttemptEntity;
 import com.datasophon.grpc.api.DsUpgradeOperation;
 import com.datasophon.grpc.api.DsUpgradeReply;
 import com.datasophon.grpc.api.DsUpgradeRequest;
@@ -93,7 +104,7 @@ class DsUpgradeInstallLifecycleTest {
     @Test
     void installNodeRequestsAllowMissingSourceAndCarryInitializeFingerprintIntoVerify() {
         Fixture fixture = new Fixture();
-        DsUpgradeAttemptEntity attempt = installAttempt();
+        ServiceUpgradeAttemptEntity attempt = installAttempt();
         ServiceRoleInfo role = targetMaster();
 
         DsUpgradeRequest initialize = fixture.service.nodeRequest(attempt,
@@ -112,8 +123,8 @@ class DsUpgradeInstallLifecycleTest {
     @Test
     void wrongVerifyFingerprintBlocksPublicInstallStrategyBeforeStart() throws Exception {
         Fixture fixture = new Fixture();
-        DsUpgradeService upgrades = spy(fixture.service);
-        DsUpgradeAttemptEntity attempt = installAttempt();
+        ServiceUpgradeServiceImpl upgrades = spy(fixture.service);
+        ServiceUpgradeAttemptEntity attempt = installAttempt();
         doReturn(attempt).when(upgrades).beginDeployment(COMMAND_ID);
         doNothing().when(upgrades).assertCommandAllowed(any(), any(), any());
         doNothing().when(upgrades).assertTargetRolesMatch(eq(attempt), any());
@@ -137,7 +148,7 @@ class DsUpgradeInstallLifecycleTest {
                     return schemaReply(DsUpgradeResult.SCHEMA_VERIFIED, "c".repeat(64));
                 });
         ServiceRoleExecutor roleExecutor = mock(ServiceRoleExecutor.class);
-        DsServiceLifecycleStrategy strategy = new DsServiceLifecycleStrategy(upgrades,
+        StatefulFullStopUpgradeStrategy strategy = new StatefulFullStopUpgradeStrategy(upgrades,
                 fixture.workerCalls, roleExecutor, mock(ClusterServiceRoleGroupConfigService.class));
         ServiceRoleInfo role = targetMaster();
         ServiceNode node = new ServiceNode();
@@ -178,8 +189,8 @@ class DsUpgradeInstallLifecycleTest {
     @Test
     void publicInstallStrategyCompletesInitializeVerifyStartAndMetadataPath() throws Exception {
         Fixture fixture = new Fixture();
-        DsUpgradeService upgrades = spy(fixture.service);
-        DsUpgradeAttemptEntity attempt = installAttempt();
+        ServiceUpgradeServiceImpl upgrades = spy(fixture.service);
+        ServiceUpgradeAttemptEntity attempt = installAttempt();
         doReturn(attempt).when(upgrades).beginDeployment(COMMAND_ID);
         doNothing().when(upgrades).assertCommandAllowed(any(), any(), any());
         doNothing().when(upgrades).assertTargetRolesMatch(eq(attempt), any());
@@ -200,7 +211,7 @@ class DsUpgradeInstallLifecycleTest {
                             ? DsUpgradeResult.SCHEMA_INITIALIZED
                             : DsUpgradeResult.SCHEMA_VERIFIED, FINGERPRINT);
                 });
-        DsServiceLifecycleStrategy strategy = new DsServiceLifecycleStrategy(upgrades,
+        StatefulFullStopUpgradeStrategy strategy = new StatefulFullStopUpgradeStrategy(upgrades,
                 fixture.workerCalls, mock(ServiceRoleExecutor.class), mock(ClusterServiceRoleGroupConfigService.class));
         ServiceRoleInfo role = targetMaster();
         ServiceNode node = new ServiceNode();
@@ -229,8 +240,8 @@ class DsUpgradeInstallLifecycleTest {
             assertThat(statusHandlers.constructed()).hasSize(1);
         }
 
-        verify(upgrades).finish(UPGRADE_ID, DsUpgradePhase.STARTING_TARGET,
-                DsUpgradePhase.SUCCEEDED, "START_TARGET", "SUCCEEDED");
+        verify(upgrades).finish(UPGRADE_ID, ServiceUpgradePhase.STARTING_TARGET,
+                ServiceUpgradePhase.SUCCEEDED, "START_TARGET", "SUCCEEDED");
         ArgumentCaptor<DsUpgradeRequest> requests = ArgumentCaptor.forClass(DsUpgradeRequest.class);
         verify(fixture.workerCalls, org.mockito.Mockito.times(2)).executeDsUpgrade(eq(HOST), requests.capture(), anyLong());
         assertThat(requests.getAllValues()).extracting(DsUpgradeRequest::getOperation)
@@ -244,19 +255,22 @@ class DsUpgradeInstallLifecycleTest {
                 .setTargetPackageSha256(PACKAGE_SHA).build();
     }
 
-    private static DsUpgradeAttemptEntity installAttempt() {
-        DsUpgradeAttemptEntity attempt = new DsUpgradeAttemptEntity();
+    private static ServiceUpgradeAttemptEntity installAttempt() {
+        ServiceUpgradeAttemptEntity attempt = new ServiceUpgradeAttemptEntity();
         attempt.setUpgradeId(UPGRADE_ID);
         attempt.setClusterId(CLUSTER_ID);
         attempt.setServiceInstanceId(SERVICE_INSTANCE_ID);
+        attempt.setServiceName("DS");
+        attempt.setUpgradeMode("STATEFUL_FULL_STOP");
         attempt.setOperationKind("INSTALL");
-        attempt.setPhase(DsUpgradePhase.PREPARED.name());
+        attempt.setPhase(ServiceUpgradePhase.PREPARED.name());
         attempt.setCommandId(COMMAND_ID);
         attempt.setTargetFrameServiceId(TARGET_FRAME_ID);
         attempt.setTargetProgramVersion("3.4.3");
         attempt.setTargetDdlMd5("target-ddl");
         attempt.setTargetPackageSha256(PACKAGE_SHA);
-        attempt.setNodePlanJson("{}");
+        attempt.setNodePlanJson("{\"" + HOST + "\":{\"nodeKind\":\"ADDED\",\"currentInstallDir\":\"\","
+                + "\"targetInstallDir\":\"dolphinscheduler-3.4.3\",\"stableLink\":\"ds\"}}");
         attempt.setNodeStateJson("{}");
         attempt.setOperationHistoryJson("[]");
         return attempt;
@@ -276,17 +290,23 @@ class DsUpgradeInstallLifecycleTest {
 
     private static class Fixture {
 
-        private final DsUpgradeAttemptStore attempts = mock(DsUpgradeAttemptStore.class);
+        private final ServiceUpgradeAttemptStore attempts = mock(ServiceUpgradeAttemptStore.class);
         private final WorkerCallAdapter workerCalls = mock(WorkerCallAdapter.class);
         private final FrameServiceService frameServices = mock(FrameServiceService.class);
         private final ClusterHostService hosts = mock(ClusterHostService.class);
-        private final DsUpgradeService service = new DsUpgradeService(attempts,
-                mock(ClusterServiceInstanceService.class), mock(ClusterServiceRoleInstanceService.class),
-                mock(ClusterInfoService.class), frameServices, mock(FrameServiceRoleService.class), hosts,
-                workerCalls, mock(ClusterServiceRoleInstanceWebuisService.class));
+        private final ServiceUpgradeAdmissionService admission = new ServiceUpgradeAdmissionServiceImpl(
+                attempts, mock(ClusterInfoService.class), mock(ClusterServiceInstanceService.class),
+                mock(ClusterServiceRoleInstanceService.class), mock(ClusterServiceInstanceRoleGroupService.class),
+                mock(ClusterServiceRoleGroupConfigService.class), frameServices, mock(FrameServiceRoleService.class),
+                hosts, mock(ClusterServiceCommandService.class), mock(ClusterServiceCommandHostService.class),
+                mock(ClusterServiceCommandHostCommandService.class), mock(DAGService.class),
+                null, workerCalls, List.of());
+        private final ServiceUpgradeServiceImpl service = new ServiceUpgradeServiceImpl(attempts, admission,
+                mock(ServiceUpgradeRecoveryService.class), mock(ClusterServiceRoleInstanceService.class),
+                mock(ClusterServiceRoleInstanceWebuisService.class));
 
         private Fixture() {
-            when(attempts.withRollbackExecutionLock(eq(SERVICE_INSTANCE_ID), any()))
+            when(attempts.withExecutionLock(eq(SERVICE_INSTANCE_ID), any()))
                     .thenAnswer(invocation -> invocation.getArgument(1, Supplier.class).get());
             FrameServiceEntity target = new FrameServiceEntity()
                     .setId(TARGET_FRAME_ID)

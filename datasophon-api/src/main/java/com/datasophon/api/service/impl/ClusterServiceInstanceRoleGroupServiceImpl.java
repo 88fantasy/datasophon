@@ -26,7 +26,7 @@ import com.datasophon.api.enums.Status;
 import com.datasophon.api.exceptions.BusinessException;
 import com.datasophon.api.service.ClusterServiceInstanceRoleGroupService;
 import com.datasophon.api.service.ClusterServiceRoleGroupConfigService;
-import com.datasophon.api.service.dsupgrade.DsUpgradeMutationGuard;
+import com.datasophon.api.service.upgrade.ServiceUpgradeMutationGuard;
 import com.datasophon.common.Constants;
 import com.datasophon.common.utils.Result;
 import com.datasophon.dao.entity.ClusterServiceInstanceEntity;
@@ -60,7 +60,7 @@ public class ClusterServiceInstanceRoleGroupServiceImpl
             ClusterServiceInstanceRoleGroupService {
 
     @Autowired
-    private DsUpgradeMutationGuard dsUpgradeMutationGuard;
+    private ServiceUpgradeMutationGuard upgradeMutationGuard;
 
     @Autowired
     private ClusterServiceRoleInstanceMapper roleInstanceMapper;
@@ -84,7 +84,7 @@ public class ClusterServiceInstanceRoleGroupServiceImpl
     public Result saveRoleGroup(
                                 Integer serviceInstanceId, Integer roleGroupId, String roleGroupName) {
         ClusterServiceInstanceEntity serviceInstance =
-                dsUpgradeMutationGuard.lockMutableInstance(serviceInstanceId, "新建角色组");
+                upgradeMutationGuard.lockMutableInstance(serviceInstanceId, "新建角色组");
         if (serviceInstance == null) {
             throw new BusinessException("服务实例不存在");
         }
@@ -139,7 +139,7 @@ public class ClusterServiceInstanceRoleGroupServiceImpl
             instanceIds.add(roleInstanceEntity.getServiceId());
             list.add(roleInstanceEntity);
         }
-        instanceIds.forEach(id -> dsUpgradeMutationGuard.lockMutableInstance(id, "绑定角色组"));
+        instanceIds.forEach(id -> upgradeMutationGuard.lockMutableInstance(id, "绑定角色组"));
         lockRoleGroup(targetGroup);
         for (int index = 0; index < list.size(); index++) {
             ClusterServiceRoleInstanceEntity previous = list.get(index);
@@ -205,7 +205,7 @@ public class ClusterServiceInstanceRoleGroupServiceImpl
     @Transactional
     public Result rename(Integer roleGroupId, String roleGroupName) {
         ClusterServiceInstanceRoleGroup roleGroup = requireRoleGroup(roleGroupId);
-        dsUpgradeMutationGuard.lockMutableInstance(roleGroup.getServiceInstanceId(), "重命名角色组");
+        upgradeMutationGuard.lockMutableInstance(roleGroup.getServiceInstanceId(), "重命名角色组");
         roleGroup = lockRoleGroup(roleGroup);
         if (!roleGroup.getRoleGroupName().equals(roleGroupName)
                 && isRepeatRoleGroupName(roleGroup.getServiceInstanceId(), roleGroupName)) {
@@ -220,7 +220,7 @@ public class ClusterServiceInstanceRoleGroupServiceImpl
     @Transactional
     public Result deleteRoleGroup(Integer roleGroupId) {
         ClusterServiceInstanceRoleGroup roleGroup = requireRoleGroup(roleGroupId);
-        dsUpgradeMutationGuard.lockMutableInstance(roleGroup.getServiceInstanceId(), "删除角色组");
+        upgradeMutationGuard.lockMutableInstance(roleGroup.getServiceInstanceId(), "删除角色组");
         roleGroup = lockRoleGroup(roleGroup);
         if (hasRoleInstanceUse(roleGroupId)) {
             return Result.error(Status.THE_CURRENT_ROLE_GROUP_BE_USING.getMsg());

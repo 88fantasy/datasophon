@@ -39,9 +39,9 @@ import com.datasophon.api.service.FrameServiceRoleService;
 import com.datasophon.api.service.FrameServiceService;
 import com.datasophon.api.service.ServiceInstallService;
 import com.datasophon.api.service.cmd.ClusterServiceCommandService;
-import com.datasophon.api.service.dsupgrade.DsUpgradeMutationGuard;
 import com.datasophon.api.service.frame.ServiceDefinitionResolver;
 import com.datasophon.api.service.frame.impl.ServiceDefinitionResolverImpl;
+import com.datasophon.api.service.upgrade.ServiceUpgradeMutationGuard;
 import com.datasophon.api.strategy.ServiceRoleStrategy;
 import com.datasophon.api.strategy.ServiceRoleStrategyContext;
 import com.datasophon.api.utils.ServiceConfigUtils;
@@ -119,7 +119,7 @@ public class ServiceInstallServiceImpl implements ServiceInstallService {
 
     private final ClusterServiceRoleInstanceService roleInstanceService;
 
-    private final DsUpgradeMutationGuard dsUpgradeMutationGuard;
+    private final ServiceUpgradeMutationGuard upgradeMutationGuard;
 
     private final ServiceDefinitionResolver serviceDefinitionResolver;
 
@@ -134,10 +134,10 @@ public class ServiceInstallServiceImpl implements ServiceInstallService {
                                      ClusterServiceInstanceRoleGroupService roleGroupService,
                                      ClusterServiceRoleGroupConfigService groupConfigService,
                                      ClusterServiceRoleInstanceService roleInstanceService,
-                                     DsUpgradeMutationGuard dsUpgradeMutationGuard) {
+                                     ServiceUpgradeMutationGuard upgradeMutationGuard) {
         this(clusterInfoService, frameInfoService, frameService, frameServiceRoleService,
                 commandService, serviceInstanceService, variableService, roleGroupService,
-                groupConfigService, roleInstanceService, dsUpgradeMutationGuard,
+                groupConfigService, roleInstanceService, upgradeMutationGuard,
                 new ServiceDefinitionResolverImpl(
                         clusterInfoService, serviceInstanceService, frameService, frameServiceRoleService));
     }
@@ -154,7 +154,7 @@ public class ServiceInstallServiceImpl implements ServiceInstallService {
                                      ClusterServiceInstanceRoleGroupService roleGroupService,
                                      ClusterServiceRoleGroupConfigService groupConfigService,
                                      ClusterServiceRoleInstanceService roleInstanceService,
-                                     DsUpgradeMutationGuard dsUpgradeMutationGuard,
+                                     ServiceUpgradeMutationGuard upgradeMutationGuard,
                                      @Lazy ServiceDefinitionResolver serviceDefinitionResolver) {
         this.clusterInfoService = clusterInfoService;
         this.frameInfoService = frameInfoService;
@@ -166,7 +166,7 @@ public class ServiceInstallServiceImpl implements ServiceInstallService {
         this.roleGroupService = roleGroupService;
         this.groupConfigService = groupConfigService;
         this.roleInstanceService = roleInstanceService;
-        this.dsUpgradeMutationGuard = dsUpgradeMutationGuard;
+        this.upgradeMutationGuard = upgradeMutationGuard;
         this.serviceDefinitionResolver = serviceDefinitionResolver;
     }
 
@@ -266,12 +266,12 @@ public class ServiceInstallServiceImpl implements ServiceInstallService {
         ClusterInfoEntity clusterInfo = clusterInfoService.getById(clusterId);
         FrameServiceEntity deploymentTarget = dsTargetVersion == null ? null : requireDsDeploymentTarget(clusterInfo, dsTargetVersion);
         boolean existingDs = serviceInstanceEntity != null && "DS".equalsIgnoreCase(serviceInstanceEntity.getServiceName());
-        if (existingDs) {
+        if (serviceInstanceEntity != null) {
             serviceInstanceEntity = deploymentTarget == null
-                    ? dsUpgradeMutationGuard.lockMutableInstance(serviceInstanceEntity.getId(), "修改配置")
-                    : dsUpgradeMutationGuard.lockDeploymentWrite(clusterId, serviceInstanceEntity.getId(), deploymentTarget, "修改部署配置");
+                    ? upgradeMutationGuard.lockMutableInstance(serviceInstanceEntity.getId(), "修改配置")
+                    : upgradeMutationGuard.lockDeploymentWrite(clusterId, serviceInstanceEntity.getId(), deploymentTarget, "修改部署配置");
             if (serviceInstanceEntity == null) {
-                throw new BusinessException("DS 服务实例已被删除，请刷新后重试");
+                throw new BusinessException("服务实例已被删除，请刷新后重试");
             }
         }
 
@@ -410,15 +410,19 @@ public class ServiceInstallServiceImpl implements ServiceInstallService {
             serviceValidation(mapping);
             servicesByRole.computeIfAbsent(mapping.getServiceRole(), role -> getServiceName(clusterInfo.getClusterFrame(), role));
         }
-        if (dsTargetVersion != null || servicesByRole.values().stream().anyMatch("DS"::equalsIgnoreCase)) {
+        if (dsTargetVersion != null) {
             ClusterServiceInstanceEntity instance = serviceInstanceService.getServiceInstanceByClusterIdAndServiceName(clusterId, "DS");
-            if (dsTargetVersion != null) {
-                FrameServiceEntity target = requireDsDeploymentTarget(clusterInfo, dsTargetVersion);
+            FrameServiceEntity target = requireDsDeploymentTarget(clusterInfo, dsTargetVersion);
+            if (instance != null) {
+                upgradeMutationGuard.lockDeploymentWrite(clusterId, instance.getId(), target, "更改部署主机映射");
+            }
+        } else {
+            for (String affectedService : servicesByRole.values().stream().distinct().sorted().toList()) {
+                ClusterServiceInstanceEntity instance = serviceInstanceService
+                        .getServiceInstanceByClusterIdAndServiceName(clusterId, affectedService);
                 if (instance != null) {
-                    dsUpgradeMutationGuard.lockDeploymentWrite(clusterId, instance.getId(), target, "更改部署主机映射");
+                    upgradeMutationGuard.lockMutableInstance(instance.getId(), "更改主机映射");
                 }
-            } else if (instance != null) {
-                dsUpgradeMutationGuard.lockMutableInstance(instance.getId(), "更改主机映射");
             }
         }
         String hostMapKey = clusterInfo.getClusterCode() + Constants.UNDERLINE + Constants.SERVICE_ROLE_HOST_MAPPING;

@@ -22,9 +22,11 @@
 
 package com.datasophon.api.service.impl;
 
+import com.datasophon.api.dto.v2.ServiceInstanceResponse;
 import com.datasophon.api.enums.Status;
 import com.datasophon.api.load.Application;
 import com.datasophon.api.load.GlobalVariables;
+import com.datasophon.api.service.ClusterInfoService;
 import com.datasophon.api.service.ClusterServiceDashboardService;
 import com.datasophon.api.service.ClusterServiceInstanceRoleGroupService;
 import com.datasophon.api.service.ClusterServiceInstanceService;
@@ -34,12 +36,16 @@ import com.datasophon.api.service.ClusterServiceRoleInstanceWebuisService;
 import com.datasophon.api.service.ClusterVariableService;
 import com.datasophon.api.service.FrameServiceRoleService;
 import com.datasophon.api.service.FrameServiceService;
-import com.datasophon.api.service.dsupgrade.DsUpgradeMutationGuard;
+import com.datasophon.api.service.upgrade.ServiceUpgradeAttemptStore;
+import com.datasophon.api.service.upgrade.ServiceUpgradeMutationGuard;
 import com.datasophon.common.Constants;
+import com.datasophon.common.enums.CommandType;
 import com.datasophon.common.model.SimpleServiceConfig;
 import com.datasophon.common.utils.CollectionUtils;
 import com.datasophon.common.utils.Result;
+import com.datasophon.common.utils.SemanticVersionUtils;
 import com.datasophon.dao.entity.ClusterAlertHistory;
+import com.datasophon.dao.entity.ClusterInfoEntity;
 import com.datasophon.dao.entity.ClusterServiceDashboard;
 import com.datasophon.dao.entity.ClusterServiceInstanceEntity;
 import com.datasophon.dao.entity.ClusterServiceInstanceRoleGroup;
@@ -48,19 +54,27 @@ import com.datasophon.dao.entity.ClusterServiceRoleInstanceEntity;
 import com.datasophon.dao.entity.ClusterVariable;
 import com.datasophon.dao.entity.FrameServiceEntity;
 import com.datasophon.dao.entity.FrameServiceRoleEntity;
+import com.datasophon.dao.entity.ServiceUpgradeAttemptEntity;
+import com.datasophon.dao.enums.ClusterArchType;
+import com.datasophon.dao.enums.CommandState;
 import com.datasophon.dao.enums.NeedRestart;
 import com.datasophon.dao.enums.ServiceRoleState;
 import com.datasophon.dao.enums.ServiceState;
 import com.datasophon.dao.mapper.ClusterAlertHistoryMapper;
 import com.datasophon.dao.mapper.ClusterServiceInstanceMapper;
 import com.datasophon.dao.mapper.ClusterServiceRoleInstanceMapper;
+import com.datasophon.dao.mapper.cmd.ClusterServiceCommandMapper;
 
+import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
@@ -104,7 +118,17 @@ public class ClusterServiceInstanceServiceImpl extends ServiceImpl<ClusterServic
     private FrameServiceService frameServiceService;
 
     @Autowired
-    private DsUpgradeMutationGuard dsUpgradeMutationGuard;
+    private ServiceUpgradeMutationGuard serviceUpgradeMutationGuard;
+
+    @Autowired
+    @Lazy
+    private ServiceUpgradeAttemptStore serviceUpgradeAttempts;
+
+    @Autowired
+    private ClusterServiceCommandMapper commandMapper;
+
+    @Autowired
+    private ClusterInfoService clusterInfoService;
 
     @Override
     public ClusterServiceInstanceEntity getServiceInstanceByClusterIdAndServiceName(Integer clusterId,
@@ -204,6 +228,138 @@ public class ClusterServiceInstanceServiceImpl extends ServiceImpl<ClusterServic
     }
 
     @Override
+    public List<ServiceInstanceResponse> listResponses(Integer clusterId) {
+        List<ClusterServiceInstanceEntity> list = listAll(clusterId);
+        List<ServiceInstanceResponse> responses = ServiceInstanceResponse.fromList(list);
+        enrichVersionDetails(clusterId, responses);
+        return responses;
+    }
+
+    @Override
+    public ServiceInstanceResponse infoResponse(Integer clusterId, Integer instanceId) {
+        ClusterServiceInstanceEntity entity = getById(instanceId);
+        if (entity == null || !Objects.equals(clusterId, entity.getClusterId())) {
+            return null;
+        }
+        ServiceInstanceResponse response = ServiceInstanceResponse.from(entity);
+        enrichVersionDetails(clusterId, List.of(response));
+        return response;
+    }
+
+    private void enrichVersionDetails(Integer clusterId, List<ServiceInstanceResponse> responses) {
+        if (responses == null || responses.isEmpty()) {
+            return;
+        }
+        var ids = responses.stream().map(ServiceInstanceResponse::getId).toList();
+        var byInstance = responses.stream()
+                .collect(Collectors.toMap(ServiceInstanceResponse::getId, Function.identity()));
+        var frameIds = responses.stream()
+                .map(ServiceInstanceResponse::getFrameServiceId)
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList();
+        var frames = frameIds.isEmpty() ? List.<FrameServiceEntity>of() : frameServiceService.listByIds(frameIds);
+        var byFrame = frames.stream().collect(Collectors.toMap(FrameServiceEntity::getId, Function.identity()));
+        for (var instance : responses) {
+            var frame = byFrame.get(instance.getFrameServiceId());
+            instance.setRegisteredProgramVersion(frame == null ? null : frame.getServiceVersion());
+        }
+        enrichLatestAvailableVersions(clusterId, responses);
+        if (commandMapper != null) {
+            for (var command : commandMapper.selectVersionCompletions(clusterId, ids,
+                    CommandType.INSTALL_SERVICE.getValue(), CommandType.UPGRADE_SERVICE.getValue(),
+                    CommandState.SUCCESS.getValue())) {
+                var instance = byInstance.get(command.getServiceInstanceId());
+                if (instance == null) {
+                    continue;
+                }
+                boolean upgrade = command.getCommandType() == CommandType.UPGRADE_SERVICE.getValue();
+                if (!upgrade || !"DS".equalsIgnoreCase(instance.getServiceName())) {
+                    setLatestVersionTime(instance, command.getEndTime(), upgrade ? "UPGRADE" : "INSTALL");
+                }
+            }
+        }
+        if (serviceUpgradeAttempts != null && !ids.isEmpty()) {
+            var summaries = serviceUpgradeAttempts.findCurrentSummaries(clusterId, ids);
+            var accepted = serviceUpgradeAttempts.findAcceptedVersionTimes(clusterId, ids);
+            for (Integer id : ids) {
+                var instance = byInstance.get(id);
+                ServiceUpgradeAttemptEntity summary = summaries.get(id);
+                instance.setServiceUpgrade(ServiceInstanceResponse.ServiceUpgradeSummary.from(summary));
+                if ("DS".equalsIgnoreCase(instance.getServiceName())) {
+                    instance.setDsUpgrade(ServiceInstanceResponse.DsUpgradeSummary.from(summary));
+                }
+                if (accepted.containsKey(id)) {
+                    setLatestVersionTime(instance, accepted.get(id).getAcceptedTime(), "UPGRADE");
+                }
+            }
+        }
+    }
+
+    private void enrichLatestAvailableVersions(Integer clusterId, List<ServiceInstanceResponse> responses) {
+        ClusterInfoEntity cluster = clusterInfoService == null ? null : clusterInfoService.getById(clusterId);
+        if (cluster == null || cluster.getArchType() != ClusterArchType.physical
+                || !StringUtils.hasText(cluster.getClusterFrame())) {
+            return;
+        }
+        List<FrameServiceEntity> allFrameServices = frameServiceService.getAllFrameServiceByFrameCode(cluster.getClusterFrame());
+        if (allFrameServices == null || allFrameServices.isEmpty()) {
+            return;
+        }
+        Map<String, String> latestByService = new HashMap<>();
+        for (FrameServiceEntity candidate : allFrameServices) {
+            if (!StringUtils.hasText(candidate.getServiceName()) || !StringUtils.hasText(candidate.getServiceVersion())) {
+                continue;
+            }
+            latestByService.merge(candidate.getServiceName().toUpperCase(), candidate.getServiceVersion(),
+                    (a, b) -> compareVersionsSafe(a, b) >= 0 ? a : b);
+        }
+        for (ServiceInstanceResponse response : responses) {
+            String serviceName = response.getServiceName();
+            String currentVersion = response.getRegisteredProgramVersion();
+            if (!StringUtils.hasText(serviceName) || !StringUtils.hasText(currentVersion)) {
+                response.setUpgradeAvailable(false);
+                continue;
+            }
+            String latest = latestByService.get(serviceName.toUpperCase());
+            if (StringUtils.hasText(latest) && compareVersionsSafe(latest, currentVersion) > 0) {
+                response.setLatestAvailableVersion(latest);
+                response.setUpgradeAvailable(true);
+            } else {
+                response.setUpgradeAvailable(false);
+            }
+        }
+    }
+
+    private static int compareVersionsSafe(String left, String right) {
+        if (SemanticVersionUtils.isValid(left) && SemanticVersionUtils.isValid(right)) {
+            return SemanticVersionUtils.compare(left, right);
+        }
+        String[] leftParts = left.split("[.-]");
+        String[] rightParts = right.split("[.-]");
+        int max = Math.max(leftParts.length, rightParts.length);
+        for (int i = 0; i < max; i++) {
+            String l = i < leftParts.length ? leftParts[i] : "0";
+            String r = i < rightParts.length ? rightParts[i] : "0";
+            int cmp = (l.matches("\\d+") && r.matches("\\d+"))
+                    ? Integer.compare(Integer.parseInt(l), Integer.parseInt(r))
+                    : l.compareToIgnoreCase(r);
+            if (cmp != 0) {
+                return cmp;
+            }
+        }
+        return 0;
+    }
+
+    private static void setLatestVersionTime(ServiceInstanceResponse instance, Date time, String type) {
+        if (time != null && (instance.getVersionTime() == null || time.after(instance.getVersionTime())
+                || (time.equals(instance.getVersionTime()) && "UPGRADE".equals(type)))) {
+            instance.setVersionTime(time);
+            instance.setVersionTimeType(type);
+        }
+    }
+
+    @Override
     public Result getServiceRoleType(Integer serviceInstanceId) {
         ClusterServiceInstanceEntity serviceInstanceEntity = this.getById(serviceInstanceId);
         Integer frameServiceId = serviceInstanceEntity.getFrameServiceId();
@@ -244,7 +400,7 @@ public class ClusterServiceInstanceServiceImpl extends ServiceImpl<ClusterServic
 
     @Override
     public Result delServiceInstance(Integer serviceInstanceId) {
-        dsUpgradeMutationGuard.lockMutableInstance(serviceInstanceId, "删除服务实例");
+        serviceUpgradeMutationGuard.lockMutableInstance(serviceInstanceId, "删除服务实例");
         if (hasRunningRoleInstance(serviceInstanceId)) {
             return Result.error(Status.EXIT_RUNNING_ROLE_INSTANCE.getMsg());
         }

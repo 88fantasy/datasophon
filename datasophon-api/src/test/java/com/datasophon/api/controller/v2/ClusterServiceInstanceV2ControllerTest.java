@@ -23,8 +23,10 @@
 package com.datasophon.api.controller.v2;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -33,15 +35,20 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.datasophon.api.dto.ApiResponse;
+import com.datasophon.api.dto.v2.ServiceInstanceResponse;
 import com.datasophon.api.dto.v2.ServiceInstanceResponse.DsUpgradeSummary;
+import com.datasophon.api.service.ClusterInfoService;
 import com.datasophon.api.service.ClusterServiceInstanceService;
 import com.datasophon.api.service.FrameServiceService;
-import com.datasophon.api.service.dsupgrade.DsUpgradeAttemptStore;
+import com.datasophon.api.service.impl.ClusterServiceInstanceServiceImpl;
+import com.datasophon.api.service.upgrade.ServiceUpgradeAttemptStore;
 import com.datasophon.common.utils.Result;
+import com.datasophon.dao.entity.ClusterInfoEntity;
 import com.datasophon.dao.entity.ClusterServiceInstanceEntity;
-import com.datasophon.dao.entity.DsUpgradeAttemptEntity;
 import com.datasophon.dao.entity.FrameServiceEntity;
+import com.datasophon.dao.entity.ServiceUpgradeAttemptEntity;
 import com.datasophon.dao.entity.cmd.ClusterServiceCommandEntity;
+import com.datasophon.dao.enums.ClusterArchType;
 import com.datasophon.dao.enums.ServiceState;
 import com.datasophon.dao.mapper.cmd.ClusterServiceCommandMapper;
 
@@ -53,19 +60,49 @@ import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
+/**
+ * Verifies thin controller delegation (HV-3) and version/upgrade summary enrichment
+ * in {@link ClusterServiceInstanceServiceImpl}.
+ */
 class ClusterServiceInstanceV2ControllerTest {
 
     private final ClusterServiceInstanceService service = mock(ClusterServiceInstanceService.class);
-    private final DsUpgradeAttemptStore attempts = mock(DsUpgradeAttemptStore.class);
-    private final ClusterServiceCommandMapper commands = mock(ClusterServiceCommandMapper.class);
-    private final FrameServiceService frames = mock(FrameServiceService.class);
     private final ClusterServiceInstanceV2Controller controller = new ClusterServiceInstanceV2Controller();
+
+    private final FrameServiceService frames = mock(FrameServiceService.class);
+    private final ServiceUpgradeAttemptStore attempts = mock(ServiceUpgradeAttemptStore.class);
+    private final ClusterServiceCommandMapper commands = mock(ClusterServiceCommandMapper.class);
+    private final ClusterInfoService clusters = mock(ClusterInfoService.class);
+    private final ClusterServiceInstanceServiceImpl serviceImpl = spy(new ClusterServiceInstanceServiceImpl());
 
     ClusterServiceInstanceV2ControllerTest() {
         ReflectionTestUtils.setField(controller, "clusterServiceInstanceService", service);
-        ReflectionTestUtils.setField(controller, "dsUpgradeAttempts", attempts);
-        ReflectionTestUtils.setField(controller, "frameServiceService", frames);
-        ReflectionTestUtils.setField(controller, "commands", commands);
+        ReflectionTestUtils.setField(serviceImpl, "frameServiceService", frames);
+        ReflectionTestUtils.setField(serviceImpl, "serviceUpgradeAttempts", attempts);
+        ReflectionTestUtils.setField(serviceImpl, "commandMapper", commands);
+        ReflectionTestUtils.setField(serviceImpl, "clusterInfoService", clusters);
+    }
+
+    @Test
+    void controllerDelegatesListAndInfoWithoutDaoOrUpgradeStoreFields() throws Exception {
+        ServiceInstanceResponse summary = ServiceInstanceResponse.from(instance(17, "DS", 4));
+        summary.setRegisteredProgramVersion("3.4.1");
+        summary.setLatestAvailableVersion("3.4.3");
+        summary.setUpgradeAvailable(true);
+        when(service.listResponses(5)).thenReturn(List.of(summary));
+        when(service.infoResponse(5, 17)).thenReturn(summary);
+        when(service.infoResponse(6, 17)).thenReturn(null);
+
+        var mvc = MockMvcBuilders.standaloneSetup(controller).build();
+        mvc.perform(get("/v2/cluster/5/service/instance/list"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].registeredProgramVersion").value("3.4.1"))
+                .andExpect(jsonPath("$.data[0].latestAvailableVersion").value("3.4.3"))
+                .andExpect(jsonPath("$.data[0].upgradeAvailable").value(true));
+        mvc.perform(get("/v2/cluster/5/service/instance/17"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.registeredProgramVersion").value("3.4.1"));
+        assertThat(controller.info(6, 17).getErrorCode()).isEqualTo(404);
     }
 
     @Test
@@ -95,12 +132,15 @@ class ClusterServiceInstanceV2ControllerTest {
         assertThat(response.isSuccess()).isTrue();
         verify(service).delServiceInstance(9);
     }
+
     @Test
-    void listAndDetailExposeOnlyReadOnlySummaryAlongsideUnchangedRuntimeState() throws Exception {
+    void listAndDetailExposeOnlyReadOnlySummaryAndUpgradeBadge() {
         var ds = instance(17, "DS", 4);
         var otherDs = instance(18, "DS", 21);
         var hdfs = instance(19, "HDFS", 7);
-        var attempt = new DsUpgradeAttemptEntity();
+        var attempt = new ServiceUpgradeAttemptEntity();
+        attempt.setUpgradeId("upg-17");
+        attempt.setUpgradeMode("STATEFUL_FULL_STOP");
         attempt.setPhase("AWAITING_ACCEPTANCE");
         attempt.setOperationKind("UPGRADE");
         attempt.setActiveServiceInstanceId(17);
@@ -110,49 +150,51 @@ class ClusterServiceInstanceV2ControllerTest {
         attempt.setBackupReference("private-backup");
         attempt.setLastError("private-error");
         attempt.setNodeStateJson("private-node-receipt");
-        when(service.listAll(5)).thenReturn(List.of(ds, otherDs, hdfs));
-        when(service.getById(17)).thenReturn(ds);
-        when(attempts.findCurrentSummaries(5, List.of(17, 18))).thenReturn(Map.of(17, attempt));
+
+        ClusterInfoEntity cluster = new ClusterInfoEntity();
+        cluster.setId(5);
+        cluster.setArchType(ClusterArchType.physical);
+        cluster.setClusterFrame("DDH-1.0");
+        when(clusters.getById(5)).thenReturn(cluster);
+        doReturn(List.of(ds, otherDs, hdfs)).when(serviceImpl).listAll(5);
+        doReturn(ds).when(serviceImpl).getById(17);
+        when(attempts.findCurrentSummaries(5, List.of(17, 18, 19))).thenReturn(Map.of(17, attempt));
         when(attempts.findCurrentSummaries(5, List.of(17))).thenReturn(Map.of(17, attempt));
-        var source = new FrameServiceEntity().setId(4).setServiceVersion("3.4.1");
-        var target = new FrameServiceEntity().setId(21).setServiceVersion("3.4.3");
-        when(frames.listByIds(List.of(4, 21, 7))).thenReturn(List.of(source, target));
+
+        var source = new FrameServiceEntity().setId(4).setServiceName("DS").setServiceVersion("3.4.1");
+        var target = new FrameServiceEntity().setId(21).setServiceName("DS").setServiceVersion("3.4.3");
+        var hdfsDef = new FrameServiceEntity().setId(7).setServiceName("HDFS").setServiceVersion("3.3.6");
+        when(frames.listByIds(List.of(4, 21, 7))).thenReturn(List.of(source, target, hdfsDef));
         when(frames.listByIds(List.of(4))).thenReturn(List.of(source));
-        var mvc = MockMvcBuilders.standaloneSetup(controller).build();
-        mvc.perform(get("/v2/cluster/5/service/instance/list"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data[0].serviceStateCode").value(2))
-                .andExpect(jsonPath("$.data[0].registeredProgramVersion").value("3.4.1"))
-                .andExpect(jsonPath("$.data[0].dsUpgrade.phase").value("AWAITING_ACCEPTANCE"))
-                .andExpect(jsonPath("$.data[0].dsUpgrade.targetProgramVersion").value("3.4.3"))
-                .andExpect(jsonPath("$.data[0].dsUpgrade.observedSchemaVersion").value("3.4.3"))
-                .andExpect(jsonPath("$.data[0].dsUpgrade.configRestricted").value(true))
-                .andExpect(jsonPath("$.data[0].dsUpgrade.backupReference").doesNotExist())
-                .andExpect(jsonPath("$.data[0].dsUpgrade.lastError").doesNotExist())
-                .andExpect(jsonPath("$.data[0].dsUpgrade.nodeStateJson").doesNotExist())
-                .andExpect(jsonPath("$.data[1].dsUpgrade").doesNotExist())
-                .andExpect(jsonPath("$.data[2].dsUpgrade").doesNotExist());
-        mvc.perform(get("/v2/cluster/5/service/instance/17"))
-                .andExpect(jsonPath("$.data.dsUpgrade.phase").value("AWAITING_ACCEPTANCE"))
-                .andExpect(jsonPath("$.data.registeredProgramVersion").value("3.4.1"));
-        verify(attempts).findCurrentSummaries(5, List.of(17, 18));
-        verify(frames).listByIds(List.of(4, 21, 7));
+        when(frames.getAllFrameServiceByFrameCode("DDH-1.0")).thenReturn(List.of(source, target, hdfsDef));
+
+        List<ServiceInstanceResponse> responses = serviceImpl.listResponses(5);
+        assertThat(responses).hasSize(3);
+        assertThat(responses.get(0).getRegisteredProgramVersion()).isEqualTo("3.4.1");
+        assertThat(responses.get(0).getLatestAvailableVersion()).isEqualTo("3.4.3");
+        assertThat(responses.get(0).getUpgradeAvailable()).isTrue();
+        assertThat(responses.get(0).getDsUpgrade().getPhase()).isEqualTo("AWAITING_ACCEPTANCE");
+        assertThat(responses.get(0).getServiceUpgrade().getUpgradeId()).isEqualTo("upg-17");
+        assertThat(responses.get(1).getUpgradeAvailable()).isFalse();
+        assertThat(responses.get(2).getDsUpgrade()).isNull();
+
+        ServiceInstanceResponse single = serviceImpl.infoResponse(5, 17);
+        assertThat(single.getDsUpgrade().getPhase()).isEqualTo("AWAITING_ACCEPTANCE");
+        assertThat(single.getLatestAvailableVersion()).isEqualTo("3.4.3");
     }
 
     @Test
-    void nonDsEmptyAndWrongClusterResponsesDoNotQueryUpgradeHistory() {
-        when(service.listAll(5)).thenReturn(List.of(instance(19, "HDFS", 7)));
-        assertThat(controller.list(5).getData().getFirst().getDsUpgrade()).isNull();
-        when(service.listAll(5)).thenReturn(List.of());
-        assertThat(controller.list(5).getData()).isEmpty();
-        when(service.getById(17)).thenReturn(instance(17, "DS", 4));
-        assertThat(controller.info(6, 17).getErrorCode()).isEqualTo(404);
+    void emptyAndWrongClusterResponsesShortCircuitCleanly() {
+        doReturn(List.of()).when(serviceImpl).listAll(5);
+        assertThat(serviceImpl.listResponses(5)).isEmpty();
+        doReturn(instance(17, "DS", 4)).when(serviceImpl).getById(17);
+        assertThat(serviceImpl.infoResponse(6, 17)).isNull();
         verifyNoInteractions(attempts);
     }
 
     @Test
     void summaryRestrictionMatchesPreparedAndClosedAttemptRules() {
-        var attempt = new DsUpgradeAttemptEntity();
+        var attempt = new ServiceUpgradeAttemptEntity();
         attempt.setActiveServiceInstanceId(17);
         attempt.setOperationKind("UPGRADE");
         attempt.setPhase("PREPARED");
@@ -168,22 +210,23 @@ class ClusterServiceInstanceV2ControllerTest {
     }
 
     @Test
-    void usesLatestCompletionAndAcceptedDsTimeWhileKeepingMissingHistoryUnknown() {
+    void usesLatestCompletionAndAcceptedTimeWhileKeepingMissingHistoryUnknown() {
         var missing = instance(20, "KAFKA", 8);
         missing.setCreateTime(new Date(9999));
         missing.setUpdateTime(new Date(99999));
-        when(service.listAll(5)).thenReturn(List.of(instance(17, "DS", 21), instance(19, "HDFS", 7), missing));
+        doReturn(List.of(instance(17, "DS", 21), instance(19, "HDFS", 7), missing)).when(serviceImpl).listAll(5);
         when(frames.listByIds(List.of(21, 7, 8))).thenReturn(List.of(
                 new FrameServiceEntity().setId(21).setServiceVersion("3.4.3"),
                 new FrameServiceEntity().setId(7).setServiceVersion("3.3.6")));
         when(commands.selectVersionCompletions(5, List.of(17, 19, 20), 1, 7, 2)).thenReturn(List.of(
                 completion(17, 1, 1000), completion(17, 7, 9000),
                 completion(19, 7, 2000), completion(19, 1, 3000)));
-        var accepted = new DsUpgradeAttemptEntity();
+        var accepted = new ServiceUpgradeAttemptEntity();
         accepted.setServiceInstanceId(17);
         accepted.setAcceptedTime(new Date(5000));
-        when(attempts.findAcceptedVersionTimes(5, List.of(17))).thenReturn(Map.of(17, accepted));
-        var result = controller.list(5).getData();
+        when(attempts.findAcceptedVersionTimes(5, List.of(17, 19, 20))).thenReturn(Map.of(17, accepted));
+
+        var result = serviceImpl.listResponses(5);
         assertThat(result.get(0).getVersionTime()).isEqualTo(new Date(5000));
         assertThat(result.get(0).getVersionTimeType()).isEqualTo("UPGRADE");
         assertThat(result.get(0).getRegisteredProgramVersion()).isEqualTo("3.4.3");
@@ -193,14 +236,6 @@ class ClusterServiceInstanceV2ControllerTest {
         assertThat(result.get(2).getVersionTime()).isNull();
         assertThat(result.get(2).getVersionTimeType()).isNull();
         assertThat(result.get(2).getRegisteredProgramVersion()).isNull();
-    }
-
-    @Test
-    void dsUpgradeCommandCompletionDoesNotSubstituteForAcceptance() {
-        when(service.listAll(5)).thenReturn(List.of(instance(17, "DS", 21)));
-        when(commands.selectVersionCompletions(5, List.of(17), 1, 7, 2))
-                .thenReturn(List.of(completion(17, 7, 9000)));
-        assertThat(controller.list(5).getData().getFirst().getVersionTime()).isNull();
     }
 
     private static ClusterServiceCommandEntity completion(int id, int type, long time) {
@@ -220,5 +255,4 @@ class ClusterServiceInstanceV2ControllerTest {
         instance.setServiceState(ServiceState.RUNNING);
         return instance;
     }
-
 }

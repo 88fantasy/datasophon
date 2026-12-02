@@ -16,12 +16,12 @@ import com.datasophon.api.service.ServiceInstallService;
 import com.datasophon.api.service.cmd.ClusterServiceCommandHostCommandService;
 import com.datasophon.api.service.cmd.ClusterServiceCommandHostService;
 import com.datasophon.api.service.cmd.ClusterServiceCommandService;
-import com.datasophon.api.service.dsupgrade.DsUpgradeService;
 import com.datasophon.api.service.extrepo.PhysicalProductInstallService;
 import com.datasophon.api.service.extrepo.ctx.ProductCmdSrvMappingContext;
 import com.datasophon.api.service.extrepo.ctx.ProductDeployDAGBuildContext;
 import com.datasophon.api.service.extrepo.ctx.SimpleServiceResource;
 import com.datasophon.api.service.host.ClusterHostService;
+import com.datasophon.api.service.upgrade.ServiceUpgradeService;
 import com.datasophon.api.strategy.ServiceRoleStrategyContext;
 import com.datasophon.api.utils.ServiceCommandUtils;
 import com.datasophon.api.utils.ServicePkgNameUtils;
@@ -45,9 +45,9 @@ import com.datasophon.dao.entity.ClusterHostDO;
 import com.datasophon.dao.entity.ClusterInfoEntity;
 import com.datasophon.dao.entity.ClusterServiceInstanceEntity;
 import com.datasophon.dao.entity.ClusterServiceRoleInstanceEntity;
-import com.datasophon.dao.entity.DsUpgradeAttemptEntity;
 import com.datasophon.dao.entity.FrameServiceEntity;
 import com.datasophon.dao.entity.FrameServiceRoleEntity;
+import com.datasophon.dao.entity.ServiceUpgradeAttemptEntity;
 import com.datasophon.dao.entity.cmd.ClusterServiceCommandEntity;
 import com.datasophon.dao.entity.cmd.ClusterServiceCommandHostCommandEntity;
 import com.datasophon.dao.entity.cmd.ClusterServiceCommandHostEntity;
@@ -121,7 +121,7 @@ public class PhysicalProductInstallServiceImpl extends ProductDeployHandlerSuppo
 
     private final FrameServiceService frameService;
 
-    private final DsUpgradeService dsUpgradeService;
+    private final ServiceUpgradeService upgradeService;
 
     private final DAGExecutor dagExecutor;
 
@@ -266,7 +266,7 @@ public class PhysicalProductInstallServiceImpl extends ProductDeployHandlerSuppo
     private String doGenerateInstallCmd(ClusterInfoEntity cluster, FrameServiceEntity frameService) {
         ClusterServiceInstanceEntity serviceInstance = clusterServiceInstanceService
                 .getServiceInstanceByClusterIdAndServiceName(cluster.getId(), frameService.getServiceName());
-        serviceInstance = dsUpgradeService.lockInstanceForCommand(serviceInstance);
+        serviceInstance = upgradeService.lockInstanceForCommand(serviceInstance);
         CommandType commandType = ServiceState.WAIT_INSTALL.equals(serviceInstance.getServiceState()) ? CommandType.INSTALL_SERVICE : CommandType.UPGRADE_SERVICE;
         if (commandType == CommandType.INSTALL_SERVICE && "DS".equalsIgnoreCase(serviceInstance.getServiceName())
                 && !Objects.equals(serviceInstance.getFrameServiceId(), frameService.getId())) {
@@ -274,9 +274,9 @@ public class PhysicalProductInstallServiceImpl extends ProductDeployHandlerSuppo
         }
         ClusterServiceCommandEntity cmd = ServiceCommandUtils.generateCommandEntity(cluster.getId(), commandType, frameService.getServiceName());
         cmd.setServiceInstanceId(serviceInstance.getId());
-        dsUpgradeService.assertDeploymentAdmission(serviceInstance, frameService, commandType);
+        upgradeService.assertDeploymentAdmission(serviceInstance, frameService, commandType);
         commandService.save(cmd);
-        dsUpgradeService.registerDeployment(serviceInstance, frameService, commandType, cmd.getCommandId());
+        upgradeService.registerDeployment(serviceInstance, frameService, commandType, cmd.getCommandId());
         log.info("保存{}{}命令成功, 命令ID:{}", commandType.getCommandName(Constants.CN), frameService.getServiceName(), cmd.getCommandId());
 
         @SuppressWarnings("unchecked")
@@ -369,12 +369,11 @@ public class PhysicalProductInstallServiceImpl extends ProductDeployHandlerSuppo
 
             List<ClusterServiceCommandHostCommandEntity> hostCommands = context.getCmdHostList(cmd.getCommandId());
             hostCommands.sort(Comparator.comparing(ClusterServiceCommandHostCommandEntity::getSort, Comparator.nullsLast(Comparator.naturalOrder())));
-            DsUpgradeAttemptEntity operatorStop = "DS".equalsIgnoreCase(cmd.getServiceName())
-                    && CommandType.STOP_SERVICE.equals(CommandType.ofCode(cmd.getCommandType()))
-                            ? dsUpgradeService.operatorStopAttempt(cmd.getServiceInstanceId(), cmd.getCommandId())
-                            : null;
+            ServiceUpgradeAttemptEntity operatorStop = CommandType.STOP_SERVICE.equals(CommandType.ofCode(cmd.getCommandType()))
+                    ? upgradeService.operatorStopAttempt(cmd.getServiceInstanceId(), cmd.getCommandId())
+                    : null;
             if (operatorStop != null) {
-                List<ServiceRoleInfo> targetStopRoles = dsUpgradeService.targetRolesForOperatorStop(operatorStop,
+                List<ServiceRoleInfo> targetStopRoles = upgradeService.targetRolesForOperatorStop(operatorStop,
                         hostCommands.stream().map(hostCommand -> hostCommand.getServiceRoleName() + "@"
                                 + hostCommand.getHostname()).toList());
                 if (targetStopRoles.isEmpty()) {
@@ -420,13 +419,11 @@ public class PhysicalProductInstallServiceImpl extends ProductDeployHandlerSuppo
 
                     serviceRoleInfo.setCreateDecompressDir(serviceInfo.getCreateDecompressDir());
 
-                    if ("DS".equalsIgnoreCase(cmd.getServiceName())) {
-                        String upgradeId = dsUpgradeService.upgradeIdForCommand(cmd.getCommandId());
-                        if (upgradeId != null) {
-                            serviceRoleInfo.setExpectedPackageSha256(dsUpgradeService.packageShaForCommand(cmd.getCommandId()));
-                            if (dsUpgradeService.isUpgradeCommand(cmd.getCommandId())) {
-                                serviceRoleInfo.setUpgradeId(upgradeId);
-                            }
+                    String upgradeId = upgradeService.upgradeIdForCommand(cmd.getCommandId());
+                    if (upgradeId != null) {
+                        serviceRoleInfo.setExpectedPackageSha256(upgradeService.packageShaForCommand(cmd.getCommandId()));
+                        if (upgradeService.isUpgradeCommand(cmd.getCommandId())) {
+                            serviceRoleInfo.setUpgradeId(upgradeId);
                         }
                     }
 
@@ -448,15 +445,13 @@ public class PhysicalProductInstallServiceImpl extends ProductDeployHandlerSuppo
             serviceNode.setClientRoles(clientRoles);
             serviceNode.setServiceHooks(serviceInfo.getServiceHooks());
 
-            String dsUpgradeId = "DS".equalsIgnoreCase(cmd.getServiceName())
-                    ? dsUpgradeService.upgradeIdForCommand(cmd.getCommandId())
-                    : null;
-            if (dsUpgradeId != null) {
-                List<ServiceRoleInfo> dsRoles = new ArrayList<>();
-                dsRoles.addAll(masterRoles);
-                dsRoles.addAll(workerRoles);
-                dsRoles.addAll(clientRoles);
-                dsUpgradeService.bindTargetRoles(dsUpgradeId, dsRoles);
+            String upgradeId = upgradeService.upgradeIdForCommand(cmd.getCommandId());
+            if (upgradeId != null) {
+                List<ServiceRoleInfo> boundRoles = new ArrayList<>();
+                boundRoles.addAll(masterRoles);
+                boundRoles.addAll(workerRoles);
+                boundRoles.addAll(clientRoles);
+                upgradeService.bindTargetRoles(upgradeId, boundRoles);
             }
 
             NodeDefinitionEntity node = new NodeDefinitionEntity();
@@ -566,7 +561,7 @@ public class PhysicalProductInstallServiceImpl extends ProductDeployHandlerSuppo
         List<String> commandIds = new ArrayList<>();
         for (NodeDefinition node : nodes) {
             ServiceNode serviceNode = JSONObject.parseObject((String) node.getNodeConfig(), ServiceNode.class);
-            dsUpgradeService.assertReplayAdmission(serviceNode);
+            upgradeService.assertReplayAdmission(serviceNode);
 
             if (dto.isRestart() && !node.getStatus().equals(NodeStatus.SUCCESS)) {
                 serviceNode.getMasterRoles().forEach(role -> {
@@ -694,7 +689,7 @@ public class PhysicalProductInstallServiceImpl extends ProductDeployHandlerSuppo
                 return;
             }
             ClusterServiceInstanceEntity serviceInstance = clusterServiceInstanceService.getById(instId);
-            serviceInstance = dsUpgradeService.lockInstanceForCommand(serviceInstance);
+            serviceInstance = upgradeService.lockInstanceForCommand(serviceInstance);
             serviceFrameworkIds.add(serviceInstance.getFrameServiceId());
 
             String cmdId = doGenerateSrvInstOpCommand(serviceInstance, roleInstances, commandType);
@@ -731,19 +726,18 @@ public class PhysicalProductInstallServiceImpl extends ProductDeployHandlerSuppo
     private String doGenerateSrvInstOpCommand(ClusterServiceInstanceEntity serviceInstance, List<ClusterServiceRoleInstanceEntity> roleInstanceList, CommandType commandType) {
         ClusterServiceCommandEntity command = ServiceCommandUtils.generateCommandEntity(serviceInstance.getClusterId(), commandType, serviceInstance.getServiceName());
         command.setServiceInstanceId(serviceInstance.getId());
-        dsUpgradeService.assertCommandAdmission(serviceInstance, commandType, command.getCommandId());
+        upgradeService.assertCommandAdmission(serviceInstance, commandType, command.getCommandId());
         commandService.save(command);
 
         List<ClusterServiceCommandHostCommandEntity> hostCommands = new ArrayList<>();
         Map<String, ClusterServiceCommandHostEntity> map = new HashMap<>();
-        DsUpgradeAttemptEntity operatorStop = "DS".equalsIgnoreCase(serviceInstance.getServiceName())
-                ? dsUpgradeService.operatorStopAttempt(serviceInstance.getId(), command.getCommandId())
-                : null;
+        ServiceUpgradeAttemptEntity operatorStop = upgradeService.operatorStopAttempt(
+                serviceInstance.getId(), command.getCommandId());
         if (operatorStop != null) {
             List<String> selectedRoleHosts = roleInstanceList.stream()
                     .map(role -> role.getServiceRoleName() + "@" + role.getHostname())
                     .toList();
-            List<ServiceRoleInfo> targetRoles = dsUpgradeService.targetRolesForOperatorStop(
+            List<ServiceRoleInfo> targetRoles = upgradeService.targetRolesForOperatorStop(
                     operatorStop, selectedRoleHosts);
             if (targetRoles.isEmpty()) {
                 throw new BusinessHintException("DS 待验收停止没有固定目标角色");
@@ -794,7 +788,7 @@ public class PhysicalProductInstallServiceImpl extends ProductDeployHandlerSuppo
         }
 
         ClusterServiceInstanceEntity serviceInstance = clusterServiceInstanceService.getById(instId);
-        serviceInstance = dsUpgradeService.lockInstanceForCommand(serviceInstance);
+        serviceInstance = upgradeService.lockInstanceForCommand(serviceInstance);
         serviceFrameworkIds.add(serviceInstance.getFrameServiceId());
 
         String cmdId = doGenerateSrvInstOpCommand(serviceInstance, roleInstances, commandType);

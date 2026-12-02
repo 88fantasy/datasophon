@@ -43,7 +43,7 @@ import com.datasophon.api.service.FrameInfoService;
 import com.datasophon.api.service.FrameServiceRoleService;
 import com.datasophon.api.service.FrameServiceService;
 import com.datasophon.api.service.cmd.ClusterServiceCommandService;
-import com.datasophon.api.service.dsupgrade.DsUpgradeMutationGuard;
+import com.datasophon.api.service.upgrade.ServiceUpgradeMutationGuard;
 import com.datasophon.common.Constants;
 import com.datasophon.common.model.Generators;
 import com.datasophon.common.model.ServiceConfig;
@@ -214,7 +214,7 @@ class ServiceInstallServiceImplVersionedDsConfigTest {
         private final ClusterServiceInstanceService instances = mock(ClusterServiceInstanceService.class);
         private final ClusterServiceInstanceRoleGroupService roleGroups = mock(ClusterServiceInstanceRoleGroupService.class);
         private final ClusterServiceRoleGroupConfigService configs = mock(ClusterServiceRoleGroupConfigService.class);
-        private final DsUpgradeMutationGuard mutationGuard = mock(DsUpgradeMutationGuard.class);
+        private final ServiceUpgradeMutationGuard mutationGuard = mock(ServiceUpgradeMutationGuard.class);
         private final ClusterServiceInstanceEntity instance = new ClusterServiceInstanceEntity();
         private final ClusterServiceInstanceRoleGroup roleGroup = new ClusterServiceInstanceRoleGroup();
         private final String serviceName;

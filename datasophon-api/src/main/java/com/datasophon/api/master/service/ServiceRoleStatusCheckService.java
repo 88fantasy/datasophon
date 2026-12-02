@@ -26,8 +26,8 @@ import com.datasophon.api.grpc.WorkerCommandClient;
 import com.datasophon.api.service.ClusterAlertHistoryService;
 import com.datasophon.api.service.ClusterServiceInstanceService;
 import com.datasophon.api.service.ClusterServiceRoleInstanceService;
-import com.datasophon.api.service.dsupgrade.DsUpgradeAttemptStore;
 import com.datasophon.api.service.frame.ServiceDefinitionResolver;
+import com.datasophon.api.service.upgrade.ServiceUpgradeAttemptStore;
 import com.datasophon.common.Constants;
 import com.datasophon.common.model.ServiceRoleInfo;
 import com.datasophon.common.utils.ExecResult;
@@ -35,7 +35,7 @@ import com.datasophon.common.utils.PkgInstallPathUtils;
 import com.datasophon.dao.entity.ClusterAlertHistory;
 import com.datasophon.dao.entity.ClusterServiceInstanceEntity;
 import com.datasophon.dao.entity.ClusterServiceRoleInstanceEntity;
-import com.datasophon.dao.entity.DsUpgradeAttemptEntity;
+import com.datasophon.dao.entity.ServiceUpgradeAttemptEntity;
 import com.datasophon.dao.enums.AlertLevel;
 import com.datasophon.dao.enums.ServiceRoleState;
 import com.datasophon.dao.enums.ServiceState;
@@ -65,7 +65,7 @@ public class ServiceRoleStatusCheckService {
 
     private final ServiceDefinitionResolver definitionResolver;
     private final ClusterServiceInstanceService serviceInstanceService;
-    private final DsUpgradeAttemptStore upgradeAttemptStore;
+    private final ServiceUpgradeAttemptStore upgradeAttemptStore;
     private final WorkerCommandClient workerCommandClient;
     private final ClusterServiceRoleInstanceService roleInstanceService;
     private final ClusterAlertHistoryService alertHistoryService;
@@ -73,7 +73,7 @@ public class ServiceRoleStatusCheckService {
     public ServiceRoleStatusCheckService(
                                          @Lazy ServiceDefinitionResolver definitionResolver,
                                          @Lazy ClusterServiceInstanceService serviceInstanceService,
-                                         @Lazy DsUpgradeAttemptStore upgradeAttemptStore,
+                                         @Lazy ServiceUpgradeAttemptStore upgradeAttemptStore,
                                          @Lazy WorkerCommandClient workerCommandClient,
                                          @Lazy ClusterServiceRoleInstanceService roleInstanceService,
                                          @Lazy ClusterAlertHistoryService alertHistoryService) {
@@ -89,7 +89,7 @@ public class ServiceRoleStatusCheckService {
         if (roleInstanceEntity == null || roleInstanceEntity.getServiceId() == null) {
             return;
         }
-        DsUpgradeAttemptEntity active = upgradeAttemptStore.findActive(roleInstanceEntity.getServiceId());
+        ServiceUpgradeAttemptEntity active = upgradeAttemptStore.findActive(roleInstanceEntity.getServiceId());
         if (active != null) {
             logger.info(
                     "服务 {} 实例 {} 存在活动升级尝试 {}，阶段 {}，周期巡检交由升级生命周期负责",
