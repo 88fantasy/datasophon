@@ -63,6 +63,8 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
+import com.alibaba.fastjson2.JSON;
+
 class DsUpgradeBackupProofTest {
 
     static {
@@ -110,6 +112,9 @@ class DsUpgradeBackupProofTest {
         assertThat(f.saved.getServiceInstanceId()).isEqualTo(INSTANCE);
         assertThat(f.saved.getSchemaFingerprint()).isEqualTo(FINGERPRINT);
         assertThat(f.saved.getBackupReference()).isEqualTo("backup-proof");
+        var source = JSON.parseObject(f.saved.getRoleSnapshotJson()).getJSONArray("source").getJSONObject(0);
+        assertThat(source.getInteger("roleInstanceId")).isEqualTo(11);
+        assertThat(source.getInteger("roleGroupId")).isEqualTo(4);
         var recreatedStatus = f.service().status(CLUSTER, response.getUpgradeId());
         assertThat(recreatedStatus.getBackupRecoverabilityConfirmed()).isTrue();
         assertThat(recreatedStatus.getBackupConfirmedBy()).isEqualTo(f.saved.getBackupConfirmedBy());
@@ -198,6 +203,7 @@ class DsUpgradeBackupProofTest {
             master.setClusterId(CLUSTER);
             master.setServiceRoleName("MasterServer");
             master.setHostname(HOST);
+            master.setRoleGroupId(4);
             when(roles.getServiceRoleInstanceListByServiceId(INSTANCE)).thenReturn(List.of(master));
             FrameServiceRoleEntity definition = new FrameServiceRoleEntity();
             definition.setServiceRoleName("MasterServer");

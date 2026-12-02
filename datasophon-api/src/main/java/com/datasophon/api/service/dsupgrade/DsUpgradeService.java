@@ -422,6 +422,24 @@ public class DsUpgradeService {
         }
     }
 
+    public void executeWithInstanceLock(Integer serviceInstanceId, String commandId, CommandType commandType,
+                                        Runnable execution) {
+        if (serviceInstanceId == null || StringUtils.isBlank(commandId)) {
+            throw new BusinessException("DS DAG 命令缺少实例或命令 ID，拒绝执行");
+        }
+        attempts.withRollbackExecutionLock(serviceInstanceId, () -> {
+            assertCommandAllowed(serviceInstanceId, commandId, commandType);
+            attempts.claimDagExecution(serviceInstanceId, commandId, commandType);
+            execution.run();
+            attempts.assertExecutionLockHeld(serviceInstanceId);
+            return null;
+        });
+    }
+
+    public void assertExecutionLockHeld(Integer serviceInstanceId) {
+        attempts.assertExecutionLockHeld(serviceInstanceId);
+    }
+
     public DsUpgradeAttemptEntity beginDeployment(String commandId) {
         DsUpgradeAttemptEntity attempt = attempts.lambdaQuery()
                 .eq(DsUpgradeAttemptEntity::getCommandId, commandId)
@@ -1662,6 +1680,10 @@ public class DsUpgradeService {
         }
         attempts.lockServiceInstance(serviceInstanceId);
         assertCommandAllowed(serviceInstanceId, serviceNode.getCommandId(), serviceNode.getCommandType());
+        if (CommandType.INSTALL_SERVICE.equals(serviceNode.getCommandType())
+                || CommandType.UPGRADE_SERVICE.equals(serviceNode.getCommandType())) {
+            attempts.requirePendingDagCommand(serviceInstanceId, serviceNode.getCommandId(), serviceNode.getCommandType());
+        }
     }
 
     private Integer serviceInstanceId(ServiceNode serviceNode) {
@@ -2052,6 +2074,8 @@ public class DsUpgradeService {
 
     private Map<String, Object> roleIdentity(ClusterServiceRoleInstanceEntity role, String installDir) {
         Map<String, Object> identity = new HashMap<>();
+        identity.put("roleInstanceId", role.getId());
+        identity.put("roleGroupId", role.getRoleGroupId());
         identity.put("roleName", role.getServiceRoleName());
         identity.put("hostname", role.getHostname());
         identity.put("roleType", role.getRoleType() == null ? null : role.getRoleType().name());

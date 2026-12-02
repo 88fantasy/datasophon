@@ -25,6 +25,7 @@ package com.datasophon.api.service.dsupgrade;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -40,10 +41,12 @@ import com.datasophon.api.service.FrameServiceService;
 import com.datasophon.api.service.host.ClusterHostService;
 import com.datasophon.common.enums.CommandType;
 import com.datasophon.dao.entity.ClusterServiceInstanceEntity;
+import com.datasophon.dao.entity.ClusterServiceRoleInstanceEntity;
 import com.datasophon.dao.entity.DsUpgradeAttemptEntity;
 import com.datasophon.dao.entity.FrameServiceEntity;
 import com.datasophon.dao.entity.cmd.ClusterServiceCommandEntity;
 import com.datasophon.dao.enums.CommandState;
+import com.datasophon.dao.enums.RoleType;
 import com.datasophon.dao.enums.ServiceState;
 import com.datasophon.dao.mapper.ClusterServiceInstanceMapper;
 import com.datasophon.dao.mapper.ClusterServiceRoleInstanceMapper;
@@ -58,6 +61,7 @@ import org.apache.ibatis.transaction.jdbc.JdbcTransactionFactory;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Date;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -77,6 +81,8 @@ class DsUpgradeRecoveryTest {
     private static final int INSTANCE = 17;
     private static final int SOURCE = 44;
     private static final int TARGET = 21;
+    private static final int SOURCE_ROLE = 70;
+    private static final int SOURCE_ROLE_GROUP = 80;
     private static final String INSTALL_COMMAND = "install-command";
 
     @Test
@@ -149,14 +155,30 @@ class DsUpgradeRecoveryTest {
     @Test
     void prepareLocksBothDefinitionsInIdOrderAfterLockingTheInstance() throws Exception {
         try (Fixture f = new Fixture()) {
-            f.instance.setFrameServiceId(SOURCE);
-            when(f.frames.selectByIdForUpdate(SOURCE)).thenReturn(definition(SOURCE, "3.4.1", "source-ddl"));
+            f.sourceDefinition();
             f.store.createAfterAdmission(upgrade("upgrade"));
-            var order = inOrder(f.instances, f.frames);
+            var order = inOrder(f.instances, f.roles, f.frames);
             order.verify(f.instances).selectByIdForUpdate(INSTANCE);
+            order.verify(f.roles).selectList(argThat(query -> query.getSqlSegment().endsWith("FOR UPDATE")));
             order.verify(f.frames).selectByIdForUpdate(TARGET);
             order.verify(f.frames).selectByIdForUpdate(SOURCE);
             assertThat(f.store.findActive(INSTANCE).getUpgradeId()).isEqualTo("upgrade");
+        }
+    }
+
+    @Test
+    void prepareRejectsSourceRoleReplacementRebindingOrMoveAfterWorkerPreflight() throws Exception {
+        try (Fixture f = new Fixture()) {
+            f.sourceDefinition();
+            for (ClusterServiceRoleInstanceEntity changed : List.of(
+                    sourceRole(SOURCE_ROLE + 1, "old-master", SOURCE_ROLE_GROUP),
+                    sourceRole(SOURCE_ROLE, "old-master", SOURCE_ROLE_GROUP + 1),
+                    sourceRole(SOURCE_ROLE, "other-master", SOURCE_ROLE_GROUP))) {
+                when(f.roles.selectList(any())).thenReturn(List.of(changed));
+                assertThatThrownBy(() -> f.store.createAfterAdmission(upgrade("upgrade")))
+                        .isInstanceOf(BusinessException.class).hasMessageContaining("源角色快照已变化");
+                assertThat(f.store.findActive(INSTANCE)).isNull();
+            }
         }
     }
 
@@ -175,6 +197,10 @@ class DsUpgradeRecoveryTest {
         attempt.setSourceFrameServiceId(SOURCE);
         attempt.setSourceProgramVersion("3.4.1");
         attempt.setSourceDdlMd5("source-ddl");
+        attempt.setRoleSnapshotJson("""
+                {"source":[{"roleName":"MasterServer","hostname":"old-master","roleType":"MASTER",\
+                "roleInstanceId":%d,"roleGroupId":%d}],"target":[]}
+                """.formatted(SOURCE_ROLE, SOURCE_ROLE_GROUP));
         attempt.setOperationHistoryJson("[{\"operation\":\"INSPECT_SCHEMA\",\"result\":\"SCHEMA_VERSION_READ\"}]");
         attempt.setLastOperation("INSPECT_SCHEMA");
         return attempt;
@@ -216,6 +242,18 @@ class DsUpgradeRecoveryTest {
         return new FrameServiceEntity().setId(id).setServiceName("DS").setServiceVersion(version).setServiceJsonMd5(md5);
     }
 
+    private static ClusterServiceRoleInstanceEntity sourceRole(int id, String hostname, int groupId) {
+        ClusterServiceRoleInstanceEntity role = new ClusterServiceRoleInstanceEntity();
+        role.setId(id);
+        role.setClusterId(CLUSTER);
+        role.setServiceId(INSTANCE);
+        role.setServiceRoleName("MasterServer");
+        role.setHostname(hostname);
+        role.setRoleType(RoleType.MASTER);
+        role.setRoleGroupId(groupId);
+        return role;
+    }
+
     private static class Fixture implements AutoCloseable {
 
         private final SqlSession session;
@@ -223,6 +261,7 @@ class DsUpgradeRecoveryTest {
         private final ClusterServiceInstanceMapper instances = mock(ClusterServiceInstanceMapper.class);
         private final FrameServiceMapper frames = mock(FrameServiceMapper.class);
         private final ClusterServiceCommandMapper commands = mock(ClusterServiceCommandMapper.class);
+        private final ClusterServiceRoleInstanceMapper roles = mock(ClusterServiceRoleInstanceMapper.class);
         private final ClusterServiceInstanceEntity instance = new ClusterServiceInstanceEntity();
         private final DsUpgradeAttemptStore store;
         private final DsUpgradeService service;
@@ -241,6 +280,7 @@ class DsUpgradeRecoveryTest {
             MybatisConfiguration configuration = new MybatisConfiguration();
             configuration.setEnvironment(new Environment("recovery", new JdbcTransactionFactory(), db));
             configuration.addMapper(DsUpgradeAttemptMapper.class);
+            configuration.addMapper(ClusterServiceRoleInstanceMapper.class);
             session = new MybatisSqlSessionFactoryBuilder().build(configuration).openSession(true);
             mapper = session.getMapper(DsUpgradeAttemptMapper.class);
 
@@ -254,14 +294,19 @@ class DsUpgradeRecoveryTest {
             DataSource lockSource = mock(DataSource.class);
             AtomicBoolean locked = new AtomicBoolean();
             when(lockSource.getConnection()).thenAnswer(call -> DsUpgradeRollbackLockTest.lockConnection(locked, false));
-            ClusterServiceRoleInstanceMapper roles = mock(ClusterServiceRoleInstanceMapper.class);
             when(roles.selectCount(any())).thenReturn(0L);
+            when(roles.selectList(any())).thenReturn(List.of(sourceRole(SOURCE_ROLE, "old-master", SOURCE_ROLE_GROUP)));
             store = new DsUpgradeAttemptStore(instances, commands, roles, frames, lockSource);
             ReflectionTestUtils.setField(store, "baseMapper", mapper);
             service = new DsUpgradeService(store, mock(ClusterServiceInstanceService.class),
                     mock(ClusterServiceRoleInstanceService.class), mock(ClusterInfoService.class),
                     mock(FrameServiceService.class), mock(FrameServiceRoleService.class), mock(ClusterHostService.class),
                     mock(WorkerCallAdapter.class), mock(ClusterServiceRoleInstanceWebuisService.class));
+        }
+
+        private void sourceDefinition() {
+            instance.setFrameServiceId(SOURCE);
+            when(frames.selectByIdForUpdate(SOURCE)).thenReturn(definition(SOURCE, "3.4.1", "source-ddl"));
         }
 
         private void installCommand(CommandState state) {

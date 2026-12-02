@@ -34,6 +34,7 @@ import com.datasophon.api.service.cmd.ClusterServiceCommandHostCommandService;
 import com.datasophon.api.service.cmd.ClusterServiceCommandHostService;
 import com.datasophon.api.service.cmd.ClusterServiceCommandService;
 import com.datasophon.api.service.dag.DAGService;
+import com.datasophon.api.service.dsupgrade.DsUpgradeAttemptStore.ExecutionLockException;
 import com.datasophon.common.Constants;
 import com.datasophon.common.command.dag.DAGExecCommand;
 import com.datasophon.common.enums.HookType;
@@ -42,6 +43,8 @@ import com.datasophon.dao.entity.cmd.ClusterServiceCommandEntity;
 import com.datasophon.dao.entity.cmd.ClusterServiceCommandHostCommandEntity;
 import com.datasophon.dao.entity.cmd.ClusterServiceCommandHostEntity;
 import com.datasophon.dao.enums.CommandState;
+
+import org.apache.commons.lang3.exception.ExceptionUtils;
 
 import java.util.Arrays;
 import java.util.List;
@@ -116,8 +119,9 @@ public class DAGExecutor {
 
             @Override
             public void onNodeFail(NodeDefinition node, Throwable throwable) {
-                boolean ignore = throwable instanceof ServiceRoleExecutor.ServiceRoleExecException
-                        && throwable.getCause() == null;
+                boolean ignore = isExecutionLockFailure(throwable)
+                        || (throwable instanceof ServiceRoleExecutor.ServiceRoleExecException
+                                && throwable.getCause() == null);
                 if (!ignore) {
                     ServiceNode serviceNode = JSONObject.parseObject((String) node.getNodeConfig(), ServiceNode.class);
                     log.info("更新{}{}的状态为{}",
@@ -129,6 +133,9 @@ public class DAGExecutor {
 
             @Override
             public void onNodeCancel(NodeDefinition node, Throwable throwable) {
+                if (isExecutionLockFailure(throwable)) {
+                    return;
+                }
                 ServiceNode serviceNode = JSONObject.parseObject((String) node.getNodeConfig(), ServiceNode.class);
                 log.info("更新{}{}的状态为{}",
                         serviceNode.getCommandType().getCommandName(Constants.CN),
@@ -137,6 +144,10 @@ public class DAGExecutor {
             }
         });
         return dag;
+    }
+
+    private static boolean isExecutionLockFailure(Throwable throwable) {
+        return ExceptionUtils.indexOfType(throwable, ExecutionLockException.class) >= 0;
     }
 
     private void updateCmdState(ServiceNode serviceNode, CommandState commandState) {

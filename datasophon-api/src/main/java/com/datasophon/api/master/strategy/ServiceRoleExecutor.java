@@ -36,6 +36,7 @@ import com.datasophon.api.master.handler.service.ServiceStatusHandler;
 import com.datasophon.api.service.ClusterServiceRoleGroupConfigService;
 import com.datasophon.api.service.ClusterServiceRoleInstanceService;
 import com.datasophon.api.service.cmd.ClusterServiceCommandHostCommandService;
+import com.datasophon.api.service.dsupgrade.DsUpgradeAttemptStore.ExecutionLockException;
 import com.datasophon.api.utils.CommonUtils;
 import com.datasophon.api.utils.ServiceCommandUtils;
 import com.datasophon.api.utils.ServiceConfigUtils;
@@ -88,6 +89,11 @@ public class ServiceRoleExecutor {
     private final ClusterServiceRoleGroupConfigService roleGroupConfigService;
 
     public void execute(ServiceNode serviceNode) {
+        execute(serviceNode, () -> {
+        });
+    }
+
+    public void execute(ServiceNode serviceNode, Runnable executionCheck) {
         List<Pair<String, List<ServiceRoleInfo>>> tasks = new ArrayList<>();
         if (STOP_SERVICE.equals(serviceNode.getCommandType())) {
             tasks.add(new Pair<>("worker", serviceNode.getWorkerRoles()));
@@ -110,7 +116,7 @@ public class ServiceRoleExecutor {
                         serviceNode.getCommandType().getCommandName(Constants.CN),
                         serviceNode.getServiceName(),
                         pair.getKey());
-                doExecServiceRoles(serviceNode, roles);
+                doExecServiceRoles(serviceNode, roles, executionCheck);
             }
         }
     }
@@ -120,7 +126,7 @@ public class ServiceRoleExecutor {
         serviceRoleInfo.setEnableRangerPlugin(isEnableRangerPlugin(serviceRoleInfo));
     }
 
-    private void doExecServiceRoles(ServiceNode serviceNode, List<ServiceRoleInfo> roles) {
+    private void doExecServiceRoles(ServiceNode serviceNode, List<ServiceRoleInfo> roles, Runnable executionCheck) {
         ServiceRoleInfo currentRole = null;
         try {
             List<String> sortedRoles = getSortedRoleNames(serviceNode.getCommandType(), roles);
@@ -136,7 +142,7 @@ public class ServiceRoleExecutor {
                 int successCount = 0;
                 for (ServiceRoleInfo role : roleList) {
                     currentRole = role;
-                    result = execServiceRole(role);
+                    result = execServiceRole(role, executionCheck);
                     if (!result.isSuccess()) {
                         break;
                     }
@@ -154,7 +160,9 @@ public class ServiceRoleExecutor {
                                 role.getHostname(), role.getCommandType().getCommandName(Constants.CN),
                                 role.getParentName(), role.getName());
                         currentRole = role;
+                        executionCheck.run();
                         lastResult = handler.handlerRequest(role);
+                        executionCheck.run();
                         if (!lastResult.isSuccess()) {
                             log.info("主机{}, {} {}状态检查返回失败，执行返回信息为：{}",
                                     role.getHostname(), role.getParentName(), role.getName(), lastResult.getExecOut());
@@ -164,6 +172,7 @@ public class ServiceRoleExecutor {
                         } else {
                             getCommandPostAction(role).run();
                         }
+                        executionCheck.run();
                         ServiceCommandUtils.handleCommandResult(role.getHostCommandId(),
                                 lastResult.getExecResult(), lastResult.getExecOut());
                     }
@@ -235,7 +244,7 @@ public class ServiceRoleExecutor {
         return sortedRoles;
     }
 
-    private ExecResult execServiceRole(ServiceRoleInfo serviceRoleInfo) {
+    private ExecResult execServiceRole(ServiceRoleInfo serviceRoleInfo, Runnable executionCheck) {
         prepareRoleInfo(serviceRoleInfo);
         ClusterServiceRoleInstanceEntity serviceRoleInstance = roleInstanceService.getOneServiceRole(
                 serviceRoleInfo.getName(), serviceRoleInfo.getHostname(), serviceRoleInfo.getClusterId());
@@ -244,30 +253,32 @@ public class ServiceRoleExecutor {
         CommandType type = serviceRoleInfo.getCommandType();
         log.info("开始{}服务{}的{}角色", type.getCommandName(Constants.CN), serviceRoleInfo.getParentName(), serviceRoleInfo.getName());
 
-        ExecResult execResult = switch (type) {
+        Callable<ExecResult> operation = switch (type) {
             case INSTALL_SERVICE ->
-                doServiceAction(serviceRoleInfo, () -> ServiceLifecycleUtils.startInstallService(serviceRoleInfo));
+                () -> ServiceLifecycleUtils.startInstallService(serviceRoleInfo);
             case START_SERVICE ->
-                doServiceAction(serviceRoleInfo, () -> ServiceLifecycleUtils.startService(serviceRoleInfo, needReConfig));
+                () -> ServiceLifecycleUtils.startService(serviceRoleInfo, needReConfig);
             case START_WITH_CONFIG ->
-                doServiceAction(serviceRoleInfo, () -> ServiceLifecycleUtils.startService(serviceRoleInfo, true));
+                () -> ServiceLifecycleUtils.startService(serviceRoleInfo, true);
             case STOP_SERVICE ->
-                doServiceAction(serviceRoleInfo, () -> ServiceLifecycleUtils.stopService(serviceRoleInfo));
+                () -> ServiceLifecycleUtils.stopService(serviceRoleInfo);
             case RESTART_SERVICE ->
-                doServiceAction(serviceRoleInfo, () -> ServiceLifecycleUtils.restartService(serviceRoleInfo, needReConfig));
+                () -> ServiceLifecycleUtils.restartService(serviceRoleInfo, needReConfig);
             case RESTART_WITH_CONFIG ->
-                doServiceAction(serviceRoleInfo, () -> ServiceLifecycleUtils.restartService(serviceRoleInfo, true));
+                () -> ServiceLifecycleUtils.restartService(serviceRoleInfo, true);
             case UPGRADE_SERVICE ->
-                doServiceAction(serviceRoleInfo, () -> ServiceLifecycleUtils.upgradeService(serviceRoleInfo));
+                () -> ServiceLifecycleUtils.upgradeService(serviceRoleInfo);
             default -> throw new BusinessException(String.format("unknown cmd type: %s of srv %s in host %s{}",
                     serviceRoleInfo.getCommandType().getCommandName(Constants.CN),
                     serviceRoleInfo.getName(), serviceRoleInfo.getHostname()));
         };
+        ExecResult execResult = doServiceAction(serviceRoleInfo, operation, executionCheck);
 
         log.info("完成{}服务{}的{}角色, 执行结果：{}, 信息：{}",
                 type.getCommandName(Constants.CN), serviceRoleInfo.getParentName(), serviceRoleInfo.getName(),
                 execResult.isSuccess() ? "成功" : "失败", execResult.getExecOut());
 
+        executionCheck.run();
         boolean needTellResult = !execResult.isSuccess() || !DELAY_ACTION_COMMAND_TYPES.contains(type);
         if (needTellResult) {
             ServiceCommandUtils.handleCommandResult(serviceRoleInfo.getHostCommandId(),
@@ -328,17 +339,21 @@ public class ServiceRoleExecutor {
                 clusterId, serviceName, "enable" + serviceName + "Plugin"));
     }
 
-    private ExecResult doServiceAction(ServiceRoleInfo srvInfo, Callable<ExecResult> callable) {
+    private ExecResult doServiceAction(ServiceRoleInfo srvInfo, Callable<ExecResult> callable, Runnable executionCheck) {
         try {
             log.info("{} {} in host {}", srvInfo.getCommandType().getCommandName(Constants.CN),
                     srvInfo.getName(), srvInfo.getHostname());
+            executionCheck.run();
             ExecResult execResult = callable.call();
+            executionCheck.run();
             if (execResult.isSuccess() && !DELAY_ACTION_COMMAND_TYPES.contains(srvInfo.getCommandType())) {
                 log.info("在host {} {} {} 成功, 开始执行后置逻辑",
                         srvInfo.getHostname(), srvInfo.getCommandType().getCommandName(Constants.CN), srvInfo.getName());
                 getCommandPostAction(srvInfo).run();
             }
             return execResult;
+        } catch (ExecutionLockException e) {
+            throw e;
         } catch (Exception e) {
             log.error(e.getMessage(), e);
             String error = String.format("%s %s失败, 堆栈信息：%s",

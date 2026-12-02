@@ -57,6 +57,7 @@ import com.datasophon.grpc.api.DsUpgradeResult;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.Callable;
 
 import org.springframework.stereotype.Component;
@@ -85,36 +86,42 @@ public class DsServiceLifecycleStrategy implements ServiceLifecycleStrategy {
     }
 
     @Override
-    public void execute(ServiceNode serviceNode) throws Exception {
+    public void execute(ServiceNode serviceNode) {
         if (!supports(serviceNode)) {
             throw new BusinessException("DS 服务生命周期策略不支持该服务节点");
         }
-        ServiceRoleInfo firstRole = firstRole(serviceNode);
-        Integer serviceInstanceId = firstRole == null ? null : firstRole.getServiceInstanceId();
-        dsUpgradeService.assertCommandAllowed(serviceInstanceId, serviceNode.getCommandId(),
-                serviceNode.getCommandType());
+        List<ServiceRoleInfo> roles = orderedRoles(serviceNode, false);
+        Integer serviceInstanceId = roles.isEmpty() ? null : roles.getFirst().getServiceInstanceId();
+        if (serviceInstanceId == null || roles.stream().anyMatch(role -> !Objects.equals(serviceInstanceId, role.getServiceInstanceId()))) {
+            throw new BusinessException("DS 服务节点的角色必须属于同一个服务实例");
+        }
+        dsUpgradeService.executeWithInstanceLock(serviceInstanceId, serviceNode.getCommandId(), serviceNode.getCommandType(),
+                () -> executeLocked(serviceNode, serviceInstanceId, roles));
+    }
 
+    private void executeLocked(ServiceNode serviceNode, Integer serviceInstanceId, List<ServiceRoleInfo> roles) {
         if (INSTALL_SERVICE.equals(serviceNode.getCommandType()) || UPGRADE_SERVICE.equals(serviceNode.getCommandType())) {
             executeDeployment(serviceNode);
             return;
         }
 
-        boolean reservedOperatorStop = STOP_SERVICE.equals(serviceNode.getCommandType()) && firstRole != null
+        boolean reservedOperatorStop = STOP_SERVICE.equals(serviceNode.getCommandType())
                 && dsUpgradeService.operatorStopAttempt(serviceInstanceId, serviceNode.getCommandId()) != null;
-        for (ServiceRoleInfo role : orderedRoles(serviceNode, false)) {
+        for (ServiceRoleInfo role : roles) {
             if (!reservedOperatorStop) {
                 role.setUpgradeId(null);
                 role.setExpectedPackageSha256(null);
             }
         }
-        serviceRoleExecutor.execute(serviceNode);
+        serviceRoleExecutor.execute(serviceNode, () -> dsUpgradeService.assertExecutionLockHeld(serviceInstanceId));
         if (reservedOperatorStop) {
             dsUpgradeService.finishOperatorStop(serviceInstanceId, serviceNode.getCommandId());
         }
     }
 
-    private void executeDeployment(ServiceNode serviceNode) throws Exception {
+    private void executeDeployment(ServiceNode serviceNode) {
         DsUpgradeAttemptEntity attempt = dsUpgradeService.beginDeployment(serviceNode.getCommandId());
+        assertExecutionLockHeld(attempt);
         boolean upgrade = "UPGRADE".equals(attempt.getOperationKind());
         if (upgrade != UPGRADE_SERVICE.equals(serviceNode.getCommandType())) {
             throw new BusinessException("DS 服务节点命令与持久化尝试类型不一致");
@@ -192,6 +199,7 @@ public class DsServiceLifecycleStrategy implements ServiceLifecycleStrategy {
 
         for (ServiceRoleInfo role : targetRoles) {
             role.setCommandType(serviceNode.getCommandType());
+            assertExecutionLockHeld(attempt);
             boolean createsRoleRow;
             try {
                 createsRoleRow = dsUpgradeService.beginTargetRoleMetadataSave(attempt, role);
@@ -199,6 +207,7 @@ public class DsServiceLifecycleStrategy implements ServiceLifecycleStrategy {
                 dsUpgradeService.stopWithFailure(upgradeId, true, "TARGET_ROLE_METADATA_CREATE", "INDETERMINATE");
                 throw e;
             }
+            assertExecutionLockHeld(attempt);
             try {
                 ServiceCommandUtils.saveServiceInstallInfo(role);
             } catch (RuntimeException e) {
@@ -210,11 +219,13 @@ public class DsServiceLifecycleStrategy implements ServiceLifecycleStrategy {
                 }
                 throw new BusinessException("DS 目标角色元数据写入结果不确定，阻断后续阶段");
             }
+            assertExecutionLockHeld(attempt);
             if (createsRoleRow) {
                 dsUpgradeService.recordTargetRoleMetadataCreated(attempt, role);
             }
             ServiceCommandUtils.updateServiceRoleState(role.getCommandType(), role.getName(), role.getHostname(),
                     role.getClusterId(), com.datasophon.dao.enums.ServiceRoleState.RUNNING);
+            assertExecutionLockHeld(attempt);
             ServiceCommandUtils.handleCommandResult(role.getHostCommandId(), true, "success");
         }
         dsUpgradeService.finish(upgradeId, DsUpgradePhase.STARTING_TARGET,
@@ -237,8 +248,10 @@ public class DsServiceLifecycleStrategy implements ServiceLifecycleStrategy {
             boolean client = role.getRoleType() == ServiceRoleType.CLIENT;
             dsUpgradeService.recordOperation(attempt.getUpgradeId(), "STOP_OLD_ROLE", role.getHostname(),
                     role.getName(), "IN_PROGRESS", null);
+            assertExecutionLockHeld(attempt);
             try {
                 ExecResult result = ServiceLifecycleUtils.stopService(role);
+                assertExecutionLockHeld(attempt);
                 boolean stopped = client || (result != null && result.isSuccess()
                         && "DS_STOP_VERIFIED".equals(result.getExecOut()));
                 dsUpgradeService.recordOperation(attempt.getUpgradeId(), "STOP_OLD_ROLE", role.getHostname(),
@@ -334,8 +347,10 @@ public class DsServiceLifecycleStrategy implements ServiceLifecycleStrategy {
                                    String operation, Callable<ExecResult> action) {
         dsUpgradeService.recordOperation(attempt.getUpgradeId(), operation,
                 role.getHostname(), role.getName(), "IN_PROGRESS", null);
+        assertExecutionLockHeld(attempt);
         try {
             ExecResult result = action.call();
+            assertExecutionLockHeld(attempt);
             boolean success = result != null && result.isSuccess();
             dsUpgradeService.recordOperation(attempt.getUpgradeId(), operation, role.getHostname(), role.getName(),
                     success ? "SUCCEEDED" : "INDETERMINATE", null);
@@ -368,6 +383,7 @@ public class DsServiceLifecycleStrategy implements ServiceLifecycleStrategy {
                                               String expectedFingerprint, long deadlineSeconds) {
         String op = operation.name();
         dsUpgradeService.recordOperation(attempt.getUpgradeId(), op, hostname, null, "IN_PROGRESS", null);
+        assertExecutionLockHeld(attempt);
         DsUpgradeReply reply;
         try {
             reply = workerCallAdapter.executeDsUpgrade(hostname, request, deadlineSeconds);
@@ -376,6 +392,7 @@ public class DsServiceLifecycleStrategy implements ServiceLifecycleStrategy {
             dsUpgradeService.stopWithFailure(attempt.getUpgradeId(), true, op, "INDETERMINATE");
             throw new BusinessException("DS " + op + " RPC 结果不确定，阻断后续阶段");
         }
+        assertExecutionLockHeld(attempt);
 
         if (reply != null && reply.getResult() == DsUpgradeResult.REJECTED) {
             dsUpgradeService.recordOperation(attempt.getUpgradeId(), op, hostname, null, "REJECTED", reply);
@@ -439,8 +456,7 @@ public class DsServiceLifecycleStrategy implements ServiceLifecycleStrategy {
                 .findFirst().orElseThrow(() -> new BusinessException("DS 服务定义缺少 MasterServer 角色"));
     }
 
-    private ServiceRoleInfo firstRole(ServiceNode node) {
-        List<ServiceRoleInfo> roles = orderedRoles(node, false);
-        return roles.isEmpty() ? null : roles.getFirst();
+    private void assertExecutionLockHeld(DsUpgradeAttemptEntity attempt) {
+        dsUpgradeService.assertExecutionLockHeld(attempt.getServiceInstanceId());
     }
 }
