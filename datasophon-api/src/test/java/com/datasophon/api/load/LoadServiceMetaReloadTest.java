@@ -26,6 +26,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
@@ -43,10 +44,19 @@ import com.datasophon.dao.entity.FrameInfoEntity;
 
 import java.util.List;
 
+import org.h2.jdbcx.JdbcDataSource;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.MockedStatic;
+import org.springframework.aop.framework.ProxyFactory;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.transaction.annotation.AnnotationTransactionAttributeSource;
+import org.springframework.transaction.interceptor.MatchAlwaysTransactionAttributeSource;
+import org.springframework.transaction.interceptor.TransactionInterceptor;
 
 class LoadServiceMetaReloadTest {
 
@@ -130,6 +140,51 @@ class LoadServiceMetaReloadTest {
             assertThat(result.getK8sTotal()).isZero();
             assertThat(result.getErrors()).isEmpty();
         }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void invalidDdlRollsBackOnlyItsOwnTransactionAndDoesNotAbortStartup(boolean startup) throws Exception {
+        JdbcDataSource db = new JdbcDataSource();
+        db.setURL("jdbc:h2:mem:meta-reload-" + java.util.UUID.randomUUID() + ";DB_CLOSE_DELAY=-1");
+        JdbcTemplate jdbc = new JdbcTemplate(db);
+        jdbc.execute("create table loaded_meta(name varchar(64) primary key)");
+        var transactions = new DataSourceTransactionManager(db);
+        DdlMetaService target = mock(DdlMetaService.class);
+        doAnswer(call -> {
+            String name = call.getArgument(2);
+            jdbc.update("insert into loaded_meta(name) values (?)", name);
+            if ("INVALID".equals(name)) {
+                throw new IllegalArgumentException("invalid ddl");
+            }
+            return null;
+        }).when(target).loadServicePhysicalDdl(anyList(), any(), any(), any());
+        ProxyFactory ddlProxy = new ProxyFactory(target);
+        ddlProxy.addAdvice(new TransactionInterceptor(transactions, new MatchAlwaysTransactionAttributeSource()));
+        ReflectionTestUtils.setField(loadServiceMeta, "ddlMetaService", ddlProxy.getProxy());
+        ProxyFactory loaderProxy = new ProxyFactory(loadServiceMeta);
+        loaderProxy.setProxyTargetClass(true);
+        loaderProxy.addAdvice(new TransactionInterceptor(transactions, new AnnotationTransactionAttributeSource()));
+        LoadServiceMeta loader = (LoadServiceMeta) loaderProxy.getProxy();
+        MetaStorage storage = mock(MetaStorage.class);
+        ServiceMetaItem invalid = item("BIGDATA", "INVALID");
+        ServiceMetaItem valid = item("BIGDATA", "HDFS");
+        when(storage.listService(MetaStorage.PHYSICAL)).thenReturn(List.of(invalid, valid));
+        when(storage.listService(MetaStorage.K8S)).thenReturn(List.of());
+        when(storage.getServiceDdL(invalid)).thenReturn("invalid ddl");
+        when(storage.getServiceDdL(valid)).thenReturn("valid ddl");
+        when(frameInfoService.saveFrameIfAbsent("BIGDATA")).thenReturn(new FrameInfoEntity());
+        try (MockedStatic<StorageUtils> mocked = mockStatic(StorageUtils.class)) {
+            mocked.when(StorageUtils::getMetaStorage).thenReturn(storage);
+            if (startup) {
+                loader.run(mock(org.springframework.boot.ApplicationArguments.class));
+            } else {
+                MetaReloadResult result = loader.reloadAllMeta();
+                assertThat(result.getPhysicalLoaded()).isEqualTo(1);
+                assertThat(result.getErrors()).containsExactly("BIGDATA/INVALID: invalid ddl");
+            }
+        }
+        assertThat(jdbc.queryForList("select name from loaded_meta", String.class)).containsExactly("HDFS");
     }
 
     private ServiceMetaItem item(String framework, String serviceName) {

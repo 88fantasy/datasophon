@@ -45,6 +45,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
@@ -69,7 +70,7 @@ public class LoadServiceMeta implements ApplicationRunner {
     private DdlMetaService ddlMetaService;
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public void run(ApplicationArguments args) {
         reloadAllMeta();
     }
@@ -79,7 +80,7 @@ public class LoadServiceMeta implements ApplicationRunner {
      *
      * @return 本次加载的统计与单服务错误信息；无可用存储时返回跳过结果
      */
-    @Transactional(rollbackFor = Exception.class)
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public MetaReloadResult reloadAllMeta() {
         MetaReloadResult result = new MetaReloadResult();
         List<ClusterInfoEntity> clusters = clusterInfoService.list();
