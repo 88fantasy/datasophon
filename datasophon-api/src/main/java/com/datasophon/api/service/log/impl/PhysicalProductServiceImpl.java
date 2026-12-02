@@ -7,6 +7,7 @@ import com.datasophon.api.load.GlobalVariables;
 import com.datasophon.api.service.ClusterInfoService;
 import com.datasophon.api.service.ClusterServiceInstanceService;
 import com.datasophon.api.service.FrameServiceRoleService;
+import com.datasophon.api.service.frame.ServiceDefinitionResolver;
 import com.datasophon.api.service.log.PhysicalProductService;
 import com.datasophon.common.Constants;
 import com.datasophon.common.command.GetLogCommand;
@@ -52,22 +53,18 @@ public class PhysicalProductServiceImpl implements PhysicalProductService {
     @Autowired
     private WorkerCommandClient workerCommandClient;
 
+    @Autowired
+    private ServiceDefinitionResolver serviceDefinitionResolver;
+
     @Override
     public String getPhysicalServiceRoleRuntimeLog(ServiceRoleLogQueryDTO dto) throws Exception {
-        ClusterInfoEntity clusterInfo = clusterInfoService.getById(dto.getClusterId());
+        ClusterServiceInstanceEntity instance = serviceInstanceService
+                .getServiceInstanceByClusterIdAndServiceName(dto.getClusterId(), dto.getServiceName());
         FrameServiceRoleEntity serviceRole;
-        if ("DS".equalsIgnoreCase(dto.getServiceName())) {
-            ClusterServiceInstanceEntity instance = serviceInstanceService
-                    .getServiceInstanceByClusterIdAndServiceName(dto.getClusterId(), dto.getServiceName());
-            if (instance == null || instance.getFrameServiceId() == null) {
-                throw new BusinessException("DS 实例缺少绑定版本定义，拒绝使用最新定义读取日志");
-            }
-            serviceRole = frameServiceRoleService.getServiceRoleByServiceIdAndServiceRoleName(
-                    instance.getFrameServiceId(), dto.getServiceRoleName());
-            if (serviceRole == null) {
-                throw new BusinessException("DS 绑定版本缺少角色定义，无法读取日志");
-            }
+        if (instance != null) {
+            serviceRole = serviceDefinitionResolver.resolveRoleForInstance(instance, dto.getServiceRoleName());
         } else {
+            ClusterInfoEntity clusterInfo = clusterInfoService.getById(dto.getClusterId());
             serviceRole = frameServiceRoleService.getServiceRoleByFrameCodeAndServiceRoleName(
                     clusterInfo.getClusterFrame(), dto.getServiceRoleName());
         }

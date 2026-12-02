@@ -29,6 +29,9 @@ import static org.mockito.Mockito.*;
 import com.datasophon.api.exceptions.BusinessHintException;
 import com.datasophon.api.service.*;
 import com.datasophon.api.service.impl.FrameServiceServiceImpl;
+import com.datasophon.common.storage.MetaStorage;
+import com.datasophon.common.storage.PackageStorage;
+import com.datasophon.common.storage.StorageUtils;
 import com.datasophon.dao.entity.*;
 import com.datasophon.dao.mapper.DsUpgradeAttemptMapper;
 import com.datasophon.dao.mapper.FrameServiceMapper;
@@ -98,7 +101,11 @@ class DsVersionedDdlPersistenceTest {
             Wrapper<FrameServiceEntity> query = inv.getArgument(0);
             String sql = query.getSqlSegment();
             Map<String, Object> params = ((com.baomidou.mybatisplus.core.conditions.AbstractWrapper<?, ?, ?>) query).getParamNameValuePairs();
-            return services.values().stream().filter(e -> !sql.contains("service_version") || params.containsValue(e.getServiceVersion())).toList();
+            return services.values().stream()
+                    .filter(e -> !sql.contains("service_name")
+                            || params.values().stream().anyMatch(v -> v != null && e.getServiceName().equalsIgnoreCase(String.valueOf(v))))
+                    .filter(e -> !sql.contains("service_version") || params.containsValue(e.getServiceVersion()))
+                    .toList();
         });
         when(mapper.selectById(any(java.io.Serializable.class))).thenAnswer(inv -> services.get(inv.getArgument(0)));
         doAnswer(inv -> services.get(inv.getArgument(0))).when(mapper).selectByIdForUpdate(any(java.io.Serializable.class));
@@ -193,13 +200,76 @@ class DsVersionedDdlPersistenceTest {
     }
 
     @Test
-    void otherServicesRetainExistingInPlaceUpdateBehavior() {
-        String first = targetDdl.replace("\"DS\"", "\"OTHER\"");
-        FrameServiceEntity old = loader.loadServicePhysicalDdl(List.of(), frame, "OTHER", first.replace("3.4.3", "3.4.1"));
-        FrameServiceEntity updated = loader.loadServicePhysicalDdl(List.of(), frame, "OTHER", first);
-        assertEquals(old.getId(), updated.getId());
-        assertEquals(1, services.size());
-        assertEquals("3.4.3", updated.getServiceVersion());
+    void anyPhysicalServiceLoadsMultipleVersionsWithoutOverwritingAndPreservesBoundInstance() {
+        String apisixV1Ddl = targetDdl.replace("\"DS\"", "\"APISIX\"")
+                .replace("apache-dolphinscheduler-3.4.3-bin", "apisix-3.8.0")
+                .replace("3.4.3", "3.8.0");
+        String apisixV2Ddl = targetDdl.replace("\"DS\"", "\"APISIX\"")
+                .replace("apache-dolphinscheduler-3.4.3-bin", "apisix-3.11.0")
+                .replace("3.4.3", "3.11.0");
+        FrameServiceEntity dsV1 = loader.loadServicePhysicalDdl(List.of(), frame, "DS", targetDdl.replace("3.4.3", "3.4.1"));
+        FrameServiceEntity apisixV1 = loader.loadServicePhysicalDdl(List.of(), frame, "APISIX", apisixV1Ddl);
+
+        ClusterInfoEntity cluster = new ClusterInfoEntity();
+        cluster.setId(1);
+        cluster.setClusterFrame(frame.getFrameCode());
+        ClusterServiceInstanceEntity apisixInstance = new ClusterServiceInstanceEntity();
+        apisixInstance.setId(35);
+        apisixInstance.setServiceName("APISIX");
+        apisixInstance.setFrameServiceId(apisixV1.getId());
+        when(clusters.getClusterByFrameCode(frame.getFrameCode())).thenReturn(List.of(cluster));
+        when(instances.getServiceInstanceByClusterIdAndServiceName(1, "APISIX")).thenReturn(apisixInstance);
+
+        FrameServiceEntity apisixV2 = loader.loadServicePhysicalDdl(List.of(cluster), frame, "APISIX", apisixV2Ddl);
+        FrameServiceEntity dsV2 = loader.loadServicePhysicalDdl(List.of(cluster), frame, "DS", targetDdl);
+
+        assertNotEquals(apisixV1.getId(), apisixV2.getId());
+        assertNotEquals(dsV1.getId(), dsV2.getId());
+        assertEquals(4, services.size());
+        assertEquals("3.8.0", services.get(apisixV1.getId()).getServiceVersion());
+        assertEquals("3.11.0", services.get(apisixV2.getId()).getServiceVersion());
+        assertEquals(apisixV1.getId(), apisixInstance.getFrameServiceId());
+        assertTrue(com.datasophon.api.load.GlobalVariables.getValue(1, "ROOT.APISIX.INSTALL_PATH").endsWith("apisix-3.8.0"));
+    }
+
+    @Test
+    void deletingVersionedDefinitionProtectsSharedPackagesAndSiblingMeta() {
+        String ddlV1 = targetDdl.replace("\"DS\"", "\"APISIX\"").replace("3.4.3", "3.8.0");
+        String ddlV2 = targetDdl.replace("\"DS\"", "\"APISIX\"").replace("3.4.3", "3.11.0")
+                .replace("apache-dolphinscheduler-3.4.3-bin.tar.gz", "apisix-3.11.0.tar.gz")
+                .replace("apache-dolphinscheduler-3.4.3-bin", "apisix-3.11.0");
+        FrameServiceEntity v1 = loader.loadServicePhysicalDdl(List.of(), frame, "APISIX", ddlV1);
+        FrameServiceEntity v2 = loader.loadServicePhysicalDdl(List.of(), frame, "APISIX", ddlV2);
+        // 让另外一个服务也引用 v2 的主包，验证跨定义共享包保护
+        FrameServiceEntity sibling = new FrameServiceEntity()
+                .setId(999)
+                .setFrameCode(frame.getFrameCode())
+                .setServiceName("GATEWAY_MIRROR")
+                .setServiceVersion("1.0.0")
+                .setArch("{\"common\":{\"packageName\":\"apisix-3.11.0.tar.gz\",\"decompressPackageName\":\"apisix-3.11.0\"}}");
+        services.put(sibling.getId(), sibling);
+
+        stubDefinitionDeletion(v2.getId());
+        doAnswer(inv -> {
+            services.remove(inv.getArgument(0));
+            return 1;
+        }).when(mapper).deleteById(eq(v2.getId()));
+
+        MetaStorage metaStorage = mock(MetaStorage.class);
+        PackageStorage packageStorage = mock(PackageStorage.class);
+        try (var storageUtils = mockStatic(StorageUtils.class)) {
+            storageUtils.when(StorageUtils::getMetaStorage).thenReturn(metaStorage);
+            storageUtils.when(StorageUtils::getPackageStorage).thenReturn(packageStorage);
+
+            assertTrue(service.removeById(v2.getId()));
+
+            // 同服务还有 v1，仅删版本路径，不删整个 APISIX 目录
+            verify(metaStorage).removeVersionedPhysicalMeta(frame.getFrameCode(), "APISIX", "3.11.0");
+            verify(metaStorage, never()).removePhysicalMeta(frame.getFrameCode(), "APISIX");
+            // apisix-3.11.0.tar.gz 仍被 sibling 引用，不得删除
+            verify(packageStorage, never()).deletePackage("apisix-3.11.0.tar.gz");
+        }
+        assertNotNull(services.get(v1.getId()));
     }
 
     @Test

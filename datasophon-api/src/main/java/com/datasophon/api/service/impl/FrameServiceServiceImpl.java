@@ -28,6 +28,10 @@ import com.datasophon.api.service.FrameServiceRoleService;
 import com.datasophon.api.service.FrameServiceService;
 import com.datasophon.api.service.ddl.DdlMetaService;
 import com.datasophon.common.Constants;
+import com.datasophon.common.model.ArchInfo;
+import com.datasophon.common.storage.MetaStorage;
+import com.datasophon.common.storage.PackageStorage;
+import com.datasophon.common.storage.StorageUtils;
 import com.datasophon.common.utils.Result;
 import com.datasophon.dao.entity.ClusterInfoEntity;
 import com.datasophon.dao.entity.ClusterServiceInstanceEntity;
@@ -41,6 +45,7 @@ import com.datasophon.dao.mapper.DsUpgradeAttemptMapper;
 import com.datasophon.dao.mapper.FrameInfoMapper;
 import com.datasophon.dao.mapper.FrameServiceMapper;
 
+import org.apache.commons.lang3.StringUtils;
 import org.apache.hadoop.util.VersionUtil;
 
 import java.io.Serializable;
@@ -50,8 +55,11 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 import org.springframework.beans.factory.annotation.Autowired;
@@ -59,12 +67,16 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.alibaba.fastjson2.JSON;
+import com.alibaba.fastjson2.TypeReference;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 
 import cn.hutool.core.collection.CollectionUtil;
+import lombok.extern.slf4j.Slf4j;
 
+@Slf4j
 @Service("frameServiceService")
 public class FrameServiceServiceImpl extends ServiceImpl<FrameServiceMapper, FrameServiceEntity> implements FrameServiceService {
 
@@ -259,6 +271,103 @@ public class FrameServiceServiceImpl extends ServiceImpl<FrameServiceMapper, Fra
         }
         // 删除配置
         frameServiceRoleService.lambdaUpdate().eq(FrameServiceRoleEntity::getServiceId, id).remove();
-        return super.removeById(id);
+        boolean removed = super.removeById(id);
+        if (removed) {
+            cleanupUnusedStorageAssets(serviceEntity);
+        }
+        return removed;
+    }
+
+    private void cleanupUnusedStorageAssets(FrameServiceEntity removedEntity) {
+        List<FrameServiceEntity> rawRemaining = this.lambdaQuery()
+                .ne(FrameServiceEntity::getId, removedEntity.getId())
+                .list();
+        List<FrameServiceEntity> remaining = rawRemaining == null
+                ? Collections.emptyList()
+                : rawRemaining.stream()
+                        .filter(other -> !Objects.equals(removedEntity.getId(), other.getId()))
+                        .toList();
+        cleanupUnusedMeta(removedEntity, remaining);
+        cleanupUnusedPackages(removedEntity, remaining);
+    }
+
+    private void cleanupUnusedMeta(FrameServiceEntity removedEntity, List<FrameServiceEntity> remaining) {
+        MetaStorage metaStorage;
+        try {
+            metaStorage = StorageUtils.getMetaStorage();
+        } catch (IllegalStateException e) {
+            log.debug("MetaStorage unavailable when removing frame service {}: {}", removedEntity.getId(), e.getMessage());
+            return;
+        }
+        boolean hasSiblingVersions = remaining.stream()
+                .anyMatch(other -> Objects.equals(removedEntity.getFrameCode(), other.getFrameCode())
+                        && Objects.equals(removedEntity.getServiceName(), other.getServiceName()));
+        try {
+            if (hasSiblingVersions) {
+                if (StringUtils.isNotBlank(removedEntity.getServiceVersion())) {
+                    metaStorage.removeVersionedPhysicalMeta(
+                            removedEntity.getFrameCode(),
+                            removedEntity.getServiceName(),
+                            removedEntity.getServiceVersion());
+                }
+            } else {
+                metaStorage.removePhysicalMeta(removedEntity.getFrameCode(), removedEntity.getServiceName());
+            }
+        } catch (Exception e) {
+            log.warn("清理服务 {} ({}) 元数据失败，保留库删除结果: {}",
+                    removedEntity.getServiceName(), removedEntity.getServiceVersion(), e.getMessage());
+        }
+    }
+
+    private void cleanupUnusedPackages(FrameServiceEntity removedEntity, List<FrameServiceEntity> remaining) {
+        Set<String> candidatePackages = extractPackageNames(removedEntity.getArch());
+        if (candidatePackages.isEmpty()) {
+            return;
+        }
+        PackageStorage packageStorage;
+        try {
+            packageStorage = StorageUtils.getPackageStorage();
+        } catch (IllegalStateException e) {
+            log.debug("PackageStorage unavailable when removing frame service {}: {}", removedEntity.getId(), e.getMessage());
+            return;
+        }
+        Set<String> stillReferencedPackages = new LinkedHashSet<>();
+        for (FrameServiceEntity other : remaining) {
+            stillReferencedPackages.addAll(extractPackageNames(other.getArch()));
+        }
+        for (String pkgName : candidatePackages) {
+            if (stillReferencedPackages.contains(pkgName)) {
+                log.info("安装包 {} 仍被其他服务定义引用，跳过删除", pkgName);
+                continue;
+            }
+            try {
+                packageStorage.deletePackage(pkgName);
+            } catch (Exception e) {
+                log.warn("清理未引用安装包 {} 失败: {}", pkgName, e.getMessage());
+            }
+        }
+    }
+
+    private Set<String> extractPackageNames(String archJson) {
+        if (StringUtils.isBlank(archJson)) {
+            return Collections.emptySet();
+        }
+        try {
+            Map<String, ArchInfo> archMap = JSON.parseObject(archJson, new TypeReference<Map<String, ArchInfo>>() {
+            });
+            if (archMap == null || archMap.isEmpty()) {
+                return Collections.emptySet();
+            }
+            Set<String> packages = new LinkedHashSet<>();
+            for (ArchInfo info : archMap.values()) {
+                if (info != null && StringUtils.isNotBlank(info.getPackageName())) {
+                    packages.add(info.getPackageName().trim());
+                }
+            }
+            return packages;
+        } catch (Exception e) {
+            log.warn("解析服务定义 arch 安装包失败: {}", e.getMessage());
+            return Collections.emptySet();
+        }
     }
 }

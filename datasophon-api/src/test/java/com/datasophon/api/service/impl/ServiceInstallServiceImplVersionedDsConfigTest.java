@@ -83,9 +83,13 @@ class ServiceInstallServiceImplVersionedDsConfigTest {
     }
 
     @Test
-    void preservesLatestDdlConfigSelectionForOtherServices() {
+    void readsInstalledBoundDdlConfigForOtherServicesAndLatestWhenUninstalled() {
         Fixture fixture = new Fixture("KAFKA");
 
+        assertThat(fixture.service.getServiceConfigFromDdl(1, "KAFKA"))
+                .singleElement().extracting(ServiceConfig::getValue).isEqualTo("source-default");
+
+        when(fixture.instances.getServiceInstanceByClusterIdAndServiceName(1, "KAFKA")).thenReturn(null);
         assertThat(fixture.service.getServiceConfigFromDdl(1, "KAFKA"))
                 .singleElement().extracting(ServiceConfig::getValue).isEqualTo("target-default");
     }
@@ -174,7 +178,7 @@ class ServiceInstallServiceImplVersionedDsConfigTest {
     }
 
     @Test
-    void preservesLatestGeneratorCacheForOtherServices() {
+    void savesBoundGeneratorDespiteLatestVersionInGlobalCacheForOtherServices() {
         Fixture fixture = new Fixture("KAFKA");
         fixture.cacheLatestGenerator();
 
@@ -182,9 +186,9 @@ class ServiceInstallServiceImplVersionedDsConfigTest {
 
         ClusterServiceRoleGroupConfig saved = fixture.savedConfig();
         assertAll(
-                () -> assertThat(saved.getConfigFileJson()).contains("target.conf").doesNotContain("source.conf"),
+                () -> assertThat(saved.getConfigFileJson()).contains("source.conf").doesNotContain("target.conf"),
                 () -> assertThat(saved.getConfigFileJson()).contains("live-db"),
-                () -> assertThat(fixture.instance.getLabel()).isEqualTo("KAFKA 3.4.3"));
+                () -> assertThat(fixture.instance.getLabel()).isEqualTo("KAFKA 3.4.1"));
     }
 
     private static ServiceConfig config(String value) {

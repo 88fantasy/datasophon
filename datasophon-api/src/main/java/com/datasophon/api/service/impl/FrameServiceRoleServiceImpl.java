@@ -111,8 +111,27 @@ public class FrameServiceRoleServiceImpl extends ServiceImpl<FrameServiceRoleMap
     @Override
     public FrameServiceRoleEntity getServiceRoleByFrameCodeAndServiceRoleName(String clusterFrame,
                                                                               String serviceRoleName) {
-        return this.getOne(new QueryWrapper<FrameServiceRoleEntity>()
-                .eq(Constants.FRAME_CODE_1, clusterFrame).eq(Constants.SERVICE_ROLE_NAME, serviceRoleName));
+        List<FrameServiceRoleEntity> roles = this.list(new QueryWrapper<FrameServiceRoleEntity>()
+                .eq(Constants.FRAME_CODE_1, clusterFrame)
+                .eq(Constants.SERVICE_ROLE_NAME, serviceRoleName));
+        if (roles == null || roles.isEmpty()) {
+            return null;
+        }
+        if (roles.size() == 1) {
+            return roles.get(0);
+        }
+        FrameServiceRoleEntity best = roles.get(0);
+        FrameServiceEntity bestService = best.getServiceId() == null ? null : frameServiceMapper.selectById(best.getServiceId());
+        for (int i = 1; i < roles.size(); i++) {
+            FrameServiceRoleEntity candidate = roles.get(i);
+            FrameServiceEntity candidateService = candidate.getServiceId() == null ? null : frameServiceMapper.selectById(candidate.getServiceId());
+            if (candidateService != null && (bestService == null
+                    || FrameServiceMapper.compareVersions(candidateService.getServiceVersion(), bestService.getServiceVersion()) > 0)) {
+                best = candidate;
+                bestService = candidateService;
+            }
+        }
+        return best;
     }
 
     @Override
@@ -158,18 +177,18 @@ public class FrameServiceRoleServiceImpl extends ServiceImpl<FrameServiceRoleMap
             return Result.success(list);
         }
         ClusterInfoEntity clusterInfoEntity = clusterInfoMapper.selectById(clusterId);
-        ClusterServiceInstanceEntity instance = "DS".equalsIgnoreCase(serviceName)
-                ? serviceInstanceMapper.selectOne(new QueryWrapper<ClusterServiceInstanceEntity>()
-                        .eq(Constants.CLUSTER_ID, clusterId).eq(Constants.SERVICE_NAME, serviceName))
-                : null;
-        if (instance != null && instance.getFrameServiceId() == null) {
-            throw new BusinessException("DS 实例缺少绑定版本定义，拒绝使用最新定义列出角色");
-        }
-        FrameServiceEntity frameServiceEntity = instance == null
-                ? frameServiceMapper.getServiceByFrameCodeAndServiceName(clusterInfoEntity.getClusterFrame(), serviceName)
-                : frameServiceMapper.selectById(instance.getFrameServiceId());
-        if (instance != null && frameServiceEntity == null) {
-            throw new BusinessException("DS 绑定版本定义不存在，无法列出角色");
+        ClusterServiceInstanceEntity instance = serviceInstanceMapper.selectOne(
+                new QueryWrapper<ClusterServiceInstanceEntity>()
+                        .eq(Constants.CLUSTER_ID, clusterId)
+                        .eq(Constants.SERVICE_NAME, serviceName));
+        FrameServiceEntity frameServiceEntity;
+        if (instance != null && instance.getFrameServiceId() != null) {
+            frameServiceEntity = frameServiceMapper.selectById(instance.getFrameServiceId());
+            if (frameServiceEntity == null) {
+                throw new BusinessException(serviceName + " 绑定版本定义不存在，无法列出角色");
+            }
+        } else {
+            frameServiceEntity = frameServiceMapper.getServiceByFrameCodeAndServiceName(clusterInfoEntity.getClusterFrame(), serviceName);
         }
         List<FrameServiceRoleEntity> list = this.lambdaQuery()
                 .eq(FrameServiceRoleEntity::getServiceId, frameServiceEntity.getId())

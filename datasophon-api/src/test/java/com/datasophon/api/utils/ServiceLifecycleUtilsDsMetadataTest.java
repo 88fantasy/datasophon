@@ -3,13 +3,16 @@ package com.datasophon.api.utils;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.when;
 
-import com.datasophon.api.load.Application;
+import com.datasophon.api.master.service.ServiceRoleConfigDispatcher;
 import com.datasophon.api.master.transport.WorkerCallAdapter;
+import com.datasophon.api.service.ClusterInfoService;
 import com.datasophon.api.service.ClusterServiceInstanceService;
+import com.datasophon.api.service.FrameServiceRoleService;
 import com.datasophon.api.service.FrameServiceService;
+import com.datasophon.api.service.frame.ServiceDefinitionResolver;
+import com.datasophon.api.service.frame.impl.ServiceDefinitionResolverImpl;
 import com.datasophon.api.service.host.ClusterHostService;
 import com.datasophon.common.command.GenerateServiceConfigCommand;
 import com.datasophon.common.utils.ExecResult;
@@ -23,48 +26,56 @@ import java.util.Map;
 
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
-import org.mockito.MockedStatic;
 
 class ServiceLifecycleUtilsDsMetadataTest {
     @Test
-    void dsConfigurationTargetsTheInstalledPackageInsteadOfTheNewestDefinition() throws Exception {
+    void configurationTargetsTheInstalledBoundPackageInsteadOfTheNewestDefinitionForAnyService() {
+        ClusterInfoService clusters = mock(ClusterInfoService.class);
         FrameServiceService definitions = mock(FrameServiceService.class);
         ClusterServiceInstanceService instances = mock(ClusterServiceInstanceService.class);
         ClusterHostService hosts = mock(ClusterHostService.class);
         WorkerCallAdapter worker = mock(WorkerCallAdapter.class);
         ClusterInfoEntity cluster = new ClusterInfoEntity();
+        cluster.setId(1);
         cluster.setClusterFrame("datacluster-physical");
+        when(clusters.getById(1)).thenReturn(cluster);
+
         ClusterServiceRoleInstanceEntity role = new ClusterServiceRoleInstanceEntity();
         role.setServiceId(29);
-        role.setServiceName("DS");
-        role.setServiceRoleName("MasterServer");
-        role.setHostname("old-master");
+        role.setServiceName("APISIX");
+        role.setServiceRoleName("Apisix");
+        role.setHostname("old-gateway");
         ClusterServiceInstanceEntity instance = new ClusterServiceInstanceEntity();
+        instance.setId(29);
+        instance.setClusterId(1);
+        instance.setServiceName("APISIX");
         instance.setFrameServiceId(4);
         when(instances.getById(29)).thenReturn(instance);
-        when(definitions.getById(4)).thenReturn(definition("3.4.1"));
-        when(definitions.getServiceByFrameCodeAndServiceName("datacluster-physical", "DS"))
-                .thenReturn(definition("3.4.3"));
+        when(definitions.getById(4)).thenReturn(definition("3.8.0"));
+        when(definitions.getServiceByFrameCodeAndServiceName("datacluster-physical", "APISIX"))
+                .thenReturn(definition("3.11.0"));
         ClusterHostDO host = new ClusterHostDO();
         host.setCpuArchitecture("amd64");
-        when(hosts.getClusterHostByHostname("old-master")).thenReturn(host);
+        when(hosts.getClusterHostByHostname("old-gateway")).thenReturn(host);
         ArgumentCaptor<GenerateServiceConfigCommand> command = ArgumentCaptor.forClass(GenerateServiceConfigCommand.class);
-        when(worker.configureServiceRole(eq("old-master"), command.capture())).thenReturn(ExecResult.success("configured"));
-        try (MockedStatic<Application> application = mockStatic(Application.class)) {
-            application.when(() -> Application.getBean(FrameServiceService.class)).thenReturn(definitions);
-            application.when(() -> Application.getBean(ClusterServiceInstanceService.class)).thenReturn(instances);
-            application.when(() -> Application.getBean(ClusterHostService.class)).thenReturn(hosts);
-            application.when(() -> Application.getBean(WorkerCallAdapter.class)).thenReturn(worker);
+        when(worker.configureServiceRole(eq("old-gateway"), command.capture())).thenReturn(ExecResult.success("configured"));
 
-            ServiceLifecycleUtils.configServiceRoleInstance(cluster, Map.of(), role);
+        ServiceDefinitionResolver resolver = new ServiceDefinitionResolverImpl(
+                clusters, instances, definitions, mock(FrameServiceRoleService.class));
+        ServiceRoleConfigDispatcher dispatcher = new ServiceRoleConfigDispatcher(resolver, instances, hosts, worker);
 
-            assertThat(command.getValue().getPackageName()).isEqualTo("ds-3.4.1.tar.gz");
-            assertThat(command.getValue().getDecompressPackageName()).isEqualTo("ds-3.4.1");
-        }
+        dispatcher.configServiceRoleInstance(cluster, Map.of(), role);
+
+        assertThat(command.getValue().getPackageName()).isEqualTo("apisix-3.8.0.tar.gz");
+        assertThat(command.getValue().getDecompressPackageName()).isEqualTo("apisix-3.8.0");
     }
 
     private FrameServiceEntity definition(String version) {
-        return new FrameServiceEntity().setArch("{\"amd64\":{\"packageName\":\"ds-" + version
-                + ".tar.gz\",\"decompressPackageName\":\"ds-" + version + "\"}}");
+        return new FrameServiceEntity()
+                .setServiceName("APISIX")
+                .setFrameCode("datacluster-physical")
+                .setServiceVersion(version)
+                .setArch("{\"amd64\":{\"packageName\":\"apisix-" + version
+                        + ".tar.gz\",\"decompressPackageName\":\"apisix-" + version + "\"}}");
     }
 }

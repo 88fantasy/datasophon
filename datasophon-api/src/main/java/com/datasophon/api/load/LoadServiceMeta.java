@@ -25,6 +25,7 @@ package com.datasophon.api.load;
 import com.datasophon.api.service.ClusterInfoService;
 import com.datasophon.api.service.ClusterVariableService;
 import com.datasophon.api.service.FrameInfoService;
+import com.datasophon.api.service.FrameServiceService;
 import com.datasophon.api.service.ddl.DdlMetaService;
 import com.datasophon.common.storage.MetaStorage;
 import com.datasophon.common.storage.StorageUtils;
@@ -32,10 +33,12 @@ import com.datasophon.common.storage.vo.ServiceMetaItem;
 import com.datasophon.dao.entity.ClusterInfoEntity;
 import com.datasophon.dao.entity.ClusterVariable;
 import com.datasophon.dao.entity.FrameInfoEntity;
+import com.datasophon.dao.entity.FrameServiceEntity;
 
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
 
@@ -69,6 +72,9 @@ public class LoadServiceMeta implements ApplicationRunner {
     @Autowired
     private DdlMetaService ddlMetaService;
 
+    @Autowired(required = false)
+    private FrameServiceService frameServiceService;
+
     @Override
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public void run(ApplicationArguments args) {
@@ -96,6 +102,7 @@ public class LoadServiceMeta implements ApplicationRunner {
             result.setMetaStorageAvailable(false);
             return result;
         }
+        Map<String, String> existingPhysicalDigests = snapshotPhysicalDigests();
         List<ServiceMetaItem> physicalDdlItems = metaStorage.listService(MetaStorage.PHYSICAL);
         Map<String, List<ServiceMetaItem>> groupedPhysicalMap = physicalDdlItems.stream().collect(Collectors.groupingBy(ServiceMetaItem::getFramework));
         groupedPhysicalMap.forEach((frameCode, items) -> {
@@ -104,8 +111,9 @@ public class LoadServiceMeta implements ApplicationRunner {
                 result.setPhysicalTotal(result.getPhysicalTotal() + 1);
                 try {
                     String serviceDdl = metaStorage.getServiceDdL(item);
-                    ddlMetaService.loadServicePhysicalDdl(clusters, frameInfo, item.getServiceName(), serviceDdl);
+                    FrameServiceEntity loaded = ddlMetaService.loadServicePhysicalDdl(clusters, frameInfo, item.getServiceName(), serviceDdl);
                     result.setPhysicalLoaded(result.getPhysicalLoaded() + 1);
+                    recordPhysicalDiff(result, existingPhysicalDigests, frameCode, item, loaded);
                 } catch (Exception e) {
                     logger.error("invalid service ddl file: {} {}", frameCode, item.getServiceName(), e);
                     result.getErrors().add(formatError(frameCode, item.getServiceName(), e));
@@ -129,6 +137,45 @@ public class LoadServiceMeta implements ApplicationRunner {
             }
         });
         return result;
+    }
+
+    private Map<String, String> snapshotPhysicalDigests() {
+        if (frameServiceService == null) {
+            return Map.of();
+        }
+        List<FrameServiceEntity> all = frameServiceService.list();
+        if (all == null || all.isEmpty()) {
+            return Map.of();
+        }
+        Map<String, String> digests = new HashMap<>(all.size());
+        for (FrameServiceEntity entity : all) {
+            digests.put(digestKey(entity.getFrameCode(), entity.getServiceName(), entity.getServiceVersion()),
+                    entity.getServiceJsonMd5());
+        }
+        return digests;
+    }
+
+    private void recordPhysicalDiff(MetaReloadResult result,
+                                    Map<String, String> previousDigests,
+                                    String frameCode,
+                                    ServiceMetaItem item,
+                                    FrameServiceEntity loaded) {
+        if (loaded == null) {
+            return;
+        }
+        String key = digestKey(frameCode, loaded.getServiceName(), loaded.getServiceVersion());
+        String label = frameCode + "/" + loaded.getServiceName() + "@" + loaded.getServiceVersion();
+        if (!previousDigests.containsKey(key)) {
+            result.getCreated().add(label);
+            previousDigests.put(key, loaded.getServiceJsonMd5());
+        } else if (!Objects.equals(previousDigests.get(key), loaded.getServiceJsonMd5())) {
+            result.getUpdated().add(label);
+            previousDigests.put(key, loaded.getServiceJsonMd5());
+        }
+    }
+
+    private String digestKey(String frameCode, String serviceName, String version) {
+        return frameCode + "/" + serviceName + "@" + version;
     }
 
     private String formatError(String frameCode, String serviceName, Exception exception) {

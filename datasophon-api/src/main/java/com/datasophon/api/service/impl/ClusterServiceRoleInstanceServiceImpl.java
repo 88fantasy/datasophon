@@ -36,6 +36,7 @@ import com.datasophon.api.service.FrameServiceService;
 import com.datasophon.api.service.dsupgrade.DsUpgradeMutationGuard;
 import com.datasophon.api.service.extrepo.ExtRepoInstallDelegateService;
 import com.datasophon.api.service.extrepo.PhysicalProductInstallService;
+import com.datasophon.api.service.frame.ServiceDefinitionResolver;
 import com.datasophon.api.utils.WorkerFanOutUtils;
 import com.datasophon.common.Constants;
 import com.datasophon.common.command.GetLogCommand;
@@ -70,6 +71,7 @@ import java.util.stream.Collectors;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -81,10 +83,8 @@ import com.baomidou.mybatisplus.extension.conditions.query.LambdaQueryChainWrapp
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 
 import cn.hutool.core.util.StrUtil;
-import lombok.RequiredArgsConstructor;
 
 @Service("clusterServiceRoleInstanceService")
-@RequiredArgsConstructor
 public class ClusterServiceRoleInstanceServiceImpl
         extends
             ServiceImpl<ClusterServiceRoleInstanceMapper, ClusterServiceRoleInstanceEntity>
@@ -95,22 +95,16 @@ public class ClusterServiceRoleInstanceServiceImpl
 
     // 注：本类处于多条既有循环依赖链上（rackService→本类→frameService→ddlMetaService→本类 等），
     // 构造器注入下环上的依赖须用 @Lazy 延迟解析打破环。
-    @Lazy
     private final ClusterInfoService clusterInfoService;
 
-    @Lazy
     private final FrameServiceRoleService frameServiceRoleService;
 
-    @Lazy
     private final FrameServiceService frameService;
 
-    @Lazy
     private final ExtRepoInstallDelegateService extRepoInstallDelegateService;
 
-    @Lazy
     private final PhysicalProductInstallService physicalProductActionService;
 
-    @Lazy
     private final ClusterServiceInstanceRoleGroupService roleGroupService;
 
     private final ClusterServiceRoleInstanceMapper roleInstanceMapper;
@@ -119,13 +113,61 @@ public class ClusterServiceRoleInstanceServiceImpl
 
     private final WorkerCommandClient workerCommandClient;
 
-    @Lazy
     private final ClusterAlertHistoryService alertHistoryService;
 
-    @Lazy
     private final ClusterServiceRoleInstanceWebuisService webuisService;
 
     private final DsUpgradeMutationGuard dsUpgradeMutationGuard;
+
+    private final ServiceDefinitionResolver serviceDefinitionResolver;
+
+    public ClusterServiceRoleInstanceServiceImpl(
+                                                 @Lazy ClusterInfoService clusterInfoService,
+                                                 @Lazy FrameServiceRoleService frameServiceRoleService,
+                                                 @Lazy FrameServiceService frameService,
+                                                 @Lazy ExtRepoInstallDelegateService extRepoInstallDelegateService,
+                                                 @Lazy PhysicalProductInstallService physicalProductActionService,
+                                                 @Lazy ClusterServiceInstanceRoleGroupService roleGroupService,
+                                                 ClusterServiceRoleInstanceMapper roleInstanceMapper,
+                                                 ClusterServiceInstanceMapper serviceInstanceMapper,
+                                                 WorkerCommandClient workerCommandClient,
+                                                 @Lazy ClusterAlertHistoryService alertHistoryService,
+                                                 @Lazy ClusterServiceRoleInstanceWebuisService webuisService,
+                                                 DsUpgradeMutationGuard dsUpgradeMutationGuard) {
+        this(clusterInfoService, frameServiceRoleService, frameService, extRepoInstallDelegateService,
+                physicalProductActionService, roleGroupService, roleInstanceMapper, serviceInstanceMapper,
+                workerCommandClient, alertHistoryService, webuisService, dsUpgradeMutationGuard, null);
+    }
+
+    @Autowired
+    public ClusterServiceRoleInstanceServiceImpl(
+                                                 @Lazy ClusterInfoService clusterInfoService,
+                                                 @Lazy FrameServiceRoleService frameServiceRoleService,
+                                                 @Lazy FrameServiceService frameService,
+                                                 @Lazy ExtRepoInstallDelegateService extRepoInstallDelegateService,
+                                                 @Lazy PhysicalProductInstallService physicalProductActionService,
+                                                 @Lazy ClusterServiceInstanceRoleGroupService roleGroupService,
+                                                 ClusterServiceRoleInstanceMapper roleInstanceMapper,
+                                                 ClusterServiceInstanceMapper serviceInstanceMapper,
+                                                 WorkerCommandClient workerCommandClient,
+                                                 @Lazy ClusterAlertHistoryService alertHistoryService,
+                                                 @Lazy ClusterServiceRoleInstanceWebuisService webuisService,
+                                                 DsUpgradeMutationGuard dsUpgradeMutationGuard,
+                                                 @Lazy ServiceDefinitionResolver serviceDefinitionResolver) {
+        this.clusterInfoService = clusterInfoService;
+        this.frameServiceRoleService = frameServiceRoleService;
+        this.frameService = frameService;
+        this.extRepoInstallDelegateService = extRepoInstallDelegateService;
+        this.physicalProductActionService = physicalProductActionService;
+        this.roleGroupService = roleGroupService;
+        this.roleInstanceMapper = roleInstanceMapper;
+        this.serviceInstanceMapper = serviceInstanceMapper;
+        this.workerCommandClient = workerCommandClient;
+        this.alertHistoryService = alertHistoryService;
+        this.webuisService = webuisService;
+        this.dsUpgradeMutationGuard = dsUpgradeMutationGuard;
+        this.serviceDefinitionResolver = serviceDefinitionResolver;
+    }
 
     @Override
     public List<ClusterServiceRoleInstanceEntity> listStoppedServiceRoleListByHostnameAndClusterId(String hostname, Integer clusterId) {
@@ -187,19 +229,20 @@ public class ClusterServiceRoleInstanceServiceImpl
     @Override
     public Result getLog(Integer serviceRoleInstanceId) throws Exception {
         ClusterServiceRoleInstanceEntity roleInstance = this.getById(serviceRoleInstanceId);
-        ClusterInfoEntity clusterInfo = clusterInfoService.getById(roleInstance.getClusterId());
+        ClusterServiceInstanceEntity instance = roleInstance.getServiceId() == null
+                ? null
+                : serviceInstanceMapper.selectById(roleInstance.getServiceId());
         FrameServiceRoleEntity serviceRole;
-        if ("DS".equalsIgnoreCase(roleInstance.getServiceName())) {
-            ClusterServiceInstanceEntity instance = serviceInstanceMapper.selectById(roleInstance.getServiceId());
-            if (instance == null || instance.getFrameServiceId() == null) {
-                throw new BusinessException("DS 实例缺少绑定版本定义，拒绝使用最新定义读取日志");
-            }
+        if (instance != null && serviceDefinitionResolver != null) {
+            serviceRole = serviceDefinitionResolver.resolveRoleForInstance(instance, roleInstance.getServiceRoleName());
+        } else if (instance != null && instance.getFrameServiceId() != null) {
             serviceRole = frameServiceRoleService.getServiceRoleByServiceIdAndServiceRoleName(
                     instance.getFrameServiceId(), roleInstance.getServiceRoleName());
             if (serviceRole == null) {
-                throw new BusinessException("DS 绑定版本缺少角色定义，无法读取日志");
+                throw new BusinessException(roleInstance.getServiceName() + " 绑定版本缺少角色定义，无法读取日志");
             }
         } else {
+            ClusterInfoEntity clusterInfo = clusterInfoService.getById(roleInstance.getClusterId());
             serviceRole = frameServiceRoleService.getServiceRoleByFrameCodeAndServiceRoleName(
                     clusterInfo.getClusterFrame(), roleInstance.getServiceRoleName());
         }

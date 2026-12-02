@@ -22,6 +22,7 @@
 
 package com.datasophon.dao.mapper;
 
+import com.datasophon.common.utils.SemanticVersionUtils;
 import com.datasophon.dao.entity.FrameServiceEntity;
 
 import org.apache.hadoop.util.VersionUtil;
@@ -52,8 +53,18 @@ public interface FrameServiceMapper extends BaseMapper<FrameServiceEntity> {
         List<FrameServiceEntity> list = selectList(Wrappers.<FrameServiceEntity>lambdaQuery()
                 .eq(FrameServiceEntity::getFrameCode, clusterFrame)
                 .eq(FrameServiceEntity::getServiceName, serviceName));
-        list.sort((s1, s2) -> VersionUtil.compareVersions(s1.getServiceVersion(), s2.getServiceVersion()));
+        if (list == null || list.isEmpty()) {
+            return null;
+        }
+        list.sort((s1, s2) -> compareVersions(s1.getServiceVersion(), s2.getServiceVersion()));
         // 返回版本最新的定义
         return list.get(list.size() - 1);
+    }
+
+    static int compareVersions(String left, String right) {
+        if (SemanticVersionUtils.isValid(left) && SemanticVersionUtils.isValid(right)) {
+            return SemanticVersionUtils.compare(left, right);
+        }
+        return VersionUtil.compareVersions(left, right);
     }
 }
