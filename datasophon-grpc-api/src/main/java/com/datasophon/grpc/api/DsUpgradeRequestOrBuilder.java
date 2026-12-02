@@ -212,4 +212,23 @@ public interface DsUpgradeRequestOrBuilder
      * @return The schemaMutationDispatched.
      */
     boolean getSchemaMutationDispatched();
+
+    /**
+     * <pre>
+     * Required for the v1 durable command fence; absent means legacy, with no reconciliation proof.
+     * </pre>
+     *
+     * <code>string command_id = 18;</code>
+     * @return The commandId.
+     */
+    java.lang.String getCommandId();
+    /**
+     * <pre>
+     * Required for the v1 durable command fence; absent means legacy, with no reconciliation proof.
+     * </pre>
+     *
+     * <code>string command_id = 18;</code>
+     * @return The bytes for commandId.
+     */
+    com.google.protobuf.ByteString getCommandIdBytes();
 }

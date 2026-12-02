@@ -104,4 +104,15 @@ public interface DsUpgradeReplyOrBuilder
      * @return The bytes for nodeStateJson.
      */
     com.google.protobuf.ByteString getNodeStateJsonBytes();
+
+    /**
+     * <code>string command_id = 9;</code>
+     * @return The commandId.
+     */
+    java.lang.String getCommandId();
+    /**
+     * <code>string command_id = 9;</code>
+     * @return The bytes for commandId.
+     */
+    com.google.protobuf.ByteString getCommandIdBytes();
 }

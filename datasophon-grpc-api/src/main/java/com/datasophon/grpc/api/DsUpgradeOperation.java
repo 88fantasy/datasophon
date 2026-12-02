@@ -42,6 +42,14 @@ public enum DsUpgradeOperation
      * <code>VERIFY_MIGRATION_QUIESCENCE = 7;</code>
      */
     VERIFY_MIGRATION_QUIESCENCE(7),
+    /**
+     * <pre>
+     * Persists revocation before checking RPC-chain exit. Process/schema quiescence is separate.
+     * </pre>
+     *
+     * <code>REVOKE_COMMAND = 8;</code>
+     */
+    REVOKE_COMMAND(8),
     UNRECOGNIZED(-1),
     ;
 
@@ -77,6 +85,14 @@ public enum DsUpgradeOperation
      * <code>VERIFY_MIGRATION_QUIESCENCE = 7;</code>
      */
     public static final int VERIFY_MIGRATION_QUIESCENCE_VALUE = 7;
+    /**
+     * <pre>
+     * Persists revocation before checking RPC-chain exit. Process/schema quiescence is separate.
+     * </pre>
+     *
+     * <code>REVOKE_COMMAND = 8;</code>
+     */
+    public static final int REVOKE_COMMAND_VALUE = 8;
 
     public final int getNumber() {
         if (this == UNRECOGNIZED) {
@@ -118,6 +134,8 @@ public enum DsUpgradeOperation
                 return RESTORE_NODE;
             case 7:
                 return VERIFY_MIGRATION_QUIESCENCE;
+            case 8:
+                return REVOKE_COMMAND;
             default:
                 return null;
         }

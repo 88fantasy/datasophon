@@ -54,6 +54,10 @@ public enum DsUpgradeResult
      * <code>MIGRATION_QUIESCENT = 10;</code>
      */
     MIGRATION_QUIESCENT(10),
+    /**
+     * <code>COMMAND_REVOKED_QUIESCENT = 11;</code>
+     */
+    COMMAND_REVOKED_QUIESCENT(11),
     UNRECOGNIZED(-1),
     ;
 
@@ -101,6 +105,10 @@ public enum DsUpgradeResult
      * <code>MIGRATION_QUIESCENT = 10;</code>
      */
     public static final int MIGRATION_QUIESCENT_VALUE = 10;
+    /**
+     * <code>COMMAND_REVOKED_QUIESCENT = 11;</code>
+     */
+    public static final int COMMAND_REVOKED_QUIESCENT_VALUE = 11;
 
     public final int getNumber() {
         if (this == UNRECOGNIZED) {
@@ -148,6 +156,8 @@ public enum DsUpgradeResult
                 return INDETERMINATE;
             case 10:
                 return MIGRATION_QUIESCENT;
+            case 11:
+                return COMMAND_REVOKED_QUIESCENT;
             default:
                 return null;
         }

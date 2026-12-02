@@ -38,6 +38,7 @@ public final class DsUpgradeRequest
         minimumSourceVersion_ = "";
         blockedSourceRanges_ = java.util.Collections.emptyList();
         nodeKind_ = 0;
+        commandId_ = "";
     }
 
     @java.lang.Override
@@ -614,6 +615,52 @@ public final class DsUpgradeRequest
         return schemaMutationDispatched_;
     }
 
+    public static final int COMMAND_ID_FIELD_NUMBER = 18;
+    @SuppressWarnings("serial")
+    private volatile java.lang.Object commandId_ = "";
+    /**
+     * <pre>
+     * Required for the v1 durable command fence; absent means legacy, with no reconciliation proof.
+     * </pre>
+     *
+     * <code>string command_id = 18;</code>
+     * @return The commandId.
+     */
+    @java.lang.Override
+    public java.lang.String getCommandId() {
+        java.lang.Object ref = commandId_;
+        if (ref instanceof java.lang.String) {
+            return (java.lang.String) ref;
+        } else {
+            com.google.protobuf.ByteString bs =
+                    (com.google.protobuf.ByteString) ref;
+            java.lang.String s = bs.toStringUtf8();
+            commandId_ = s;
+            return s;
+        }
+    }
+    /**
+     * <pre>
+     * Required for the v1 durable command fence; absent means legacy, with no reconciliation proof.
+     * </pre>
+     *
+     * <code>string command_id = 18;</code>
+     * @return The bytes for commandId.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString getCommandIdBytes() {
+        java.lang.Object ref = commandId_;
+        if (ref instanceof java.lang.String) {
+            com.google.protobuf.ByteString b =
+                    com.google.protobuf.ByteString.copyFromUtf8(
+                            (java.lang.String) ref);
+            commandId_ = b;
+            return b;
+        } else {
+            return (com.google.protobuf.ByteString) ref;
+        }
+    }
+
     private byte memoizedIsInitialized = -1;
     @java.lang.Override
     public final boolean isInitialized() {
@@ -679,6 +726,9 @@ public final class DsUpgradeRequest
         }
         if (((bitField0_ & 0x00000001) != 0)) {
             output.writeBool(17, schemaMutationDispatched_);
+        }
+        if (!com.google.protobuf.GeneratedMessageV3.isStringEmpty(commandId_)) {
+            com.google.protobuf.GeneratedMessageV3.writeString(output, 18, commandId_);
         }
         getUnknownFields().writeTo(output);
     }
@@ -747,6 +797,9 @@ public final class DsUpgradeRequest
             size += com.google.protobuf.CodedOutputStream
                     .computeBoolSize(17, schemaMutationDispatched_);
         }
+        if (!com.google.protobuf.GeneratedMessageV3.isStringEmpty(commandId_)) {
+            size += com.google.protobuf.GeneratedMessageV3.computeStringSize(18, commandId_);
+        }
         size += getUnknownFields().getSerializedSize();
         memoizedSize = size;
         return size;
@@ -812,6 +865,9 @@ public final class DsUpgradeRequest
             if (getSchemaMutationDispatched() != other.getSchemaMutationDispatched())
                 return false;
         }
+        if (!getCommandId()
+                .equals(other.getCommandId()))
+            return false;
         if (!getUnknownFields().equals(other.getUnknownFields()))
             return false;
         return true;
@@ -863,6 +919,8 @@ public final class DsUpgradeRequest
             hash = (53 * hash) + com.google.protobuf.Internal.hashBoolean(
                     getSchemaMutationDispatched());
         }
+        hash = (37 * hash) + COMMAND_ID_FIELD_NUMBER;
+        hash = (53 * hash) + getCommandId().hashCode();
         hash = (29 * hash) + getUnknownFields().hashCode();
         memoizedHashCode = hash;
         return hash;
@@ -1013,6 +1071,7 @@ public final class DsUpgradeRequest
             bitField0_ = (bitField0_ & ~0x00004000);
             nodeKind_ = 0;
             schemaMutationDispatched_ = false;
+            commandId_ = "";
             return this;
         }
 
@@ -1109,6 +1168,9 @@ public final class DsUpgradeRequest
             if (((from_bitField0_ & 0x00010000) != 0)) {
                 result.schemaMutationDispatched_ = schemaMutationDispatched_;
                 to_bitField0_ |= 0x00000001;
+            }
+            if (((from_bitField0_ & 0x00020000) != 0)) {
+                result.commandId_ = commandId_;
             }
             result.bitField0_ |= to_bitField0_;
         }
@@ -1253,6 +1315,11 @@ public final class DsUpgradeRequest
             if (other.hasSchemaMutationDispatched()) {
                 setSchemaMutationDispatched(other.getSchemaMutationDispatched());
             }
+            if (!other.getCommandId().isEmpty()) {
+                commandId_ = other.commandId_;
+                bitField0_ |= 0x00020000;
+                onChanged();
+            }
             this.mergeUnknownFields(other.getUnknownFields());
             onChanged();
             return this;
@@ -1371,6 +1438,11 @@ public final class DsUpgradeRequest
                             bitField0_ |= 0x00010000;
                             break;
                         } // case 136
+                        case 146: {
+                            commandId_ = input.readStringRequireUtf8();
+                            bitField0_ |= 0x00020000;
+                            break;
+                        } // case 146
                         default: {
                             if (!super.parseUnknownField(input, extensionRegistry, tag)) {
                                 done = true; // was an endgroup tag
@@ -2693,6 +2765,101 @@ public final class DsUpgradeRequest
         public Builder clearSchemaMutationDispatched() {
             bitField0_ = (bitField0_ & ~0x00010000);
             schemaMutationDispatched_ = false;
+            onChanged();
+            return this;
+        }
+
+        private java.lang.Object commandId_ = "";
+        /**
+         * <pre>
+         * Required for the v1 durable command fence; absent means legacy, with no reconciliation proof.
+         * </pre>
+         *
+         * <code>string command_id = 18;</code>
+         * @return The commandId.
+         */
+        public java.lang.String getCommandId() {
+            java.lang.Object ref = commandId_;
+            if (!(ref instanceof java.lang.String)) {
+                com.google.protobuf.ByteString bs =
+                        (com.google.protobuf.ByteString) ref;
+                java.lang.String s = bs.toStringUtf8();
+                commandId_ = s;
+                return s;
+            } else {
+                return (java.lang.String) ref;
+            }
+        }
+        /**
+         * <pre>
+         * Required for the v1 durable command fence; absent means legacy, with no reconciliation proof.
+         * </pre>
+         *
+         * <code>string command_id = 18;</code>
+         * @return The bytes for commandId.
+         */
+        public com.google.protobuf.ByteString getCommandIdBytes() {
+            java.lang.Object ref = commandId_;
+            if (ref instanceof String) {
+                com.google.protobuf.ByteString b =
+                        com.google.protobuf.ByteString.copyFromUtf8(
+                                (java.lang.String) ref);
+                commandId_ = b;
+                return b;
+            } else {
+                return (com.google.protobuf.ByteString) ref;
+            }
+        }
+        /**
+         * <pre>
+         * Required for the v1 durable command fence; absent means legacy, with no reconciliation proof.
+         * </pre>
+         *
+         * <code>string command_id = 18;</code>
+         * @param value The commandId to set.
+         * @return This builder for chaining.
+         */
+        public Builder setCommandId(
+                                    java.lang.String value) {
+            if (value == null) {
+                throw new NullPointerException();
+            }
+            commandId_ = value;
+            bitField0_ |= 0x00020000;
+            onChanged();
+            return this;
+        }
+        /**
+         * <pre>
+         * Required for the v1 durable command fence; absent means legacy, with no reconciliation proof.
+         * </pre>
+         *
+         * <code>string command_id = 18;</code>
+         * @return This builder for chaining.
+         */
+        public Builder clearCommandId() {
+            commandId_ = getDefaultInstance().getCommandId();
+            bitField0_ = (bitField0_ & ~0x00020000);
+            onChanged();
+            return this;
+        }
+        /**
+         * <pre>
+         * Required for the v1 durable command fence; absent means legacy, with no reconciliation proof.
+         * </pre>
+         *
+         * <code>string command_id = 18;</code>
+         * @param value The bytes for commandId to set.
+         * @return This builder for chaining.
+         */
+        public Builder setCommandIdBytes(
+                                         com.google.protobuf.ByteString value) {
+            if (value == null) {
+                throw new NullPointerException();
+            }
+            checkByteStringIsUtf8(value);
+            commandId_ = value;
+            bitField0_ |= 0x00020000;
             onChanged();
             return this;
         }

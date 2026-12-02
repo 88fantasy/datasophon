@@ -99,6 +99,8 @@ enum DsUpgradeOperation {
     PREPARE_NODE = 5;
     RESTORE_NODE = 6;
     VERIFY_MIGRATION_QUIESCENCE = 7;
+    // Persists revocation before checking RPC-chain exit. Process/schema quiescence is separate.
+    REVOKE_COMMAND = 8;
 }
 
 // Node kind is explicit for new API callers; unspecified only supports legacy existing nodes.
@@ -136,6 +138,8 @@ message DsUpgradeRequest {
     DsNodeKind node_kind = 16;
     // Required for quiescence checks: absent mutation receipts are safe only before dispatch.
     optional bool schema_mutation_dispatched = 17;
+    // Required for the v1 durable command fence; absent means legacy, with no reconciliation proof.
+    string command_id = 18;
 }
 
 enum DsUpgradeResult {
@@ -150,6 +154,7 @@ enum DsUpgradeResult {
     REJECTED = 8;
     INDETERMINATE = 9;
     MIGRATION_QUIESCENT = 10;
+    COMMAND_REVOKED_QUIESCENT = 11;
 }
 
 message DsUpgradeReply {
@@ -162,6 +167,7 @@ message DsUpgradeReply {
     DsNodeKind node_kind = 7;
     // Original directory/link state read back from the durable Worker node journal.
     string node_state_json = 8;
+    string command_id = 9;
 }
 
 // Phase 3: Unix 用户/组管理

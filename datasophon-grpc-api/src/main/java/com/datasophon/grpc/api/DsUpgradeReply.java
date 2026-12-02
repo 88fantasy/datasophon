@@ -27,6 +27,7 @@ public final class DsUpgradeReply
         detail_ = "";
         nodeKind_ = 0;
         nodeStateJson_ = "";
+        commandId_ = "";
     }
 
     @java.lang.Override
@@ -323,6 +324,44 @@ public final class DsUpgradeReply
         }
     }
 
+    public static final int COMMAND_ID_FIELD_NUMBER = 9;
+    @SuppressWarnings("serial")
+    private volatile java.lang.Object commandId_ = "";
+    /**
+     * <code>string command_id = 9;</code>
+     * @return The commandId.
+     */
+    @java.lang.Override
+    public java.lang.String getCommandId() {
+        java.lang.Object ref = commandId_;
+        if (ref instanceof java.lang.String) {
+            return (java.lang.String) ref;
+        } else {
+            com.google.protobuf.ByteString bs =
+                    (com.google.protobuf.ByteString) ref;
+            java.lang.String s = bs.toStringUtf8();
+            commandId_ = s;
+            return s;
+        }
+    }
+    /**
+     * <code>string command_id = 9;</code>
+     * @return The bytes for commandId.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString getCommandIdBytes() {
+        java.lang.Object ref = commandId_;
+        if (ref instanceof java.lang.String) {
+            com.google.protobuf.ByteString b =
+                    com.google.protobuf.ByteString.copyFromUtf8(
+                            (java.lang.String) ref);
+            commandId_ = b;
+            return b;
+        } else {
+            return (com.google.protobuf.ByteString) ref;
+        }
+    }
+
     private byte memoizedIsInitialized = -1;
     @java.lang.Override
     public final boolean isInitialized() {
@@ -362,6 +401,9 @@ public final class DsUpgradeReply
         if (!com.google.protobuf.GeneratedMessageV3.isStringEmpty(nodeStateJson_)) {
             com.google.protobuf.GeneratedMessageV3.writeString(output, 8, nodeStateJson_);
         }
+        if (!com.google.protobuf.GeneratedMessageV3.isStringEmpty(commandId_)) {
+            com.google.protobuf.GeneratedMessageV3.writeString(output, 9, commandId_);
+        }
         getUnknownFields().writeTo(output);
     }
 
@@ -397,6 +439,9 @@ public final class DsUpgradeReply
         }
         if (!com.google.protobuf.GeneratedMessageV3.isStringEmpty(nodeStateJson_)) {
             size += com.google.protobuf.GeneratedMessageV3.computeStringSize(8, nodeStateJson_);
+        }
+        if (!com.google.protobuf.GeneratedMessageV3.isStringEmpty(commandId_)) {
+            size += com.google.protobuf.GeneratedMessageV3.computeStringSize(9, commandId_);
         }
         size += getUnknownFields().getSerializedSize();
         memoizedSize = size;
@@ -435,6 +480,9 @@ public final class DsUpgradeReply
         if (!getNodeStateJson()
                 .equals(other.getNodeStateJson()))
             return false;
+        if (!getCommandId()
+                .equals(other.getCommandId()))
+            return false;
         if (!getUnknownFields().equals(other.getUnknownFields()))
             return false;
         return true;
@@ -463,6 +511,8 @@ public final class DsUpgradeReply
         hash = (53 * hash) + nodeKind_;
         hash = (37 * hash) + NODE_STATE_JSON_FIELD_NUMBER;
         hash = (53 * hash) + getNodeStateJson().hashCode();
+        hash = (37 * hash) + COMMAND_ID_FIELD_NUMBER;
+        hash = (53 * hash) + getCommandId().hashCode();
         hash = (29 * hash) + getUnknownFields().hashCode();
         memoizedHashCode = hash;
         return hash;
@@ -593,6 +643,7 @@ public final class DsUpgradeReply
             detail_ = "";
             nodeKind_ = 0;
             nodeStateJson_ = "";
+            commandId_ = "";
             return this;
         }
 
@@ -650,6 +701,9 @@ public final class DsUpgradeReply
             }
             if (((from_bitField0_ & 0x00000080) != 0)) {
                 result.nodeStateJson_ = nodeStateJson_;
+            }
+            if (((from_bitField0_ & 0x00000100) != 0)) {
+                result.commandId_ = commandId_;
             }
         }
 
@@ -734,6 +788,11 @@ public final class DsUpgradeReply
                 bitField0_ |= 0x00000080;
                 onChanged();
             }
+            if (!other.getCommandId().isEmpty()) {
+                commandId_ = other.commandId_;
+                bitField0_ |= 0x00000100;
+                onChanged();
+            }
             this.mergeUnknownFields(other.getUnknownFields());
             onChanged();
             return this;
@@ -799,6 +858,11 @@ public final class DsUpgradeReply
                             bitField0_ |= 0x00000080;
                             break;
                         } // case 66
+                        case 74: {
+                            commandId_ = input.readStringRequireUtf8();
+                            bitField0_ |= 0x00000100;
+                            break;
+                        } // case 74
                         default: {
                             if (!super.parseUnknownField(input, extensionRegistry, tag)) {
                                 done = true; // was an endgroup tag
@@ -1390,6 +1454,81 @@ public final class DsUpgradeReply
             checkByteStringIsUtf8(value);
             nodeStateJson_ = value;
             bitField0_ |= 0x00000080;
+            onChanged();
+            return this;
+        }
+
+        private java.lang.Object commandId_ = "";
+        /**
+         * <code>string command_id = 9;</code>
+         * @return The commandId.
+         */
+        public java.lang.String getCommandId() {
+            java.lang.Object ref = commandId_;
+            if (!(ref instanceof java.lang.String)) {
+                com.google.protobuf.ByteString bs =
+                        (com.google.protobuf.ByteString) ref;
+                java.lang.String s = bs.toStringUtf8();
+                commandId_ = s;
+                return s;
+            } else {
+                return (java.lang.String) ref;
+            }
+        }
+        /**
+         * <code>string command_id = 9;</code>
+         * @return The bytes for commandId.
+         */
+        public com.google.protobuf.ByteString getCommandIdBytes() {
+            java.lang.Object ref = commandId_;
+            if (ref instanceof String) {
+                com.google.protobuf.ByteString b =
+                        com.google.protobuf.ByteString.copyFromUtf8(
+                                (java.lang.String) ref);
+                commandId_ = b;
+                return b;
+            } else {
+                return (com.google.protobuf.ByteString) ref;
+            }
+        }
+        /**
+         * <code>string command_id = 9;</code>
+         * @param value The commandId to set.
+         * @return This builder for chaining.
+         */
+        public Builder setCommandId(
+                                    java.lang.String value) {
+            if (value == null) {
+                throw new NullPointerException();
+            }
+            commandId_ = value;
+            bitField0_ |= 0x00000100;
+            onChanged();
+            return this;
+        }
+        /**
+         * <code>string command_id = 9;</code>
+         * @return This builder for chaining.
+         */
+        public Builder clearCommandId() {
+            commandId_ = getDefaultInstance().getCommandId();
+            bitField0_ = (bitField0_ & ~0x00000100);
+            onChanged();
+            return this;
+        }
+        /**
+         * <code>string command_id = 9;</code>
+         * @param value The bytes for commandId to set.
+         * @return This builder for chaining.
+         */
+        public Builder setCommandIdBytes(
+                                         com.google.protobuf.ByteString value) {
+            if (value == null) {
+                throw new NullPointerException();
+            }
+            checkByteStringIsUtf8(value);
+            commandId_ = value;
+            bitField0_ |= 0x00000100;
             onChanged();
             return this;
         }
