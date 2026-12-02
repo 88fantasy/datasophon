@@ -25,6 +25,8 @@ package com.datasophon.api.service.dsupgrade;
 import com.datasophon.api.exceptions.BusinessException;
 import com.datasophon.common.enums.CommandType;
 import com.datasophon.dao.entity.ClusterServiceInstanceEntity;
+import com.datasophon.dao.entity.ClusterServiceInstanceRoleGroup;
+import com.datasophon.dao.entity.ClusterServiceRoleGroupConfig;
 import com.datasophon.dao.entity.ClusterServiceRoleInstanceEntity;
 import com.datasophon.dao.entity.DsUpgradeAttemptEntity;
 import com.datasophon.dao.entity.FrameServiceEntity;
@@ -32,6 +34,8 @@ import com.datasophon.dao.entity.cmd.ClusterServiceCommandEntity;
 import com.datasophon.dao.enums.CommandState;
 import com.datasophon.dao.enums.ServiceState;
 import com.datasophon.dao.mapper.ClusterServiceInstanceMapper;
+import com.datasophon.dao.mapper.ClusterServiceInstanceRoleGroupMapper;
+import com.datasophon.dao.mapper.ClusterServiceRoleGroupConfigMapper;
 import com.datasophon.dao.mapper.ClusterServiceRoleInstanceMapper;
 import com.datasophon.dao.mapper.DsUpgradeAttemptMapper;
 import com.datasophon.dao.mapper.FrameServiceMapper;
@@ -56,6 +60,7 @@ import java.util.stream.Collectors;
 
 import javax.sql.DataSource;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -82,6 +87,12 @@ public class DsUpgradeAttemptStore extends ServiceImpl<DsUpgradeAttemptMapper, D
     private final ClusterServiceRoleInstanceMapper roleInstanceMapper;
     private final FrameServiceMapper frameServiceMapper;
     private final DataSource dataSource;
+
+    @Autowired
+    private ClusterServiceInstanceRoleGroupMapper roleGroupMapper;
+
+    @Autowired
+    private ClusterServiceRoleGroupConfigMapper roleGroupConfigMapper;
 
     private final ThreadLocal<RollbackLock> rollbackLock = new ThreadLocal<>();
 
@@ -752,6 +763,8 @@ public class DsUpgradeAttemptStore extends ServiceImpl<DsUpgradeAttemptMapper, D
             throw new BusinessException("DS 仍有等待或执行中的命令，暂不能完成验收写回");
         }
         assertRollbackExecutionLock();
+        lockPinnedDefinitions(attempt);
+        persistAcceptedConfigurations(attempt, acceptedAt);
 
         int serviceUpdated = serviceInstanceMapper.update(null,
                 new LambdaUpdateWrapper<ClusterServiceInstanceEntity>()
@@ -780,6 +793,38 @@ public class DsUpgradeAttemptStore extends ServiceImpl<DsUpgradeAttemptMapper, D
         if (attemptUpdated != 1) {
             throw new BusinessException("DS 验收状态已改变，拒绝重复写回");
         }
+    }
+
+    private void persistAcceptedConfigurations(DsUpgradeAttemptEntity attempt, Date acceptedAt) {
+        FrameServiceEntity target = frameServiceMapper.selectByIdForUpdate(attempt.getTargetFrameServiceId());
+        List<ClusterServiceInstanceRoleGroup> groups = roleGroupMapper.selectList(
+                new LambdaQueryWrapper<ClusterServiceInstanceRoleGroup>()
+                        .eq(ClusterServiceInstanceRoleGroup::getServiceInstanceId, attempt.getServiceInstanceId())
+                        .orderByAsc(ClusterServiceInstanceRoleGroup::getId).last("FOR UPDATE"));
+        if (groups.isEmpty()) {
+            throw new BusinessException("DS 验收缺少角色组配置");
+        }
+        for (ClusterServiceInstanceRoleGroup group : groups) {
+            if (!Objects.equals(group.getClusterId(), attempt.getClusterId()) || !"DS".equalsIgnoreCase(group.getServiceName())) {
+                throw new BusinessException("DS 验收角色组归属不匹配");
+            }
+            ClusterServiceRoleGroupConfig saved = roleGroupConfigMapper.selectOne(
+                    new LambdaQueryWrapper<ClusterServiceRoleGroupConfig>()
+                            .eq(ClusterServiceRoleGroupConfig::getRoleGroupId, group.getId())
+                            .orderByDesc(ClusterServiceRoleGroupConfig::getConfigVersion).last("LIMIT 1 FOR UPDATE"));
+            if (saved == null || saved.getConfigVersion() == null
+                    || !Objects.equals(saved.getClusterId(), attempt.getClusterId())
+                    || !"DS".equalsIgnoreCase(saved.getServiceName())) {
+                throw new BusinessException("DS 验收角色组配置缺失或归属不匹配");
+            }
+            ClusterServiceRoleGroupConfig merged = DsUpgradeConfigMerger.merge(target, saved);
+            merged.setCreateTime(acceptedAt);
+            merged.setUpdateTime(acceptedAt);
+            if (roleGroupConfigMapper.insert(merged) != 1) {
+                throw new BusinessException("DS 验收目标配置写入失败");
+            }
+        }
+        assertRollbackExecutionLock();
     }
 
     public void finishRollback(String upgradeId) {

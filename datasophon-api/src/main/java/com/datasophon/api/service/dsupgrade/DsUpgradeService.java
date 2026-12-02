@@ -478,19 +478,7 @@ public class DsUpgradeService {
                 || StringUtils.isBlank(savedConfig.getConfigJson())) {
             throw new BusinessException("DS 目标配置缺少同集群已保存的服务配置");
         }
-        Map<String, ServiceConfig> savedValues = new HashMap<>();
-        JSON.parseArray(savedConfig.getConfigJson(), ServiceConfig.class)
-                .forEach(config -> savedValues.put(config.getName(), config));
-        Map<Generators, List<ServiceConfig>> targetTemplate = ServiceConfigUtils.parseConfigFileMap(target.getConfigFileJson());
-        targetTemplate.values().forEach(configs -> configs.forEach(config -> {
-            ServiceConfig saved = savedValues.get(config.getName());
-            if (saved != null) {
-                config.setValue(saved.getValue());
-            }
-            if (config.getValue() == null && config.getDefaultValue() != null) {
-                config.setValue(config.getDefaultValue());
-            }
-        }));
+        Map<Generators, List<ServiceConfig>> targetTemplate = DsUpgradeConfigMerger.mergeFiles(target, savedConfig);
         ClusterServiceRoleGroupConfig merged = new ClusterServiceRoleGroupConfig();
         merged.setServiceName(DS_SERVICE_NAME);
         merged.setConfigFileJson(ServiceConfigUtils.serializeConfigFileMap(targetTemplate));
