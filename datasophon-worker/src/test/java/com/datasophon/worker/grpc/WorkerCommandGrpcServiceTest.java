@@ -30,6 +30,8 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 
 import com.datasophon.common.Constants;
 import com.datasophon.common.command.ServiceRoleOperateCommand;
@@ -99,6 +101,8 @@ class WorkerCommandGrpcServiceTest {
     private ManagedChannel channel;
     private WorkerCommandServiceGrpc.WorkerCommandServiceBlockingStub stub;
     private DsSchemaMigration schemaMigration;
+    @TempDir
+    private Path commandJournalDirectory;
     private final Path nodeLockDirectory = Path.of(Constants.INSTALL_PATH, ".ds-node-deployments");
     private boolean nodeLockDirectoryExisted;
     private boolean nodeLockFileExisted;
@@ -113,7 +117,7 @@ class WorkerCommandGrpcServiceTest {
         schemaMigration = spy(new DsSchemaMigration());
         server = InProcessServerBuilder.forName(SERVER_NAME)
                 .directExecutor()
-                .addService(new WorkerCommandGrpcService(schemaMigration))
+                .addService(new WorkerCommandGrpcService(schemaMigration, new com.datasophon.worker.strategy.DsCommandExecutionJournal(commandJournalDirectory)))
                 .build()
                 .start();
         channel = InProcessChannelBuilder.forName(SERVER_NAME)
@@ -367,6 +371,59 @@ class WorkerCommandGrpcServiceTest {
         assertOwnershipRejected(stub.startServiceRole(request));
         assertOwnershipRejected(stub.stopServiceRole(request));
         assertOwnershipRejected(stub.restartServiceRole(request));
+    }
+
+    @Test
+    void revokedCommandRejectsAllLateRoleMutationsIncludingUnownedSourceStop() throws Exception {
+        DsUpgradeReply fence = stub.executeDsUpgrade(commandRequest(DsUpgradeOperation.REVOKE_COMMAND));
+        assertThat(fence.getResult()).isEqualTo(DsUpgradeResult.COMMAND_REVOKED_QUIESCENT);
+        assertThat(fence.getCommandId()).isEqualTo("command");
+        ServiceRoleOperateCommand command = new ServiceRoleOperateCommand();
+        command.setClusterId(5);
+        command.setServiceName("DS");
+        command.setServiceRoleName("MasterServer");
+        command.setDecompressPackageName("unowned-source");
+        command.setDsCommandIdentity(new com.datasophon.common.model.DsCommandIdentity(5, 17, "upgrade", "command"));
+        ServiceRoleRequest request = ServiceRoleRequest.newBuilder().setJsonPayload(new ObjectMapper().writeValueAsString(command)).build();
+        for (ExecResultPb result : List.of(stub.installServiceRole(request), stub.configureServiceRole(request),
+                stub.startServiceRole(request), stub.stopServiceRole(request), stub.restartServiceRole(request))) {
+            assertThat(result.getExecResult()).isFalse();
+            assertThat(result.getExecOut()).contains("revoked");
+        }
+    }
+
+    @Test
+    void schemaRevocationWaitsForInFlightChainAndFencesDelayedReplay() throws Exception {
+        DsUpgradeRequest request = commandRequest(DsUpgradeOperation.INITIALIZE_SCHEMA);
+        CountDownLatch started = new CountDownLatch(1);
+        CountDownLatch finish = new CountDownLatch(1);
+        doAnswer(call -> {
+            started.countDown();
+            if (!finish.await(5, TimeUnit.SECONDS)) {
+                throw new AssertionError("writer not released");
+            }
+            return DsUpgradeReply.newBuilder().setUpgradeId("upgrade").setResult(DsUpgradeResult.SCHEMA_INITIALIZED).build();
+        }).when(schemaMigration).execute(eq(request), any(), any());
+        var first = WorkerCommandServiceGrpc.newFutureStub(channel).executeDsUpgrade(request);
+        try {
+            assertThat(started.await(3, TimeUnit.SECONDS)).isTrue();
+            assertThat(stub.executeDsUpgrade(commandRequest(DsUpgradeOperation.REVOKE_COMMAND)).getResult())
+                    .isEqualTo(DsUpgradeResult.INDETERMINATE);
+        } finally {
+            finish.countDown();
+        }
+        assertThat(first.get(3, TimeUnit.SECONDS).getCommandId()).isEqualTo("command");
+        assertThat(stub.executeDsUpgrade(commandRequest(DsUpgradeOperation.REVOKE_COMMAND)).getResult())
+                .isEqualTo(DsUpgradeResult.COMMAND_REVOKED_QUIESCENT);
+        DsUpgradeReply replay = stub.executeDsUpgrade(request);
+        assertThat(replay.getResult()).isEqualTo(DsUpgradeResult.REJECTED);
+        assertThat(replay.getCommandId()).isEqualTo("command");
+        verify(schemaMigration, times(1)).execute(eq(request), any(), any());
+    }
+
+    private static DsUpgradeRequest commandRequest(DsUpgradeOperation operation) {
+        return DsUpgradeRequest.newBuilder().setOperation(operation).setClusterId(5).setServiceInstanceId(17)
+                .setUpgradeId("upgrade").setCommandId("command").setTargetPackageSha256("a".repeat(64)).build();
     }
 
     private static void assertOwnershipRejected(ExecResultPb result) {

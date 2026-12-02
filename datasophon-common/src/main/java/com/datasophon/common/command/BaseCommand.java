@@ -65,4 +65,8 @@ public class BaseCommand implements Serializable, ServiceRoleResource {
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
     private String expectedPackageSha256;
+
+    // Independent of directory ownership: old-role STOP belongs to the same command fence.
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private com.datasophon.common.model.DsCommandIdentity dsCommandIdentity;
 }
