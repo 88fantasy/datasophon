@@ -62,6 +62,10 @@ public enum DsUpgradeResult
      * <code>COMMAND_FENCE_READY = 12;</code>
      */
     COMMAND_FENCE_READY(12),
+    /**
+     * <code>NODE_UNTOUCHED = 13;</code>
+     */
+    NODE_UNTOUCHED(13),
     UNRECOGNIZED(-1),
     ;
 
@@ -117,6 +121,10 @@ public enum DsUpgradeResult
      * <code>COMMAND_FENCE_READY = 12;</code>
      */
     public static final int COMMAND_FENCE_READY_VALUE = 12;
+    /**
+     * <code>NODE_UNTOUCHED = 13;</code>
+     */
+    public static final int NODE_UNTOUCHED_VALUE = 13;
 
     public final int getNumber() {
         if (this == UNRECOGNIZED) {
@@ -168,6 +176,8 @@ public enum DsUpgradeResult
                 return COMMAND_REVOKED_QUIESCENT;
             case 12:
                 return COMMAND_FENCE_READY;
+            case 13:
+                return NODE_UNTOUCHED;
             default:
                 return null;
         }

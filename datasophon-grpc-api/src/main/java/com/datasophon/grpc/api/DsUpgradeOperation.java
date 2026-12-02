@@ -58,6 +58,10 @@ public enum DsUpgradeOperation
      * <code>OPEN_COMMAND = 9;</code>
      */
     OPEN_COMMAND(9),
+    /**
+     * <code>INSPECT_NODE = 10;</code>
+     */
+    INSPECT_NODE(10),
     UNRECOGNIZED(-1),
     ;
 
@@ -109,6 +113,10 @@ public enum DsUpgradeOperation
      * <code>OPEN_COMMAND = 9;</code>
      */
     public static final int OPEN_COMMAND_VALUE = 9;
+    /**
+     * <code>INSPECT_NODE = 10;</code>
+     */
+    public static final int INSPECT_NODE_VALUE = 10;
 
     public final int getNumber() {
         if (this == UNRECOGNIZED) {
@@ -154,6 +162,8 @@ public enum DsUpgradeOperation
                 return REVOKE_COMMAND;
             case 9:
                 return OPEN_COMMAND;
+            case 10:
+                return INSPECT_NODE;
             default:
                 return null;
         }

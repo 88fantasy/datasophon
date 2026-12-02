@@ -45,6 +45,8 @@ service WorkerCommandService {
     rpc ServiceRoleStatus    (ServiceRoleRequest) returns (ExecResultPb);
     // 物理 DS 服务级生命周期，由 Master API 编排。
     rpc ExecuteDsUpgrade (DsUpgradeRequest) returns (DsUpgradeReply);
+    // Read-only admission using the same resolved configuration payload as ConfigureServiceRole.
+    rpc InspectDsInstall (ServiceRoleRequest) returns (DsUpgradeReply);
     // Phase 3
     rpc CreateUnixGroup     (UnixGroupRequest)    returns (ExecResultPb);
     rpc DeleteUnixGroup     (UnixGroupRequest)    returns (ExecResultPb);
@@ -103,6 +105,7 @@ enum DsUpgradeOperation {
     REVOKE_COMMAND = 8;
     // Durable enrollment must precede tagged mutations and any reconciliation proof.
     OPEN_COMMAND = 9;
+    INSPECT_NODE = 10;
 }
 
 // Node kind is explicit for new API callers; unspecified only supports legacy existing nodes.
@@ -158,6 +161,7 @@ enum DsUpgradeResult {
     MIGRATION_QUIESCENT = 10;
     COMMAND_REVOKED_QUIESCENT = 11;
     COMMAND_FENCE_READY = 12;
+    NODE_UNTOUCHED = 13;
 }
 
 message DsUpgradeReply {
