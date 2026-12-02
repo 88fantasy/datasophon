@@ -69,6 +69,7 @@ import com.datasophon.grpc.api.DsUpgradeRequest;
 import com.datasophon.grpc.api.DsUpgradeResult;
 
 import java.util.List;
+import java.util.function.Supplier;
 
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -281,6 +282,8 @@ class DsUpgradeInstallLifecycleTest {
                 workerCalls, mock(ClusterServiceRoleInstanceWebuisService.class));
 
         private Fixture() {
+            when(attempts.withRollbackExecutionLock(eq(SERVICE_INSTANCE_ID), any()))
+                    .thenAnswer(invocation -> invocation.getArgument(1, Supplier.class).get());
             FrameServiceEntity target = new FrameServiceEntity()
                     .setId(TARGET_FRAME_ID)
                     .setServiceName("DS")

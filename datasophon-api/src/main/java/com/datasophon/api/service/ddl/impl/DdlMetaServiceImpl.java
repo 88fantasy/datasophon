@@ -561,6 +561,10 @@ public class DdlMetaServiceImpl implements DdlMetaService {
     public String getServicePhysicalDdl(Integer serviceId) {
         FrameServiceEntity service = frameServiceService.getById(serviceId);
         Objects.requireNonNull(service);
+        if (DsManagedConfig.SERVICE_NAME.equalsIgnoreCase(service.getServiceName())
+                && StringUtils.isNotBlank(service.getServiceJson())) {
+            return service.getServiceJson();
+        }
         FrameInfoEntity frameInfo = frameInfoService.getById(service.getFrameId());
 
         ServiceMetaItem item = new ServiceMetaItem();

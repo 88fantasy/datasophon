@@ -24,8 +24,12 @@ package com.datasophon.api.master.strategy;
 
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
@@ -35,6 +39,7 @@ import static org.mockito.Mockito.when;
 import com.datasophon.api.exceptions.BusinessException;
 import com.datasophon.api.master.transport.WorkerCallAdapter;
 import com.datasophon.api.service.ClusterServiceRoleGroupConfigService;
+import com.datasophon.api.service.dsupgrade.DsUpgradeAttemptStore.ExecutionLockBusyException;
 import com.datasophon.api.service.dsupgrade.DsUpgradePhase;
 import com.datasophon.api.service.dsupgrade.DsUpgradeService;
 import com.datasophon.api.utils.ServiceCommandUtils;
@@ -78,14 +83,55 @@ class DsServiceLifecycleStrategyTest {
     }
 
     @Test
+    void rejectsRolesOutsideTheCommandInstanceBeforeExecution() {
+        DsUpgradeService upgrades = mock(DsUpgradeService.class);
+        ServiceRoleExecutor roleExecutor = mock(ServiceRoleExecutor.class);
+        DsServiceLifecycleStrategy strategy = new DsServiceLifecycleStrategy(
+                upgrades, mock(WorkerCallAdapter.class), roleExecutor, mock(ClusterServiceRoleGroupConfigService.class));
+        ServiceRoleInfo master = role("master", "MasterServer", CommandType.START_SERVICE);
+        ServiceRoleInfo foreignWorker = role("worker", "WorkerServer", CommandType.START_SERVICE);
+        master.setServiceInstanceId(17);
+        foreignWorker.setServiceInstanceId(18);
+        ServiceNode node = node("DS", CommandType.START_SERVICE, master);
+        node.setWorkerRoles(List.of(foreignWorker));
+        node.setCommandId("mixed-instance-command");
+
+        assertThatThrownBy(() -> strategy.execute(node)).isInstanceOf(BusinessException.class)
+                .hasMessageContaining("同一个服务实例");
+        verify(roleExecutor, never()).execute(eq(node), any(Runnable.class));
+    }
+
+    @Test
+    void cannotDispatchWhenAnotherExecutorOwnsTheInstanceLock() {
+        DsUpgradeService upgrades = mock(DsUpgradeService.class);
+        WorkerCallAdapter worker = mock(WorkerCallAdapter.class);
+        ServiceRoleExecutor roleExecutor = mock(ServiceRoleExecutor.class);
+        DsServiceLifecycleStrategy strategy = new DsServiceLifecycleStrategy(
+                upgrades, worker, roleExecutor, mock(ClusterServiceRoleGroupConfigService.class));
+        ServiceNode node = node("DS", CommandType.UPGRADE_SERVICE,
+                role("master", "MasterServer", CommandType.UPGRADE_SERVICE));
+        node.setCommandId("busy-command");
+        doThrow(new ExecutionLockBusyException()).when(upgrades)
+                .executeWithInstanceLock(eq(17), eq("busy-command"), eq(CommandType.UPGRADE_SERVICE), any(Runnable.class));
+
+        assertThatThrownBy(() -> strategy.execute(node)).isInstanceOf(ExecutionLockBusyException.class);
+
+        verify(upgrades, never()).beginDeployment(anyString());
+        verify(worker, never()).executeDsUpgrade(any(), any(), anyLong());
+        verify(roleExecutor, never()).execute(eq(node), any(Runnable.class));
+    }
+
+    @Test
     void upgradeAttemptMigratesEvenWhenTargetRoleInputSaysInstallAndNeverInitializes() throws Exception {
         DsUpgradeService upgrades = mock(DsUpgradeService.class);
+        runInMockedInstanceLock(upgrades);
         WorkerCallAdapter workerCalls = mock(WorkerCallAdapter.class);
         ServiceRoleExecutor roleExecutor = mock(ServiceRoleExecutor.class);
         DsServiceLifecycleStrategy strategy = new DsServiceLifecycleStrategy(upgrades, workerCalls, roleExecutor,
                 mock(ClusterServiceRoleGroupConfigService.class));
         DsUpgradeAttemptEntity attempt = new DsUpgradeAttemptEntity();
         attempt.setUpgradeId(UPGRADE_ID);
+        attempt.setServiceInstanceId(17);
         attempt.setOperationKind("UPGRADE");
         attempt.setTargetProgramVersion("3.4.3");
         attempt.setSchemaFingerprint(FINGERPRINT);
@@ -126,6 +172,7 @@ class DsServiceLifecycleStrategyTest {
     @Test
     void ordinaryDsStartClearsUpgradeOwnershipBeforeDefaultRoleExecution() throws Exception {
         DsUpgradeService upgrades = mock(DsUpgradeService.class);
+        runInMockedInstanceLock(upgrades);
         ServiceRoleExecutor roleExecutor = mock(ServiceRoleExecutor.class);
         DsServiceLifecycleStrategy strategy = new DsServiceLifecycleStrategy(
                 upgrades, mock(WorkerCallAdapter.class), roleExecutor, mock(ClusterServiceRoleGroupConfigService.class));
@@ -139,12 +186,13 @@ class DsServiceLifecycleStrategyTest {
 
         org.assertj.core.api.Assertions.assertThat(role.getUpgradeId()).isNull();
         org.assertj.core.api.Assertions.assertThat(role.getExpectedPackageSha256()).isNull();
-        verify(roleExecutor).execute(node);
+        verify(roleExecutor).execute(eq(node), any(Runnable.class));
     }
 
     @Test
     void reservedOperatorStopPreservesOwnershipAndClosesReservationAfterDefaultExecution() throws Exception {
         DsUpgradeService upgrades = mock(DsUpgradeService.class);
+        runInMockedInstanceLock(upgrades);
         ServiceRoleExecutor roleExecutor = mock(ServiceRoleExecutor.class);
         DsServiceLifecycleStrategy strategy = new DsServiceLifecycleStrategy(
                 upgrades, mock(WorkerCallAdapter.class), roleExecutor, mock(ClusterServiceRoleGroupConfigService.class));
@@ -160,7 +208,7 @@ class DsServiceLifecycleStrategyTest {
 
         org.assertj.core.api.Assertions.assertThat(role.getUpgradeId()).isEqualTo(UPGRADE_ID);
         org.assertj.core.api.Assertions.assertThat(role.getExpectedPackageSha256()).isEqualTo(PACKAGE_SHA);
-        verify(roleExecutor).execute(node);
+        verify(roleExecutor).execute(eq(node), any(Runnable.class));
         verify(upgrades).finishOperatorStop(17, "reserved-stop");
     }
 
@@ -176,7 +224,15 @@ class DsServiceLifecycleStrategyTest {
         ServiceRoleInfo role = new ServiceRoleInfo();
         role.setHostname(hostname);
         role.setName(name);
+        role.setServiceInstanceId(17);
         role.setCommandType(commandType);
         return role;
+    }
+
+    static void runInMockedInstanceLock(DsUpgradeService upgrades) {
+        doAnswer(invocation -> {
+            invocation.getArgument(3, Runnable.class).run();
+            return null;
+        }).when(upgrades).executeWithInstanceLock(anyInt(), anyString(), any(CommandType.class), any(Runnable.class));
     }
 }

@@ -71,6 +71,14 @@ class DsVersionedDdlPersistenceTest {
     private FrameInfoEntity frame;
     private String targetDdl;
 
+    @Test
+    void physicalDefinitionReadReturnsTheSelectedDsVersion() {
+        FrameServiceEntity oldVersion = new FrameServiceEntity().setId(81).setServiceName("DS")
+                .setServiceVersion("3.4.1").setServiceJson("{\"name\":\"DS\",\"version\":\"3.4.1\"}");
+        when(mapper.selectById(81)).thenReturn(oldVersion);
+        org.junit.jupiter.api.Assertions.assertEquals(oldVersion.getServiceJson(), loader.getServicePhysicalDdl(81));
+    }
+
     @BeforeEach
     @SuppressWarnings("unchecked")
     void setup() throws Exception {

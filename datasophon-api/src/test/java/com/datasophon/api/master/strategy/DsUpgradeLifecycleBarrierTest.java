@@ -530,6 +530,7 @@ class DsUpgradeLifecycleBarrierTest {
         private final Map<String, DsUpgradeReply> replyByOperationAndHost = new HashMap<>();
 
         private Fixture(boolean wrongPrepareSha) {
+            DsServiceLifecycleStrategyTest.runInMockedInstanceLock(upgrades);
             when(upgrades.beginDeployment(COMMAND_ID)).thenReturn(attempt);
             when(upgrades.sourceMaster(attempt)).thenReturn(oldMaster);
             when(upgrades.sourceRoles(attempt)).thenReturn(new ArrayList<>(List.of(oldMaster, oldWorker)));
@@ -542,7 +543,10 @@ class DsUpgradeLifecycleBarrierTest {
                     });
             when(upgrades.requireAttempt(UPGRADE_ID)).thenReturn(attempt);
             doCallRealMethod().when(upgrades).assertBackupConfirmation(attempt);
-            doAnswer(invocation -> { trace.add("SOURCE_RECHECK"); return null; })
+            doAnswer(invocation -> {
+                trace.add("SOURCE_RECHECK");
+                return null;
+            })
                     .when(upgrades).verifySourceBeforeMutation(attempt);
             when(upgrades.nodeReceiptMatches(eq(attempt), anyString(), eq(DsUpgradeOperation.PREPARE_NODE),
                     any(DsUpgradeReply.class))).thenCallRealMethod();

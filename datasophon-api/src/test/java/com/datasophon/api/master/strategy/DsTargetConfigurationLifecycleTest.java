@@ -244,7 +244,7 @@ class DsTargetConfigurationLifecycleTest {
             host.setCpuArchitecture("amd64");
             when(hosts.getClusterHostByHostname(HOST)).thenReturn(host);
             doReturn(attempt).when(upgrades).beginDeployment(node.getCommandId());
-            doNothing().when(upgrades).assertCommandAllowed(any(), any(), any());
+            DsServiceLifecycleStrategyTest.runInMockedInstanceLock(upgrades);
             doNothing().when(upgrades).assertBackupConfirmation(attempt);
             doNothing().when(upgrades).assertTargetRolesMatch(eq(attempt), any());
             doNothing().when(upgrades).pinNodePlan(attempt);
