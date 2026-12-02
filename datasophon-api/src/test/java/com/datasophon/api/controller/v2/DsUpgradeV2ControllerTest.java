@@ -121,6 +121,27 @@ class DsUpgradeV2ControllerTest {
         verify(service).closeFailedInstall(5, "install-17", true, "cluster-manager");
     }
 
+    @Test
+    void interruptedReconciliationRequiresPermissionExactCommandAndAuthenticatedActor() throws Exception {
+        var request = new com.datasophon.api.dto.dsupgrade.DsUpgradeReconcileRequest();
+        request.setConfirmed(true);
+        request.setCommandId("command");
+        assertThatThrownBy(() -> controller.reconcileInterrupted(5, "upgrade", request, user(9))).isInstanceOf(BusinessException.class);
+        verifyNoInteractions(service);
+        when(managers.isClusterManager(7, "5")).thenReturn(true);
+        var manager = user(7);
+        manager.setUsername("cluster-manager");
+        var mvc = MockMvcBuilders.standaloneSetup(controller).build();
+        mvc.perform(post("/v2/cluster/5/ds-upgrade/upgrade/reconcile-interrupted")
+                .requestAttr(Constants.SESSION_USER, manager).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"confirmed\":true,\"commandId\":\"command\"}")).andExpect(status().isOk());
+        verify(service).reconcileInterrupted(5, "upgrade", "command", true, "cluster-manager");
+        mvc.perform(post("/v2/cluster/5/ds-upgrade/upgrade/reconcile-interrupted")
+                .requestAttr(Constants.SESSION_USER, manager).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"confirmed\":true,\"commandId\":\" \"}")).andExpect(status().isBadRequest());
+        verifyNoMoreInteractions(service);
+    }
+
     private static UserInfoEntity user(int id) {
         var user = new UserInfoEntity();
         user.setId(id);

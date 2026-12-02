@@ -39,6 +39,10 @@ public class DsUpgradeStatusResponse {
 
     private String operationKind;
 
+    private String commandId;
+
+    private String operatorStopCommandId;
+
     private String phase;
 
     private String sourceProgramVersion;
@@ -91,6 +95,8 @@ public class DsUpgradeStatusResponse {
         response.setClusterId(entity.getClusterId());
         response.setServiceInstanceId(entity.getServiceInstanceId());
         response.setOperationKind(entity.getOperationKind());
+        response.setCommandId(entity.getCommandId());
+        response.setOperatorStopCommandId(entity.getOperatorStopCommandId());
         response.setPhase(entity.getPhase());
         response.setSourceProgramVersion(entity.getSourceProgramVersion());
         response.setSourceSchemaVersion(entity.getSourceSchemaVersion());

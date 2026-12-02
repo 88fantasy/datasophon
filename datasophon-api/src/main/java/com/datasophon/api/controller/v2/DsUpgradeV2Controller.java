@@ -132,6 +132,17 @@ public class DsUpgradeV2Controller extends ApiController {
                 request.getConfirmed(), user.getUsername()));
     }
 
+    @ImportedReadOnly("核对 DS 中断命令")
+    @PostMapping("/{upgradeId}/reconcile-interrupted")
+    public ApiResponse<com.datasophon.api.dto.dsupgrade.DsUpgradeReconcileResponse> reconcileInterrupted(
+                                                                                                         @PathVariable Integer clusterId, @PathVariable String upgradeId,
+                                                                                                         @Valid @RequestBody com.datasophon.api.dto.dsupgrade.DsUpgradeReconcileRequest request,
+                                                                                                         @RequestAttribute(Constants.SESSION_USER) UserInfoEntity user) {
+        requireClusterManager(clusterId, user);
+        return ApiResponse.ok(dsUpgradeService.reconcileInterrupted(clusterId, upgradeId, request.getCommandId(),
+                request.getConfirmed(), user.getUsername()));
+    }
+
     private void requireClusterManager(Integer clusterId, UserInfoEntity user) {
         if (user == null || (!SecurityUtils.isAdmin(user)
                 && !clusterRoleUserService.isClusterManager(user.getId(), String.valueOf(clusterId)))) {
