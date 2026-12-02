@@ -33,6 +33,7 @@ import com.datasophon.api.service.ClusterServiceRoleInstanceService;
 import com.datasophon.api.service.ClusterServiceRoleInstanceWebuisService;
 import com.datasophon.api.service.FrameServiceRoleService;
 import com.datasophon.api.service.FrameServiceService;
+import com.datasophon.api.service.dsupgrade.DsUpgradeMutationGuard;
 import com.datasophon.api.service.extrepo.ExtRepoInstallDelegateService;
 import com.datasophon.api.service.extrepo.PhysicalProductInstallService;
 import com.datasophon.api.utils.WorkerFanOutUtils;
@@ -71,9 +72,11 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import com.alibaba.fastjson2.JSONObject;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.baomidou.mybatisplus.extension.conditions.query.LambdaQueryChainWrapper;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 
@@ -121,6 +124,8 @@ public class ClusterServiceRoleInstanceServiceImpl
 
     @Lazy
     private final ClusterServiceRoleInstanceWebuisService webuisService;
+
+    private final DsUpgradeMutationGuard dsUpgradeMutationGuard;
 
     @Override
     public List<ClusterServiceRoleInstanceEntity> listStoppedServiceRoleListByHostnameAndClusterId(String hostname, Integer clusterId) {
@@ -242,12 +247,26 @@ public class ClusterServiceRoleInstanceServiceImpl
     }
 
     @Override
+    @Transactional
     public Result deleteServiceRole(List<String> idList) {
-        Collection<ClusterServiceRoleInstanceEntity> list = this.listByIds(idList);
+        Collection<ClusterServiceRoleInstanceEntity> selected = this.listByIds(idList);
+        if (selected.isEmpty()) {
+            return Result.success();
+        }
+        Map<Integer, Integer> ownerByRole = selected.stream().collect(Collectors.toMap(
+                ClusterServiceRoleInstanceEntity::getId, ClusterServiceRoleInstanceEntity::getServiceId));
+        ownerByRole.values().stream().distinct().sorted()
+                .forEach(id -> dsUpgradeMutationGuard.lockMutableInstance(id, "删除服务角色"));
+        List<ClusterServiceRoleInstanceEntity> list = roleInstanceMapper.selectList(
+                Wrappers.<ClusterServiceRoleInstanceEntity>lambdaQuery()
+                        .in(ClusterServiceRoleInstanceEntity::getId, ownerByRole.keySet()).last("FOR UPDATE"));
         // is there a running instance
         boolean flag = false;
         ArrayList<Integer> needRemoveList = new ArrayList<>();
         for (ClusterServiceRoleInstanceEntity instance : list) {
+            if (!Objects.equals(ownerByRole.get(instance.getId()), instance.getServiceId())) {
+                throw new BusinessException("服务角色归属已变化，请刷新后重试");
+            }
             if (instance.getServiceRoleState() == ServiceRoleState.RUNNING) {
                 flag = true;
             } else {

@@ -34,6 +34,7 @@ import com.datasophon.api.service.ClusterServiceRoleInstanceWebuisService;
 import com.datasophon.api.service.ClusterVariableService;
 import com.datasophon.api.service.FrameServiceRoleService;
 import com.datasophon.api.service.FrameServiceService;
+import com.datasophon.api.service.dsupgrade.DsUpgradeMutationGuard;
 import com.datasophon.common.Constants;
 import com.datasophon.common.model.SimpleServiceConfig;
 import com.datasophon.common.utils.CollectionUtils;
@@ -101,6 +102,9 @@ public class ClusterServiceInstanceServiceImpl extends ServiceImpl<ClusterServic
 
     @Autowired
     private FrameServiceService frameServiceService;
+
+    @Autowired
+    private DsUpgradeMutationGuard dsUpgradeMutationGuard;
 
     @Override
     public ClusterServiceInstanceEntity getServiceInstanceByClusterIdAndServiceName(Integer clusterId,
@@ -240,6 +244,7 @@ public class ClusterServiceInstanceServiceImpl extends ServiceImpl<ClusterServic
 
     @Override
     public Result delServiceInstance(Integer serviceInstanceId) {
+        dsUpgradeMutationGuard.lockMutableInstance(serviceInstanceId, "删除服务实例");
         if (hasRunningRoleInstance(serviceInstanceId)) {
             return Result.error(Status.EXIT_RUNNING_ROLE_INSTANCE.getMsg());
         }

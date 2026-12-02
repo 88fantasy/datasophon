@@ -23,8 +23,10 @@
 package com.datasophon.api.service.impl;
 
 import com.datasophon.api.enums.Status;
+import com.datasophon.api.exceptions.BusinessException;
 import com.datasophon.api.service.ClusterServiceInstanceRoleGroupService;
 import com.datasophon.api.service.ClusterServiceRoleGroupConfigService;
+import com.datasophon.api.service.dsupgrade.DsUpgradeMutationGuard;
 import com.datasophon.common.Constants;
 import com.datasophon.common.utils.Result;
 import com.datasophon.dao.entity.ClusterServiceInstanceEntity;
@@ -32,19 +34,22 @@ import com.datasophon.dao.entity.ClusterServiceInstanceRoleGroup;
 import com.datasophon.dao.entity.ClusterServiceRoleGroupConfig;
 import com.datasophon.dao.entity.ClusterServiceRoleInstanceEntity;
 import com.datasophon.dao.enums.NeedRestart;
-import com.datasophon.dao.mapper.ClusterServiceInstanceMapper;
 import com.datasophon.dao.mapper.ClusterServiceInstanceRoleGroupMapper;
 import com.datasophon.dao.mapper.ClusterServiceRoleInstanceMapper;
 
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Objects;
+import java.util.TreeSet;
 
 import org.springframework.beans.BeanUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 
 @Service("clusterServiceInstanceRoleGroupService")
@@ -55,7 +60,7 @@ public class ClusterServiceInstanceRoleGroupServiceImpl
             ClusterServiceInstanceRoleGroupService {
 
     @Autowired
-    private ClusterServiceInstanceMapper serviceInstanceMapper;
+    private DsUpgradeMutationGuard dsUpgradeMutationGuard;
 
     @Autowired
     private ClusterServiceRoleInstanceMapper roleInstanceMapper;
@@ -75,10 +80,14 @@ public class ClusterServiceInstanceRoleGroupServiceImpl
     }
 
     @Override
+    @Transactional
     public Result saveRoleGroup(
                                 Integer serviceInstanceId, Integer roleGroupId, String roleGroupName) {
         ClusterServiceInstanceEntity serviceInstance =
-                serviceInstanceMapper.selectById(serviceInstanceId);
+                dsUpgradeMutationGuard.lockMutableInstance(serviceInstanceId, "新建角色组");
+        if (serviceInstance == null) {
+            throw new BusinessException("服务实例不存在");
+        }
         // is repeat name
         if (isRepeatRoleGroupName(serviceInstanceId, roleGroupName)) {
             return Result.error(Status.REPEAT_ROLE_GROUP_NAME.getMsg());
@@ -107,7 +116,7 @@ public class ClusterServiceInstanceRoleGroupServiceImpl
                 this.list(
                         new QueryWrapper<ClusterServiceInstanceRoleGroup>()
                                 .eq(Constants.SERVICE_INSTANCE_ID, serviceInstanceId)
-                                .eq(Constants.ROLE_GROUP_NAME, roleGroupName));
+                                .eq(Constants.ROLE_GROUP_NAME, roleGroupName).last("FOR UPDATE"));
         if (list.size() > 0) {
             return true;
         }
@@ -115,11 +124,31 @@ public class ClusterServiceInstanceRoleGroupServiceImpl
     }
 
     @Override
+    @Transactional
     public Result bind(String roleInstanceIds, Integer roleGroupId) {
         String[] ids = roleInstanceIds.split(",");
+        ClusterServiceInstanceRoleGroup targetGroup = requireRoleGroup(roleGroupId);
+        TreeSet<Integer> instanceIds = new TreeSet<>();
+        instanceIds.add(targetGroup.getServiceInstanceId());
         ArrayList<ClusterServiceRoleInstanceEntity> list = new ArrayList<>();
         for (String id : ids) {
             ClusterServiceRoleInstanceEntity roleInstanceEntity = roleInstanceMapper.selectById(id);
+            if (roleInstanceEntity == null) {
+                throw new BusinessException("服务角色实例不存在");
+            }
+            instanceIds.add(roleInstanceEntity.getServiceId());
+            list.add(roleInstanceEntity);
+        }
+        instanceIds.forEach(id -> dsUpgradeMutationGuard.lockMutableInstance(id, "绑定角色组"));
+        lockRoleGroup(targetGroup);
+        for (int index = 0; index < list.size(); index++) {
+            ClusterServiceRoleInstanceEntity previous = list.get(index);
+            ClusterServiceRoleInstanceEntity roleInstanceEntity = roleInstanceMapper.selectOne(
+                    Wrappers.<ClusterServiceRoleInstanceEntity>lambdaQuery()
+                            .eq(ClusterServiceRoleInstanceEntity::getId, previous.getId()).last("FOR UPDATE"));
+            if (roleInstanceEntity == null || !Objects.equals(previous.getServiceId(), roleInstanceEntity.getServiceId())) {
+                throw new BusinessException("服务角色归属已变化，请刷新后重试");
+            }
             if (!isSameRoleGroup(roleInstanceEntity, Arrays.asList(ids))) {
                 return Result.error(Status.NEED_SAME_ROLE_GROUP.getMsg());
             }
@@ -128,7 +157,7 @@ public class ClusterServiceInstanceRoleGroupServiceImpl
                 roleInstanceEntity.setNeedRestart(NeedRestart.YES);
             }
             roleInstanceEntity.setRoleGroupId(roleGroupId);
-            list.add(roleInstanceEntity);
+            list.set(index, roleInstanceEntity);
         }
         roleInstanceMapper.updateById(list);
         return Result.success();
@@ -136,9 +165,10 @@ public class ClusterServiceInstanceRoleGroupServiceImpl
 
     private boolean isSameRoleGroup(ClusterServiceRoleInstanceEntity roleInstanceEntity, List<String> ids) {
 
-        // query role instance by hostname and servicename
-        List<ClusterServiceRoleInstanceEntity> roleList =
-                roleInstanceMapper.listRoleIns(roleInstanceEntity.getHostname(), roleInstanceEntity.getServiceName());
+        List<ClusterServiceRoleInstanceEntity> roleList = roleInstanceMapper.selectList(
+                Wrappers.<ClusterServiceRoleInstanceEntity>lambdaQuery()
+                        .eq(ClusterServiceRoleInstanceEntity::getHostname, roleInstanceEntity.getHostname())
+                        .eq(ClusterServiceRoleInstanceEntity::getServiceId, roleInstanceEntity.getServiceId()).last("FOR UPDATE"));
         List<String> listIds = roleList.stream().map(e -> e.getId().toString()).toList();
         if (ids.containsAll(listIds)) {
             return true;
@@ -147,14 +177,18 @@ public class ClusterServiceInstanceRoleGroupServiceImpl
     }
 
     private boolean isSameConfig(Integer oldRoleGroupId, Integer newRoleGroupId) {
-        ClusterServiceRoleGroupConfig oldConfig =
-                roleGroupConfigService.getConfigByRoleGroupId(oldRoleGroupId);
-        ClusterServiceRoleGroupConfig newConfig =
-                roleGroupConfigService.getConfigByRoleGroupId(newRoleGroupId);
-        if (oldConfig.getConfigJsonMd5().equals(newConfig.getConfigJsonMd5())) {
-            return true;
+        ClusterServiceRoleGroupConfig oldConfig = currentConfig(oldRoleGroupId);
+        ClusterServiceRoleGroupConfig newConfig = currentConfig(newRoleGroupId);
+        return oldConfig.getConfigJsonMd5().equals(newConfig.getConfigJsonMd5());
+    }
+
+    private ClusterServiceRoleGroupConfig currentConfig(Integer roleGroupId) {
+        ClusterServiceRoleGroupConfig config = roleGroupConfigService.getOne(new QueryWrapper<ClusterServiceRoleGroupConfig>()
+                .eq(Constants.ROLE_GROUP_ID, roleGroupId).orderByDesc(Constants.CONFIG_VERSION).last("LIMIT 1 FOR UPDATE"));
+        if (config == null) {
+            throw new BusinessException("角色组配置不存在，请刷新后重试");
         }
-        return false;
+        return config;
     }
 
     @Override
@@ -168,8 +202,11 @@ public class ClusterServiceInstanceRoleGroupServiceImpl
     }
 
     @Override
+    @Transactional
     public Result rename(Integer roleGroupId, String roleGroupName) {
-        ClusterServiceInstanceRoleGroup roleGroup = this.getById(roleGroupId);
+        ClusterServiceInstanceRoleGroup roleGroup = requireRoleGroup(roleGroupId);
+        dsUpgradeMutationGuard.lockMutableInstance(roleGroup.getServiceInstanceId(), "重命名角色组");
+        roleGroup = lockRoleGroup(roleGroup);
         if (!roleGroup.getRoleGroupName().equals(roleGroupName)
                 && isRepeatRoleGroupName(roleGroup.getServiceInstanceId(), roleGroupName)) {
             return Result.error(Status.REPEAT_ROLE_GROUP_NAME.getMsg());
@@ -180,11 +217,15 @@ public class ClusterServiceInstanceRoleGroupServiceImpl
     }
 
     @Override
+    @Transactional
     public Result deleteRoleGroup(Integer roleGroupId) {
+        ClusterServiceInstanceRoleGroup roleGroup = requireRoleGroup(roleGroupId);
+        dsUpgradeMutationGuard.lockMutableInstance(roleGroup.getServiceInstanceId(), "删除角色组");
+        roleGroup = lockRoleGroup(roleGroup);
         if (hasRoleInstanceUse(roleGroupId)) {
             return Result.error(Status.THE_CURRENT_ROLE_GROUP_BE_USING.getMsg());
         }
-        if (isDefaultRoleGroup(roleGroupId)) {
+        if (DEFAULT.equals(roleGroup.getRoleGroupType())) {
             return Result.error(Status.THE_CURRENT_ROLE_GROUP_IS_DEFAULT.getMsg());
         }
         this.removeById(roleGroupId);
@@ -192,13 +233,21 @@ public class ClusterServiceInstanceRoleGroupServiceImpl
         return Result.success();
     }
 
-    private boolean isDefaultRoleGroup(Integer roleGroupId) {
+    private ClusterServiceInstanceRoleGroup requireRoleGroup(Integer roleGroupId) {
         ClusterServiceInstanceRoleGroup roleGroup = this.getById(roleGroupId);
-        String roleGroupType = roleGroup.getRoleGroupType();
-        if (DEFAULT.equals(roleGroupType)) {
-            return true;
+        if (roleGroup == null) {
+            throw new BusinessException("角色组不存在");
         }
-        return false;
+        return roleGroup;
+    }
+
+    private ClusterServiceInstanceRoleGroup lockRoleGroup(ClusterServiceInstanceRoleGroup preRead) {
+        ClusterServiceInstanceRoleGroup locked = this.getOne(Wrappers.<ClusterServiceInstanceRoleGroup>lambdaQuery()
+                .eq(ClusterServiceInstanceRoleGroup::getId, preRead.getId()).last("FOR UPDATE"));
+        if (locked == null || !Objects.equals(preRead.getServiceInstanceId(), locked.getServiceInstanceId())) {
+            throw new BusinessException("角色组归属已变化，请刷新后重试");
+        }
+        return locked;
     }
 
     @Override
@@ -220,7 +269,7 @@ public class ClusterServiceInstanceRoleGroupServiceImpl
     private boolean hasRoleInstanceUse(Integer roleGroupId) {
         List<ClusterServiceRoleInstanceEntity> list =
                 roleInstanceMapper.selectList(new QueryWrapper<ClusterServiceRoleInstanceEntity>()
-                        .eq(Constants.ROLE_GROUP_ID, roleGroupId));
+                        .eq(Constants.ROLE_GROUP_ID, roleGroupId).last("FOR UPDATE"));
         return !list.isEmpty();
     }
 }

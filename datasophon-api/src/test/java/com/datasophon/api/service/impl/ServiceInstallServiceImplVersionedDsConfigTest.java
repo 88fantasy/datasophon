@@ -25,6 +25,9 @@ package com.datasophon.api.service.impl;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assertions.assertAll;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -40,7 +43,7 @@ import com.datasophon.api.service.FrameInfoService;
 import com.datasophon.api.service.FrameServiceRoleService;
 import com.datasophon.api.service.FrameServiceService;
 import com.datasophon.api.service.cmd.ClusterServiceCommandService;
-import com.datasophon.api.service.dsupgrade.DsUpgradeAttemptStore;
+import com.datasophon.api.service.dsupgrade.DsUpgradeMutationGuard;
 import com.datasophon.common.Constants;
 import com.datasophon.common.model.Generators;
 import com.datasophon.common.model.ServiceConfig;
@@ -48,6 +51,7 @@ import com.datasophon.dao.entity.ClusterInfoEntity;
 import com.datasophon.dao.entity.ClusterServiceInstanceEntity;
 import com.datasophon.dao.entity.ClusterServiceInstanceRoleGroup;
 import com.datasophon.dao.entity.ClusterServiceRoleGroupConfig;
+import com.datasophon.dao.entity.FrameInfoEntity;
 import com.datasophon.dao.entity.FrameServiceEntity;
 
 import java.util.List;
@@ -57,6 +61,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
 import com.alibaba.fastjson2.JSON;
+import com.baomidou.mybatisplus.core.conditions.Wrapper;
 
 class ServiceInstallServiceImplVersionedDsConfigTest {
 
@@ -110,6 +115,65 @@ class ServiceInstallServiceImplVersionedDsConfigTest {
     }
 
     @Test
+    void deploymentSavesConfigThroughPinnedTargetGuardBeforeWritingTheSourceGroup() {
+        Fixture fixture = new Fixture("DS");
+
+        fixture.service.saveDsDeploymentServiceConfig(1, "3.4.3");
+
+        verify(fixture.mutationGuard).lockDeploymentWrite(1, 29, fixture.target, "修改部署配置");
+        assertThat(fixture.savedConfig().getConfigFileJson()).contains("source.conf", "source-default");
+    }
+
+    @Test
+    void explicitlySelectedOlderVersionPinsFreshInstallAndItsConfiguration() {
+        Fixture fixture = new Fixture("DS");
+        when(fixture.instances.getServiceInstanceByClusterIdAndServiceName(1, "DS")).thenReturn(null);
+        doAnswer(invocation -> {
+            ClusterServiceInstanceEntity created = invocation.getArgument(0);
+            created.setId(29);
+            return true;
+        }).when(fixture.instances).save(any());
+        doAnswer(invocation -> {
+            ClusterServiceInstanceRoleGroup group = invocation.getArgument(0);
+            group.setId(40);
+            return true;
+        }).when(fixture.roleGroups).save(any());
+
+        fixture.service.saveDsDeploymentServiceConfig(1, "3.4.1");
+
+        ArgumentCaptor<ClusterServiceInstanceEntity> inserted = ArgumentCaptor.forClass(ClusterServiceInstanceEntity.class);
+        verify(fixture.instances).save(inserted.capture());
+        assertThat(inserted.getValue().getFrameServiceId()).isEqualTo(4);
+        assertThat(inserted.getValue().getLabel()).isEqualTo("DS 3.4.1");
+        assertThat(fixture.savedConfig().getConfigFileJson()).contains("source.conf", "source-default").doesNotContain("target");
+    }
+
+    @Test
+    void selectsCurrentRoleGroupAndConfigVersionAfterTakingInstanceLock() {
+        Fixture fixture = new Fixture("DS");
+        ClusterServiceRoleGroupConfig latest = new ClusterServiceRoleGroupConfig();
+        latest.setConfigVersion(6);
+        when(fixture.configs.getOne(any())).thenAnswer(invocation -> {
+            Wrapper<?> sql = invocation.getArgument(0);
+            assertThat(sql.getSqlSegment()).contains("role_group_id =").endsWith("LIMIT 1 FOR UPDATE");
+            return latest;
+        });
+        when(fixture.roleGroups.getOne(any())).thenAnswer(invocation -> {
+            Wrapper<?> sql = invocation.getArgument(0);
+            assertThat(sql.getSqlSegment()).contains("service_instance_id =", "role_group_type =").endsWith("FOR UPDATE");
+            return fixture.roleGroup;
+        });
+
+        fixture.service.saveServiceConfig(1, "DS", List.of(config("edited-db")), -1);
+
+        var order = inOrder(fixture.mutationGuard, fixture.roleGroups, fixture.configs);
+        order.verify(fixture.mutationGuard).lockMutableInstance(29, "修改配置");
+        order.verify(fixture.roleGroups).getOne(any());
+        order.verify(fixture.configs).getOne(any());
+        assertThat(fixture.savedConfig().getConfigVersion()).isEqualTo(7);
+    }
+
+    @Test
     void preservesLatestGeneratorCacheForOtherServices() {
         Fixture fixture = new Fixture("KAFKA");
         fixture.cacheLatestGenerator();
@@ -141,16 +205,20 @@ class ServiceInstallServiceImplVersionedDsConfigTest {
         private static final String FRAME = "versioned-config-test-frame";
 
         private final ClusterInfoService clusters = mock(ClusterInfoService.class);
+        private final FrameInfoService frames = mock(FrameInfoService.class);
         private final FrameServiceService definitions = mock(FrameServiceService.class);
         private final ClusterServiceInstanceService instances = mock(ClusterServiceInstanceService.class);
         private final ClusterServiceInstanceRoleGroupService roleGroups = mock(ClusterServiceInstanceRoleGroupService.class);
         private final ClusterServiceRoleGroupConfigService configs = mock(ClusterServiceRoleGroupConfigService.class);
+        private final DsUpgradeMutationGuard mutationGuard = mock(DsUpgradeMutationGuard.class);
         private final ClusterServiceInstanceEntity instance = new ClusterServiceInstanceEntity();
+        private final ClusterServiceInstanceRoleGroup roleGroup = new ClusterServiceInstanceRoleGroup();
         private final String serviceName;
+        private final FrameServiceEntity target;
         private final ServiceInstallServiceImpl service = new ServiceInstallServiceImpl(
-                clusters, mock(FrameInfoService.class), definitions, mock(FrameServiceRoleService.class),
+                clusters, frames, definitions, mock(FrameServiceRoleService.class),
                 mock(ClusterServiceCommandService.class), instances, mock(ClusterVariableService.class),
-                roleGroups, configs, mock(ClusterServiceRoleInstanceService.class), mock(DsUpgradeAttemptStore.class));
+                roleGroups, configs, mock(ClusterServiceRoleInstanceService.class), mutationGuard);
 
         private Fixture(String serviceName) {
             this.serviceName = serviceName;
@@ -160,7 +228,7 @@ class ServiceInstallServiceImplVersionedDsConfigTest {
             cluster.setClusterFrame(FRAME);
             when(clusters.getById(1)).thenReturn(cluster);
             FrameServiceEntity source = definition(4, serviceName, "3.4.1", "source");
-            FrameServiceEntity target = definition(8, serviceName, "3.4.3", "target");
+            target = definition(8, serviceName, "3.4.3", "target");
             when(definitions.getById(4)).thenReturn(source);
             when(definitions.getById(8)).thenReturn(target);
             when(definitions.getServiceByFrameCodeAndServiceName(FRAME, serviceName)).thenReturn(target);
@@ -170,9 +238,17 @@ class ServiceInstallServiceImplVersionedDsConfigTest {
             instance.setFrameServiceId(4);
             instance.setLabel(serviceName + " 3.4.1");
             when(instances.getServiceInstanceByClusterIdAndServiceName(1, serviceName)).thenReturn(instance);
-            ClusterServiceInstanceRoleGroup roleGroup = new ClusterServiceInstanceRoleGroup();
+            when(mutationGuard.lockMutableInstance(29, "修改配置")).thenReturn(instance);
+            FrameInfoEntity frame = new FrameInfoEntity();
+            frame.setId(3);
+            when(frames.getByFrameCode(FRAME)).thenReturn(frame);
+            when(definitions.getServiceByFrameIdAndServiceNameAndVersion(3, serviceName, "3.4.1")).thenReturn(source);
+            when(definitions.getServiceByFrameIdAndServiceNameAndVersion(3, serviceName, "3.4.3")).thenReturn(target);
+            when(mutationGuard.lockDeploymentWrite(1, 29, target, "修改部署配置")).thenReturn(instance);
             roleGroup.setId(40);
+            roleGroup.setServiceInstanceId(29);
             when(roleGroups.getDefaultRoleGroupByServiceInstanceId(29)).thenReturn(roleGroup);
+            when(roleGroups.getOne(any())).thenReturn(roleGroup);
         }
 
         private void cacheLatestGenerator() {

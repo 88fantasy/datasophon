@@ -23,6 +23,7 @@
 package com.datasophon.api.service.impl;
 
 import com.datasophon.api.enums.Status;
+import com.datasophon.api.exceptions.BusinessException;
 import com.datasophon.api.exceptions.ServiceException;
 import com.datasophon.api.load.GlobalVariables;
 import com.datasophon.api.load.ServiceConfigFileMap;
@@ -38,7 +39,7 @@ import com.datasophon.api.service.FrameServiceRoleService;
 import com.datasophon.api.service.FrameServiceService;
 import com.datasophon.api.service.ServiceInstallService;
 import com.datasophon.api.service.cmd.ClusterServiceCommandService;
-import com.datasophon.api.service.dsupgrade.DsUpgradeAttemptStore;
+import com.datasophon.api.service.dsupgrade.DsUpgradeMutationGuard;
 import com.datasophon.api.strategy.ServiceRoleStrategy;
 import com.datasophon.api.strategy.ServiceRoleStrategyContext;
 import com.datasophon.api.utils.ServiceConfigUtils;
@@ -58,6 +59,7 @@ import com.datasophon.dao.entity.ClusterInfoEntity;
 import com.datasophon.dao.entity.ClusterServiceInstanceEntity;
 import com.datasophon.dao.entity.ClusterServiceInstanceRoleGroup;
 import com.datasophon.dao.entity.ClusterServiceRoleGroupConfig;
+import com.datasophon.dao.entity.FrameInfoEntity;
 import com.datasophon.dao.entity.FrameServiceEntity;
 import com.datasophon.dao.enums.NeedRestart;
 import com.datasophon.dao.enums.ServiceState;
@@ -115,7 +117,7 @@ public class ServiceInstallServiceImpl implements ServiceInstallService {
 
     private final ClusterServiceRoleInstanceService roleInstanceService;
 
-    private final DsUpgradeAttemptStore dsUpgradeAttempts;
+    private final DsUpgradeMutationGuard dsUpgradeMutationGuard;
 
     @Override
     public List<ServiceConfig> getServiceConfigOption(Integer clusterId, String serviceName) {
@@ -151,6 +153,10 @@ public class ServiceInstallServiceImpl implements ServiceInstallService {
                 ? serviceInstanceService.getServiceInstanceByClusterIdAndServiceName(clusterId, serviceName)
                 : null;
         FrameServiceEntity frameService = configDefinition(clusterInfo, serviceName, instance);
+        return configsFromDefinition(clusterId, serviceName, frameService);
+    }
+
+    private List<ServiceConfig> configsFromDefinition(Integer clusterId, String serviceName, FrameServiceEntity frameService) {
         Map<String, String> globalVariables = GlobalVariables.getVariables(clusterId);
         List<ServiceConfig> list = resolveFrameServiceConfigs(frameService, globalVariables);
 
@@ -192,13 +198,58 @@ public class ServiceInstallServiceImpl implements ServiceInstallService {
 
     @Override
     public void saveServiceConfig(Integer clusterId, String serviceName, List<ServiceConfig> list, Integer roleGroupId) {
+        applyServiceConfig(clusterId, serviceName, list, roleGroupId, null);
+    }
+
+    @Override
+    public void saveDsDeploymentServiceConfig(Integer clusterId, String targetVersion) {
+        if (StringUtils.isBlank(targetVersion)) {
+            throw new BusinessException("DS 部署缺少目标版本");
+        }
+        applyServiceConfig(clusterId, "DS", null, -1, targetVersion);
+    }
+
+    private void applyServiceConfig(Integer clusterId, String serviceName, List<ServiceConfig> list, Integer roleGroupId,
+                                    String dsTargetVersion) {
         ClusterServiceInstanceEntity serviceInstanceEntity = serviceInstanceService
                 .getServiceInstanceByClusterIdAndServiceName(clusterId, serviceName);
-        if (serviceInstanceEntity != null && "DS".equalsIgnoreCase(serviceInstanceEntity.getServiceName())) {
-            dsUpgradeAttempts.assertConfigMutable(serviceInstanceEntity.getId());
+        ClusterInfoEntity clusterInfo = clusterInfoService.getById(clusterId);
+        FrameServiceEntity deploymentTarget = dsTargetVersion == null ? null : requireDsDeploymentTarget(clusterInfo, dsTargetVersion);
+        boolean existingDs = serviceInstanceEntity != null && "DS".equalsIgnoreCase(serviceInstanceEntity.getServiceName());
+        if (existingDs) {
+            serviceInstanceEntity = deploymentTarget == null
+                    ? dsUpgradeMutationGuard.lockMutableInstance(serviceInstanceEntity.getId(), "修改配置")
+                    : dsUpgradeMutationGuard.lockDeploymentWrite(clusterId, serviceInstanceEntity.getId(), deploymentTarget, "修改部署配置");
+            if (serviceInstanceEntity == null) {
+                throw new BusinessException("DS 服务实例已被删除，请刷新后重试");
+            }
         }
 
-        ClusterInfoEntity clusterInfo = clusterInfoService.getById(clusterId);
+        ClusterServiceInstanceRoleGroup selectedRoleGroup = null;
+        if (roleGroupId != null && (existingDs || roleGroupId >= 0)) {
+            if (existingDs) {
+                QueryWrapper<ClusterServiceInstanceRoleGroup> query = new QueryWrapper<ClusterServiceInstanceRoleGroup>()
+                        .eq(Constants.SERVICE_INSTANCE_ID, serviceInstanceEntity.getId());
+                if (roleGroupId < 0) {
+                    query.eq(Constants.ROLE_GROUP_TYPE, "default");
+                } else {
+                    query.eq("id", roleGroupId);
+                }
+                selectedRoleGroup = roleGroupService.getOne(query.last("FOR UPDATE"));
+            } else {
+                selectedRoleGroup = roleGroupService.getById(roleGroupId);
+            }
+            if (serviceInstanceEntity == null || selectedRoleGroup == null
+                    || !Objects.equals(selectedRoleGroup.getServiceInstanceId(), serviceInstanceEntity.getId())) {
+                throw new BusinessException("角色组不属于当前服务实例");
+            }
+        }
+
+        FrameServiceEntity frameServiceEntity = serviceInstanceEntity == null && deploymentTarget != null ? deploymentTarget
+                : configDefinition(clusterInfo, serviceName, serviceInstanceEntity);
+        if (deploymentTarget != null) {
+            list = configsFromDefinition(clusterId, serviceName, frameServiceEntity);
+        }
         ServiceConfigMap.put(clusterInfo.getClusterCode() + Constants.UNDERLINE + serviceName + Constants.CONFIG, list);
 
         // handler config
@@ -220,7 +271,6 @@ public class ServiceInstallServiceImpl implements ServiceInstallService {
         for (ServiceConfig serviceConfig : list) {
             map.put(serviceConfig.getName(), serviceConfig);
         }
-        FrameServiceEntity frameServiceEntity = configDefinition(clusterInfo, serviceName, serviceInstanceEntity);
         Map<Generators, List<ServiceConfig>> configFileMap = buildConfigFileMap(serviceName, clusterInfo, frameServiceEntity, map);
 
         ClusterServiceInstanceRoleGroup serviceInstanceRoleGroup = null;
@@ -229,15 +279,19 @@ public class ServiceInstallServiceImpl implements ServiceInstallService {
             serviceInstanceRoleGroup = saveDefaultServiceInstanceRoleGroup(clusterId, serviceName, serviceInstanceEntity);
         } else if (roleGroupId == null) {
             serviceInstanceRoleGroup = saveNewRoleGroup(serviceInstanceEntity);
-        } else if (roleGroupId < 0) {
+        } else if (!existingDs && roleGroupId < 0) {
             serviceInstanceRoleGroup = roleGroupService.getDefaultRoleGroupByServiceInstanceId(serviceInstanceEntity.getId());
         } else {
-            serviceInstanceRoleGroup = roleGroupService.getById(roleGroupId);
+            serviceInstanceRoleGroup = selectedRoleGroup;
         }
         Integer usedRoleGroupId = serviceInstanceRoleGroup.getId();
         CacheUtils.put("UseRoleGroup_" + serviceInstanceEntity.getId(), usedRoleGroupId);
 
-        ClusterServiceRoleGroupConfig config = groupConfigService.getConfigByRoleGroupId(serviceInstanceRoleGroup.getId());
+        ClusterServiceRoleGroupConfig config = existingDs
+                ? groupConfigService.getOne(new QueryWrapper<ClusterServiceRoleGroupConfig>()
+                        .eq(Constants.ROLE_GROUP_ID, usedRoleGroupId)
+                        .orderByDesc(Constants.CONFIG_VERSION).last("LIMIT 1 FOR UPDATE"))
+                : groupConfigService.getConfigByRoleGroupId(usedRoleGroupId);
         ClusterServiceRoleGroupConfig newConfig = new ClusterServiceRoleGroupConfig();
         newConfig.setRoleGroupId(serviceInstanceRoleGroup.getId());
         newConfig.setClusterId(clusterId);
@@ -285,10 +339,38 @@ public class ServiceInstallServiceImpl implements ServiceInstallService {
         return frameServiceRoleService.getServiceName(frameCode, serviceRoleName);
     }
 
-    @SuppressWarnings("unchecked")
     @Override
     public void saveServiceRoleHostMapping(Integer clusterId, List<ServiceRoleHostMapping> list) {
+        applyServiceRoleHostMapping(clusterId, list, null);
+    }
+
+    @Override
+    public void saveDsDeploymentRoleHostMapping(Integer clusterId, List<ServiceRoleHostMapping> list, String targetVersion) {
+        if (StringUtils.isBlank(targetVersion)) {
+            throw new BusinessException("DS 部署缺少目标版本");
+        }
+        applyServiceRoleHostMapping(clusterId, list, targetVersion);
+    }
+
+    @SuppressWarnings("unchecked")
+    private void applyServiceRoleHostMapping(Integer clusterId, List<ServiceRoleHostMapping> list, String dsTargetVersion) {
         ClusterInfoEntity clusterInfo = clusterInfoService.getById(clusterId);
+        Map<String, String> servicesByRole = new HashMap<>();
+        for (ServiceRoleHostMapping mapping : list) {
+            serviceValidation(mapping);
+            servicesByRole.computeIfAbsent(mapping.getServiceRole(), role -> getServiceName(clusterInfo.getClusterFrame(), role));
+        }
+        if (dsTargetVersion != null || servicesByRole.values().stream().anyMatch("DS"::equalsIgnoreCase)) {
+            ClusterServiceInstanceEntity instance = serviceInstanceService.getServiceInstanceByClusterIdAndServiceName(clusterId, "DS");
+            if (dsTargetVersion != null) {
+                FrameServiceEntity target = requireDsDeploymentTarget(clusterInfo, dsTargetVersion);
+                if (instance != null) {
+                    dsUpgradeMutationGuard.lockDeploymentWrite(clusterId, instance.getId(), target, "更改部署主机映射");
+                }
+            } else if (instance != null) {
+                dsUpgradeMutationGuard.lockMutableInstance(instance.getId(), "更改主机映射");
+            }
+        }
         String hostMapKey = clusterInfo.getClusterCode() + Constants.UNDERLINE + Constants.SERVICE_ROLE_HOST_MAPPING;
         Map<String, List<String>> map = new HashMap<>();
         if (CacheUtils.containsKey(hostMapKey)) {
@@ -296,14 +378,12 @@ public class ServiceInstallServiceImpl implements ServiceInstallService {
         }
 
         for (ServiceRoleHostMapping serviceRoleHostMapping : list) {
-            serviceValidation(serviceRoleHostMapping);
-
             List<String> hosts = serviceRoleHostMapping.getHosts();
 
             map.put(serviceRoleHostMapping.getServiceRole(), hosts);
 
             ServiceRoleStrategy serviceRoleHandler = ServiceRoleStrategyContext.getServiceRoleHandler(serviceRoleHostMapping.getServiceRole());
-            String serviceName = getServiceName(clusterInfo.getClusterFrame(), serviceRoleHostMapping.getServiceRole());
+            String serviceName = servicesByRole.get(serviceRoleHostMapping.getServiceRole());
 
             if (!hosts.isEmpty()) {
                 String serviceRole = serviceRoleHostMapping.getServiceRole();
@@ -324,6 +404,18 @@ public class ServiceInstallServiceImpl implements ServiceInstallService {
                         + Constants.UNDERLINE
                         + Constants.SERVICE_ROLE_HOST_MAPPING,
                 map);
+    }
+
+    private FrameServiceEntity requireDsDeploymentTarget(ClusterInfoEntity cluster, String targetVersion) {
+        FrameInfoEntity frame = frameInfoService.getByFrameCode(cluster.getClusterFrame());
+        FrameServiceEntity target = frame == null ? null
+                : frameService.getServiceByFrameIdAndServiceNameAndVersion(frame.getId(), "DS", targetVersion);
+        if (target == null || !"DS".equalsIgnoreCase(target.getServiceName())
+                || !Objects.equals(cluster.getClusterFrame(), target.getFrameCode())
+                || !Objects.equals(targetVersion, target.getServiceVersion())) {
+            throw new BusinessException("DS 部署目标版本不属于当前集群框架或不存在");
+        }
+        return target;
     }
 
     @Override

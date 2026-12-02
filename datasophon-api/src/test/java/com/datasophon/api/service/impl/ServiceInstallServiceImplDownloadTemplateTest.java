@@ -44,7 +44,7 @@ import com.datasophon.api.service.FrameInfoService;
 import com.datasophon.api.service.FrameServiceRoleService;
 import com.datasophon.api.service.FrameServiceService;
 import com.datasophon.api.service.cmd.ClusterServiceCommandService;
-import com.datasophon.api.service.dsupgrade.DsUpgradeAttemptStore;
+import com.datasophon.api.service.dsupgrade.DsUpgradeMutationGuard;
 import com.datasophon.common.storage.MetaStorage;
 import com.datasophon.common.storage.StorageUtils;
 import com.datasophon.common.utils.nexus.NexusFacade;
@@ -82,7 +82,7 @@ class ServiceInstallServiceImplDownloadTemplateTest {
             mock(ClusterServiceInstanceRoleGroupService.class),
             mock(ClusterServiceRoleGroupConfigService.class),
             mock(ClusterServiceRoleInstanceService.class),
-            mock(DsUpgradeAttemptStore.class));
+            mock(DsUpgradeMutationGuard.class));
 
     @Test
     void hitsMetaStorageAndSkipsFlatFallback() throws Exception {

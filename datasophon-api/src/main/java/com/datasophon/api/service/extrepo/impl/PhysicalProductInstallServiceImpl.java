@@ -5,6 +5,7 @@ import com.datasophon.api.dag.model.NodeDefinition;
 import com.datasophon.api.dto.extrepo.DeploymentDTO;
 import com.datasophon.api.dto.extrepo.RunDagDto;
 import com.datasophon.api.dto.extrepo.ServiceRoleQueryDTO;
+import com.datasophon.api.exceptions.BusinessException;
 import com.datasophon.api.exceptions.BusinessHintException;
 import com.datasophon.api.master.DAGExecutor;
 import com.datasophon.api.service.ClusterServiceInstanceService;
@@ -204,13 +205,24 @@ public class PhysicalProductInstallServiceImpl extends ProductDeployHandlerSuppo
                     hostMapping.setServiceRole(role.getName());
                     hostMappings.add(hostMapping);
                 });
-        serviceInstallService.saveServiceRoleHostMapping(dto.getClusterId(), hostMappings);
+        List<DeploySrvModel> dsTargets = apps.stream().filter(app -> "DS".equalsIgnoreCase(app.getName())).toList();
+        if (dsTargets.isEmpty()) {
+            serviceInstallService.saveServiceRoleHostMapping(dto.getClusterId(), hostMappings);
+        } else if (dsTargets.size() == 1) {
+            serviceInstallService.saveDsDeploymentRoleHostMapping(dto.getClusterId(), hostMappings, dsTargets.getFirst().getVersion());
+        } else {
+            throw new BusinessException("单次部署只能指定一个 DS 目标版本");
+        }
         log.info("缓存存角色和host映射成功, 总共{}个映射", hostMappings.size());
 
         // 保存应用的启动配置
         apps.forEach(app -> {
-            List<ServiceConfig> configs = serviceInstallService.getServiceConfigFromDdl(dto.getClusterId(), app.getName());
-            serviceInstallService.saveServiceConfig(dto.getClusterId(), app.getName(), configs, -1);
+            if ("DS".equalsIgnoreCase(app.getName())) {
+                serviceInstallService.saveDsDeploymentServiceConfig(dto.getClusterId(), app.getVersion());
+            } else {
+                List<ServiceConfig> configs = serviceInstallService.getServiceConfigFromDdl(dto.getClusterId(), app.getName());
+                serviceInstallService.saveServiceConfig(dto.getClusterId(), app.getName(), configs, -1);
+            }
         });
         log.info("保存部署VOS格式的制品配置项成功");
 
@@ -256,6 +268,10 @@ public class PhysicalProductInstallServiceImpl extends ProductDeployHandlerSuppo
                 .getServiceInstanceByClusterIdAndServiceName(cluster.getId(), frameService.getServiceName());
         serviceInstance = dsUpgradeService.lockInstanceForCommand(serviceInstance);
         CommandType commandType = ServiceState.WAIT_INSTALL.equals(serviceInstance.getServiceState()) ? CommandType.INSTALL_SERVICE : CommandType.UPGRADE_SERVICE;
+        if (commandType == CommandType.INSTALL_SERVICE && "DS".equalsIgnoreCase(serviceInstance.getServiceName())
+                && !Objects.equals(serviceInstance.getFrameServiceId(), frameService.getId())) {
+            throw new BusinessException("DS 新装命令与服务实例固定的目标定义不一致");
+        }
         ClusterServiceCommandEntity cmd = ServiceCommandUtils.generateCommandEntity(cluster.getId(), commandType, frameService.getServiceName());
         cmd.setServiceInstanceId(serviceInstance.getId());
         dsUpgradeService.assertDeploymentAdmission(serviceInstance, frameService, commandType);

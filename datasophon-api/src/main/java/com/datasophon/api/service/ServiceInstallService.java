@@ -26,28 +26,33 @@ import com.datasophon.common.model.ServiceConfig;
 import com.datasophon.common.model.ServiceRoleHostMapping;
 import com.datasophon.common.utils.Result;
 
-import jakarta.servlet.http.HttpServletResponse;
-
 import java.io.IOException;
 import java.util.List;
 
+import jakarta.servlet.http.HttpServletResponse;
+
 public interface ServiceInstallService {
-    
+
     List<ServiceConfig> getServiceConfigOption(Integer clusterId, String serviceName);
-    
+
     List<ServiceConfig> getServiceConfigFromDdl(Integer clusterId, String serviceName);
-    
+
     void saveServiceConfig(Integer clusterId, String serviceName, List<ServiceConfig> configJson,
                            Integer roleGroupId);
-    
+
+    /** Saves the default DS role configuration used by the current deployment transaction. */
+    void saveDsDeploymentServiceConfig(Integer clusterId, String targetVersion);
+
     void saveServiceRoleHostMapping(Integer clusterId, List<ServiceRoleHostMapping> list);
-    
+
+    /** Saves the DS mapping used by the current deployment transaction. */
+    void saveDsDeploymentRoleHostMapping(Integer clusterId, List<ServiceRoleHostMapping> list, String targetVersion);
+
     Result getServiceRoleDeployOverview(Integer clusterId);
-    
-    void downloadTemplate(String frameCode, String serviceName, String templateName, HttpServletResponse response)
-        throws IOException;
-    
+
+    void downloadTemplate(String frameCode, String serviceName, String templateName, HttpServletResponse response) throws IOException;
+
     Result getServiceRoleHostMapping(Integer clusterId);
-    
+
     Result checkServiceDependency(Integer clusterId, List<Integer> serviceIds);
 }
