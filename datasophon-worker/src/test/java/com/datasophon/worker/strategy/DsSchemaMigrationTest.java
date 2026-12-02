@@ -74,6 +74,33 @@ class DsSchemaMigrationTest {
     }
 
     @Test
+    void emptyInstallAdmissionIsReadOnlyAndRejectsAnyExistingTable(@TempDir Path receiptRoot) throws Exception {
+        for (boolean empty : List.of(true, false)) {
+            var command = new com.datasophon.common.command.GenerateServiceConfigCommand();
+            command.setDsCommandIdentity(new com.datasophon.common.model.DsCommandIdentity(5, 17, "upgrade", "command"));
+            command.setExpectedPackageSha256("a".repeat(64));
+            var generator = new com.datasophon.common.model.Generators();
+            generator.setFilename("env.sh");
+            java.util.List<com.datasophon.common.model.ServiceConfig> configs = new java.util.ArrayList<>();
+            for (var entry : Map.of("databaseUrl", "jdbc:mysql://host/db", "username", "user", "password", "secret").entrySet()) {
+                var config = new com.datasophon.common.model.ServiceConfig();
+                config.setName(entry.getKey());
+                config.setValue(entry.getValue());
+                configs.add(config);
+            }
+            command.setCofigFileMap(Map.of(generator, configs));
+            DsSchemaMigration migration = migration((settings, expected, action) -> {
+                assertThat(settings.url()).isEqualTo("jdbc:mysql://host/db?autoReconnect=false&autoReconnectForPools=false");
+                assertThat(settings.username()).isEqualTo("user");
+                return action.execute(schemaConnection(empty ? List.of() : List.of("unrelated_table"), List.of()), "b".repeat(64));
+            }, receiptRoot);
+            var reply = migration.inspectEmptyInstall(command, LoggerFactory.getLogger(getClass()), () -> false);
+            assertThat(reply.getResult()).isEqualTo(empty ? DsUpgradeResult.SCHEMA_EMPTY : DsUpgradeResult.REJECTED);
+            assertThat(reply.getDetail()).doesNotContain("secret");
+        }
+    }
+
+    @Test
     void missingProcessReceiptReturnsUncertainAndBlocksTheDatabaseAfterRestart(@TempDir Path receiptRoot) throws Exception {
         Path sourceDir = installedProgram("3.4.1");
         String fingerprint = "b".repeat(64);

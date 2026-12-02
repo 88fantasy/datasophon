@@ -406,9 +406,11 @@ public class WorkerCommandGrpcService extends WorkerCommandServiceGrpc.WorkerCom
             ServiceRoleOperateCommand cmd = MAPPER.readValue(req.getJsonPayload(), ServiceRoleOperateCommand.class);
             log.info("gRPC serviceRoleStatus: {} {}", cmd.getServiceName(), cmd.getServiceRoleName());
             if (DolphinSchedulerRoleStopVerifier.supports(cmd)) {
-                result = DsNodeDeployment.withUpgradeOwnership(cmd,
-                        cancellableUpgradeAction(cmd.getUpgradeId(), cmd.getServiceName(), cmd.getClusterId(), cmd.getDsCommandIdentity(),
-                                () -> DolphinSchedulerRoleStopVerifier.status(cmd, log)));
+                result = dsNodeDeployment.withSourceRoleInspection(cmd, () -> Context.current().isCancelled()
+                        ? ExecResult.error("DS status inspection was cancelled")
+                        : cmd.getDsCommandIdentity() != null && cmd.getUpgradeId() == null
+                                ? DolphinSchedulerRoleStopVerifier.sourceStatus(cmd, log)
+                                : DolphinSchedulerRoleStopVerifier.status(cmd, log));
             } else {
                 ServiceHandler sh = new ServiceHandler(cmd.getServiceName(), cmd.getServiceRoleName());
                 int times = cmd.getTimes() == null ? PropertyUtils.getInt("times") : Math.max(cmd.getTimes(), 1);
@@ -440,6 +442,33 @@ public class WorkerCommandGrpcService extends WorkerCommandServiceGrpc.WorkerCom
         }
         obs.onNext(toProto(result));
         obs.onCompleted();
+    }
+
+    @Override
+    public void inspectDsInstall(ServiceRoleRequest request, StreamObserver<DsUpgradeReply> observer) {
+        DsUpgradeReply result;
+        String upgradeId = "";
+        String commandId = "";
+        try {
+            GenerateServiceConfigCommand command = MAPPER.readValue(request.getJsonPayload(), GenerateServiceConfigCommand.class);
+            var identity = command.getDsCommandIdentity();
+            if (identity == null || !"DS".equals(command.getServiceName()) || !Objects.equals(command.getClusterId(), identity.clusterId())) {
+                throw new IllegalArgumentException("Invalid DS admission identity");
+            }
+            upgradeId = identity.upgradeId();
+            commandId = identity.commandId();
+            List<ConfigFileEntry> entries = MAPPER.readValue(request.getConfigMapJson(), new TypeReference<List<ConfigFileEntry>>() {
+            });
+            command.setCofigFileMap(ConfigFileEntry.toMap(entries));
+            Context context = Context.current();
+            result = commandJournal.execute(identity,
+                    () -> dsSchemaMigration.inspectEmptyInstall(command, log, context::isCancelled), value -> value != null);
+        } catch (Exception e) {
+            result = DsUpgradeReply.newBuilder().setResult(DsUpgradeResult.INDETERMINATE)
+                    .setDetail("DS install admission is unconfirmed; no install action was performed").build();
+        }
+        observer.onNext(result.toBuilder().setUpgradeId(upgradeId).setCommandId(commandId).build());
+        observer.onCompleted();
     }
 
     @Override
@@ -512,7 +541,7 @@ public class WorkerCommandGrpcService extends WorkerCommandServiceGrpc.WorkerCom
 
     private DsUpgradeReply executeDsOperation(DsUpgradeRequest request, Context context) throws Exception {
         return switch (request.getOperation()) {
-            case PREPARE_NODE, RESTORE_NODE -> dsNodeDeployment.execute(request, context::isCancelled);
+            case PREPARE_NODE, RESTORE_NODE, INSPECT_NODE -> dsNodeDeployment.execute(request, context::isCancelled);
             case INSPECT_SCHEMA, VERIFY_MIGRATION_QUIESCENCE, MIGRATE_SCHEMA -> dsNodeDeployment.withInspectionSource(request,
                     resolved -> dsSchemaMigration.execute(resolved, log, context::isCancelled));
             default -> dsSchemaMigration.execute(request, log, context::isCancelled);

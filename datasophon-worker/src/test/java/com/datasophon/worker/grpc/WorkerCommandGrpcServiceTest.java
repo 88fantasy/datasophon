@@ -108,6 +108,43 @@ class WorkerCommandGrpcServiceTest {
     private boolean nodeLockFileExisted;
     private boolean installRootExisted;
 
+    @Test
+    void installAdmissionUsesTypedConfigurationAndIsDeniedAfterDurableRevocation() throws Exception {
+        var identity = new com.datasophon.common.model.DsCommandIdentity(5, 17, "install-admission", "install-command");
+        var command = new com.datasophon.common.command.GenerateServiceConfigCommand();
+        command.setClusterId(5);
+        command.setServiceName("DS");
+        command.setServiceRoleName("MasterServer");
+        command.setExpectedPackageSha256("a".repeat(64));
+        command.setDsCommandIdentity(identity);
+        var config = new com.datasophon.common.model.ServiceConfig();
+        config.setName("databaseUrl");
+        config.setValue("jdbc:mysql://database:3306/ds");
+        var generator = new com.datasophon.common.model.Generators();
+        generator.setFilename("env.sh");
+        command.setCofigFileMap(java.util.Map.of(generator, List.of(config)));
+        var mapper = new ObjectMapper();
+        var request = ServiceRoleRequest.newBuilder().setJsonPayload(mapper.writeValueAsString(command))
+                .setConfigMapJson(mapper.writeValueAsString(com.datasophon.common.model.ConfigFileEntry.fromMap(command.getCofigFileMap()))).build();
+        org.mockito.Mockito.doAnswer(call -> {
+            com.datasophon.common.command.GenerateServiceConfigCommand actual = call.getArgument(0);
+            assertThat(actual.getDsCommandIdentity()).isEqualTo(identity);
+            assertThat(actual.getCofigFileMap().values().iterator().next().getFirst().getValue()).isEqualTo(config.getValue());
+            return DsUpgradeReply.newBuilder().setResult(DsUpgradeResult.SCHEMA_EMPTY).setSchemaFingerprint("b".repeat(64))
+                    .setTargetPackageSha256("a".repeat(64)).build();
+        }).when(schemaMigration).inspectEmptyInstall(any(), any(), any());
+        var fence = DsUpgradeRequest.newBuilder().setClusterId(5).setServiceInstanceId(17).setUpgradeId(identity.upgradeId())
+                .setCommandId(identity.commandId()).setTargetPackageSha256("a".repeat(64));
+        assertThat(stub.executeDsUpgrade(fence.setOperation(DsUpgradeOperation.OPEN_COMMAND).build()).getResult()).isEqualTo(DsUpgradeResult.COMMAND_FENCE_READY);
+        var reply = stub.inspectDsInstall(request);
+        assertThat(reply.getResult()).isEqualTo(DsUpgradeResult.SCHEMA_EMPTY);
+        assertThat(reply.getCommandId()).isEqualTo(identity.commandId());
+        assertThat(reply.getUpgradeId()).isEqualTo(identity.upgradeId());
+        assertThat(stub.executeDsUpgrade(fence.setOperation(DsUpgradeOperation.REVOKE_COMMAND).build()).getResult()).isEqualTo(DsUpgradeResult.COMMAND_REVOKED_QUIESCENT);
+        assertThat(stub.inspectDsInstall(request).getResult()).isEqualTo(DsUpgradeResult.INDETERMINATE);
+        verify(schemaMigration, times(1)).inspectEmptyInstall(any(), any(), any());
+    }
+
     @BeforeEach
     void setUp() throws IOException {
         installRootExisted = Files.isDirectory(Path.of(Constants.INSTALL_PATH));

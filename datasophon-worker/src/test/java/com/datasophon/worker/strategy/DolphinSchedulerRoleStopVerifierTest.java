@@ -55,6 +55,22 @@ class DolphinSchedulerRoleStopVerifierTest {
     private Fixture fixture;
 
     @Test
+    void retainedSourceInspectionDistinguishesTargetJvmAndNeverRunsALauncher(@TempDir Path root) throws Exception {
+        fixture = new Fixture(root, "ApiServer");
+        fixture.processes.set(List.of(new DolphinSchedulerRoleStopVerifier.RoleProcess(
+                new DolphinSchedulerRoleStopVerifier.ProcessIdentity(123, 456), root.resolve("another-target/api-server"))));
+        Files.delete(root.resolve("ds"));
+        ExecResult stopped = fixture.verifier.sourceStatusRole(fixture.command, LoggerFactory.getLogger(getClass()));
+        assertThat(stopped.getExecOut()).isEqualTo(DolphinSchedulerRoleStopVerifier.VERIFIED_STOP);
+        assertThat(fixture.actions).isEmpty();
+        fixture.running(123L, 456L);
+        assertThat(fixture.verifier.sourceStatusRole(fixture.command, LoggerFactory.getLogger(getClass())).isSuccess()).isTrue();
+        fixture.processesKnown.set(false);
+        assertThat(fixture.verifier.sourceStatusRole(fixture.command, LoggerFactory.getLogger(getClass())).getExecOut())
+                .doesNotContain(DolphinSchedulerRoleStopVerifier.VERIFIED_STOP);
+    }
+
+    @Test
     void parseStatusRequiresOneExplicitOfficialStateLine() {
         assertThat(DolphinSchedulerRoleStopVerifier.parseStatus("api-server [ STOP ]\n", "api-server"))
                 .isEqualTo(DolphinSchedulerRoleStopVerifier.RoleStatus.STOP);

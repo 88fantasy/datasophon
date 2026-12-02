@@ -100,6 +100,35 @@ public final class DolphinSchedulerRoleStopVerifier {
         return new DolphinSchedulerRoleStopVerifier().statusRole(command, logger);
     }
 
+    /** The retained source no longer owns the stable link. Never invoke its launcher during inspection. */
+    public static ExecResult sourceStatus(ServiceRoleOperateCommand command, Logger logger) {
+        return new DolphinSchedulerRoleStopVerifier().sourceStatusRole(command, logger);
+    }
+
+    ExecResult sourceStatusRole(ServiceRoleOperateCommand command, Logger logger) {
+        try {
+            Role role = role(command.getServiceRoleName());
+            Path root = installRoot.toRealPath();
+            Path source = root.resolve(command.getDecompressPackageName()).normalize();
+            if (role == null || !source.getParent().equals(root) || Files.isSymbolicLink(source) || !Files.isDirectory(source)) {
+                return ExecResult.error("Source process inspection is unavailable");
+            }
+            ProcessSnapshot snapshot = processInspector.inspect(role.mainClass(), null);
+            if (!snapshot.known()) {
+                return ExecResult.error("Source process snapshot is uncertain");
+            }
+            for (RoleProcess process : snapshot.processes()) {
+                if (process.workingDirectory().startsWith(source.toRealPath())) {
+                    return ExecResult.success("DS_SOURCE_RUNNING_VERIFIED");
+                }
+            }
+            return ExecResult.error(VERIFIED_STOP);
+        } catch (Exception e) {
+            logger.warn("Source process state could not be verified ({})", e.getClass().getSimpleName());
+            return ExecResult.error("Source process state could not be verified");
+        }
+    }
+
     public static ExecResult start(ServiceRoleOperateCommand command, Logger logger) {
         return new DolphinSchedulerRoleStopVerifier().startRole(command, logger);
     }

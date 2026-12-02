@@ -110,7 +110,11 @@ public final class DsNodeDeployment {
                     return reply(DsUpgradeResult.REJECTED, upgradeId, sha256,
                             "请求在获取节点锁后已取消，未更改程序目录或软链");
                 }
-                return data.operation == DsUpgradeOperation.PREPARE_NODE ? prepare(data) : restore(data);
+                return switch (data.operation) {
+                    case PREPARE_NODE -> prepare(data);
+                    case INSPECT_NODE -> inspect(data);
+                    default -> restore(data);
+                };
             });
         } catch (RejectedException e) {
             return reply(DsUpgradeResult.REJECTED, upgradeId, sha256, e.getMessage());
@@ -118,6 +122,69 @@ public final class DsNodeDeployment {
             LOG.error("DS node deployment result is indeterminate for upgrade {}: {}", upgradeId, e.getMessage(), e);
             return reply(DsUpgradeResult.INDETERMINATE, upgradeId, sha256, "节点目录操作结果不确定：" + e.getMessage());
         }
+    }
+
+    private DsUpgradeReply inspect(RequestData data) throws IOException, RejectedException {
+        Path state = stateFile(data.upgradeId);
+        if (Files.notExists(state, LinkOption.NOFOLLOW_LINKS)) {
+            Record pristine = plan(data);
+            return nodeReply(DsUpgradeResult.NODE_UNTOUCHED, data.upgradeId, data.sha256, "节点仍保持原状，未重放 PREPARE", pristine);
+        }
+        Record record = readRecord(state);
+        assertSameAttempt(record, data);
+        if ("RESTORED".equals(record.phase)) {
+            verifyRestored(record);
+            return nodeReply(DsUpgradeResult.NODE_RESTORED, data.upgradeId, data.sha256, "节点恢复原状已只读核实", record);
+        }
+        if (!"PREPARED".equals(record.phase)) {
+            throw new IOException("节点日志处于未完成转换阶段，不能认定节点状态");
+        }
+        Path target = child(record.targetInstallDir);
+        if (!matchesOwner(target, record.upgradeId, record.sha256)
+                || record.targetFileKey.isEmpty() || !record.targetFileKey.equals(fileKey(target))) {
+            throw new IOException("节点目标目录身份与日志不一致");
+        }
+        Path link = child(record.stableLink);
+        if (!Files.notExists(link, LinkOption.NOFOLLOW_LINKS)
+                && (!Files.isSymbolicLink(link) || !resolveLinkTarget(link, Files.readSymbolicLink(link)).equals(target)
+                        || !INSTALLED.equals(ownerState(target)))) {
+            throw new IOException("节点稳定软链与目标身份不一致");
+        }
+        if (record.nodeKind == DsNodeKind.EXISTING) {
+            requireSourceIdentity(child(record.previousInstallDir), record);
+        }
+        return nodeReply(DsUpgradeResult.NODE_PREPARED, data.upgradeId, data.sha256, "节点归属与原状已只读核实", record);
+    }
+
+    /** Read-only status of a retained source directory, even after the unversioned home was renamed. */
+    public <T> T withSourceRoleInspection(com.datasophon.common.command.ServiceRoleOperateCommand command,
+                                          Callable<T> action) throws Exception {
+        var identity = command.getDsCommandIdentity();
+        if (identity == null || command.getUpgradeId() != null) {
+            return withUpgradeOwnership(command, action);
+        }
+        if (!"DS".equals(command.getServiceName()) || !java.util.Objects.equals(command.getClusterId(), identity.clusterId())) {
+            throw new RejectedException("源角色状态请求与执行身份不匹配");
+        }
+        return withNodeOperationLock(installRoot, () -> {
+            Path state = stateFile(identity.upgradeId());
+            String original = command.getDecompressPackageName();
+            if (Files.notExists(state, LinkOption.NOFOLLOW_LINKS)) {
+                return action.call();
+            }
+            Record record = readRecord(state);
+            DsUpgradeRequest source = DsUpgradeRequest.newBuilder().setUpgradeId(identity.upgradeId())
+                    .setClusterId(identity.clusterId()).setServiceInstanceId(identity.serviceInstanceId())
+                    .setCurrentInstallDir(original).setSourceProgramVersion(record.sourceProgramVersion)
+                    .setTargetPackageSha256(record.sha256).build();
+            DsUpgradeRequest resolved = resolveInspectionSource(source);
+            command.setDecompressPackageName(resolved.getCurrentInstallDir());
+            try {
+                return action.call();
+            } finally {
+                command.setDecompressPackageName(original);
+            }
+        });
     }
 
     /** Resolves and uses the original program directory under the same lock as prepare and restore. */
@@ -745,8 +812,9 @@ public final class DsNodeDeployment {
             throw new RejectedException("升级请求不能为空");
         }
         DsUpgradeOperation operation = request.getOperation();
-        if (operation != DsUpgradeOperation.PREPARE_NODE && operation != DsUpgradeOperation.RESTORE_NODE) {
-            throw new RejectedException("DsNodeDeployment 只处理 PREPARE_NODE 和 RESTORE_NODE");
+        if (operation != DsUpgradeOperation.PREPARE_NODE && operation != DsUpgradeOperation.RESTORE_NODE
+                && operation != DsUpgradeOperation.INSPECT_NODE) {
+            throw new RejectedException("DsNodeDeployment 只处理 PREPARE_NODE、RESTORE_NODE 和 INSPECT_NODE");
         }
         String upgradeId = request.getUpgradeId();
         if (upgradeId.isBlank() || !COMPONENT.matcher(upgradeId).matches()) {

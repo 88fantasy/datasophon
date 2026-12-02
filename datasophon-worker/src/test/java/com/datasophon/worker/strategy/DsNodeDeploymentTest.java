@@ -74,6 +74,45 @@ class DsNodeDeploymentTest {
     }
 
     @Test
+    void inspectionReadsPristineAndPreparedOriginalsWithoutReplayingTransitions() throws Exception {
+        Path source = createOldInstall("apache-dolphinscheduler");
+        Path link = installRoot.resolve("ds");
+        Files.createSymbolicLink(link, source.getFileName());
+        DsUpgradeReply pristine = deployment.execute(request(DsUpgradeOperation.INSPECT_NODE));
+        assertThat(pristine.getResult()).isEqualTo(DsUpgradeResult.NODE_UNTOUCHED);
+        assertThat(source).isDirectory();
+        assertThat(link).isSymbolicLink();
+        assertThat(installRoot.resolve(".ds-node-deployments/upgrade-123.properties")).doesNotExist();
+        DsUpgradeReply prepared = deployment.execute(request(DsUpgradeOperation.PREPARE_NODE));
+        Path journal = installRoot.resolve(".ds-node-deployments/upgrade-123.properties");
+        String evidence = Files.readString(journal);
+        Path target = installRoot.resolve("apache-dolphinscheduler-3.4.3-bin");
+        DsNodeDeployment.markTargetInstalled(target, "upgrade-123", SHA256);
+        Files.createSymbolicLink(link, target.getFileName());
+        DsUpgradeReply readback = deployment.execute(request(DsUpgradeOperation.INSPECT_NODE));
+        assertThat(readback.getResult()).isEqualTo(DsUpgradeResult.NODE_PREPARED);
+        assertThat(readback.getNodeStateJson()).isEqualTo(prepared.getNodeStateJson());
+        assertThat(Files.readString(journal)).isEqualTo(evidence);
+        assertThat(Files.readSymbolicLink(link)).isEqualTo(target.getFileName());
+    }
+
+    @Test
+    void sourceStatusInspectionUsesRetainedIdentityWithoutChangingTheRequestedCommand() throws Exception {
+        Path source = createOldInstall("apache-dolphinscheduler");
+        Files.createSymbolicLink(installRoot.resolve("ds"), source.getFileName());
+        assertThat(deployment.execute(request(DsUpgradeOperation.PREPARE_NODE)).getResult()).isEqualTo(DsUpgradeResult.NODE_PREPARED);
+        ServiceRoleOperateCommand command = new ServiceRoleOperateCommand();
+        command.setServiceName("DS");
+        command.setClusterId(5);
+        command.setDecompressPackageName("apache-dolphinscheduler");
+        DsUpgradeRequest plan = request(DsUpgradeOperation.INSPECT_NODE);
+        command.setClusterId(plan.getClusterId());
+        command.setDsCommandIdentity(new com.datasophon.common.model.DsCommandIdentity(plan.getClusterId(), plan.getServiceInstanceId(), "upgrade-123", "command"));
+        assertThat(deployment.withSourceRoleInspection(command, command::getDecompressPackageName)).isEqualTo("apache-dolphinscheduler-3.4.1");
+        assertThat(command.getDecompressPackageName()).isEqualTo("apache-dolphinscheduler");
+    }
+
+    @Test
     void prepareRetainsUnversionedOldProgramAndRestoreRemovesOnlyOwnedPartialTarget() throws Exception {
         Path source = createOldInstall("apache-dolphinscheduler");
         Path link = installRoot.resolve("ds");

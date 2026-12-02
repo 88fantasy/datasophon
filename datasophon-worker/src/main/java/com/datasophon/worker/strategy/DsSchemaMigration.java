@@ -120,6 +120,48 @@ public final class DsSchemaMigration {
         this.receiptStore = receiptStore;
     }
 
+    /** No package, hook, target-directory write or schema script is permitted in this admission check. */
+    public DsUpgradeReply inspectEmptyInstall(com.datasophon.common.command.GenerateServiceConfigCommand command,
+                                              Logger logger, BooleanSupplier cancelled) {
+        var identity = command.getDsCommandIdentity();
+        try {
+            Map<String, String> values = new java.util.HashMap<>();
+            if (command.getCofigFileMap() == null) {
+                throw new IllegalArgumentException("Missing resolved configuration");
+            }
+            command.getCofigFileMap().values().forEach(configs -> configs.forEach(config -> {
+                String name = config.getOriginalName() == null ? config.getName() : config.getOriginalName();
+                if (Set.of("databaseUrl", "username", "password").contains(name)) {
+                    if (!(config.getValue() instanceof String value) || value.contains("${")) {
+                        throw new IllegalArgumentException("Unresolved database configuration");
+                    }
+                    String old = values.putIfAbsent(name, value);
+                    if (old != null && !old.equals(value)) {
+                        throw new IllegalArgumentException("Conflicting database configuration");
+                    }
+                }
+            }));
+            if (values.size() != 3 || values.get("databaseUrl").isBlank() || values.get("username").isBlank()) {
+                throw new IllegalArgumentException("Missing database configuration");
+            }
+            DataSourceSettings settings = new DataSourceSettings(values.get("databaseUrl"), values.get("username"), values.get("password"), "");
+            return withReadySchema(settings, "", identity.upgradeId(), command.getExpectedPackageSha256(), (connection, fingerprint) -> {
+                if (cancelled.getAsBoolean()) {
+                    return reply(identity.upgradeId(), DsUpgradeResult.REJECTED, null, fingerprint,
+                            command.getExpectedPackageSha256(), "empty database admission was cancelled");
+                }
+                boolean empty = readTableNames(connection).isEmpty();
+                return reply(identity.upgradeId(), empty ? DsUpgradeResult.SCHEMA_EMPTY : DsUpgradeResult.REJECTED, null, fingerprint,
+                        command.getExpectedPackageSha256(), empty ? "dedicated empty database verified before installation"
+                                : "installation requires a dedicated empty database; no service mutation was dispatched");
+            });
+        } catch (Exception e) {
+            logger.warn("DS empty database admission could not be verified ({})", e.getClass().getSimpleName());
+            return reply(identity == null ? "" : identity.upgradeId(), DsUpgradeResult.INDETERMINATE, null, null,
+                    command.getExpectedPackageSha256(), "empty database admission is unconfirmed; no install action was performed");
+        }
+    }
+
     public DsUpgradeReply execute(DsUpgradeRequest request, Logger logger) {
         return execute(request, logger, () -> false);
     }
