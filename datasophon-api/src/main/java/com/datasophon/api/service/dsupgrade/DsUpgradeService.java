@@ -27,6 +27,7 @@ import com.datasophon.api.dto.dsupgrade.DsUpgradeStatusResponse;
 import com.datasophon.api.exceptions.BusinessException;
 import com.datasophon.api.load.GlobalVariables;
 import com.datasophon.api.master.handler.service.ServiceStatusHandler;
+import com.datasophon.api.master.transport.DsCommandDispatchContext;
 import com.datasophon.api.master.transport.WorkerCallAdapter;
 import com.datasophon.api.service.ClusterInfoService;
 import com.datasophon.api.service.ClusterServiceInstanceService;
@@ -43,6 +44,7 @@ import com.datasophon.common.Constants;
 import com.datasophon.common.command.ServiceRoleResource;
 import com.datasophon.common.enums.CommandType;
 import com.datasophon.common.model.ArchInfo;
+import com.datasophon.common.model.DsCommandIdentity;
 import com.datasophon.common.model.DsSchemaUpgradePolicy;
 import com.datasophon.common.model.Generators;
 import com.datasophon.common.model.ServiceConfig;
@@ -430,7 +432,10 @@ public class DsUpgradeService {
         attempts.withRollbackExecutionLock(serviceInstanceId, () -> {
             assertCommandAllowed(serviceInstanceId, commandId, commandType);
             attempts.claimDagExecution(serviceInstanceId, commandId, commandType);
-            execution.run();
+            DsUpgradeAttemptEntity active = attempts.findActive(serviceInstanceId);
+            DsCommandIdentity identity = active == null ? null
+                    : new DsCommandIdentity(active.getClusterId(), serviceInstanceId, active.getUpgradeId(), commandId);
+            DsCommandDispatchContext.run(identity, execution);
             attempts.assertExecutionLockHeld(serviceInstanceId);
             return null;
         });

@@ -65,26 +65,31 @@ public class GrpcWorkerCallAdapter implements WorkerCallAdapter {
 
     @Override
     public ExecResult installServiceRole(String hostname, InstallServiceRoleCommand cmd) {
+        DsCommandDispatchContext.attach(cmd);
         return client.installServiceRole(hostname, cmd);
     }
 
     @Override
     public ExecResult configureServiceRole(String hostname, GenerateServiceConfigCommand cmd) {
+        DsCommandDispatchContext.attach(cmd);
         return client.configureServiceRole(hostname, cmd);
     }
 
     @Override
     public ExecResult startServiceRole(String hostname, ServiceRoleOperateCommand cmd) {
+        DsCommandDispatchContext.attach(cmd);
         return client.startServiceRole(hostname, cmd);
     }
 
     @Override
     public ExecResult stopServiceRole(String hostname, ServiceRoleOperateCommand cmd) {
+        DsCommandDispatchContext.attach(cmd);
         return client.stopServiceRole(hostname, cmd);
     }
 
     @Override
     public ExecResult restartServiceRole(String hostname, ServiceRoleOperateCommand cmd) {
+        DsCommandDispatchContext.attach(cmd);
         return client.restartServiceRole(hostname, cmd);
     }
 
@@ -95,7 +100,7 @@ public class GrpcWorkerCallAdapter implements WorkerCallAdapter {
 
     @Override
     public DsUpgradeReply executeDsUpgrade(String hostname, DsUpgradeRequest request, long deadlineSeconds) {
-        return client.executeDsUpgrade(hostname, request, deadlineSeconds);
+        return client.executeDsUpgrade(hostname, DsCommandDispatchContext.attach(request), deadlineSeconds);
     }
 
     // ─── Phase 3 ──────────────────────────────────────────────────────────────
