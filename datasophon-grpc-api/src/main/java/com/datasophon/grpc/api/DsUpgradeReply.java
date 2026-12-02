@@ -7,56 +7,896 @@ package com.datasophon.grpc.api;
 /**
  * Protobuf type {@code com.datasophon.grpc.DsUpgradeReply}
  */
-public final class DsUpgradeReply
-        extends
-            com.google.protobuf.GeneratedMessageV3
-        implements
-            // @@protoc_insertion_point(message_implements:com.datasophon.grpc.DsUpgradeReply)
-            DsUpgradeReplyOrBuilder {
-    private static final long serialVersionUID = 0L;
-    // Use DsUpgradeReply.newBuilder() to construct.
-    private DsUpgradeReply(com.google.protobuf.GeneratedMessageV3.Builder<?> builder) {
-        super(builder);
+public final class DsUpgradeReply extends
+    com.google.protobuf.GeneratedMessageV3 implements
+    // @@protoc_insertion_point(message_implements:com.datasophon.grpc.DsUpgradeReply)
+    DsUpgradeReplyOrBuilder {
+private static final long serialVersionUID = 0L;
+  // Use DsUpgradeReply.newBuilder() to construct.
+  private DsUpgradeReply(com.google.protobuf.GeneratedMessageV3.Builder<?> builder) {
+    super(builder);
+  }
+  private DsUpgradeReply() {
+    result_ = 0;
+    upgradeId_ = "";
+    schemaVersion_ = "";
+    schemaFingerprint_ = "";
+    targetPackageSha256_ = "";
+    detail_ = "";
+    nodeKind_ = 0;
+    nodeStateJson_ = "";
+    commandId_ = "";
+  }
+
+  @java.lang.Override
+  @SuppressWarnings({"unused"})
+  protected java.lang.Object newInstance(
+      UnusedPrivateParameter unused) {
+    return new DsUpgradeReply();
+  }
+
+  public static final com.google.protobuf.Descriptors.Descriptor
+      getDescriptor() {
+    return com.datasophon.grpc.api.WorkerProto.internal_static_com_datasophon_grpc_DsUpgradeReply_descriptor;
+  }
+
+  @java.lang.Override
+  protected com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
+      internalGetFieldAccessorTable() {
+    return com.datasophon.grpc.api.WorkerProto.internal_static_com_datasophon_grpc_DsUpgradeReply_fieldAccessorTable
+        .ensureFieldAccessorsInitialized(
+            com.datasophon.grpc.api.DsUpgradeReply.class, com.datasophon.grpc.api.DsUpgradeReply.Builder.class);
+  }
+
+  public static final int RESULT_FIELD_NUMBER = 1;
+  private int result_ = 0;
+  /**
+   * <code>.com.datasophon.grpc.DsUpgradeResult result = 1;</code>
+   * @return The enum numeric value on the wire for result.
+   */
+  @java.lang.Override public int getResultValue() {
+    return result_;
+  }
+  /**
+   * <code>.com.datasophon.grpc.DsUpgradeResult result = 1;</code>
+   * @return The result.
+   */
+  @java.lang.Override public com.datasophon.grpc.api.DsUpgradeResult getResult() {
+    com.datasophon.grpc.api.DsUpgradeResult result = com.datasophon.grpc.api.DsUpgradeResult.forNumber(result_);
+    return result == null ? com.datasophon.grpc.api.DsUpgradeResult.UNRECOGNIZED : result;
+  }
+
+  public static final int UPGRADE_ID_FIELD_NUMBER = 2;
+  @SuppressWarnings("serial")
+  private volatile java.lang.Object upgradeId_ = "";
+  /**
+   * <code>string upgrade_id = 2;</code>
+   * @return The upgradeId.
+   */
+  @java.lang.Override
+  public java.lang.String getUpgradeId() {
+    java.lang.Object ref = upgradeId_;
+    if (ref instanceof java.lang.String) {
+      return (java.lang.String) ref;
+    } else {
+      com.google.protobuf.ByteString bs = 
+          (com.google.protobuf.ByteString) ref;
+      java.lang.String s = bs.toStringUtf8();
+      upgradeId_ = s;
+      return s;
     }
-    private DsUpgradeReply() {
-        result_ = 0;
-        upgradeId_ = "";
-        schemaVersion_ = "";
-        schemaFingerprint_ = "";
-        targetPackageSha256_ = "";
-        detail_ = "";
-        nodeKind_ = 0;
-        nodeStateJson_ = "";
-        commandId_ = "";
+  }
+  /**
+   * <code>string upgrade_id = 2;</code>
+   * @return The bytes for upgradeId.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getUpgradeIdBytes() {
+    java.lang.Object ref = upgradeId_;
+    if (ref instanceof java.lang.String) {
+      com.google.protobuf.ByteString b = 
+          com.google.protobuf.ByteString.copyFromUtf8(
+              (java.lang.String) ref);
+      upgradeId_ = b;
+      return b;
+    } else {
+      return (com.google.protobuf.ByteString) ref;
+    }
+  }
+
+  public static final int SCHEMA_VERSION_FIELD_NUMBER = 3;
+  @SuppressWarnings("serial")
+  private volatile java.lang.Object schemaVersion_ = "";
+  /**
+   * <code>string schema_version = 3;</code>
+   * @return The schemaVersion.
+   */
+  @java.lang.Override
+  public java.lang.String getSchemaVersion() {
+    java.lang.Object ref = schemaVersion_;
+    if (ref instanceof java.lang.String) {
+      return (java.lang.String) ref;
+    } else {
+      com.google.protobuf.ByteString bs = 
+          (com.google.protobuf.ByteString) ref;
+      java.lang.String s = bs.toStringUtf8();
+      schemaVersion_ = s;
+      return s;
+    }
+  }
+  /**
+   * <code>string schema_version = 3;</code>
+   * @return The bytes for schemaVersion.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getSchemaVersionBytes() {
+    java.lang.Object ref = schemaVersion_;
+    if (ref instanceof java.lang.String) {
+      com.google.protobuf.ByteString b = 
+          com.google.protobuf.ByteString.copyFromUtf8(
+              (java.lang.String) ref);
+      schemaVersion_ = b;
+      return b;
+    } else {
+      return (com.google.protobuf.ByteString) ref;
+    }
+  }
+
+  public static final int SCHEMA_FINGERPRINT_FIELD_NUMBER = 4;
+  @SuppressWarnings("serial")
+  private volatile java.lang.Object schemaFingerprint_ = "";
+  /**
+   * <code>string schema_fingerprint = 4;</code>
+   * @return The schemaFingerprint.
+   */
+  @java.lang.Override
+  public java.lang.String getSchemaFingerprint() {
+    java.lang.Object ref = schemaFingerprint_;
+    if (ref instanceof java.lang.String) {
+      return (java.lang.String) ref;
+    } else {
+      com.google.protobuf.ByteString bs = 
+          (com.google.protobuf.ByteString) ref;
+      java.lang.String s = bs.toStringUtf8();
+      schemaFingerprint_ = s;
+      return s;
+    }
+  }
+  /**
+   * <code>string schema_fingerprint = 4;</code>
+   * @return The bytes for schemaFingerprint.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getSchemaFingerprintBytes() {
+    java.lang.Object ref = schemaFingerprint_;
+    if (ref instanceof java.lang.String) {
+      com.google.protobuf.ByteString b = 
+          com.google.protobuf.ByteString.copyFromUtf8(
+              (java.lang.String) ref);
+      schemaFingerprint_ = b;
+      return b;
+    } else {
+      return (com.google.protobuf.ByteString) ref;
+    }
+  }
+
+  public static final int TARGET_PACKAGE_SHA256_FIELD_NUMBER = 5;
+  @SuppressWarnings("serial")
+  private volatile java.lang.Object targetPackageSha256_ = "";
+  /**
+   * <code>string target_package_sha256 = 5;</code>
+   * @return The targetPackageSha256.
+   */
+  @java.lang.Override
+  public java.lang.String getTargetPackageSha256() {
+    java.lang.Object ref = targetPackageSha256_;
+    if (ref instanceof java.lang.String) {
+      return (java.lang.String) ref;
+    } else {
+      com.google.protobuf.ByteString bs = 
+          (com.google.protobuf.ByteString) ref;
+      java.lang.String s = bs.toStringUtf8();
+      targetPackageSha256_ = s;
+      return s;
+    }
+  }
+  /**
+   * <code>string target_package_sha256 = 5;</code>
+   * @return The bytes for targetPackageSha256.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getTargetPackageSha256Bytes() {
+    java.lang.Object ref = targetPackageSha256_;
+    if (ref instanceof java.lang.String) {
+      com.google.protobuf.ByteString b = 
+          com.google.protobuf.ByteString.copyFromUtf8(
+              (java.lang.String) ref);
+      targetPackageSha256_ = b;
+      return b;
+    } else {
+      return (com.google.protobuf.ByteString) ref;
+    }
+  }
+
+  public static final int DETAIL_FIELD_NUMBER = 6;
+  @SuppressWarnings("serial")
+  private volatile java.lang.Object detail_ = "";
+  /**
+   * <code>string detail = 6;</code>
+   * @return The detail.
+   */
+  @java.lang.Override
+  public java.lang.String getDetail() {
+    java.lang.Object ref = detail_;
+    if (ref instanceof java.lang.String) {
+      return (java.lang.String) ref;
+    } else {
+      com.google.protobuf.ByteString bs = 
+          (com.google.protobuf.ByteString) ref;
+      java.lang.String s = bs.toStringUtf8();
+      detail_ = s;
+      return s;
+    }
+  }
+  /**
+   * <code>string detail = 6;</code>
+   * @return The bytes for detail.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getDetailBytes() {
+    java.lang.Object ref = detail_;
+    if (ref instanceof java.lang.String) {
+      com.google.protobuf.ByteString b = 
+          com.google.protobuf.ByteString.copyFromUtf8(
+              (java.lang.String) ref);
+      detail_ = b;
+      return b;
+    } else {
+      return (com.google.protobuf.ByteString) ref;
+    }
+  }
+
+  public static final int NODE_KIND_FIELD_NUMBER = 7;
+  private int nodeKind_ = 0;
+  /**
+   * <code>.com.datasophon.grpc.DsNodeKind node_kind = 7;</code>
+   * @return The enum numeric value on the wire for nodeKind.
+   */
+  @java.lang.Override public int getNodeKindValue() {
+    return nodeKind_;
+  }
+  /**
+   * <code>.com.datasophon.grpc.DsNodeKind node_kind = 7;</code>
+   * @return The nodeKind.
+   */
+  @java.lang.Override public com.datasophon.grpc.api.DsNodeKind getNodeKind() {
+    com.datasophon.grpc.api.DsNodeKind result = com.datasophon.grpc.api.DsNodeKind.forNumber(nodeKind_);
+    return result == null ? com.datasophon.grpc.api.DsNodeKind.UNRECOGNIZED : result;
+  }
+
+  public static final int NODE_STATE_JSON_FIELD_NUMBER = 8;
+  @SuppressWarnings("serial")
+  private volatile java.lang.Object nodeStateJson_ = "";
+  /**
+   * <pre>
+   * Original directory/link state read back from the durable Worker node journal.
+   * </pre>
+   *
+   * <code>string node_state_json = 8;</code>
+   * @return The nodeStateJson.
+   */
+  @java.lang.Override
+  public java.lang.String getNodeStateJson() {
+    java.lang.Object ref = nodeStateJson_;
+    if (ref instanceof java.lang.String) {
+      return (java.lang.String) ref;
+    } else {
+      com.google.protobuf.ByteString bs = 
+          (com.google.protobuf.ByteString) ref;
+      java.lang.String s = bs.toStringUtf8();
+      nodeStateJson_ = s;
+      return s;
+    }
+  }
+  /**
+   * <pre>
+   * Original directory/link state read back from the durable Worker node journal.
+   * </pre>
+   *
+   * <code>string node_state_json = 8;</code>
+   * @return The bytes for nodeStateJson.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getNodeStateJsonBytes() {
+    java.lang.Object ref = nodeStateJson_;
+    if (ref instanceof java.lang.String) {
+      com.google.protobuf.ByteString b = 
+          com.google.protobuf.ByteString.copyFromUtf8(
+              (java.lang.String) ref);
+      nodeStateJson_ = b;
+      return b;
+    } else {
+      return (com.google.protobuf.ByteString) ref;
+    }
+  }
+
+  public static final int COMMAND_ID_FIELD_NUMBER = 9;
+  @SuppressWarnings("serial")
+  private volatile java.lang.Object commandId_ = "";
+  /**
+   * <code>string command_id = 9;</code>
+   * @return The commandId.
+   */
+  @java.lang.Override
+  public java.lang.String getCommandId() {
+    java.lang.Object ref = commandId_;
+    if (ref instanceof java.lang.String) {
+      return (java.lang.String) ref;
+    } else {
+      com.google.protobuf.ByteString bs = 
+          (com.google.protobuf.ByteString) ref;
+      java.lang.String s = bs.toStringUtf8();
+      commandId_ = s;
+      return s;
+    }
+  }
+  /**
+   * <code>string command_id = 9;</code>
+   * @return The bytes for commandId.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getCommandIdBytes() {
+    java.lang.Object ref = commandId_;
+    if (ref instanceof java.lang.String) {
+      com.google.protobuf.ByteString b = 
+          com.google.protobuf.ByteString.copyFromUtf8(
+              (java.lang.String) ref);
+      commandId_ = b;
+      return b;
+    } else {
+      return (com.google.protobuf.ByteString) ref;
+    }
+  }
+
+  private byte memoizedIsInitialized = -1;
+  @java.lang.Override
+  public final boolean isInitialized() {
+    byte isInitialized = memoizedIsInitialized;
+    if (isInitialized == 1) return true;
+    if (isInitialized == 0) return false;
+
+    memoizedIsInitialized = 1;
+    return true;
+  }
+
+  @java.lang.Override
+  public void writeTo(com.google.protobuf.CodedOutputStream output)
+                      throws java.io.IOException {
+    if (result_ != com.datasophon.grpc.api.DsUpgradeResult.DS_UPGRADE_RESULT_UNSPECIFIED.getNumber()) {
+      output.writeEnum(1, result_);
+    }
+    if (!com.google.protobuf.GeneratedMessageV3.isStringEmpty(upgradeId_)) {
+      com.google.protobuf.GeneratedMessageV3.writeString(output, 2, upgradeId_);
+    }
+    if (!com.google.protobuf.GeneratedMessageV3.isStringEmpty(schemaVersion_)) {
+      com.google.protobuf.GeneratedMessageV3.writeString(output, 3, schemaVersion_);
+    }
+    if (!com.google.protobuf.GeneratedMessageV3.isStringEmpty(schemaFingerprint_)) {
+      com.google.protobuf.GeneratedMessageV3.writeString(output, 4, schemaFingerprint_);
+    }
+    if (!com.google.protobuf.GeneratedMessageV3.isStringEmpty(targetPackageSha256_)) {
+      com.google.protobuf.GeneratedMessageV3.writeString(output, 5, targetPackageSha256_);
+    }
+    if (!com.google.protobuf.GeneratedMessageV3.isStringEmpty(detail_)) {
+      com.google.protobuf.GeneratedMessageV3.writeString(output, 6, detail_);
+    }
+    if (nodeKind_ != com.datasophon.grpc.api.DsNodeKind.DS_NODE_KIND_UNSPECIFIED.getNumber()) {
+      output.writeEnum(7, nodeKind_);
+    }
+    if (!com.google.protobuf.GeneratedMessageV3.isStringEmpty(nodeStateJson_)) {
+      com.google.protobuf.GeneratedMessageV3.writeString(output, 8, nodeStateJson_);
+    }
+    if (!com.google.protobuf.GeneratedMessageV3.isStringEmpty(commandId_)) {
+      com.google.protobuf.GeneratedMessageV3.writeString(output, 9, commandId_);
+    }
+    getUnknownFields().writeTo(output);
+  }
+
+  @java.lang.Override
+  public int getSerializedSize() {
+    int size = memoizedSize;
+    if (size != -1) return size;
+
+    size = 0;
+    if (result_ != com.datasophon.grpc.api.DsUpgradeResult.DS_UPGRADE_RESULT_UNSPECIFIED.getNumber()) {
+      size += com.google.protobuf.CodedOutputStream
+        .computeEnumSize(1, result_);
+    }
+    if (!com.google.protobuf.GeneratedMessageV3.isStringEmpty(upgradeId_)) {
+      size += com.google.protobuf.GeneratedMessageV3.computeStringSize(2, upgradeId_);
+    }
+    if (!com.google.protobuf.GeneratedMessageV3.isStringEmpty(schemaVersion_)) {
+      size += com.google.protobuf.GeneratedMessageV3.computeStringSize(3, schemaVersion_);
+    }
+    if (!com.google.protobuf.GeneratedMessageV3.isStringEmpty(schemaFingerprint_)) {
+      size += com.google.protobuf.GeneratedMessageV3.computeStringSize(4, schemaFingerprint_);
+    }
+    if (!com.google.protobuf.GeneratedMessageV3.isStringEmpty(targetPackageSha256_)) {
+      size += com.google.protobuf.GeneratedMessageV3.computeStringSize(5, targetPackageSha256_);
+    }
+    if (!com.google.protobuf.GeneratedMessageV3.isStringEmpty(detail_)) {
+      size += com.google.protobuf.GeneratedMessageV3.computeStringSize(6, detail_);
+    }
+    if (nodeKind_ != com.datasophon.grpc.api.DsNodeKind.DS_NODE_KIND_UNSPECIFIED.getNumber()) {
+      size += com.google.protobuf.CodedOutputStream
+        .computeEnumSize(7, nodeKind_);
+    }
+    if (!com.google.protobuf.GeneratedMessageV3.isStringEmpty(nodeStateJson_)) {
+      size += com.google.protobuf.GeneratedMessageV3.computeStringSize(8, nodeStateJson_);
+    }
+    if (!com.google.protobuf.GeneratedMessageV3.isStringEmpty(commandId_)) {
+      size += com.google.protobuf.GeneratedMessageV3.computeStringSize(9, commandId_);
+    }
+    size += getUnknownFields().getSerializedSize();
+    memoizedSize = size;
+    return size;
+  }
+
+  @java.lang.Override
+  public boolean equals(final java.lang.Object obj) {
+    if (obj == this) {
+     return true;
+    }
+    if (!(obj instanceof com.datasophon.grpc.api.DsUpgradeReply)) {
+      return super.equals(obj);
+    }
+    com.datasophon.grpc.api.DsUpgradeReply other = (com.datasophon.grpc.api.DsUpgradeReply) obj;
+
+    if (result_ != other.result_) return false;
+    if (!getUpgradeId()
+        .equals(other.getUpgradeId())) return false;
+    if (!getSchemaVersion()
+        .equals(other.getSchemaVersion())) return false;
+    if (!getSchemaFingerprint()
+        .equals(other.getSchemaFingerprint())) return false;
+    if (!getTargetPackageSha256()
+        .equals(other.getTargetPackageSha256())) return false;
+    if (!getDetail()
+        .equals(other.getDetail())) return false;
+    if (nodeKind_ != other.nodeKind_) return false;
+    if (!getNodeStateJson()
+        .equals(other.getNodeStateJson())) return false;
+    if (!getCommandId()
+        .equals(other.getCommandId())) return false;
+    if (!getUnknownFields().equals(other.getUnknownFields())) return false;
+    return true;
+  }
+
+  @java.lang.Override
+  public int hashCode() {
+    if (memoizedHashCode != 0) {
+      return memoizedHashCode;
+    }
+    int hash = 41;
+    hash = (19 * hash) + getDescriptor().hashCode();
+    hash = (37 * hash) + RESULT_FIELD_NUMBER;
+    hash = (53 * hash) + result_;
+    hash = (37 * hash) + UPGRADE_ID_FIELD_NUMBER;
+    hash = (53 * hash) + getUpgradeId().hashCode();
+    hash = (37 * hash) + SCHEMA_VERSION_FIELD_NUMBER;
+    hash = (53 * hash) + getSchemaVersion().hashCode();
+    hash = (37 * hash) + SCHEMA_FINGERPRINT_FIELD_NUMBER;
+    hash = (53 * hash) + getSchemaFingerprint().hashCode();
+    hash = (37 * hash) + TARGET_PACKAGE_SHA256_FIELD_NUMBER;
+    hash = (53 * hash) + getTargetPackageSha256().hashCode();
+    hash = (37 * hash) + DETAIL_FIELD_NUMBER;
+    hash = (53 * hash) + getDetail().hashCode();
+    hash = (37 * hash) + NODE_KIND_FIELD_NUMBER;
+    hash = (53 * hash) + nodeKind_;
+    hash = (37 * hash) + NODE_STATE_JSON_FIELD_NUMBER;
+    hash = (53 * hash) + getNodeStateJson().hashCode();
+    hash = (37 * hash) + COMMAND_ID_FIELD_NUMBER;
+    hash = (53 * hash) + getCommandId().hashCode();
+    hash = (29 * hash) + getUnknownFields().hashCode();
+    memoizedHashCode = hash;
+    return hash;
+  }
+
+  public static com.datasophon.grpc.api.DsUpgradeReply parseFrom(
+      java.nio.ByteBuffer data)
+      throws com.google.protobuf.InvalidProtocolBufferException {
+    return PARSER.parseFrom(data);
+  }
+  public static com.datasophon.grpc.api.DsUpgradeReply parseFrom(
+      java.nio.ByteBuffer data,
+      com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+      throws com.google.protobuf.InvalidProtocolBufferException {
+    return PARSER.parseFrom(data, extensionRegistry);
+  }
+  public static com.datasophon.grpc.api.DsUpgradeReply parseFrom(
+      com.google.protobuf.ByteString data)
+      throws com.google.protobuf.InvalidProtocolBufferException {
+    return PARSER.parseFrom(data);
+  }
+  public static com.datasophon.grpc.api.DsUpgradeReply parseFrom(
+      com.google.protobuf.ByteString data,
+      com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+      throws com.google.protobuf.InvalidProtocolBufferException {
+    return PARSER.parseFrom(data, extensionRegistry);
+  }
+  public static com.datasophon.grpc.api.DsUpgradeReply parseFrom(byte[] data)
+      throws com.google.protobuf.InvalidProtocolBufferException {
+    return PARSER.parseFrom(data);
+  }
+  public static com.datasophon.grpc.api.DsUpgradeReply parseFrom(
+      byte[] data,
+      com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+      throws com.google.protobuf.InvalidProtocolBufferException {
+    return PARSER.parseFrom(data, extensionRegistry);
+  }
+  public static com.datasophon.grpc.api.DsUpgradeReply parseFrom(java.io.InputStream input)
+      throws java.io.IOException {
+    return com.google.protobuf.GeneratedMessageV3
+        .parseWithIOException(PARSER, input);
+  }
+  public static com.datasophon.grpc.api.DsUpgradeReply parseFrom(
+      java.io.InputStream input,
+      com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+      throws java.io.IOException {
+    return com.google.protobuf.GeneratedMessageV3
+        .parseWithIOException(PARSER, input, extensionRegistry);
+  }
+
+  public static com.datasophon.grpc.api.DsUpgradeReply parseDelimitedFrom(java.io.InputStream input)
+      throws java.io.IOException {
+    return com.google.protobuf.GeneratedMessageV3
+        .parseDelimitedWithIOException(PARSER, input);
+  }
+
+  public static com.datasophon.grpc.api.DsUpgradeReply parseDelimitedFrom(
+      java.io.InputStream input,
+      com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+      throws java.io.IOException {
+    return com.google.protobuf.GeneratedMessageV3
+        .parseDelimitedWithIOException(PARSER, input, extensionRegistry);
+  }
+  public static com.datasophon.grpc.api.DsUpgradeReply parseFrom(
+      com.google.protobuf.CodedInputStream input)
+      throws java.io.IOException {
+    return com.google.protobuf.GeneratedMessageV3
+        .parseWithIOException(PARSER, input);
+  }
+  public static com.datasophon.grpc.api.DsUpgradeReply parseFrom(
+      com.google.protobuf.CodedInputStream input,
+      com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+      throws java.io.IOException {
+    return com.google.protobuf.GeneratedMessageV3
+        .parseWithIOException(PARSER, input, extensionRegistry);
+  }
+
+  @java.lang.Override
+  public Builder newBuilderForType() { return newBuilder(); }
+  public static Builder newBuilder() {
+    return DEFAULT_INSTANCE.toBuilder();
+  }
+  public static Builder newBuilder(com.datasophon.grpc.api.DsUpgradeReply prototype) {
+    return DEFAULT_INSTANCE.toBuilder().mergeFrom(prototype);
+  }
+  @java.lang.Override
+  public Builder toBuilder() {
+    return this == DEFAULT_INSTANCE
+        ? new Builder() : new Builder().mergeFrom(this);
+  }
+
+  @java.lang.Override
+  protected Builder newBuilderForType(
+      com.google.protobuf.GeneratedMessageV3.BuilderParent parent) {
+    Builder builder = new Builder(parent);
+    return builder;
+  }
+  /**
+   * Protobuf type {@code com.datasophon.grpc.DsUpgradeReply}
+   */
+  public static final class Builder extends
+      com.google.protobuf.GeneratedMessageV3.Builder<Builder> implements
+      // @@protoc_insertion_point(builder_implements:com.datasophon.grpc.DsUpgradeReply)
+      com.datasophon.grpc.api.DsUpgradeReplyOrBuilder {
+    public static final com.google.protobuf.Descriptors.Descriptor
+        getDescriptor() {
+      return com.datasophon.grpc.api.WorkerProto.internal_static_com_datasophon_grpc_DsUpgradeReply_descriptor;
     }
 
     @java.lang.Override
-    @SuppressWarnings({"unused"})
-    protected java.lang.Object newInstance(
-                                           UnusedPrivateParameter unused) {
-        return new DsUpgradeReply();
+    protected com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
+        internalGetFieldAccessorTable() {
+      return com.datasophon.grpc.api.WorkerProto.internal_static_com_datasophon_grpc_DsUpgradeReply_fieldAccessorTable
+          .ensureFieldAccessorsInitialized(
+              com.datasophon.grpc.api.DsUpgradeReply.class, com.datasophon.grpc.api.DsUpgradeReply.Builder.class);
     }
 
-    public static final com.google.protobuf.Descriptors.Descriptor getDescriptor() {
-        return com.datasophon.grpc.api.WorkerProto.internal_static_com_datasophon_grpc_DsUpgradeReply_descriptor;
+    // Construct using com.datasophon.grpc.api.DsUpgradeReply.newBuilder()
+    private Builder() {
+
+    }
+
+    private Builder(
+        com.google.protobuf.GeneratedMessageV3.BuilderParent parent) {
+      super(parent);
+
+    }
+    @java.lang.Override
+    public Builder clear() {
+      super.clear();
+      bitField0_ = 0;
+      result_ = 0;
+      upgradeId_ = "";
+      schemaVersion_ = "";
+      schemaFingerprint_ = "";
+      targetPackageSha256_ = "";
+      detail_ = "";
+      nodeKind_ = 0;
+      nodeStateJson_ = "";
+      commandId_ = "";
+      return this;
     }
 
     @java.lang.Override
-    protected com.google.protobuf.GeneratedMessageV3.FieldAccessorTable internalGetFieldAccessorTable() {
-        return com.datasophon.grpc.api.WorkerProto.internal_static_com_datasophon_grpc_DsUpgradeReply_fieldAccessorTable
-                .ensureFieldAccessorsInitialized(
-                        com.datasophon.grpc.api.DsUpgradeReply.class, com.datasophon.grpc.api.DsUpgradeReply.Builder.class);
+    public com.google.protobuf.Descriptors.Descriptor
+        getDescriptorForType() {
+      return com.datasophon.grpc.api.WorkerProto.internal_static_com_datasophon_grpc_DsUpgradeReply_descriptor;
     }
 
-    public static final int RESULT_FIELD_NUMBER = 1;
+    @java.lang.Override
+    public com.datasophon.grpc.api.DsUpgradeReply getDefaultInstanceForType() {
+      return com.datasophon.grpc.api.DsUpgradeReply.getDefaultInstance();
+    }
+
+    @java.lang.Override
+    public com.datasophon.grpc.api.DsUpgradeReply build() {
+      com.datasophon.grpc.api.DsUpgradeReply result = buildPartial();
+      if (!result.isInitialized()) {
+        throw newUninitializedMessageException(result);
+      }
+      return result;
+    }
+
+    @java.lang.Override
+    public com.datasophon.grpc.api.DsUpgradeReply buildPartial() {
+      com.datasophon.grpc.api.DsUpgradeReply result = new com.datasophon.grpc.api.DsUpgradeReply(this);
+      if (bitField0_ != 0) { buildPartial0(result); }
+      onBuilt();
+      return result;
+    }
+
+    private void buildPartial0(com.datasophon.grpc.api.DsUpgradeReply result) {
+      int from_bitField0_ = bitField0_;
+      if (((from_bitField0_ & 0x00000001) != 0)) {
+        result.result_ = result_;
+      }
+      if (((from_bitField0_ & 0x00000002) != 0)) {
+        result.upgradeId_ = upgradeId_;
+      }
+      if (((from_bitField0_ & 0x00000004) != 0)) {
+        result.schemaVersion_ = schemaVersion_;
+      }
+      if (((from_bitField0_ & 0x00000008) != 0)) {
+        result.schemaFingerprint_ = schemaFingerprint_;
+      }
+      if (((from_bitField0_ & 0x00000010) != 0)) {
+        result.targetPackageSha256_ = targetPackageSha256_;
+      }
+      if (((from_bitField0_ & 0x00000020) != 0)) {
+        result.detail_ = detail_;
+      }
+      if (((from_bitField0_ & 0x00000040) != 0)) {
+        result.nodeKind_ = nodeKind_;
+      }
+      if (((from_bitField0_ & 0x00000080) != 0)) {
+        result.nodeStateJson_ = nodeStateJson_;
+      }
+      if (((from_bitField0_ & 0x00000100) != 0)) {
+        result.commandId_ = commandId_;
+      }
+    }
+
+    @java.lang.Override
+    public Builder clone() {
+      return super.clone();
+    }
+    @java.lang.Override
+    public Builder setField(
+        com.google.protobuf.Descriptors.FieldDescriptor field,
+        java.lang.Object value) {
+      return super.setField(field, value);
+    }
+    @java.lang.Override
+    public Builder clearField(
+        com.google.protobuf.Descriptors.FieldDescriptor field) {
+      return super.clearField(field);
+    }
+    @java.lang.Override
+    public Builder clearOneof(
+        com.google.protobuf.Descriptors.OneofDescriptor oneof) {
+      return super.clearOneof(oneof);
+    }
+    @java.lang.Override
+    public Builder setRepeatedField(
+        com.google.protobuf.Descriptors.FieldDescriptor field,
+        int index, java.lang.Object value) {
+      return super.setRepeatedField(field, index, value);
+    }
+    @java.lang.Override
+    public Builder addRepeatedField(
+        com.google.protobuf.Descriptors.FieldDescriptor field,
+        java.lang.Object value) {
+      return super.addRepeatedField(field, value);
+    }
+    @java.lang.Override
+    public Builder mergeFrom(com.google.protobuf.Message other) {
+      if (other instanceof com.datasophon.grpc.api.DsUpgradeReply) {
+        return mergeFrom((com.datasophon.grpc.api.DsUpgradeReply)other);
+      } else {
+        super.mergeFrom(other);
+        return this;
+      }
+    }
+
+    public Builder mergeFrom(com.datasophon.grpc.api.DsUpgradeReply other) {
+      if (other == com.datasophon.grpc.api.DsUpgradeReply.getDefaultInstance()) return this;
+      if (other.result_ != 0) {
+        setResultValue(other.getResultValue());
+      }
+      if (!other.getUpgradeId().isEmpty()) {
+        upgradeId_ = other.upgradeId_;
+        bitField0_ |= 0x00000002;
+        onChanged();
+      }
+      if (!other.getSchemaVersion().isEmpty()) {
+        schemaVersion_ = other.schemaVersion_;
+        bitField0_ |= 0x00000004;
+        onChanged();
+      }
+      if (!other.getSchemaFingerprint().isEmpty()) {
+        schemaFingerprint_ = other.schemaFingerprint_;
+        bitField0_ |= 0x00000008;
+        onChanged();
+      }
+      if (!other.getTargetPackageSha256().isEmpty()) {
+        targetPackageSha256_ = other.targetPackageSha256_;
+        bitField0_ |= 0x00000010;
+        onChanged();
+      }
+      if (!other.getDetail().isEmpty()) {
+        detail_ = other.detail_;
+        bitField0_ |= 0x00000020;
+        onChanged();
+      }
+      if (other.nodeKind_ != 0) {
+        setNodeKindValue(other.getNodeKindValue());
+      }
+      if (!other.getNodeStateJson().isEmpty()) {
+        nodeStateJson_ = other.nodeStateJson_;
+        bitField0_ |= 0x00000080;
+        onChanged();
+      }
+      if (!other.getCommandId().isEmpty()) {
+        commandId_ = other.commandId_;
+        bitField0_ |= 0x00000100;
+        onChanged();
+      }
+      this.mergeUnknownFields(other.getUnknownFields());
+      onChanged();
+      return this;
+    }
+
+    @java.lang.Override
+    public final boolean isInitialized() {
+      return true;
+    }
+
+    @java.lang.Override
+    public Builder mergeFrom(
+        com.google.protobuf.CodedInputStream input,
+        com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+        throws java.io.IOException {
+      if (extensionRegistry == null) {
+        throw new java.lang.NullPointerException();
+      }
+      try {
+        boolean done = false;
+        while (!done) {
+          int tag = input.readTag();
+          switch (tag) {
+            case 0:
+              done = true;
+              break;
+            case 8: {
+              result_ = input.readEnum();
+              bitField0_ |= 0x00000001;
+              break;
+            } // case 8
+            case 18: {
+              upgradeId_ = input.readStringRequireUtf8();
+              bitField0_ |= 0x00000002;
+              break;
+            } // case 18
+            case 26: {
+              schemaVersion_ = input.readStringRequireUtf8();
+              bitField0_ |= 0x00000004;
+              break;
+            } // case 26
+            case 34: {
+              schemaFingerprint_ = input.readStringRequireUtf8();
+              bitField0_ |= 0x00000008;
+              break;
+            } // case 34
+            case 42: {
+              targetPackageSha256_ = input.readStringRequireUtf8();
+              bitField0_ |= 0x00000010;
+              break;
+            } // case 42
+            case 50: {
+              detail_ = input.readStringRequireUtf8();
+              bitField0_ |= 0x00000020;
+              break;
+            } // case 50
+            case 56: {
+              nodeKind_ = input.readEnum();
+              bitField0_ |= 0x00000040;
+              break;
+            } // case 56
+            case 66: {
+              nodeStateJson_ = input.readStringRequireUtf8();
+              bitField0_ |= 0x00000080;
+              break;
+            } // case 66
+            case 74: {
+              commandId_ = input.readStringRequireUtf8();
+              bitField0_ |= 0x00000100;
+              break;
+            } // case 74
+            default: {
+              if (!super.parseUnknownField(input, extensionRegistry, tag)) {
+                done = true; // was an endgroup tag
+              }
+              break;
+            } // default:
+          } // switch (tag)
+        } // while (!done)
+      } catch (com.google.protobuf.InvalidProtocolBufferException e) {
+        throw e.unwrapIOException();
+      } finally {
+        onChanged();
+      } // finally
+      return this;
+    }
+    private int bitField0_;
+
     private int result_ = 0;
     /**
      * <code>.com.datasophon.grpc.DsUpgradeResult result = 1;</code>
      * @return The enum numeric value on the wire for result.
      */
-    @java.lang.Override
-    public int getResultValue() {
-        return result_;
+    @java.lang.Override public int getResultValue() {
+      return result_;
+    }
+    /**
+     * <code>.com.datasophon.grpc.DsUpgradeResult result = 1;</code>
+     * @param value The enum numeric value on the wire for result to set.
+     * @return This builder for chaining.
+     */
+    public Builder setResultValue(int value) {
+      result_ = value;
+      bitField0_ |= 0x00000001;
+      onChanged();
+      return this;
     }
     /**
      * <code>.com.datasophon.grpc.DsUpgradeResult result = 1;</code>
@@ -64,209 +904,412 @@ public final class DsUpgradeReply
      */
     @java.lang.Override
     public com.datasophon.grpc.api.DsUpgradeResult getResult() {
-        com.datasophon.grpc.api.DsUpgradeResult result = com.datasophon.grpc.api.DsUpgradeResult.forNumber(result_);
-        return result == null ? com.datasophon.grpc.api.DsUpgradeResult.UNRECOGNIZED : result;
+      com.datasophon.grpc.api.DsUpgradeResult result = com.datasophon.grpc.api.DsUpgradeResult.forNumber(result_);
+      return result == null ? com.datasophon.grpc.api.DsUpgradeResult.UNRECOGNIZED : result;
+    }
+    /**
+     * <code>.com.datasophon.grpc.DsUpgradeResult result = 1;</code>
+     * @param value The result to set.
+     * @return This builder for chaining.
+     */
+    public Builder setResult(com.datasophon.grpc.api.DsUpgradeResult value) {
+      if (value == null) {
+        throw new NullPointerException();
+      }
+      bitField0_ |= 0x00000001;
+      result_ = value.getNumber();
+      onChanged();
+      return this;
+    }
+    /**
+     * <code>.com.datasophon.grpc.DsUpgradeResult result = 1;</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearResult() {
+      bitField0_ = (bitField0_ & ~0x00000001);
+      result_ = 0;
+      onChanged();
+      return this;
     }
 
-    public static final int UPGRADE_ID_FIELD_NUMBER = 2;
-    @SuppressWarnings("serial")
-    private volatile java.lang.Object upgradeId_ = "";
+    private java.lang.Object upgradeId_ = "";
     /**
      * <code>string upgrade_id = 2;</code>
      * @return The upgradeId.
      */
-    @java.lang.Override
     public java.lang.String getUpgradeId() {
-        java.lang.Object ref = upgradeId_;
-        if (ref instanceof java.lang.String) {
-            return (java.lang.String) ref;
-        } else {
-            com.google.protobuf.ByteString bs =
-                    (com.google.protobuf.ByteString) ref;
-            java.lang.String s = bs.toStringUtf8();
-            upgradeId_ = s;
-            return s;
-        }
+      java.lang.Object ref = upgradeId_;
+      if (!(ref instanceof java.lang.String)) {
+        com.google.protobuf.ByteString bs =
+            (com.google.protobuf.ByteString) ref;
+        java.lang.String s = bs.toStringUtf8();
+        upgradeId_ = s;
+        return s;
+      } else {
+        return (java.lang.String) ref;
+      }
     }
     /**
      * <code>string upgrade_id = 2;</code>
      * @return The bytes for upgradeId.
      */
-    @java.lang.Override
-    public com.google.protobuf.ByteString getUpgradeIdBytes() {
-        java.lang.Object ref = upgradeId_;
-        if (ref instanceof java.lang.String) {
-            com.google.protobuf.ByteString b =
-                    com.google.protobuf.ByteString.copyFromUtf8(
-                            (java.lang.String) ref);
-            upgradeId_ = b;
-            return b;
-        } else {
-            return (com.google.protobuf.ByteString) ref;
-        }
+    public com.google.protobuf.ByteString
+        getUpgradeIdBytes() {
+      java.lang.Object ref = upgradeId_;
+      if (ref instanceof String) {
+        com.google.protobuf.ByteString b = 
+            com.google.protobuf.ByteString.copyFromUtf8(
+                (java.lang.String) ref);
+        upgradeId_ = b;
+        return b;
+      } else {
+        return (com.google.protobuf.ByteString) ref;
+      }
+    }
+    /**
+     * <code>string upgrade_id = 2;</code>
+     * @param value The upgradeId to set.
+     * @return This builder for chaining.
+     */
+    public Builder setUpgradeId(
+        java.lang.String value) {
+      if (value == null) { throw new NullPointerException(); }
+      upgradeId_ = value;
+      bitField0_ |= 0x00000002;
+      onChanged();
+      return this;
+    }
+    /**
+     * <code>string upgrade_id = 2;</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearUpgradeId() {
+      upgradeId_ = getDefaultInstance().getUpgradeId();
+      bitField0_ = (bitField0_ & ~0x00000002);
+      onChanged();
+      return this;
+    }
+    /**
+     * <code>string upgrade_id = 2;</code>
+     * @param value The bytes for upgradeId to set.
+     * @return This builder for chaining.
+     */
+    public Builder setUpgradeIdBytes(
+        com.google.protobuf.ByteString value) {
+      if (value == null) { throw new NullPointerException(); }
+      checkByteStringIsUtf8(value);
+      upgradeId_ = value;
+      bitField0_ |= 0x00000002;
+      onChanged();
+      return this;
     }
 
-    public static final int SCHEMA_VERSION_FIELD_NUMBER = 3;
-    @SuppressWarnings("serial")
-    private volatile java.lang.Object schemaVersion_ = "";
+    private java.lang.Object schemaVersion_ = "";
     /**
      * <code>string schema_version = 3;</code>
      * @return The schemaVersion.
      */
-    @java.lang.Override
     public java.lang.String getSchemaVersion() {
-        java.lang.Object ref = schemaVersion_;
-        if (ref instanceof java.lang.String) {
-            return (java.lang.String) ref;
-        } else {
-            com.google.protobuf.ByteString bs =
-                    (com.google.protobuf.ByteString) ref;
-            java.lang.String s = bs.toStringUtf8();
-            schemaVersion_ = s;
-            return s;
-        }
+      java.lang.Object ref = schemaVersion_;
+      if (!(ref instanceof java.lang.String)) {
+        com.google.protobuf.ByteString bs =
+            (com.google.protobuf.ByteString) ref;
+        java.lang.String s = bs.toStringUtf8();
+        schemaVersion_ = s;
+        return s;
+      } else {
+        return (java.lang.String) ref;
+      }
     }
     /**
      * <code>string schema_version = 3;</code>
      * @return The bytes for schemaVersion.
      */
-    @java.lang.Override
-    public com.google.protobuf.ByteString getSchemaVersionBytes() {
-        java.lang.Object ref = schemaVersion_;
-        if (ref instanceof java.lang.String) {
-            com.google.protobuf.ByteString b =
-                    com.google.protobuf.ByteString.copyFromUtf8(
-                            (java.lang.String) ref);
-            schemaVersion_ = b;
-            return b;
-        } else {
-            return (com.google.protobuf.ByteString) ref;
-        }
+    public com.google.protobuf.ByteString
+        getSchemaVersionBytes() {
+      java.lang.Object ref = schemaVersion_;
+      if (ref instanceof String) {
+        com.google.protobuf.ByteString b = 
+            com.google.protobuf.ByteString.copyFromUtf8(
+                (java.lang.String) ref);
+        schemaVersion_ = b;
+        return b;
+      } else {
+        return (com.google.protobuf.ByteString) ref;
+      }
+    }
+    /**
+     * <code>string schema_version = 3;</code>
+     * @param value The schemaVersion to set.
+     * @return This builder for chaining.
+     */
+    public Builder setSchemaVersion(
+        java.lang.String value) {
+      if (value == null) { throw new NullPointerException(); }
+      schemaVersion_ = value;
+      bitField0_ |= 0x00000004;
+      onChanged();
+      return this;
+    }
+    /**
+     * <code>string schema_version = 3;</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearSchemaVersion() {
+      schemaVersion_ = getDefaultInstance().getSchemaVersion();
+      bitField0_ = (bitField0_ & ~0x00000004);
+      onChanged();
+      return this;
+    }
+    /**
+     * <code>string schema_version = 3;</code>
+     * @param value The bytes for schemaVersion to set.
+     * @return This builder for chaining.
+     */
+    public Builder setSchemaVersionBytes(
+        com.google.protobuf.ByteString value) {
+      if (value == null) { throw new NullPointerException(); }
+      checkByteStringIsUtf8(value);
+      schemaVersion_ = value;
+      bitField0_ |= 0x00000004;
+      onChanged();
+      return this;
     }
 
-    public static final int SCHEMA_FINGERPRINT_FIELD_NUMBER = 4;
-    @SuppressWarnings("serial")
-    private volatile java.lang.Object schemaFingerprint_ = "";
+    private java.lang.Object schemaFingerprint_ = "";
     /**
      * <code>string schema_fingerprint = 4;</code>
      * @return The schemaFingerprint.
      */
-    @java.lang.Override
     public java.lang.String getSchemaFingerprint() {
-        java.lang.Object ref = schemaFingerprint_;
-        if (ref instanceof java.lang.String) {
-            return (java.lang.String) ref;
-        } else {
-            com.google.protobuf.ByteString bs =
-                    (com.google.protobuf.ByteString) ref;
-            java.lang.String s = bs.toStringUtf8();
-            schemaFingerprint_ = s;
-            return s;
-        }
+      java.lang.Object ref = schemaFingerprint_;
+      if (!(ref instanceof java.lang.String)) {
+        com.google.protobuf.ByteString bs =
+            (com.google.protobuf.ByteString) ref;
+        java.lang.String s = bs.toStringUtf8();
+        schemaFingerprint_ = s;
+        return s;
+      } else {
+        return (java.lang.String) ref;
+      }
     }
     /**
      * <code>string schema_fingerprint = 4;</code>
      * @return The bytes for schemaFingerprint.
      */
-    @java.lang.Override
-    public com.google.protobuf.ByteString getSchemaFingerprintBytes() {
-        java.lang.Object ref = schemaFingerprint_;
-        if (ref instanceof java.lang.String) {
-            com.google.protobuf.ByteString b =
-                    com.google.protobuf.ByteString.copyFromUtf8(
-                            (java.lang.String) ref);
-            schemaFingerprint_ = b;
-            return b;
-        } else {
-            return (com.google.protobuf.ByteString) ref;
-        }
+    public com.google.protobuf.ByteString
+        getSchemaFingerprintBytes() {
+      java.lang.Object ref = schemaFingerprint_;
+      if (ref instanceof String) {
+        com.google.protobuf.ByteString b = 
+            com.google.protobuf.ByteString.copyFromUtf8(
+                (java.lang.String) ref);
+        schemaFingerprint_ = b;
+        return b;
+      } else {
+        return (com.google.protobuf.ByteString) ref;
+      }
+    }
+    /**
+     * <code>string schema_fingerprint = 4;</code>
+     * @param value The schemaFingerprint to set.
+     * @return This builder for chaining.
+     */
+    public Builder setSchemaFingerprint(
+        java.lang.String value) {
+      if (value == null) { throw new NullPointerException(); }
+      schemaFingerprint_ = value;
+      bitField0_ |= 0x00000008;
+      onChanged();
+      return this;
+    }
+    /**
+     * <code>string schema_fingerprint = 4;</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearSchemaFingerprint() {
+      schemaFingerprint_ = getDefaultInstance().getSchemaFingerprint();
+      bitField0_ = (bitField0_ & ~0x00000008);
+      onChanged();
+      return this;
+    }
+    /**
+     * <code>string schema_fingerprint = 4;</code>
+     * @param value The bytes for schemaFingerprint to set.
+     * @return This builder for chaining.
+     */
+    public Builder setSchemaFingerprintBytes(
+        com.google.protobuf.ByteString value) {
+      if (value == null) { throw new NullPointerException(); }
+      checkByteStringIsUtf8(value);
+      schemaFingerprint_ = value;
+      bitField0_ |= 0x00000008;
+      onChanged();
+      return this;
     }
 
-    public static final int TARGET_PACKAGE_SHA256_FIELD_NUMBER = 5;
-    @SuppressWarnings("serial")
-    private volatile java.lang.Object targetPackageSha256_ = "";
+    private java.lang.Object targetPackageSha256_ = "";
     /**
      * <code>string target_package_sha256 = 5;</code>
      * @return The targetPackageSha256.
      */
-    @java.lang.Override
     public java.lang.String getTargetPackageSha256() {
-        java.lang.Object ref = targetPackageSha256_;
-        if (ref instanceof java.lang.String) {
-            return (java.lang.String) ref;
-        } else {
-            com.google.protobuf.ByteString bs =
-                    (com.google.protobuf.ByteString) ref;
-            java.lang.String s = bs.toStringUtf8();
-            targetPackageSha256_ = s;
-            return s;
-        }
+      java.lang.Object ref = targetPackageSha256_;
+      if (!(ref instanceof java.lang.String)) {
+        com.google.protobuf.ByteString bs =
+            (com.google.protobuf.ByteString) ref;
+        java.lang.String s = bs.toStringUtf8();
+        targetPackageSha256_ = s;
+        return s;
+      } else {
+        return (java.lang.String) ref;
+      }
     }
     /**
      * <code>string target_package_sha256 = 5;</code>
      * @return The bytes for targetPackageSha256.
      */
-    @java.lang.Override
-    public com.google.protobuf.ByteString getTargetPackageSha256Bytes() {
-        java.lang.Object ref = targetPackageSha256_;
-        if (ref instanceof java.lang.String) {
-            com.google.protobuf.ByteString b =
-                    com.google.protobuf.ByteString.copyFromUtf8(
-                            (java.lang.String) ref);
-            targetPackageSha256_ = b;
-            return b;
-        } else {
-            return (com.google.protobuf.ByteString) ref;
-        }
+    public com.google.protobuf.ByteString
+        getTargetPackageSha256Bytes() {
+      java.lang.Object ref = targetPackageSha256_;
+      if (ref instanceof String) {
+        com.google.protobuf.ByteString b = 
+            com.google.protobuf.ByteString.copyFromUtf8(
+                (java.lang.String) ref);
+        targetPackageSha256_ = b;
+        return b;
+      } else {
+        return (com.google.protobuf.ByteString) ref;
+      }
+    }
+    /**
+     * <code>string target_package_sha256 = 5;</code>
+     * @param value The targetPackageSha256 to set.
+     * @return This builder for chaining.
+     */
+    public Builder setTargetPackageSha256(
+        java.lang.String value) {
+      if (value == null) { throw new NullPointerException(); }
+      targetPackageSha256_ = value;
+      bitField0_ |= 0x00000010;
+      onChanged();
+      return this;
+    }
+    /**
+     * <code>string target_package_sha256 = 5;</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearTargetPackageSha256() {
+      targetPackageSha256_ = getDefaultInstance().getTargetPackageSha256();
+      bitField0_ = (bitField0_ & ~0x00000010);
+      onChanged();
+      return this;
+    }
+    /**
+     * <code>string target_package_sha256 = 5;</code>
+     * @param value The bytes for targetPackageSha256 to set.
+     * @return This builder for chaining.
+     */
+    public Builder setTargetPackageSha256Bytes(
+        com.google.protobuf.ByteString value) {
+      if (value == null) { throw new NullPointerException(); }
+      checkByteStringIsUtf8(value);
+      targetPackageSha256_ = value;
+      bitField0_ |= 0x00000010;
+      onChanged();
+      return this;
     }
 
-    public static final int DETAIL_FIELD_NUMBER = 6;
-    @SuppressWarnings("serial")
-    private volatile java.lang.Object detail_ = "";
+    private java.lang.Object detail_ = "";
     /**
      * <code>string detail = 6;</code>
      * @return The detail.
      */
-    @java.lang.Override
     public java.lang.String getDetail() {
-        java.lang.Object ref = detail_;
-        if (ref instanceof java.lang.String) {
-            return (java.lang.String) ref;
-        } else {
-            com.google.protobuf.ByteString bs =
-                    (com.google.protobuf.ByteString) ref;
-            java.lang.String s = bs.toStringUtf8();
-            detail_ = s;
-            return s;
-        }
+      java.lang.Object ref = detail_;
+      if (!(ref instanceof java.lang.String)) {
+        com.google.protobuf.ByteString bs =
+            (com.google.protobuf.ByteString) ref;
+        java.lang.String s = bs.toStringUtf8();
+        detail_ = s;
+        return s;
+      } else {
+        return (java.lang.String) ref;
+      }
     }
     /**
      * <code>string detail = 6;</code>
      * @return The bytes for detail.
      */
-    @java.lang.Override
-    public com.google.protobuf.ByteString getDetailBytes() {
-        java.lang.Object ref = detail_;
-        if (ref instanceof java.lang.String) {
-            com.google.protobuf.ByteString b =
-                    com.google.protobuf.ByteString.copyFromUtf8(
-                            (java.lang.String) ref);
-            detail_ = b;
-            return b;
-        } else {
-            return (com.google.protobuf.ByteString) ref;
-        }
+    public com.google.protobuf.ByteString
+        getDetailBytes() {
+      java.lang.Object ref = detail_;
+      if (ref instanceof String) {
+        com.google.protobuf.ByteString b = 
+            com.google.protobuf.ByteString.copyFromUtf8(
+                (java.lang.String) ref);
+        detail_ = b;
+        return b;
+      } else {
+        return (com.google.protobuf.ByteString) ref;
+      }
+    }
+    /**
+     * <code>string detail = 6;</code>
+     * @param value The detail to set.
+     * @return This builder for chaining.
+     */
+    public Builder setDetail(
+        java.lang.String value) {
+      if (value == null) { throw new NullPointerException(); }
+      detail_ = value;
+      bitField0_ |= 0x00000020;
+      onChanged();
+      return this;
+    }
+    /**
+     * <code>string detail = 6;</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearDetail() {
+      detail_ = getDefaultInstance().getDetail();
+      bitField0_ = (bitField0_ & ~0x00000020);
+      onChanged();
+      return this;
+    }
+    /**
+     * <code>string detail = 6;</code>
+     * @param value The bytes for detail to set.
+     * @return This builder for chaining.
+     */
+    public Builder setDetailBytes(
+        com.google.protobuf.ByteString value) {
+      if (value == null) { throw new NullPointerException(); }
+      checkByteStringIsUtf8(value);
+      detail_ = value;
+      bitField0_ |= 0x00000020;
+      onChanged();
+      return this;
     }
 
-    public static final int NODE_KIND_FIELD_NUMBER = 7;
     private int nodeKind_ = 0;
     /**
      * <code>.com.datasophon.grpc.DsNodeKind node_kind = 7;</code>
      * @return The enum numeric value on the wire for nodeKind.
      */
-    @java.lang.Override
-    public int getNodeKindValue() {
-        return nodeKind_;
+    @java.lang.Override public int getNodeKindValue() {
+      return nodeKind_;
+    }
+    /**
+     * <code>.com.datasophon.grpc.DsNodeKind node_kind = 7;</code>
+     * @param value The enum numeric value on the wire for nodeKind to set.
+     * @return This builder for chaining.
+     */
+    public Builder setNodeKindValue(int value) {
+      nodeKind_ = value;
+      bitField0_ |= 0x00000040;
+      onChanged();
+      return this;
     }
     /**
      * <code>.com.datasophon.grpc.DsNodeKind node_kind = 7;</code>
@@ -274,13 +1317,35 @@ public final class DsUpgradeReply
      */
     @java.lang.Override
     public com.datasophon.grpc.api.DsNodeKind getNodeKind() {
-        com.datasophon.grpc.api.DsNodeKind result = com.datasophon.grpc.api.DsNodeKind.forNumber(nodeKind_);
-        return result == null ? com.datasophon.grpc.api.DsNodeKind.UNRECOGNIZED : result;
+      com.datasophon.grpc.api.DsNodeKind result = com.datasophon.grpc.api.DsNodeKind.forNumber(nodeKind_);
+      return result == null ? com.datasophon.grpc.api.DsNodeKind.UNRECOGNIZED : result;
+    }
+    /**
+     * <code>.com.datasophon.grpc.DsNodeKind node_kind = 7;</code>
+     * @param value The nodeKind to set.
+     * @return This builder for chaining.
+     */
+    public Builder setNodeKind(com.datasophon.grpc.api.DsNodeKind value) {
+      if (value == null) {
+        throw new NullPointerException();
+      }
+      bitField0_ |= 0x00000040;
+      nodeKind_ = value.getNumber();
+      onChanged();
+      return this;
+    }
+    /**
+     * <code>.com.datasophon.grpc.DsNodeKind node_kind = 7;</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearNodeKind() {
+      bitField0_ = (bitField0_ & ~0x00000040);
+      nodeKind_ = 0;
+      onChanged();
+      return this;
     }
 
-    public static final int NODE_STATE_JSON_FIELD_NUMBER = 8;
-    @SuppressWarnings("serial")
-    private volatile java.lang.Object nodeStateJson_ = "";
+    private java.lang.Object nodeStateJson_ = "";
     /**
      * <pre>
      * Original directory/link state read back from the durable Worker node journal.
@@ -289,18 +1354,17 @@ public final class DsUpgradeReply
      * <code>string node_state_json = 8;</code>
      * @return The nodeStateJson.
      */
-    @java.lang.Override
     public java.lang.String getNodeStateJson() {
-        java.lang.Object ref = nodeStateJson_;
-        if (ref instanceof java.lang.String) {
-            return (java.lang.String) ref;
-        } else {
-            com.google.protobuf.ByteString bs =
-                    (com.google.protobuf.ByteString) ref;
-            java.lang.String s = bs.toStringUtf8();
-            nodeStateJson_ = s;
-            return s;
-        }
+      java.lang.Object ref = nodeStateJson_;
+      if (!(ref instanceof java.lang.String)) {
+        com.google.protobuf.ByteString bs =
+            (com.google.protobuf.ByteString) ref;
+        java.lang.String s = bs.toStringUtf8();
+        nodeStateJson_ = s;
+        return s;
+      } else {
+        return (java.lang.String) ref;
+      }
     }
     /**
      * <pre>
@@ -310,1285 +1374,201 @@ public final class DsUpgradeReply
      * <code>string node_state_json = 8;</code>
      * @return The bytes for nodeStateJson.
      */
-    @java.lang.Override
-    public com.google.protobuf.ByteString getNodeStateJsonBytes() {
-        java.lang.Object ref = nodeStateJson_;
-        if (ref instanceof java.lang.String) {
-            com.google.protobuf.ByteString b =
-                    com.google.protobuf.ByteString.copyFromUtf8(
-                            (java.lang.String) ref);
-            nodeStateJson_ = b;
-            return b;
-        } else {
-            return (com.google.protobuf.ByteString) ref;
-        }
+    public com.google.protobuf.ByteString
+        getNodeStateJsonBytes() {
+      java.lang.Object ref = nodeStateJson_;
+      if (ref instanceof String) {
+        com.google.protobuf.ByteString b = 
+            com.google.protobuf.ByteString.copyFromUtf8(
+                (java.lang.String) ref);
+        nodeStateJson_ = b;
+        return b;
+      } else {
+        return (com.google.protobuf.ByteString) ref;
+      }
+    }
+    /**
+     * <pre>
+     * Original directory/link state read back from the durable Worker node journal.
+     * </pre>
+     *
+     * <code>string node_state_json = 8;</code>
+     * @param value The nodeStateJson to set.
+     * @return This builder for chaining.
+     */
+    public Builder setNodeStateJson(
+        java.lang.String value) {
+      if (value == null) { throw new NullPointerException(); }
+      nodeStateJson_ = value;
+      bitField0_ |= 0x00000080;
+      onChanged();
+      return this;
+    }
+    /**
+     * <pre>
+     * Original directory/link state read back from the durable Worker node journal.
+     * </pre>
+     *
+     * <code>string node_state_json = 8;</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearNodeStateJson() {
+      nodeStateJson_ = getDefaultInstance().getNodeStateJson();
+      bitField0_ = (bitField0_ & ~0x00000080);
+      onChanged();
+      return this;
+    }
+    /**
+     * <pre>
+     * Original directory/link state read back from the durable Worker node journal.
+     * </pre>
+     *
+     * <code>string node_state_json = 8;</code>
+     * @param value The bytes for nodeStateJson to set.
+     * @return This builder for chaining.
+     */
+    public Builder setNodeStateJsonBytes(
+        com.google.protobuf.ByteString value) {
+      if (value == null) { throw new NullPointerException(); }
+      checkByteStringIsUtf8(value);
+      nodeStateJson_ = value;
+      bitField0_ |= 0x00000080;
+      onChanged();
+      return this;
     }
 
-    public static final int COMMAND_ID_FIELD_NUMBER = 9;
-    @SuppressWarnings("serial")
-    private volatile java.lang.Object commandId_ = "";
+    private java.lang.Object commandId_ = "";
     /**
      * <code>string command_id = 9;</code>
      * @return The commandId.
      */
-    @java.lang.Override
     public java.lang.String getCommandId() {
-        java.lang.Object ref = commandId_;
-        if (ref instanceof java.lang.String) {
-            return (java.lang.String) ref;
-        } else {
-            com.google.protobuf.ByteString bs =
-                    (com.google.protobuf.ByteString) ref;
-            java.lang.String s = bs.toStringUtf8();
-            commandId_ = s;
-            return s;
-        }
+      java.lang.Object ref = commandId_;
+      if (!(ref instanceof java.lang.String)) {
+        com.google.protobuf.ByteString bs =
+            (com.google.protobuf.ByteString) ref;
+        java.lang.String s = bs.toStringUtf8();
+        commandId_ = s;
+        return s;
+      } else {
+        return (java.lang.String) ref;
+      }
     }
     /**
      * <code>string command_id = 9;</code>
      * @return The bytes for commandId.
      */
-    @java.lang.Override
-    public com.google.protobuf.ByteString getCommandIdBytes() {
-        java.lang.Object ref = commandId_;
-        if (ref instanceof java.lang.String) {
-            com.google.protobuf.ByteString b =
-                    com.google.protobuf.ByteString.copyFromUtf8(
-                            (java.lang.String) ref);
-            commandId_ = b;
-            return b;
-        } else {
-            return (com.google.protobuf.ByteString) ref;
-        }
-    }
-
-    private byte memoizedIsInitialized = -1;
-    @java.lang.Override
-    public final boolean isInitialized() {
-        byte isInitialized = memoizedIsInitialized;
-        if (isInitialized == 1)
-            return true;
-        if (isInitialized == 0)
-            return false;
-
-        memoizedIsInitialized = 1;
-        return true;
-    }
-
-    @java.lang.Override
-    public void writeTo(com.google.protobuf.CodedOutputStream output) throws java.io.IOException {
-        if (result_ != com.datasophon.grpc.api.DsUpgradeResult.DS_UPGRADE_RESULT_UNSPECIFIED.getNumber()) {
-            output.writeEnum(1, result_);
-        }
-        if (!com.google.protobuf.GeneratedMessageV3.isStringEmpty(upgradeId_)) {
-            com.google.protobuf.GeneratedMessageV3.writeString(output, 2, upgradeId_);
-        }
-        if (!com.google.protobuf.GeneratedMessageV3.isStringEmpty(schemaVersion_)) {
-            com.google.protobuf.GeneratedMessageV3.writeString(output, 3, schemaVersion_);
-        }
-        if (!com.google.protobuf.GeneratedMessageV3.isStringEmpty(schemaFingerprint_)) {
-            com.google.protobuf.GeneratedMessageV3.writeString(output, 4, schemaFingerprint_);
-        }
-        if (!com.google.protobuf.GeneratedMessageV3.isStringEmpty(targetPackageSha256_)) {
-            com.google.protobuf.GeneratedMessageV3.writeString(output, 5, targetPackageSha256_);
-        }
-        if (!com.google.protobuf.GeneratedMessageV3.isStringEmpty(detail_)) {
-            com.google.protobuf.GeneratedMessageV3.writeString(output, 6, detail_);
-        }
-        if (nodeKind_ != com.datasophon.grpc.api.DsNodeKind.DS_NODE_KIND_UNSPECIFIED.getNumber()) {
-            output.writeEnum(7, nodeKind_);
-        }
-        if (!com.google.protobuf.GeneratedMessageV3.isStringEmpty(nodeStateJson_)) {
-            com.google.protobuf.GeneratedMessageV3.writeString(output, 8, nodeStateJson_);
-        }
-        if (!com.google.protobuf.GeneratedMessageV3.isStringEmpty(commandId_)) {
-            com.google.protobuf.GeneratedMessageV3.writeString(output, 9, commandId_);
-        }
-        getUnknownFields().writeTo(output);
-    }
-
-    @java.lang.Override
-    public int getSerializedSize() {
-        int size = memoizedSize;
-        if (size != -1)
-            return size;
-
-        size = 0;
-        if (result_ != com.datasophon.grpc.api.DsUpgradeResult.DS_UPGRADE_RESULT_UNSPECIFIED.getNumber()) {
-            size += com.google.protobuf.CodedOutputStream
-                    .computeEnumSize(1, result_);
-        }
-        if (!com.google.protobuf.GeneratedMessageV3.isStringEmpty(upgradeId_)) {
-            size += com.google.protobuf.GeneratedMessageV3.computeStringSize(2, upgradeId_);
-        }
-        if (!com.google.protobuf.GeneratedMessageV3.isStringEmpty(schemaVersion_)) {
-            size += com.google.protobuf.GeneratedMessageV3.computeStringSize(3, schemaVersion_);
-        }
-        if (!com.google.protobuf.GeneratedMessageV3.isStringEmpty(schemaFingerprint_)) {
-            size += com.google.protobuf.GeneratedMessageV3.computeStringSize(4, schemaFingerprint_);
-        }
-        if (!com.google.protobuf.GeneratedMessageV3.isStringEmpty(targetPackageSha256_)) {
-            size += com.google.protobuf.GeneratedMessageV3.computeStringSize(5, targetPackageSha256_);
-        }
-        if (!com.google.protobuf.GeneratedMessageV3.isStringEmpty(detail_)) {
-            size += com.google.protobuf.GeneratedMessageV3.computeStringSize(6, detail_);
-        }
-        if (nodeKind_ != com.datasophon.grpc.api.DsNodeKind.DS_NODE_KIND_UNSPECIFIED.getNumber()) {
-            size += com.google.protobuf.CodedOutputStream
-                    .computeEnumSize(7, nodeKind_);
-        }
-        if (!com.google.protobuf.GeneratedMessageV3.isStringEmpty(nodeStateJson_)) {
-            size += com.google.protobuf.GeneratedMessageV3.computeStringSize(8, nodeStateJson_);
-        }
-        if (!com.google.protobuf.GeneratedMessageV3.isStringEmpty(commandId_)) {
-            size += com.google.protobuf.GeneratedMessageV3.computeStringSize(9, commandId_);
-        }
-        size += getUnknownFields().getSerializedSize();
-        memoizedSize = size;
-        return size;
-    }
-
-    @java.lang.Override
-    public boolean equals(final java.lang.Object obj) {
-        if (obj == this) {
-            return true;
-        }
-        if (!(obj instanceof com.datasophon.grpc.api.DsUpgradeReply)) {
-            return super.equals(obj);
-        }
-        com.datasophon.grpc.api.DsUpgradeReply other = (com.datasophon.grpc.api.DsUpgradeReply) obj;
-
-        if (result_ != other.result_)
-            return false;
-        if (!getUpgradeId()
-                .equals(other.getUpgradeId()))
-            return false;
-        if (!getSchemaVersion()
-                .equals(other.getSchemaVersion()))
-            return false;
-        if (!getSchemaFingerprint()
-                .equals(other.getSchemaFingerprint()))
-            return false;
-        if (!getTargetPackageSha256()
-                .equals(other.getTargetPackageSha256()))
-            return false;
-        if (!getDetail()
-                .equals(other.getDetail()))
-            return false;
-        if (nodeKind_ != other.nodeKind_)
-            return false;
-        if (!getNodeStateJson()
-                .equals(other.getNodeStateJson()))
-            return false;
-        if (!getCommandId()
-                .equals(other.getCommandId()))
-            return false;
-        if (!getUnknownFields().equals(other.getUnknownFields()))
-            return false;
-        return true;
-    }
-
-    @java.lang.Override
-    public int hashCode() {
-        if (memoizedHashCode != 0) {
-            return memoizedHashCode;
-        }
-        int hash = 41;
-        hash = (19 * hash) + getDescriptor().hashCode();
-        hash = (37 * hash) + RESULT_FIELD_NUMBER;
-        hash = (53 * hash) + result_;
-        hash = (37 * hash) + UPGRADE_ID_FIELD_NUMBER;
-        hash = (53 * hash) + getUpgradeId().hashCode();
-        hash = (37 * hash) + SCHEMA_VERSION_FIELD_NUMBER;
-        hash = (53 * hash) + getSchemaVersion().hashCode();
-        hash = (37 * hash) + SCHEMA_FINGERPRINT_FIELD_NUMBER;
-        hash = (53 * hash) + getSchemaFingerprint().hashCode();
-        hash = (37 * hash) + TARGET_PACKAGE_SHA256_FIELD_NUMBER;
-        hash = (53 * hash) + getTargetPackageSha256().hashCode();
-        hash = (37 * hash) + DETAIL_FIELD_NUMBER;
-        hash = (53 * hash) + getDetail().hashCode();
-        hash = (37 * hash) + NODE_KIND_FIELD_NUMBER;
-        hash = (53 * hash) + nodeKind_;
-        hash = (37 * hash) + NODE_STATE_JSON_FIELD_NUMBER;
-        hash = (53 * hash) + getNodeStateJson().hashCode();
-        hash = (37 * hash) + COMMAND_ID_FIELD_NUMBER;
-        hash = (53 * hash) + getCommandId().hashCode();
-        hash = (29 * hash) + getUnknownFields().hashCode();
-        memoizedHashCode = hash;
-        return hash;
-    }
-
-    public static com.datasophon.grpc.api.DsUpgradeReply parseFrom(
-                                                                   java.nio.ByteBuffer data) throws com.google.protobuf.InvalidProtocolBufferException {
-        return PARSER.parseFrom(data);
-    }
-    public static com.datasophon.grpc.api.DsUpgradeReply parseFrom(
-                                                                   java.nio.ByteBuffer data,
-                                                                   com.google.protobuf.ExtensionRegistryLite extensionRegistry) throws com.google.protobuf.InvalidProtocolBufferException {
-        return PARSER.parseFrom(data, extensionRegistry);
-    }
-    public static com.datasophon.grpc.api.DsUpgradeReply parseFrom(
-                                                                   com.google.protobuf.ByteString data) throws com.google.protobuf.InvalidProtocolBufferException {
-        return PARSER.parseFrom(data);
-    }
-    public static com.datasophon.grpc.api.DsUpgradeReply parseFrom(
-                                                                   com.google.protobuf.ByteString data,
-                                                                   com.google.protobuf.ExtensionRegistryLite extensionRegistry) throws com.google.protobuf.InvalidProtocolBufferException {
-        return PARSER.parseFrom(data, extensionRegistry);
-    }
-    public static com.datasophon.grpc.api.DsUpgradeReply parseFrom(byte[] data) throws com.google.protobuf.InvalidProtocolBufferException {
-        return PARSER.parseFrom(data);
-    }
-    public static com.datasophon.grpc.api.DsUpgradeReply parseFrom(
-                                                                   byte[] data,
-                                                                   com.google.protobuf.ExtensionRegistryLite extensionRegistry) throws com.google.protobuf.InvalidProtocolBufferException {
-        return PARSER.parseFrom(data, extensionRegistry);
-    }
-    public static com.datasophon.grpc.api.DsUpgradeReply parseFrom(java.io.InputStream input) throws java.io.IOException {
-        return com.google.protobuf.GeneratedMessageV3
-                .parseWithIOException(PARSER, input);
-    }
-    public static com.datasophon.grpc.api.DsUpgradeReply parseFrom(
-                                                                   java.io.InputStream input,
-                                                                   com.google.protobuf.ExtensionRegistryLite extensionRegistry) throws java.io.IOException {
-        return com.google.protobuf.GeneratedMessageV3
-                .parseWithIOException(PARSER, input, extensionRegistry);
-    }
-
-    public static com.datasophon.grpc.api.DsUpgradeReply parseDelimitedFrom(java.io.InputStream input) throws java.io.IOException {
-        return com.google.protobuf.GeneratedMessageV3
-                .parseDelimitedWithIOException(PARSER, input);
-    }
-
-    public static com.datasophon.grpc.api.DsUpgradeReply parseDelimitedFrom(
-                                                                            java.io.InputStream input,
-                                                                            com.google.protobuf.ExtensionRegistryLite extensionRegistry) throws java.io.IOException {
-        return com.google.protobuf.GeneratedMessageV3
-                .parseDelimitedWithIOException(PARSER, input, extensionRegistry);
-    }
-    public static com.datasophon.grpc.api.DsUpgradeReply parseFrom(
-                                                                   com.google.protobuf.CodedInputStream input) throws java.io.IOException {
-        return com.google.protobuf.GeneratedMessageV3
-                .parseWithIOException(PARSER, input);
-    }
-    public static com.datasophon.grpc.api.DsUpgradeReply parseFrom(
-                                                                   com.google.protobuf.CodedInputStream input,
-                                                                   com.google.protobuf.ExtensionRegistryLite extensionRegistry) throws java.io.IOException {
-        return com.google.protobuf.GeneratedMessageV3
-                .parseWithIOException(PARSER, input, extensionRegistry);
-    }
-
-    @java.lang.Override
-    public Builder newBuilderForType() {
-        return newBuilder();
-    }
-    public static Builder newBuilder() {
-        return DEFAULT_INSTANCE.toBuilder();
-    }
-    public static Builder newBuilder(com.datasophon.grpc.api.DsUpgradeReply prototype) {
-        return DEFAULT_INSTANCE.toBuilder().mergeFrom(prototype);
-    }
-    @java.lang.Override
-    public Builder toBuilder() {
-        return this == DEFAULT_INSTANCE
-                ? new Builder()
-                : new Builder().mergeFrom(this);
-    }
-
-    @java.lang.Override
-    protected Builder newBuilderForType(
-                                        com.google.protobuf.GeneratedMessageV3.BuilderParent parent) {
-        Builder builder = new Builder(parent);
-        return builder;
+    public com.google.protobuf.ByteString
+        getCommandIdBytes() {
+      java.lang.Object ref = commandId_;
+      if (ref instanceof String) {
+        com.google.protobuf.ByteString b = 
+            com.google.protobuf.ByteString.copyFromUtf8(
+                (java.lang.String) ref);
+        commandId_ = b;
+        return b;
+      } else {
+        return (com.google.protobuf.ByteString) ref;
+      }
     }
     /**
-     * Protobuf type {@code com.datasophon.grpc.DsUpgradeReply}
+     * <code>string command_id = 9;</code>
+     * @param value The commandId to set.
+     * @return This builder for chaining.
      */
-    public static final class Builder
-            extends
-                com.google.protobuf.GeneratedMessageV3.Builder<Builder>
-            implements
-                // @@protoc_insertion_point(builder_implements:com.datasophon.grpc.DsUpgradeReply)
-                com.datasophon.grpc.api.DsUpgradeReplyOrBuilder {
-        public static final com.google.protobuf.Descriptors.Descriptor getDescriptor() {
-            return com.datasophon.grpc.api.WorkerProto.internal_static_com_datasophon_grpc_DsUpgradeReply_descriptor;
-        }
-
-        @java.lang.Override
-        protected com.google.protobuf.GeneratedMessageV3.FieldAccessorTable internalGetFieldAccessorTable() {
-            return com.datasophon.grpc.api.WorkerProto.internal_static_com_datasophon_grpc_DsUpgradeReply_fieldAccessorTable
-                    .ensureFieldAccessorsInitialized(
-                            com.datasophon.grpc.api.DsUpgradeReply.class, com.datasophon.grpc.api.DsUpgradeReply.Builder.class);
-        }
-
-        // Construct using com.datasophon.grpc.api.DsUpgradeReply.newBuilder()
-        private Builder() {
-
-        }
-
-        private Builder(
-                        com.google.protobuf.GeneratedMessageV3.BuilderParent parent) {
-            super(parent);
-
-        }
-        @java.lang.Override
-        public Builder clear() {
-            super.clear();
-            bitField0_ = 0;
-            result_ = 0;
-            upgradeId_ = "";
-            schemaVersion_ = "";
-            schemaFingerprint_ = "";
-            targetPackageSha256_ = "";
-            detail_ = "";
-            nodeKind_ = 0;
-            nodeStateJson_ = "";
-            commandId_ = "";
-            return this;
-        }
-
-        @java.lang.Override
-        public com.google.protobuf.Descriptors.Descriptor getDescriptorForType() {
-            return com.datasophon.grpc.api.WorkerProto.internal_static_com_datasophon_grpc_DsUpgradeReply_descriptor;
-        }
-
-        @java.lang.Override
-        public com.datasophon.grpc.api.DsUpgradeReply getDefaultInstanceForType() {
-            return com.datasophon.grpc.api.DsUpgradeReply.getDefaultInstance();
-        }
-
-        @java.lang.Override
-        public com.datasophon.grpc.api.DsUpgradeReply build() {
-            com.datasophon.grpc.api.DsUpgradeReply result = buildPartial();
-            if (!result.isInitialized()) {
-                throw newUninitializedMessageException(result);
-            }
-            return result;
-        }
-
-        @java.lang.Override
-        public com.datasophon.grpc.api.DsUpgradeReply buildPartial() {
-            com.datasophon.grpc.api.DsUpgradeReply result = new com.datasophon.grpc.api.DsUpgradeReply(this);
-            if (bitField0_ != 0) {
-                buildPartial0(result);
-            }
-            onBuilt();
-            return result;
-        }
-
-        private void buildPartial0(com.datasophon.grpc.api.DsUpgradeReply result) {
-            int from_bitField0_ = bitField0_;
-            if (((from_bitField0_ & 0x00000001) != 0)) {
-                result.result_ = result_;
-            }
-            if (((from_bitField0_ & 0x00000002) != 0)) {
-                result.upgradeId_ = upgradeId_;
-            }
-            if (((from_bitField0_ & 0x00000004) != 0)) {
-                result.schemaVersion_ = schemaVersion_;
-            }
-            if (((from_bitField0_ & 0x00000008) != 0)) {
-                result.schemaFingerprint_ = schemaFingerprint_;
-            }
-            if (((from_bitField0_ & 0x00000010) != 0)) {
-                result.targetPackageSha256_ = targetPackageSha256_;
-            }
-            if (((from_bitField0_ & 0x00000020) != 0)) {
-                result.detail_ = detail_;
-            }
-            if (((from_bitField0_ & 0x00000040) != 0)) {
-                result.nodeKind_ = nodeKind_;
-            }
-            if (((from_bitField0_ & 0x00000080) != 0)) {
-                result.nodeStateJson_ = nodeStateJson_;
-            }
-            if (((from_bitField0_ & 0x00000100) != 0)) {
-                result.commandId_ = commandId_;
-            }
-        }
-
-        @java.lang.Override
-        public Builder clone() {
-            return super.clone();
-        }
-        @java.lang.Override
-        public Builder setField(
-                                com.google.protobuf.Descriptors.FieldDescriptor field,
-                                java.lang.Object value) {
-            return super.setField(field, value);
-        }
-        @java.lang.Override
-        public Builder clearField(
-                                  com.google.protobuf.Descriptors.FieldDescriptor field) {
-            return super.clearField(field);
-        }
-        @java.lang.Override
-        public Builder clearOneof(
-                                  com.google.protobuf.Descriptors.OneofDescriptor oneof) {
-            return super.clearOneof(oneof);
-        }
-        @java.lang.Override
-        public Builder setRepeatedField(
-                                        com.google.protobuf.Descriptors.FieldDescriptor field,
-                                        int index, java.lang.Object value) {
-            return super.setRepeatedField(field, index, value);
-        }
-        @java.lang.Override
-        public Builder addRepeatedField(
-                                        com.google.protobuf.Descriptors.FieldDescriptor field,
-                                        java.lang.Object value) {
-            return super.addRepeatedField(field, value);
-        }
-        @java.lang.Override
-        public Builder mergeFrom(com.google.protobuf.Message other) {
-            if (other instanceof com.datasophon.grpc.api.DsUpgradeReply) {
-                return mergeFrom((com.datasophon.grpc.api.DsUpgradeReply) other);
-            } else {
-                super.mergeFrom(other);
-                return this;
-            }
-        }
-
-        public Builder mergeFrom(com.datasophon.grpc.api.DsUpgradeReply other) {
-            if (other == com.datasophon.grpc.api.DsUpgradeReply.getDefaultInstance())
-                return this;
-            if (other.result_ != 0) {
-                setResultValue(other.getResultValue());
-            }
-            if (!other.getUpgradeId().isEmpty()) {
-                upgradeId_ = other.upgradeId_;
-                bitField0_ |= 0x00000002;
-                onChanged();
-            }
-            if (!other.getSchemaVersion().isEmpty()) {
-                schemaVersion_ = other.schemaVersion_;
-                bitField0_ |= 0x00000004;
-                onChanged();
-            }
-            if (!other.getSchemaFingerprint().isEmpty()) {
-                schemaFingerprint_ = other.schemaFingerprint_;
-                bitField0_ |= 0x00000008;
-                onChanged();
-            }
-            if (!other.getTargetPackageSha256().isEmpty()) {
-                targetPackageSha256_ = other.targetPackageSha256_;
-                bitField0_ |= 0x00000010;
-                onChanged();
-            }
-            if (!other.getDetail().isEmpty()) {
-                detail_ = other.detail_;
-                bitField0_ |= 0x00000020;
-                onChanged();
-            }
-            if (other.nodeKind_ != 0) {
-                setNodeKindValue(other.getNodeKindValue());
-            }
-            if (!other.getNodeStateJson().isEmpty()) {
-                nodeStateJson_ = other.nodeStateJson_;
-                bitField0_ |= 0x00000080;
-                onChanged();
-            }
-            if (!other.getCommandId().isEmpty()) {
-                commandId_ = other.commandId_;
-                bitField0_ |= 0x00000100;
-                onChanged();
-            }
-            this.mergeUnknownFields(other.getUnknownFields());
-            onChanged();
-            return this;
-        }
-
-        @java.lang.Override
-        public final boolean isInitialized() {
-            return true;
-        }
-
-        @java.lang.Override
-        public Builder mergeFrom(
-                                 com.google.protobuf.CodedInputStream input,
-                                 com.google.protobuf.ExtensionRegistryLite extensionRegistry) throws java.io.IOException {
-            if (extensionRegistry == null) {
-                throw new java.lang.NullPointerException();
-            }
-            try {
-                boolean done = false;
-                while (!done) {
-                    int tag = input.readTag();
-                    switch (tag) {
-                        case 0:
-                            done = true;
-                            break;
-                        case 8: {
-                            result_ = input.readEnum();
-                            bitField0_ |= 0x00000001;
-                            break;
-                        } // case 8
-                        case 18: {
-                            upgradeId_ = input.readStringRequireUtf8();
-                            bitField0_ |= 0x00000002;
-                            break;
-                        } // case 18
-                        case 26: {
-                            schemaVersion_ = input.readStringRequireUtf8();
-                            bitField0_ |= 0x00000004;
-                            break;
-                        } // case 26
-                        case 34: {
-                            schemaFingerprint_ = input.readStringRequireUtf8();
-                            bitField0_ |= 0x00000008;
-                            break;
-                        } // case 34
-                        case 42: {
-                            targetPackageSha256_ = input.readStringRequireUtf8();
-                            bitField0_ |= 0x00000010;
-                            break;
-                        } // case 42
-                        case 50: {
-                            detail_ = input.readStringRequireUtf8();
-                            bitField0_ |= 0x00000020;
-                            break;
-                        } // case 50
-                        case 56: {
-                            nodeKind_ = input.readEnum();
-                            bitField0_ |= 0x00000040;
-                            break;
-                        } // case 56
-                        case 66: {
-                            nodeStateJson_ = input.readStringRequireUtf8();
-                            bitField0_ |= 0x00000080;
-                            break;
-                        } // case 66
-                        case 74: {
-                            commandId_ = input.readStringRequireUtf8();
-                            bitField0_ |= 0x00000100;
-                            break;
-                        } // case 74
-                        default: {
-                            if (!super.parseUnknownField(input, extensionRegistry, tag)) {
-                                done = true; // was an endgroup tag
-                            }
-                            break;
-                        } // default:
-                    } // switch (tag)
-                } // while (!done)
-            } catch (com.google.protobuf.InvalidProtocolBufferException e) {
-                throw e.unwrapIOException();
-            } finally {
-                onChanged();
-            } // finally
-            return this;
-        }
-        private int bitField0_;
-
-        private int result_ = 0;
-        /**
-         * <code>.com.datasophon.grpc.DsUpgradeResult result = 1;</code>
-         * @return The enum numeric value on the wire for result.
-         */
-        @java.lang.Override
-        public int getResultValue() {
-            return result_;
-        }
-        /**
-         * <code>.com.datasophon.grpc.DsUpgradeResult result = 1;</code>
-         * @param value The enum numeric value on the wire for result to set.
-         * @return This builder for chaining.
-         */
-        public Builder setResultValue(int value) {
-            result_ = value;
-            bitField0_ |= 0x00000001;
-            onChanged();
-            return this;
-        }
-        /**
-         * <code>.com.datasophon.grpc.DsUpgradeResult result = 1;</code>
-         * @return The result.
-         */
-        @java.lang.Override
-        public com.datasophon.grpc.api.DsUpgradeResult getResult() {
-            com.datasophon.grpc.api.DsUpgradeResult result = com.datasophon.grpc.api.DsUpgradeResult.forNumber(result_);
-            return result == null ? com.datasophon.grpc.api.DsUpgradeResult.UNRECOGNIZED : result;
-        }
-        /**
-         * <code>.com.datasophon.grpc.DsUpgradeResult result = 1;</code>
-         * @param value The result to set.
-         * @return This builder for chaining.
-         */
-        public Builder setResult(com.datasophon.grpc.api.DsUpgradeResult value) {
-            if (value == null) {
-                throw new NullPointerException();
-            }
-            bitField0_ |= 0x00000001;
-            result_ = value.getNumber();
-            onChanged();
-            return this;
-        }
-        /**
-         * <code>.com.datasophon.grpc.DsUpgradeResult result = 1;</code>
-         * @return This builder for chaining.
-         */
-        public Builder clearResult() {
-            bitField0_ = (bitField0_ & ~0x00000001);
-            result_ = 0;
-            onChanged();
-            return this;
-        }
-
-        private java.lang.Object upgradeId_ = "";
-        /**
-         * <code>string upgrade_id = 2;</code>
-         * @return The upgradeId.
-         */
-        public java.lang.String getUpgradeId() {
-            java.lang.Object ref = upgradeId_;
-            if (!(ref instanceof java.lang.String)) {
-                com.google.protobuf.ByteString bs =
-                        (com.google.protobuf.ByteString) ref;
-                java.lang.String s = bs.toStringUtf8();
-                upgradeId_ = s;
-                return s;
-            } else {
-                return (java.lang.String) ref;
-            }
-        }
-        /**
-         * <code>string upgrade_id = 2;</code>
-         * @return The bytes for upgradeId.
-         */
-        public com.google.protobuf.ByteString getUpgradeIdBytes() {
-            java.lang.Object ref = upgradeId_;
-            if (ref instanceof String) {
-                com.google.protobuf.ByteString b =
-                        com.google.protobuf.ByteString.copyFromUtf8(
-                                (java.lang.String) ref);
-                upgradeId_ = b;
-                return b;
-            } else {
-                return (com.google.protobuf.ByteString) ref;
-            }
-        }
-        /**
-         * <code>string upgrade_id = 2;</code>
-         * @param value The upgradeId to set.
-         * @return This builder for chaining.
-         */
-        public Builder setUpgradeId(
-                                    java.lang.String value) {
-            if (value == null) {
-                throw new NullPointerException();
-            }
-            upgradeId_ = value;
-            bitField0_ |= 0x00000002;
-            onChanged();
-            return this;
-        }
-        /**
-         * <code>string upgrade_id = 2;</code>
-         * @return This builder for chaining.
-         */
-        public Builder clearUpgradeId() {
-            upgradeId_ = getDefaultInstance().getUpgradeId();
-            bitField0_ = (bitField0_ & ~0x00000002);
-            onChanged();
-            return this;
-        }
-        /**
-         * <code>string upgrade_id = 2;</code>
-         * @param value The bytes for upgradeId to set.
-         * @return This builder for chaining.
-         */
-        public Builder setUpgradeIdBytes(
-                                         com.google.protobuf.ByteString value) {
-            if (value == null) {
-                throw new NullPointerException();
-            }
-            checkByteStringIsUtf8(value);
-            upgradeId_ = value;
-            bitField0_ |= 0x00000002;
-            onChanged();
-            return this;
-        }
-
-        private java.lang.Object schemaVersion_ = "";
-        /**
-         * <code>string schema_version = 3;</code>
-         * @return The schemaVersion.
-         */
-        public java.lang.String getSchemaVersion() {
-            java.lang.Object ref = schemaVersion_;
-            if (!(ref instanceof java.lang.String)) {
-                com.google.protobuf.ByteString bs =
-                        (com.google.protobuf.ByteString) ref;
-                java.lang.String s = bs.toStringUtf8();
-                schemaVersion_ = s;
-                return s;
-            } else {
-                return (java.lang.String) ref;
-            }
-        }
-        /**
-         * <code>string schema_version = 3;</code>
-         * @return The bytes for schemaVersion.
-         */
-        public com.google.protobuf.ByteString getSchemaVersionBytes() {
-            java.lang.Object ref = schemaVersion_;
-            if (ref instanceof String) {
-                com.google.protobuf.ByteString b =
-                        com.google.protobuf.ByteString.copyFromUtf8(
-                                (java.lang.String) ref);
-                schemaVersion_ = b;
-                return b;
-            } else {
-                return (com.google.protobuf.ByteString) ref;
-            }
-        }
-        /**
-         * <code>string schema_version = 3;</code>
-         * @param value The schemaVersion to set.
-         * @return This builder for chaining.
-         */
-        public Builder setSchemaVersion(
-                                        java.lang.String value) {
-            if (value == null) {
-                throw new NullPointerException();
-            }
-            schemaVersion_ = value;
-            bitField0_ |= 0x00000004;
-            onChanged();
-            return this;
-        }
-        /**
-         * <code>string schema_version = 3;</code>
-         * @return This builder for chaining.
-         */
-        public Builder clearSchemaVersion() {
-            schemaVersion_ = getDefaultInstance().getSchemaVersion();
-            bitField0_ = (bitField0_ & ~0x00000004);
-            onChanged();
-            return this;
-        }
-        /**
-         * <code>string schema_version = 3;</code>
-         * @param value The bytes for schemaVersion to set.
-         * @return This builder for chaining.
-         */
-        public Builder setSchemaVersionBytes(
-                                             com.google.protobuf.ByteString value) {
-            if (value == null) {
-                throw new NullPointerException();
-            }
-            checkByteStringIsUtf8(value);
-            schemaVersion_ = value;
-            bitField0_ |= 0x00000004;
-            onChanged();
-            return this;
-        }
-
-        private java.lang.Object schemaFingerprint_ = "";
-        /**
-         * <code>string schema_fingerprint = 4;</code>
-         * @return The schemaFingerprint.
-         */
-        public java.lang.String getSchemaFingerprint() {
-            java.lang.Object ref = schemaFingerprint_;
-            if (!(ref instanceof java.lang.String)) {
-                com.google.protobuf.ByteString bs =
-                        (com.google.protobuf.ByteString) ref;
-                java.lang.String s = bs.toStringUtf8();
-                schemaFingerprint_ = s;
-                return s;
-            } else {
-                return (java.lang.String) ref;
-            }
-        }
-        /**
-         * <code>string schema_fingerprint = 4;</code>
-         * @return The bytes for schemaFingerprint.
-         */
-        public com.google.protobuf.ByteString getSchemaFingerprintBytes() {
-            java.lang.Object ref = schemaFingerprint_;
-            if (ref instanceof String) {
-                com.google.protobuf.ByteString b =
-                        com.google.protobuf.ByteString.copyFromUtf8(
-                                (java.lang.String) ref);
-                schemaFingerprint_ = b;
-                return b;
-            } else {
-                return (com.google.protobuf.ByteString) ref;
-            }
-        }
-        /**
-         * <code>string schema_fingerprint = 4;</code>
-         * @param value The schemaFingerprint to set.
-         * @return This builder for chaining.
-         */
-        public Builder setSchemaFingerprint(
-                                            java.lang.String value) {
-            if (value == null) {
-                throw new NullPointerException();
-            }
-            schemaFingerprint_ = value;
-            bitField0_ |= 0x00000008;
-            onChanged();
-            return this;
-        }
-        /**
-         * <code>string schema_fingerprint = 4;</code>
-         * @return This builder for chaining.
-         */
-        public Builder clearSchemaFingerprint() {
-            schemaFingerprint_ = getDefaultInstance().getSchemaFingerprint();
-            bitField0_ = (bitField0_ & ~0x00000008);
-            onChanged();
-            return this;
-        }
-        /**
-         * <code>string schema_fingerprint = 4;</code>
-         * @param value The bytes for schemaFingerprint to set.
-         * @return This builder for chaining.
-         */
-        public Builder setSchemaFingerprintBytes(
-                                                 com.google.protobuf.ByteString value) {
-            if (value == null) {
-                throw new NullPointerException();
-            }
-            checkByteStringIsUtf8(value);
-            schemaFingerprint_ = value;
-            bitField0_ |= 0x00000008;
-            onChanged();
-            return this;
-        }
-
-        private java.lang.Object targetPackageSha256_ = "";
-        /**
-         * <code>string target_package_sha256 = 5;</code>
-         * @return The targetPackageSha256.
-         */
-        public java.lang.String getTargetPackageSha256() {
-            java.lang.Object ref = targetPackageSha256_;
-            if (!(ref instanceof java.lang.String)) {
-                com.google.protobuf.ByteString bs =
-                        (com.google.protobuf.ByteString) ref;
-                java.lang.String s = bs.toStringUtf8();
-                targetPackageSha256_ = s;
-                return s;
-            } else {
-                return (java.lang.String) ref;
-            }
-        }
-        /**
-         * <code>string target_package_sha256 = 5;</code>
-         * @return The bytes for targetPackageSha256.
-         */
-        public com.google.protobuf.ByteString getTargetPackageSha256Bytes() {
-            java.lang.Object ref = targetPackageSha256_;
-            if (ref instanceof String) {
-                com.google.protobuf.ByteString b =
-                        com.google.protobuf.ByteString.copyFromUtf8(
-                                (java.lang.String) ref);
-                targetPackageSha256_ = b;
-                return b;
-            } else {
-                return (com.google.protobuf.ByteString) ref;
-            }
-        }
-        /**
-         * <code>string target_package_sha256 = 5;</code>
-         * @param value The targetPackageSha256 to set.
-         * @return This builder for chaining.
-         */
-        public Builder setTargetPackageSha256(
-                                              java.lang.String value) {
-            if (value == null) {
-                throw new NullPointerException();
-            }
-            targetPackageSha256_ = value;
-            bitField0_ |= 0x00000010;
-            onChanged();
-            return this;
-        }
-        /**
-         * <code>string target_package_sha256 = 5;</code>
-         * @return This builder for chaining.
-         */
-        public Builder clearTargetPackageSha256() {
-            targetPackageSha256_ = getDefaultInstance().getTargetPackageSha256();
-            bitField0_ = (bitField0_ & ~0x00000010);
-            onChanged();
-            return this;
-        }
-        /**
-         * <code>string target_package_sha256 = 5;</code>
-         * @param value The bytes for targetPackageSha256 to set.
-         * @return This builder for chaining.
-         */
-        public Builder setTargetPackageSha256Bytes(
-                                                   com.google.protobuf.ByteString value) {
-            if (value == null) {
-                throw new NullPointerException();
-            }
-            checkByteStringIsUtf8(value);
-            targetPackageSha256_ = value;
-            bitField0_ |= 0x00000010;
-            onChanged();
-            return this;
-        }
-
-        private java.lang.Object detail_ = "";
-        /**
-         * <code>string detail = 6;</code>
-         * @return The detail.
-         */
-        public java.lang.String getDetail() {
-            java.lang.Object ref = detail_;
-            if (!(ref instanceof java.lang.String)) {
-                com.google.protobuf.ByteString bs =
-                        (com.google.protobuf.ByteString) ref;
-                java.lang.String s = bs.toStringUtf8();
-                detail_ = s;
-                return s;
-            } else {
-                return (java.lang.String) ref;
-            }
-        }
-        /**
-         * <code>string detail = 6;</code>
-         * @return The bytes for detail.
-         */
-        public com.google.protobuf.ByteString getDetailBytes() {
-            java.lang.Object ref = detail_;
-            if (ref instanceof String) {
-                com.google.protobuf.ByteString b =
-                        com.google.protobuf.ByteString.copyFromUtf8(
-                                (java.lang.String) ref);
-                detail_ = b;
-                return b;
-            } else {
-                return (com.google.protobuf.ByteString) ref;
-            }
-        }
-        /**
-         * <code>string detail = 6;</code>
-         * @param value The detail to set.
-         * @return This builder for chaining.
-         */
-        public Builder setDetail(
-                                 java.lang.String value) {
-            if (value == null) {
-                throw new NullPointerException();
-            }
-            detail_ = value;
-            bitField0_ |= 0x00000020;
-            onChanged();
-            return this;
-        }
-        /**
-         * <code>string detail = 6;</code>
-         * @return This builder for chaining.
-         */
-        public Builder clearDetail() {
-            detail_ = getDefaultInstance().getDetail();
-            bitField0_ = (bitField0_ & ~0x00000020);
-            onChanged();
-            return this;
-        }
-        /**
-         * <code>string detail = 6;</code>
-         * @param value The bytes for detail to set.
-         * @return This builder for chaining.
-         */
-        public Builder setDetailBytes(
-                                      com.google.protobuf.ByteString value) {
-            if (value == null) {
-                throw new NullPointerException();
-            }
-            checkByteStringIsUtf8(value);
-            detail_ = value;
-            bitField0_ |= 0x00000020;
-            onChanged();
-            return this;
-        }
-
-        private int nodeKind_ = 0;
-        /**
-         * <code>.com.datasophon.grpc.DsNodeKind node_kind = 7;</code>
-         * @return The enum numeric value on the wire for nodeKind.
-         */
-        @java.lang.Override
-        public int getNodeKindValue() {
-            return nodeKind_;
-        }
-        /**
-         * <code>.com.datasophon.grpc.DsNodeKind node_kind = 7;</code>
-         * @param value The enum numeric value on the wire for nodeKind to set.
-         * @return This builder for chaining.
-         */
-        public Builder setNodeKindValue(int value) {
-            nodeKind_ = value;
-            bitField0_ |= 0x00000040;
-            onChanged();
-            return this;
-        }
-        /**
-         * <code>.com.datasophon.grpc.DsNodeKind node_kind = 7;</code>
-         * @return The nodeKind.
-         */
-        @java.lang.Override
-        public com.datasophon.grpc.api.DsNodeKind getNodeKind() {
-            com.datasophon.grpc.api.DsNodeKind result = com.datasophon.grpc.api.DsNodeKind.forNumber(nodeKind_);
-            return result == null ? com.datasophon.grpc.api.DsNodeKind.UNRECOGNIZED : result;
-        }
-        /**
-         * <code>.com.datasophon.grpc.DsNodeKind node_kind = 7;</code>
-         * @param value The nodeKind to set.
-         * @return This builder for chaining.
-         */
-        public Builder setNodeKind(com.datasophon.grpc.api.DsNodeKind value) {
-            if (value == null) {
-                throw new NullPointerException();
-            }
-            bitField0_ |= 0x00000040;
-            nodeKind_ = value.getNumber();
-            onChanged();
-            return this;
-        }
-        /**
-         * <code>.com.datasophon.grpc.DsNodeKind node_kind = 7;</code>
-         * @return This builder for chaining.
-         */
-        public Builder clearNodeKind() {
-            bitField0_ = (bitField0_ & ~0x00000040);
-            nodeKind_ = 0;
-            onChanged();
-            return this;
-        }
-
-        private java.lang.Object nodeStateJson_ = "";
-        /**
-         * <pre>
-         * Original directory/link state read back from the durable Worker node journal.
-         * </pre>
-         *
-         * <code>string node_state_json = 8;</code>
-         * @return The nodeStateJson.
-         */
-        public java.lang.String getNodeStateJson() {
-            java.lang.Object ref = nodeStateJson_;
-            if (!(ref instanceof java.lang.String)) {
-                com.google.protobuf.ByteString bs =
-                        (com.google.protobuf.ByteString) ref;
-                java.lang.String s = bs.toStringUtf8();
-                nodeStateJson_ = s;
-                return s;
-            } else {
-                return (java.lang.String) ref;
-            }
-        }
-        /**
-         * <pre>
-         * Original directory/link state read back from the durable Worker node journal.
-         * </pre>
-         *
-         * <code>string node_state_json = 8;</code>
-         * @return The bytes for nodeStateJson.
-         */
-        public com.google.protobuf.ByteString getNodeStateJsonBytes() {
-            java.lang.Object ref = nodeStateJson_;
-            if (ref instanceof String) {
-                com.google.protobuf.ByteString b =
-                        com.google.protobuf.ByteString.copyFromUtf8(
-                                (java.lang.String) ref);
-                nodeStateJson_ = b;
-                return b;
-            } else {
-                return (com.google.protobuf.ByteString) ref;
-            }
-        }
-        /**
-         * <pre>
-         * Original directory/link state read back from the durable Worker node journal.
-         * </pre>
-         *
-         * <code>string node_state_json = 8;</code>
-         * @param value The nodeStateJson to set.
-         * @return This builder for chaining.
-         */
-        public Builder setNodeStateJson(
-                                        java.lang.String value) {
-            if (value == null) {
-                throw new NullPointerException();
-            }
-            nodeStateJson_ = value;
-            bitField0_ |= 0x00000080;
-            onChanged();
-            return this;
-        }
-        /**
-         * <pre>
-         * Original directory/link state read back from the durable Worker node journal.
-         * </pre>
-         *
-         * <code>string node_state_json = 8;</code>
-         * @return This builder for chaining.
-         */
-        public Builder clearNodeStateJson() {
-            nodeStateJson_ = getDefaultInstance().getNodeStateJson();
-            bitField0_ = (bitField0_ & ~0x00000080);
-            onChanged();
-            return this;
-        }
-        /**
-         * <pre>
-         * Original directory/link state read back from the durable Worker node journal.
-         * </pre>
-         *
-         * <code>string node_state_json = 8;</code>
-         * @param value The bytes for nodeStateJson to set.
-         * @return This builder for chaining.
-         */
-        public Builder setNodeStateJsonBytes(
-                                             com.google.protobuf.ByteString value) {
-            if (value == null) {
-                throw new NullPointerException();
-            }
-            checkByteStringIsUtf8(value);
-            nodeStateJson_ = value;
-            bitField0_ |= 0x00000080;
-            onChanged();
-            return this;
-        }
-
-        private java.lang.Object commandId_ = "";
-        /**
-         * <code>string command_id = 9;</code>
-         * @return The commandId.
-         */
-        public java.lang.String getCommandId() {
-            java.lang.Object ref = commandId_;
-            if (!(ref instanceof java.lang.String)) {
-                com.google.protobuf.ByteString bs =
-                        (com.google.protobuf.ByteString) ref;
-                java.lang.String s = bs.toStringUtf8();
-                commandId_ = s;
-                return s;
-            } else {
-                return (java.lang.String) ref;
-            }
-        }
-        /**
-         * <code>string command_id = 9;</code>
-         * @return The bytes for commandId.
-         */
-        public com.google.protobuf.ByteString getCommandIdBytes() {
-            java.lang.Object ref = commandId_;
-            if (ref instanceof String) {
-                com.google.protobuf.ByteString b =
-                        com.google.protobuf.ByteString.copyFromUtf8(
-                                (java.lang.String) ref);
-                commandId_ = b;
-                return b;
-            } else {
-                return (com.google.protobuf.ByteString) ref;
-            }
-        }
-        /**
-         * <code>string command_id = 9;</code>
-         * @param value The commandId to set.
-         * @return This builder for chaining.
-         */
-        public Builder setCommandId(
-                                    java.lang.String value) {
-            if (value == null) {
-                throw new NullPointerException();
-            }
-            commandId_ = value;
-            bitField0_ |= 0x00000100;
-            onChanged();
-            return this;
-        }
-        /**
-         * <code>string command_id = 9;</code>
-         * @return This builder for chaining.
-         */
-        public Builder clearCommandId() {
-            commandId_ = getDefaultInstance().getCommandId();
-            bitField0_ = (bitField0_ & ~0x00000100);
-            onChanged();
-            return this;
-        }
-        /**
-         * <code>string command_id = 9;</code>
-         * @param value The bytes for commandId to set.
-         * @return This builder for chaining.
-         */
-        public Builder setCommandIdBytes(
-                                         com.google.protobuf.ByteString value) {
-            if (value == null) {
-                throw new NullPointerException();
-            }
-            checkByteStringIsUtf8(value);
-            commandId_ = value;
-            bitField0_ |= 0x00000100;
-            onChanged();
-            return this;
-        }
-        @java.lang.Override
-        public final Builder setUnknownFields(
-                                              final com.google.protobuf.UnknownFieldSet unknownFields) {
-            return super.setUnknownFields(unknownFields);
-        }
-
-        @java.lang.Override
-        public final Builder mergeUnknownFields(
-                                                final com.google.protobuf.UnknownFieldSet unknownFields) {
-            return super.mergeUnknownFields(unknownFields);
-        }
-
-        // @@protoc_insertion_point(builder_scope:com.datasophon.grpc.DsUpgradeReply)
+    public Builder setCommandId(
+        java.lang.String value) {
+      if (value == null) { throw new NullPointerException(); }
+      commandId_ = value;
+      bitField0_ |= 0x00000100;
+      onChanged();
+      return this;
     }
-
-    // @@protoc_insertion_point(class_scope:com.datasophon.grpc.DsUpgradeReply)
-    private static final com.datasophon.grpc.api.DsUpgradeReply DEFAULT_INSTANCE;
-    static {
-        DEFAULT_INSTANCE = new com.datasophon.grpc.api.DsUpgradeReply();
+    /**
+     * <code>string command_id = 9;</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearCommandId() {
+      commandId_ = getDefaultInstance().getCommandId();
+      bitField0_ = (bitField0_ & ~0x00000100);
+      onChanged();
+      return this;
     }
-
-    public static com.datasophon.grpc.api.DsUpgradeReply getDefaultInstance() {
-        return DEFAULT_INSTANCE;
+    /**
+     * <code>string command_id = 9;</code>
+     * @param value The bytes for commandId to set.
+     * @return This builder for chaining.
+     */
+    public Builder setCommandIdBytes(
+        com.google.protobuf.ByteString value) {
+      if (value == null) { throw new NullPointerException(); }
+      checkByteStringIsUtf8(value);
+      commandId_ = value;
+      bitField0_ |= 0x00000100;
+      onChanged();
+      return this;
     }
-
-    private static final com.google.protobuf.Parser<DsUpgradeReply> PARSER = new com.google.protobuf.AbstractParser<DsUpgradeReply>() {
-        @java.lang.Override
-        public DsUpgradeReply parsePartialFrom(
-                                               com.google.protobuf.CodedInputStream input,
-                                               com.google.protobuf.ExtensionRegistryLite extensionRegistry) throws com.google.protobuf.InvalidProtocolBufferException {
-            Builder builder = newBuilder();
-            try {
-                builder.mergeFrom(input, extensionRegistry);
-            } catch (com.google.protobuf.InvalidProtocolBufferException e) {
-                throw e.setUnfinishedMessage(builder.buildPartial());
-            } catch (com.google.protobuf.UninitializedMessageException e) {
-                throw e.asInvalidProtocolBufferException().setUnfinishedMessage(builder.buildPartial());
-            } catch (java.io.IOException e) {
-                throw new com.google.protobuf.InvalidProtocolBufferException(e)
-                        .setUnfinishedMessage(builder.buildPartial());
-            }
-            return builder.buildPartial();
-        }
-    };
-
-    public static com.google.protobuf.Parser<DsUpgradeReply> parser() {
-        return PARSER;
+    @java.lang.Override
+    public final Builder setUnknownFields(
+        final com.google.protobuf.UnknownFieldSet unknownFields) {
+      return super.setUnknownFields(unknownFields);
     }
 
     @java.lang.Override
-    public com.google.protobuf.Parser<DsUpgradeReply> getParserForType() {
-        return PARSER;
+    public final Builder mergeUnknownFields(
+        final com.google.protobuf.UnknownFieldSet unknownFields) {
+      return super.mergeUnknownFields(unknownFields);
     }
 
+
+    // @@protoc_insertion_point(builder_scope:com.datasophon.grpc.DsUpgradeReply)
+  }
+
+  // @@protoc_insertion_point(class_scope:com.datasophon.grpc.DsUpgradeReply)
+  private static final com.datasophon.grpc.api.DsUpgradeReply DEFAULT_INSTANCE;
+  static {
+    DEFAULT_INSTANCE = new com.datasophon.grpc.api.DsUpgradeReply();
+  }
+
+  public static com.datasophon.grpc.api.DsUpgradeReply getDefaultInstance() {
+    return DEFAULT_INSTANCE;
+  }
+
+  private static final com.google.protobuf.Parser<DsUpgradeReply>
+      PARSER = new com.google.protobuf.AbstractParser<DsUpgradeReply>() {
     @java.lang.Override
-    public com.datasophon.grpc.api.DsUpgradeReply getDefaultInstanceForType() {
-        return DEFAULT_INSTANCE;
+    public DsUpgradeReply parsePartialFrom(
+        com.google.protobuf.CodedInputStream input,
+        com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+        throws com.google.protobuf.InvalidProtocolBufferException {
+      Builder builder = newBuilder();
+      try {
+        builder.mergeFrom(input, extensionRegistry);
+      } catch (com.google.protobuf.InvalidProtocolBufferException e) {
+        throw e.setUnfinishedMessage(builder.buildPartial());
+      } catch (com.google.protobuf.UninitializedMessageException e) {
+        throw e.asInvalidProtocolBufferException().setUnfinishedMessage(builder.buildPartial());
+      } catch (java.io.IOException e) {
+        throw new com.google.protobuf.InvalidProtocolBufferException(e)
+            .setUnfinishedMessage(builder.buildPartial());
+      }
+      return builder.buildPartial();
     }
+  };
+
+  public static com.google.protobuf.Parser<DsUpgradeReply> parser() {
+    return PARSER;
+  }
+
+  @java.lang.Override
+  public com.google.protobuf.Parser<DsUpgradeReply> getParserForType() {
+    return PARSER;
+  }
+
+  @java.lang.Override
+  public com.datasophon.grpc.api.DsUpgradeReply getDefaultInstanceForType() {
+    return DEFAULT_INSTANCE;
+  }
 
 }
+

@@ -5,210 +5,254 @@
 package com.datasophon.grpc.api;
 
 public final class WorkerProto {
-    private WorkerProto() {
-    }
-    public static void registerAllExtensions(
-                                             com.google.protobuf.ExtensionRegistryLite registry) {
-    }
+  private WorkerProto() {}
+  public static void registerAllExtensions(
+      com.google.protobuf.ExtensionRegistryLite registry) {
+  }
 
-    public static void registerAllExtensions(
-                                             com.google.protobuf.ExtensionRegistry registry) {
-        registerAllExtensions(
-                (com.google.protobuf.ExtensionRegistryLite) registry);
-    }
-    static final com.google.protobuf.Descriptors.Descriptor internal_static_com_datasophon_grpc_PingRequest_descriptor;
-    static final com.google.protobuf.GeneratedMessageV3.FieldAccessorTable internal_static_com_datasophon_grpc_PingRequest_fieldAccessorTable;
-    static final com.google.protobuf.Descriptors.Descriptor internal_static_com_datasophon_grpc_ExecuteCmdRequest_descriptor;
-    static final com.google.protobuf.GeneratedMessageV3.FieldAccessorTable internal_static_com_datasophon_grpc_ExecuteCmdRequest_fieldAccessorTable;
-    static final com.google.protobuf.Descriptors.Descriptor internal_static_com_datasophon_grpc_GetLogRequest_descriptor;
-    static final com.google.protobuf.GeneratedMessageV3.FieldAccessorTable internal_static_com_datasophon_grpc_GetLogRequest_fieldAccessorTable;
-    static final com.google.protobuf.Descriptors.Descriptor internal_static_com_datasophon_grpc_ServiceRoleRequest_descriptor;
-    static final com.google.protobuf.GeneratedMessageV3.FieldAccessorTable internal_static_com_datasophon_grpc_ServiceRoleRequest_fieldAccessorTable;
-    static final com.google.protobuf.Descriptors.Descriptor internal_static_com_datasophon_grpc_DsSourceVersionRange_descriptor;
-    static final com.google.protobuf.GeneratedMessageV3.FieldAccessorTable internal_static_com_datasophon_grpc_DsSourceVersionRange_fieldAccessorTable;
-    static final com.google.protobuf.Descriptors.Descriptor internal_static_com_datasophon_grpc_DsUpgradeRequest_descriptor;
-    static final com.google.protobuf.GeneratedMessageV3.FieldAccessorTable internal_static_com_datasophon_grpc_DsUpgradeRequest_fieldAccessorTable;
-    static final com.google.protobuf.Descriptors.Descriptor internal_static_com_datasophon_grpc_DsUpgradeReply_descriptor;
-    static final com.google.protobuf.GeneratedMessageV3.FieldAccessorTable internal_static_com_datasophon_grpc_DsUpgradeReply_fieldAccessorTable;
-    static final com.google.protobuf.Descriptors.Descriptor internal_static_com_datasophon_grpc_UnixGroupRequest_descriptor;
-    static final com.google.protobuf.GeneratedMessageV3.FieldAccessorTable internal_static_com_datasophon_grpc_UnixGroupRequest_fieldAccessorTable;
-    static final com.google.protobuf.Descriptors.Descriptor internal_static_com_datasophon_grpc_UnixUserRequest_descriptor;
-    static final com.google.protobuf.GeneratedMessageV3.FieldAccessorTable internal_static_com_datasophon_grpc_UnixUserRequest_fieldAccessorTable;
-    static final com.google.protobuf.Descriptors.Descriptor internal_static_com_datasophon_grpc_FileOperateRequest_descriptor;
-    static final com.google.protobuf.GeneratedMessageV3.FieldAccessorTable internal_static_com_datasophon_grpc_FileOperateRequest_fieldAccessorTable;
-    static final com.google.protobuf.Descriptors.Descriptor internal_static_com_datasophon_grpc_AlertConfigRequest_descriptor;
-    static final com.google.protobuf.GeneratedMessageV3.FieldAccessorTable internal_static_com_datasophon_grpc_AlertConfigRequest_fieldAccessorTable;
+  public static void registerAllExtensions(
+      com.google.protobuf.ExtensionRegistry registry) {
+    registerAllExtensions(
+        (com.google.protobuf.ExtensionRegistryLite) registry);
+  }
+  static final com.google.protobuf.Descriptors.Descriptor
+    internal_static_com_datasophon_grpc_PingRequest_descriptor;
+  static final 
+    com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
+      internal_static_com_datasophon_grpc_PingRequest_fieldAccessorTable;
+  static final com.google.protobuf.Descriptors.Descriptor
+    internal_static_com_datasophon_grpc_ExecuteCmdRequest_descriptor;
+  static final 
+    com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
+      internal_static_com_datasophon_grpc_ExecuteCmdRequest_fieldAccessorTable;
+  static final com.google.protobuf.Descriptors.Descriptor
+    internal_static_com_datasophon_grpc_GetLogRequest_descriptor;
+  static final 
+    com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
+      internal_static_com_datasophon_grpc_GetLogRequest_fieldAccessorTable;
+  static final com.google.protobuf.Descriptors.Descriptor
+    internal_static_com_datasophon_grpc_ServiceRoleRequest_descriptor;
+  static final 
+    com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
+      internal_static_com_datasophon_grpc_ServiceRoleRequest_fieldAccessorTable;
+  static final com.google.protobuf.Descriptors.Descriptor
+    internal_static_com_datasophon_grpc_DsSourceVersionRange_descriptor;
+  static final 
+    com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
+      internal_static_com_datasophon_grpc_DsSourceVersionRange_fieldAccessorTable;
+  static final com.google.protobuf.Descriptors.Descriptor
+    internal_static_com_datasophon_grpc_DsUpgradeRequest_descriptor;
+  static final 
+    com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
+      internal_static_com_datasophon_grpc_DsUpgradeRequest_fieldAccessorTable;
+  static final com.google.protobuf.Descriptors.Descriptor
+    internal_static_com_datasophon_grpc_DsUpgradeReply_descriptor;
+  static final 
+    com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
+      internal_static_com_datasophon_grpc_DsUpgradeReply_fieldAccessorTable;
+  static final com.google.protobuf.Descriptors.Descriptor
+    internal_static_com_datasophon_grpc_UnixGroupRequest_descriptor;
+  static final 
+    com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
+      internal_static_com_datasophon_grpc_UnixGroupRequest_fieldAccessorTable;
+  static final com.google.protobuf.Descriptors.Descriptor
+    internal_static_com_datasophon_grpc_UnixUserRequest_descriptor;
+  static final 
+    com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
+      internal_static_com_datasophon_grpc_UnixUserRequest_fieldAccessorTable;
+  static final com.google.protobuf.Descriptors.Descriptor
+    internal_static_com_datasophon_grpc_FileOperateRequest_descriptor;
+  static final 
+    com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
+      internal_static_com_datasophon_grpc_FileOperateRequest_fieldAccessorTable;
+  static final com.google.protobuf.Descriptors.Descriptor
+    internal_static_com_datasophon_grpc_AlertConfigRequest_descriptor;
+  static final 
+    com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
+      internal_static_com_datasophon_grpc_AlertConfigRequest_fieldAccessorTable;
 
-    public static com.google.protobuf.Descriptors.FileDescriptor getDescriptor() {
-        return descriptor;
-    }
-    private static com.google.protobuf.Descriptors.FileDescriptor descriptor;
-    static {
-        java.lang.String[] descriptorData = {
-                "\n\014worker.proto\022\023com.datasophon.grpc\032\014com" +
-                        "mon.proto\"\036\n\013PingRequest\022\017\n\007message\030\001 \001(" +
-                        "\t\";\n\021ExecuteCmdRequest\022\020\n\010commands\030\001 \003(\t" +
-                        "\022\024\n\014command_line\030\002 \001(\t\"H\n\rGetLogRequest\022" +
-                        "\020\n\010log_file\030\001 \001(\t\022\020\n\010base_dir\030\002 \001(\t\022\023\n\013r" +
-                        "un_as_user\030\003 \001(\t\"t\n\022ServiceRoleRequest\022\024" +
-                        "\n\014service_name\030\001 \001(\t\022\031\n\021service_role_nam" +
-                        "e\030\002 \001(\t\022\024\n\014json_payload\030\003 \001(\t\022\027\n\017config_" +
-                        "map_json\030\004 \001(\t\"\\\n\024DsSourceVersionRange\022\031" +
-                        "\n\021minimum_inclusive\030\001 \001(\t\022\031\n\021maximum_exc" +
-                        "lusive\030\002 \001(\t\022\016\n\006reason\030\003 \001(\t\"\216\005\n\020DsUpgra" +
-                        "deRequest\022:\n\toperation\030\001 \001(\0162\'.com.datas" +
-                        "ophon.grpc.DsUpgradeOperation\022\022\n\nupgrade" +
-                        "_id\030\002 \001(\t\022\022\n\ncluster_id\030\003 \001(\005\022\033\n\023service" +
-                        "_instance_id\030\004 \001(\005\022\033\n\023current_install_di" +
-                        "r\030\005 \001(\t\022\032\n\022target_install_dir\030\006 \001(\t\022\023\n\013s" +
-                        "table_link\030\007 \001(\t\022\036\n\026source_program_versi" +
-                        "on\030\010 \001(\t\022\035\n\025source_schema_version\030\t \001(\t\022" +
-                        "\026\n\016target_version\030\n \001(\t\022\026\n\016target_packag" +
-                        "e\030\013 \001(\t\022\035\n\025target_package_sha256\030\014 \001(\t\022#" +
-                        "\n\033expected_schema_fingerprint\030\r \001(\t\022\036\n\026m" +
-                        "inimum_source_version\030\016 \001(\t\022H\n\025blocked_s" +
-                        "ource_ranges\030\017 \003(\0132).com.datasophon.grpc" +
-                        ".DsSourceVersionRange\0222\n\tnode_kind\030\020 \001(\016" +
-                        "2\037.com.datasophon.grpc.DsNodeKind\022\'\n\032sch" +
-                        "ema_mutation_dispatched\030\021 \001(\010H\000\210\001\001\022\022\n\nco" +
-                        "mmand_id\030\022 \001(\tB\035\n\033_schema_mutation_dispa" +
-                        "tched\"\236\002\n\016DsUpgradeReply\0224\n\006result\030\001 \001(\016" +
-                        "2$.com.datasophon.grpc.DsUpgradeResult\022\022" +
-                        "\n\nupgrade_id\030\002 \001(\t\022\026\n\016schema_version\030\003 \001" +
-                        "(\t\022\032\n\022schema_fingerprint\030\004 \001(\t\022\035\n\025target" +
-                        "_package_sha256\030\005 \001(\t\022\016\n\006detail\030\006 \001(\t\0222\n" +
-                        "\tnode_kind\030\007 \001(\0162\037.com.datasophon.grpc.D" +
-                        "sNodeKind\022\027\n\017node_state_json\030\010 \001(\t\022\022\n\nco" +
-                        "mmand_id\030\t \001(\t\"&\n\020UnixGroupRequest\022\022\n\ngr" +
-                        "oup_name\030\001 \001(\t\"M\n\017UnixUserRequest\022\020\n\010use" +
-                        "rname\030\001 \001(\t\022\022\n\nmain_group\030\002 \001(\t\022\024\n\014other" +
-                        "_groups\030\003 \001(\t\"B\n\022FileOperateRequest\022\014\n\004p" +
-                        "ath\030\001 \001(\t\022\017\n\007content\030\002 \001(\t\022\r\n\005lines\030\003 \003(" +
-                        "\t\"A\n\022AlertConfigRequest\022\022\n\ncluster_id\030\001 " +
-                        "\001(\005\022\027\n\017config_map_json\030\002 \001(\t*\211\002\n\022DsUpgra" +
-                        "deOperation\022$\n DS_UPGRADE_OPERATION_UNSP" +
-                        "ECIFIED\020\000\022\022\n\016INSPECT_SCHEMA\020\001\022\025\n\021INITIAL" +
-                        "IZE_SCHEMA\020\002\022\022\n\016MIGRATE_SCHEMA\020\003\022\021\n\rVERI" +
-                        "FY_SCHEMA\020\004\022\020\n\014PREPARE_NODE\020\005\022\020\n\014RESTORE" +
-                        "_NODE\020\006\022\037\n\033VERIFY_MIGRATION_QUIESCENCE\020\007" +
-                        "\022\022\n\016REVOKE_COMMAND\020\010\022\020\n\014OPEN_COMMAND\020\t\022\020" +
-                        "\n\014INSPECT_NODE\020\n*C\n\nDsNodeKind\022\034\n\030DS_NOD" +
-                        "E_KIND_UNSPECIFIED\020\000\022\014\n\010EXISTING\020\001\022\t\n\005AD" +
-                        "DED\020\002*\315\002\n\017DsUpgradeResult\022!\n\035DS_UPGRADE_" +
-                        "RESULT_UNSPECIFIED\020\000\022\020\n\014SCHEMA_EMPTY\020\001\022\027" +
-                        "\n\023SCHEMA_VERSION_READ\020\002\022\026\n\022SCHEMA_INITIA" +
-                        "LIZED\020\003\022\023\n\017SCHEMA_MIGRATED\020\004\022\023\n\017SCHEMA_V" +
-                        "ERIFIED\020\005\022\021\n\rNODE_PREPARED\020\006\022\021\n\rNODE_RES" +
-                        "TORED\020\007\022\014\n\010REJECTED\020\010\022\021\n\rINDETERMINATE\020\t" +
-                        "\022\027\n\023MIGRATION_QUIESCENT\020\n\022\035\n\031COMMAND_REV" +
-                        "OKED_QUIESCENT\020\013\022\027\n\023COMMAND_FENCE_READY\020" +
-                        "\014\022\022\n\016NODE_UNTOUCHED\020\r2\305\014\n\024WorkerCommandS" +
-                        "ervice\022K\n\004Ping\022 .com.datasophon.grpc.Pin" +
-                        "gRequest\032!.com.datasophon.grpc.ExecResul" +
-                        "tPb\022W\n\nExecuteCmd\022&.com.datasophon.grpc." +
-                        "ExecuteCmdRequest\032!.com.datasophon.grpc." +
-                        "ExecResultPb\022O\n\006GetLog\022\".com.datasophon." +
-                        "grpc.GetLogRequest\032!.com.datasophon.grpc" +
-                        ".ExecResultPb\022`\n\022InstallServiceRole\022\'.co" +
-                        "m.datasophon.grpc.ServiceRoleRequest\032!.c" +
-                        "om.datasophon.grpc.ExecResultPb\022b\n\024Confi" +
-                        "gureServiceRole\022\'.com.datasophon.grpc.Se" +
-                        "rviceRoleRequest\032!.com.datasophon.grpc.E" +
-                        "xecResultPb\022^\n\020StartServiceRole\022\'.com.da" +
-                        "tasophon.grpc.ServiceRoleRequest\032!.com.d" +
-                        "atasophon.grpc.ExecResultPb\022]\n\017StopServi" +
-                        "ceRole\022\'.com.datasophon.grpc.ServiceRole" +
-                        "Request\032!.com.datasophon.grpc.ExecResult" +
-                        "Pb\022`\n\022RestartServiceRole\022\'.com.datasopho" +
-                        "n.grpc.ServiceRoleRequest\032!.com.datasoph" +
-                        "on.grpc.ExecResultPb\022_\n\021ServiceRoleStatu" +
-                        "s\022\'.com.datasophon.grpc.ServiceRoleReque" +
-                        "st\032!.com.datasophon.grpc.ExecResultPb\022^\n" +
-                        "\020ExecuteDsUpgrade\022%.com.datasophon.grpc." +
-                        "DsUpgradeRequest\032#.com.datasophon.grpc.D" +
-                        "sUpgradeReply\022`\n\020InspectDsInstall\022\'.com." +
-                        "datasophon.grpc.ServiceRoleRequest\032#.com" +
-                        ".datasophon.grpc.DsUpgradeReply\022[\n\017Creat" +
-                        "eUnixGroup\022%.com.datasophon.grpc.UnixGro" +
-                        "upRequest\032!.com.datasophon.grpc.ExecResu" +
-                        "ltPb\022[\n\017DeleteUnixGroup\022%.com.datasophon" +
-                        ".grpc.UnixGroupRequest\032!.com.datasophon." +
-                        "grpc.ExecResultPb\022Y\n\016CreateUnixUser\022$.co" +
-                        "m.datasophon.grpc.UnixUserRequest\032!.com." +
-                        "datasophon.grpc.ExecResultPb\022Y\n\016DeleteUn" +
-                        "ixUser\022$.com.datasophon.grpc.UnixUserReq" +
-                        "uest\032!.com.datasophon.grpc.ExecResultPb\022" +
-                        "Y\n\013OperateFile\022\'.com.datasophon.grpc.Fil" +
-                        "eOperateRequest\032!.com.datasophon.grpc.Ex" +
-                        "ecResultPb\022a\n\023GenerateAlertConfig\022\'.com." +
-                        "datasophon.grpc.AlertConfigRequest\032!.com" +
-                        ".datasophon.grpc.ExecResultPbB(\n\027com.dat" +
-                        "asophon.grpc.apiB\013WorkerProtoP\001b\006proto3"
-        };
-        descriptor = com.google.protobuf.Descriptors.FileDescriptor
-                .internalBuildGeneratedFileFrom(descriptorData,
-                        new com.google.protobuf.Descriptors.FileDescriptor[]{
-                                com.datasophon.grpc.api.CommonProto.getDescriptor(),
-                        });
-        internal_static_com_datasophon_grpc_PingRequest_descriptor =
-                getDescriptor().getMessageTypes().get(0);
-        internal_static_com_datasophon_grpc_PingRequest_fieldAccessorTable = new com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
-                internal_static_com_datasophon_grpc_PingRequest_descriptor,
-                new java.lang.String[]{"Message",});
-        internal_static_com_datasophon_grpc_ExecuteCmdRequest_descriptor =
-                getDescriptor().getMessageTypes().get(1);
-        internal_static_com_datasophon_grpc_ExecuteCmdRequest_fieldAccessorTable = new com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
-                internal_static_com_datasophon_grpc_ExecuteCmdRequest_descriptor,
-                new java.lang.String[]{"Commands", "CommandLine",});
-        internal_static_com_datasophon_grpc_GetLogRequest_descriptor =
-                getDescriptor().getMessageTypes().get(2);
-        internal_static_com_datasophon_grpc_GetLogRequest_fieldAccessorTable = new com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
-                internal_static_com_datasophon_grpc_GetLogRequest_descriptor,
-                new java.lang.String[]{"LogFile", "BaseDir", "RunAsUser",});
-        internal_static_com_datasophon_grpc_ServiceRoleRequest_descriptor =
-                getDescriptor().getMessageTypes().get(3);
-        internal_static_com_datasophon_grpc_ServiceRoleRequest_fieldAccessorTable = new com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
-                internal_static_com_datasophon_grpc_ServiceRoleRequest_descriptor,
-                new java.lang.String[]{"ServiceName", "ServiceRoleName", "JsonPayload", "ConfigMapJson",});
-        internal_static_com_datasophon_grpc_DsSourceVersionRange_descriptor =
-                getDescriptor().getMessageTypes().get(4);
-        internal_static_com_datasophon_grpc_DsSourceVersionRange_fieldAccessorTable = new com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
-                internal_static_com_datasophon_grpc_DsSourceVersionRange_descriptor,
-                new java.lang.String[]{"MinimumInclusive", "MaximumExclusive", "Reason",});
-        internal_static_com_datasophon_grpc_DsUpgradeRequest_descriptor =
-                getDescriptor().getMessageTypes().get(5);
-        internal_static_com_datasophon_grpc_DsUpgradeRequest_fieldAccessorTable = new com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
-                internal_static_com_datasophon_grpc_DsUpgradeRequest_descriptor,
-                new java.lang.String[]{"Operation", "UpgradeId", "ClusterId", "ServiceInstanceId", "CurrentInstallDir", "TargetInstallDir", "StableLink", "SourceProgramVersion", "SourceSchemaVersion",
-                        "TargetVersion", "TargetPackage", "TargetPackageSha256", "ExpectedSchemaFingerprint", "MinimumSourceVersion", "BlockedSourceRanges", "NodeKind", "SchemaMutationDispatched",
-                        "CommandId",});
-        internal_static_com_datasophon_grpc_DsUpgradeReply_descriptor =
-                getDescriptor().getMessageTypes().get(6);
-        internal_static_com_datasophon_grpc_DsUpgradeReply_fieldAccessorTable = new com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
-                internal_static_com_datasophon_grpc_DsUpgradeReply_descriptor,
-                new java.lang.String[]{"Result", "UpgradeId", "SchemaVersion", "SchemaFingerprint", "TargetPackageSha256", "Detail", "NodeKind", "NodeStateJson", "CommandId",});
-        internal_static_com_datasophon_grpc_UnixGroupRequest_descriptor =
-                getDescriptor().getMessageTypes().get(7);
-        internal_static_com_datasophon_grpc_UnixGroupRequest_fieldAccessorTable = new com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
-                internal_static_com_datasophon_grpc_UnixGroupRequest_descriptor,
-                new java.lang.String[]{"GroupName",});
-        internal_static_com_datasophon_grpc_UnixUserRequest_descriptor =
-                getDescriptor().getMessageTypes().get(8);
-        internal_static_com_datasophon_grpc_UnixUserRequest_fieldAccessorTable = new com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
-                internal_static_com_datasophon_grpc_UnixUserRequest_descriptor,
-                new java.lang.String[]{"Username", "MainGroup", "OtherGroups",});
-        internal_static_com_datasophon_grpc_FileOperateRequest_descriptor =
-                getDescriptor().getMessageTypes().get(9);
-        internal_static_com_datasophon_grpc_FileOperateRequest_fieldAccessorTable = new com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
-                internal_static_com_datasophon_grpc_FileOperateRequest_descriptor,
-                new java.lang.String[]{"Path", "Content", "Lines",});
-        internal_static_com_datasophon_grpc_AlertConfigRequest_descriptor =
-                getDescriptor().getMessageTypes().get(10);
-        internal_static_com_datasophon_grpc_AlertConfigRequest_fieldAccessorTable = new com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
-                internal_static_com_datasophon_grpc_AlertConfigRequest_descriptor,
-                new java.lang.String[]{"ClusterId", "ConfigMapJson",});
-        com.datasophon.grpc.api.CommonProto.getDescriptor();
-    }
+  public static com.google.protobuf.Descriptors.FileDescriptor
+      getDescriptor() {
+    return descriptor;
+  }
+  private static  com.google.protobuf.Descriptors.FileDescriptor
+      descriptor;
+  static {
+    java.lang.String[] descriptorData = {
+      "\n\014worker.proto\022\023com.datasophon.grpc\032\014com" +
+      "mon.proto\"\036\n\013PingRequest\022\017\n\007message\030\001 \001(" +
+      "\t\";\n\021ExecuteCmdRequest\022\020\n\010commands\030\001 \003(\t" +
+      "\022\024\n\014command_line\030\002 \001(\t\"H\n\rGetLogRequest\022" +
+      "\020\n\010log_file\030\001 \001(\t\022\020\n\010base_dir\030\002 \001(\t\022\023\n\013r" +
+      "un_as_user\030\003 \001(\t\"t\n\022ServiceRoleRequest\022\024" +
+      "\n\014service_name\030\001 \001(\t\022\031\n\021service_role_nam" +
+      "e\030\002 \001(\t\022\024\n\014json_payload\030\003 \001(\t\022\027\n\017config_" +
+      "map_json\030\004 \001(\t\"\\\n\024DsSourceVersionRange\022\031" +
+      "\n\021minimum_inclusive\030\001 \001(\t\022\031\n\021maximum_exc" +
+      "lusive\030\002 \001(\t\022\016\n\006reason\030\003 \001(\t\"\244\005\n\020DsUpgra" +
+      "deRequest\022:\n\toperation\030\001 \001(\0162\'.com.datas" +
+      "ophon.grpc.DsUpgradeOperation\022\022\n\nupgrade" +
+      "_id\030\002 \001(\t\022\022\n\ncluster_id\030\003 \001(\005\022\033\n\023service" +
+      "_instance_id\030\004 \001(\005\022\033\n\023current_install_di" +
+      "r\030\005 \001(\t\022\032\n\022target_install_dir\030\006 \001(\t\022\023\n\013s" +
+      "table_link\030\007 \001(\t\022\036\n\026source_program_versi" +
+      "on\030\010 \001(\t\022\035\n\025source_schema_version\030\t \001(\t\022" +
+      "\026\n\016target_version\030\n \001(\t\022\026\n\016target_packag" +
+      "e\030\013 \001(\t\022\035\n\025target_package_sha256\030\014 \001(\t\022#" +
+      "\n\033expected_schema_fingerprint\030\r \001(\t\022\036\n\026m" +
+      "inimum_source_version\030\016 \001(\t\022H\n\025blocked_s" +
+      "ource_ranges\030\017 \003(\0132).com.datasophon.grpc" +
+      ".DsSourceVersionRange\0222\n\tnode_kind\030\020 \001(\016" +
+      "2\037.com.datasophon.grpc.DsNodeKind\022\'\n\032sch" +
+      "ema_mutation_dispatched\030\021 \001(\010H\000\210\001\001\022\022\n\nco" +
+      "mmand_id\030\022 \001(\t\022\024\n\014service_name\030\023 \001(\tB\035\n\033" +
+      "_schema_mutation_dispatched\"\236\002\n\016DsUpgrad" +
+      "eReply\0224\n\006result\030\001 \001(\0162$.com.datasophon." +
+      "grpc.DsUpgradeResult\022\022\n\nupgrade_id\030\002 \001(\t" +
+      "\022\026\n\016schema_version\030\003 \001(\t\022\032\n\022schema_finge" +
+      "rprint\030\004 \001(\t\022\035\n\025target_package_sha256\030\005 " +
+      "\001(\t\022\016\n\006detail\030\006 \001(\t\0222\n\tnode_kind\030\007 \001(\0162\037" +
+      ".com.datasophon.grpc.DsNodeKind\022\027\n\017node_" +
+      "state_json\030\010 \001(\t\022\022\n\ncommand_id\030\t \001(\t\"&\n\020" +
+      "UnixGroupRequest\022\022\n\ngroup_name\030\001 \001(\t\"M\n\017" +
+      "UnixUserRequest\022\020\n\010username\030\001 \001(\t\022\022\n\nmai" +
+      "n_group\030\002 \001(\t\022\024\n\014other_groups\030\003 \001(\t\"B\n\022F" +
+      "ileOperateRequest\022\014\n\004path\030\001 \001(\t\022\017\n\007conte" +
+      "nt\030\002 \001(\t\022\r\n\005lines\030\003 \003(\t\"A\n\022AlertConfigRe" +
+      "quest\022\022\n\ncluster_id\030\001 \001(\005\022\027\n\017config_map_" +
+      "json\030\002 \001(\t*\211\002\n\022DsUpgradeOperation\022$\n DS_" +
+      "UPGRADE_OPERATION_UNSPECIFIED\020\000\022\022\n\016INSPE" +
+      "CT_SCHEMA\020\001\022\025\n\021INITIALIZE_SCHEMA\020\002\022\022\n\016MI" +
+      "GRATE_SCHEMA\020\003\022\021\n\rVERIFY_SCHEMA\020\004\022\020\n\014PRE" +
+      "PARE_NODE\020\005\022\020\n\014RESTORE_NODE\020\006\022\037\n\033VERIFY_" +
+      "MIGRATION_QUIESCENCE\020\007\022\022\n\016REVOKE_COMMAND" +
+      "\020\010\022\020\n\014OPEN_COMMAND\020\t\022\020\n\014INSPECT_NODE\020\n*C" +
+      "\n\nDsNodeKind\022\034\n\030DS_NODE_KIND_UNSPECIFIED" +
+      "\020\000\022\014\n\010EXISTING\020\001\022\t\n\005ADDED\020\002*\315\002\n\017DsUpgrad" +
+      "eResult\022!\n\035DS_UPGRADE_RESULT_UNSPECIFIED" +
+      "\020\000\022\020\n\014SCHEMA_EMPTY\020\001\022\027\n\023SCHEMA_VERSION_R" +
+      "EAD\020\002\022\026\n\022SCHEMA_INITIALIZED\020\003\022\023\n\017SCHEMA_" +
+      "MIGRATED\020\004\022\023\n\017SCHEMA_VERIFIED\020\005\022\021\n\rNODE_" +
+      "PREPARED\020\006\022\021\n\rNODE_RESTORED\020\007\022\014\n\010REJECTE" +
+      "D\020\010\022\021\n\rINDETERMINATE\020\t\022\027\n\023MIGRATION_QUIE" +
+      "SCENT\020\n\022\035\n\031COMMAND_REVOKED_QUIESCENT\020\013\022\027" +
+      "\n\023COMMAND_FENCE_READY\020\014\022\022\n\016NODE_UNTOUCHE" +
+      "D\020\r2\305\014\n\024WorkerCommandService\022K\n\004Ping\022 .c" +
+      "om.datasophon.grpc.PingRequest\032!.com.dat" +
+      "asophon.grpc.ExecResultPb\022W\n\nExecuteCmd\022" +
+      "&.com.datasophon.grpc.ExecuteCmdRequest\032" +
+      "!.com.datasophon.grpc.ExecResultPb\022O\n\006Ge" +
+      "tLog\022\".com.datasophon.grpc.GetLogRequest" +
+      "\032!.com.datasophon.grpc.ExecResultPb\022`\n\022I" +
+      "nstallServiceRole\022\'.com.datasophon.grpc." +
+      "ServiceRoleRequest\032!.com.datasophon.grpc" +
+      ".ExecResultPb\022b\n\024ConfigureServiceRole\022\'." +
+      "com.datasophon.grpc.ServiceRoleRequest\032!" +
+      ".com.datasophon.grpc.ExecResultPb\022^\n\020Sta" +
+      "rtServiceRole\022\'.com.datasophon.grpc.Serv" +
+      "iceRoleRequest\032!.com.datasophon.grpc.Exe" +
+      "cResultPb\022]\n\017StopServiceRole\022\'.com.datas" +
+      "ophon.grpc.ServiceRoleRequest\032!.com.data" +
+      "sophon.grpc.ExecResultPb\022`\n\022RestartServi" +
+      "ceRole\022\'.com.datasophon.grpc.ServiceRole" +
+      "Request\032!.com.datasophon.grpc.ExecResult" +
+      "Pb\022_\n\021ServiceRoleStatus\022\'.com.datasophon" +
+      ".grpc.ServiceRoleRequest\032!.com.datasopho" +
+      "n.grpc.ExecResultPb\022^\n\020ExecuteDsUpgrade\022" +
+      "%.com.datasophon.grpc.DsUpgradeRequest\032#" +
+      ".com.datasophon.grpc.DsUpgradeReply\022`\n\020I" +
+      "nspectDsInstall\022\'.com.datasophon.grpc.Se" +
+      "rviceRoleRequest\032#.com.datasophon.grpc.D" +
+      "sUpgradeReply\022[\n\017CreateUnixGroup\022%.com.d" +
+      "atasophon.grpc.UnixGroupRequest\032!.com.da" +
+      "tasophon.grpc.ExecResultPb\022[\n\017DeleteUnix" +
+      "Group\022%.com.datasophon.grpc.UnixGroupReq" +
+      "uest\032!.com.datasophon.grpc.ExecResultPb\022" +
+      "Y\n\016CreateUnixUser\022$.com.datasophon.grpc." +
+      "UnixUserRequest\032!.com.datasophon.grpc.Ex" +
+      "ecResultPb\022Y\n\016DeleteUnixUser\022$.com.datas" +
+      "ophon.grpc.UnixUserRequest\032!.com.datasop" +
+      "hon.grpc.ExecResultPb\022Y\n\013OperateFile\022\'.c" +
+      "om.datasophon.grpc.FileOperateRequest\032!." +
+      "com.datasophon.grpc.ExecResultPb\022a\n\023Gene" +
+      "rateAlertConfig\022\'.com.datasophon.grpc.Al" +
+      "ertConfigRequest\032!.com.datasophon.grpc.E" +
+      "xecResultPbB(\n\027com.datasophon.grpc.apiB\013" +
+      "WorkerProtoP\001b\006proto3"
+    };
+    descriptor = com.google.protobuf.Descriptors.FileDescriptor
+      .internalBuildGeneratedFileFrom(descriptorData,
+        new com.google.protobuf.Descriptors.FileDescriptor[] {
+          com.datasophon.grpc.api.CommonProto.getDescriptor(),
+        });
+    internal_static_com_datasophon_grpc_PingRequest_descriptor =
+      getDescriptor().getMessageTypes().get(0);
+    internal_static_com_datasophon_grpc_PingRequest_fieldAccessorTable = new
+      com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
+        internal_static_com_datasophon_grpc_PingRequest_descriptor,
+        new java.lang.String[] { "Message", });
+    internal_static_com_datasophon_grpc_ExecuteCmdRequest_descriptor =
+      getDescriptor().getMessageTypes().get(1);
+    internal_static_com_datasophon_grpc_ExecuteCmdRequest_fieldAccessorTable = new
+      com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
+        internal_static_com_datasophon_grpc_ExecuteCmdRequest_descriptor,
+        new java.lang.String[] { "Commands", "CommandLine", });
+    internal_static_com_datasophon_grpc_GetLogRequest_descriptor =
+      getDescriptor().getMessageTypes().get(2);
+    internal_static_com_datasophon_grpc_GetLogRequest_fieldAccessorTable = new
+      com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
+        internal_static_com_datasophon_grpc_GetLogRequest_descriptor,
+        new java.lang.String[] { "LogFile", "BaseDir", "RunAsUser", });
+    internal_static_com_datasophon_grpc_ServiceRoleRequest_descriptor =
+      getDescriptor().getMessageTypes().get(3);
+    internal_static_com_datasophon_grpc_ServiceRoleRequest_fieldAccessorTable = new
+      com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
+        internal_static_com_datasophon_grpc_ServiceRoleRequest_descriptor,
+        new java.lang.String[] { "ServiceName", "ServiceRoleName", "JsonPayload", "ConfigMapJson", });
+    internal_static_com_datasophon_grpc_DsSourceVersionRange_descriptor =
+      getDescriptor().getMessageTypes().get(4);
+    internal_static_com_datasophon_grpc_DsSourceVersionRange_fieldAccessorTable = new
+      com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
+        internal_static_com_datasophon_grpc_DsSourceVersionRange_descriptor,
+        new java.lang.String[] { "MinimumInclusive", "MaximumExclusive", "Reason", });
+    internal_static_com_datasophon_grpc_DsUpgradeRequest_descriptor =
+      getDescriptor().getMessageTypes().get(5);
+    internal_static_com_datasophon_grpc_DsUpgradeRequest_fieldAccessorTable = new
+      com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
+        internal_static_com_datasophon_grpc_DsUpgradeRequest_descriptor,
+        new java.lang.String[] { "Operation", "UpgradeId", "ClusterId", "ServiceInstanceId", "CurrentInstallDir", "TargetInstallDir", "StableLink", "SourceProgramVersion", "SourceSchemaVersion", "TargetVersion", "TargetPackage", "TargetPackageSha256", "ExpectedSchemaFingerprint", "MinimumSourceVersion", "BlockedSourceRanges", "NodeKind", "SchemaMutationDispatched", "CommandId", "ServiceName", });
+    internal_static_com_datasophon_grpc_DsUpgradeReply_descriptor =
+      getDescriptor().getMessageTypes().get(6);
+    internal_static_com_datasophon_grpc_DsUpgradeReply_fieldAccessorTable = new
+      com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
+        internal_static_com_datasophon_grpc_DsUpgradeReply_descriptor,
+        new java.lang.String[] { "Result", "UpgradeId", "SchemaVersion", "SchemaFingerprint", "TargetPackageSha256", "Detail", "NodeKind", "NodeStateJson", "CommandId", });
+    internal_static_com_datasophon_grpc_UnixGroupRequest_descriptor =
+      getDescriptor().getMessageTypes().get(7);
+    internal_static_com_datasophon_grpc_UnixGroupRequest_fieldAccessorTable = new
+      com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
+        internal_static_com_datasophon_grpc_UnixGroupRequest_descriptor,
+        new java.lang.String[] { "GroupName", });
+    internal_static_com_datasophon_grpc_UnixUserRequest_descriptor =
+      getDescriptor().getMessageTypes().get(8);
+    internal_static_com_datasophon_grpc_UnixUserRequest_fieldAccessorTable = new
+      com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
+        internal_static_com_datasophon_grpc_UnixUserRequest_descriptor,
+        new java.lang.String[] { "Username", "MainGroup", "OtherGroups", });
+    internal_static_com_datasophon_grpc_FileOperateRequest_descriptor =
+      getDescriptor().getMessageTypes().get(9);
+    internal_static_com_datasophon_grpc_FileOperateRequest_fieldAccessorTable = new
+      com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
+        internal_static_com_datasophon_grpc_FileOperateRequest_descriptor,
+        new java.lang.String[] { "Path", "Content", "Lines", });
+    internal_static_com_datasophon_grpc_AlertConfigRequest_descriptor =
+      getDescriptor().getMessageTypes().get(10);
+    internal_static_com_datasophon_grpc_AlertConfigRequest_fieldAccessorTable = new
+      com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
+        internal_static_com_datasophon_grpc_AlertConfigRequest_descriptor,
+        new java.lang.String[] { "ClusterId", "ConfigMapJson", });
+    com.datasophon.grpc.api.CommonProto.getDescriptor();
+  }
 
-    // @@protoc_insertion_point(outer_class_scope)
+  // @@protoc_insertion_point(outer_class_scope)
 }

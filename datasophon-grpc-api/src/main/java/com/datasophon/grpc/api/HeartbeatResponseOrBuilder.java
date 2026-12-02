@@ -4,14 +4,13 @@
 // Protobuf Java Version: 3.25.5
 package com.datasophon.grpc.api;
 
-public interface HeartbeatResponseOrBuilder
-        extends
-            // @@protoc_insertion_point(interface_extends:com.datasophon.grpc.HeartbeatResponse)
-            com.google.protobuf.MessageOrBuilder {
-    
-    /**
-     * <code>bool success = 1;</code>
-     * @return The success.
-     */
-    boolean getSuccess();
+public interface HeartbeatResponseOrBuilder extends
+    // @@protoc_insertion_point(interface_extends:com.datasophon.grpc.HeartbeatResponse)
+    com.google.protobuf.MessageOrBuilder {
+
+  /**
+   * <code>bool success = 1;</code>
+   * @return The success.
+   */
+  boolean getSuccess();
 }

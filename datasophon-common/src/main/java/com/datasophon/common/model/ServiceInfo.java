@@ -64,6 +64,15 @@ public class ServiceInfo {
 
     private DsSchemaUpgradePolicy schemaUpgrade;
 
+    private ServiceUpgradePolicy upgradePolicy;
+
+    public ServiceUpgradePolicy resolveUpgradePolicy() {
+        if (upgradePolicy != null) {
+            return upgradePolicy;
+        }
+        return ServiceUpgradePolicy.fromLegacy(schemaUpgrade);
+    }
+
     private ExternalLink externalLink;
 
     /**

@@ -8,224 +8,215 @@ package com.datasophon.grpc.api;
  * Protobuf enum {@code com.datasophon.grpc.DsUpgradeResult}
  */
 public enum DsUpgradeResult
-        implements
-            com.google.protobuf.ProtocolMessageEnum {
-    /**
-     * <code>DS_UPGRADE_RESULT_UNSPECIFIED = 0;</code>
-     */
-    DS_UPGRADE_RESULT_UNSPECIFIED(0),
-    /**
-     * <code>SCHEMA_EMPTY = 1;</code>
-     */
-    SCHEMA_EMPTY(1),
-    /**
-     * <code>SCHEMA_VERSION_READ = 2;</code>
-     */
-    SCHEMA_VERSION_READ(2),
-    /**
-     * <code>SCHEMA_INITIALIZED = 3;</code>
-     */
-    SCHEMA_INITIALIZED(3),
-    /**
-     * <code>SCHEMA_MIGRATED = 4;</code>
-     */
-    SCHEMA_MIGRATED(4),
-    /**
-     * <code>SCHEMA_VERIFIED = 5;</code>
-     */
-    SCHEMA_VERIFIED(5),
-    /**
-     * <code>NODE_PREPARED = 6;</code>
-     */
-    NODE_PREPARED(6),
-    /**
-     * <code>NODE_RESTORED = 7;</code>
-     */
-    NODE_RESTORED(7),
-    /**
-     * <code>REJECTED = 8;</code>
-     */
-    REJECTED(8),
-    /**
-     * <code>INDETERMINATE = 9;</code>
-     */
-    INDETERMINATE(9),
-    /**
-     * <code>MIGRATION_QUIESCENT = 10;</code>
-     */
-    MIGRATION_QUIESCENT(10),
-    /**
-     * <code>COMMAND_REVOKED_QUIESCENT = 11;</code>
-     */
-    COMMAND_REVOKED_QUIESCENT(11),
-    /**
-     * <code>COMMAND_FENCE_READY = 12;</code>
-     */
-    COMMAND_FENCE_READY(12),
-    /**
-     * <code>NODE_UNTOUCHED = 13;</code>
-     */
-    NODE_UNTOUCHED(13),
-    UNRECOGNIZED(-1),
-    ;
+    implements com.google.protobuf.ProtocolMessageEnum {
+  /**
+   * <code>DS_UPGRADE_RESULT_UNSPECIFIED = 0;</code>
+   */
+  DS_UPGRADE_RESULT_UNSPECIFIED(0),
+  /**
+   * <code>SCHEMA_EMPTY = 1;</code>
+   */
+  SCHEMA_EMPTY(1),
+  /**
+   * <code>SCHEMA_VERSION_READ = 2;</code>
+   */
+  SCHEMA_VERSION_READ(2),
+  /**
+   * <code>SCHEMA_INITIALIZED = 3;</code>
+   */
+  SCHEMA_INITIALIZED(3),
+  /**
+   * <code>SCHEMA_MIGRATED = 4;</code>
+   */
+  SCHEMA_MIGRATED(4),
+  /**
+   * <code>SCHEMA_VERIFIED = 5;</code>
+   */
+  SCHEMA_VERIFIED(5),
+  /**
+   * <code>NODE_PREPARED = 6;</code>
+   */
+  NODE_PREPARED(6),
+  /**
+   * <code>NODE_RESTORED = 7;</code>
+   */
+  NODE_RESTORED(7),
+  /**
+   * <code>REJECTED = 8;</code>
+   */
+  REJECTED(8),
+  /**
+   * <code>INDETERMINATE = 9;</code>
+   */
+  INDETERMINATE(9),
+  /**
+   * <code>MIGRATION_QUIESCENT = 10;</code>
+   */
+  MIGRATION_QUIESCENT(10),
+  /**
+   * <code>COMMAND_REVOKED_QUIESCENT = 11;</code>
+   */
+  COMMAND_REVOKED_QUIESCENT(11),
+  /**
+   * <code>COMMAND_FENCE_READY = 12;</code>
+   */
+  COMMAND_FENCE_READY(12),
+  /**
+   * <code>NODE_UNTOUCHED = 13;</code>
+   */
+  NODE_UNTOUCHED(13),
+  UNRECOGNIZED(-1),
+  ;
 
-    /**
-     * <code>DS_UPGRADE_RESULT_UNSPECIFIED = 0;</code>
-     */
-    public static final int DS_UPGRADE_RESULT_UNSPECIFIED_VALUE = 0;
-    /**
-     * <code>SCHEMA_EMPTY = 1;</code>
-     */
-    public static final int SCHEMA_EMPTY_VALUE = 1;
-    /**
-     * <code>SCHEMA_VERSION_READ = 2;</code>
-     */
-    public static final int SCHEMA_VERSION_READ_VALUE = 2;
-    /**
-     * <code>SCHEMA_INITIALIZED = 3;</code>
-     */
-    public static final int SCHEMA_INITIALIZED_VALUE = 3;
-    /**
-     * <code>SCHEMA_MIGRATED = 4;</code>
-     */
-    public static final int SCHEMA_MIGRATED_VALUE = 4;
-    /**
-     * <code>SCHEMA_VERIFIED = 5;</code>
-     */
-    public static final int SCHEMA_VERIFIED_VALUE = 5;
-    /**
-     * <code>NODE_PREPARED = 6;</code>
-     */
-    public static final int NODE_PREPARED_VALUE = 6;
-    /**
-     * <code>NODE_RESTORED = 7;</code>
-     */
-    public static final int NODE_RESTORED_VALUE = 7;
-    /**
-     * <code>REJECTED = 8;</code>
-     */
-    public static final int REJECTED_VALUE = 8;
-    /**
-     * <code>INDETERMINATE = 9;</code>
-     */
-    public static final int INDETERMINATE_VALUE = 9;
-    /**
-     * <code>MIGRATION_QUIESCENT = 10;</code>
-     */
-    public static final int MIGRATION_QUIESCENT_VALUE = 10;
-    /**
-     * <code>COMMAND_REVOKED_QUIESCENT = 11;</code>
-     */
-    public static final int COMMAND_REVOKED_QUIESCENT_VALUE = 11;
-    /**
-     * <code>COMMAND_FENCE_READY = 12;</code>
-     */
-    public static final int COMMAND_FENCE_READY_VALUE = 12;
-    /**
-     * <code>NODE_UNTOUCHED = 13;</code>
-     */
-    public static final int NODE_UNTOUCHED_VALUE = 13;
+  /**
+   * <code>DS_UPGRADE_RESULT_UNSPECIFIED = 0;</code>
+   */
+  public static final int DS_UPGRADE_RESULT_UNSPECIFIED_VALUE = 0;
+  /**
+   * <code>SCHEMA_EMPTY = 1;</code>
+   */
+  public static final int SCHEMA_EMPTY_VALUE = 1;
+  /**
+   * <code>SCHEMA_VERSION_READ = 2;</code>
+   */
+  public static final int SCHEMA_VERSION_READ_VALUE = 2;
+  /**
+   * <code>SCHEMA_INITIALIZED = 3;</code>
+   */
+  public static final int SCHEMA_INITIALIZED_VALUE = 3;
+  /**
+   * <code>SCHEMA_MIGRATED = 4;</code>
+   */
+  public static final int SCHEMA_MIGRATED_VALUE = 4;
+  /**
+   * <code>SCHEMA_VERIFIED = 5;</code>
+   */
+  public static final int SCHEMA_VERIFIED_VALUE = 5;
+  /**
+   * <code>NODE_PREPARED = 6;</code>
+   */
+  public static final int NODE_PREPARED_VALUE = 6;
+  /**
+   * <code>NODE_RESTORED = 7;</code>
+   */
+  public static final int NODE_RESTORED_VALUE = 7;
+  /**
+   * <code>REJECTED = 8;</code>
+   */
+  public static final int REJECTED_VALUE = 8;
+  /**
+   * <code>INDETERMINATE = 9;</code>
+   */
+  public static final int INDETERMINATE_VALUE = 9;
+  /**
+   * <code>MIGRATION_QUIESCENT = 10;</code>
+   */
+  public static final int MIGRATION_QUIESCENT_VALUE = 10;
+  /**
+   * <code>COMMAND_REVOKED_QUIESCENT = 11;</code>
+   */
+  public static final int COMMAND_REVOKED_QUIESCENT_VALUE = 11;
+  /**
+   * <code>COMMAND_FENCE_READY = 12;</code>
+   */
+  public static final int COMMAND_FENCE_READY_VALUE = 12;
+  /**
+   * <code>NODE_UNTOUCHED = 13;</code>
+   */
+  public static final int NODE_UNTOUCHED_VALUE = 13;
 
-    public final int getNumber() {
-        if (this == UNRECOGNIZED) {
-            throw new java.lang.IllegalArgumentException(
-                    "Can't get the number of an unknown enum value.");
-        }
-        return value;
+
+  public final int getNumber() {
+    if (this == UNRECOGNIZED) {
+      throw new java.lang.IllegalArgumentException(
+          "Can't get the number of an unknown enum value.");
     }
+    return value;
+  }
 
-    /**
-     * @param value The numeric wire value of the corresponding enum entry.
-     * @return The enum associated with the given numeric wire value.
-     * @deprecated Use {@link #forNumber(int)} instead.
-     */
-    @java.lang.Deprecated
-    public static DsUpgradeResult valueOf(int value) {
-        return forNumber(value);
+  /**
+   * @param value The numeric wire value of the corresponding enum entry.
+   * @return The enum associated with the given numeric wire value.
+   * @deprecated Use {@link #forNumber(int)} instead.
+   */
+  @java.lang.Deprecated
+  public static DsUpgradeResult valueOf(int value) {
+    return forNumber(value);
+  }
+
+  /**
+   * @param value The numeric wire value of the corresponding enum entry.
+   * @return The enum associated with the given numeric wire value.
+   */
+  public static DsUpgradeResult forNumber(int value) {
+    switch (value) {
+      case 0: return DS_UPGRADE_RESULT_UNSPECIFIED;
+      case 1: return SCHEMA_EMPTY;
+      case 2: return SCHEMA_VERSION_READ;
+      case 3: return SCHEMA_INITIALIZED;
+      case 4: return SCHEMA_MIGRATED;
+      case 5: return SCHEMA_VERIFIED;
+      case 6: return NODE_PREPARED;
+      case 7: return NODE_RESTORED;
+      case 8: return REJECTED;
+      case 9: return INDETERMINATE;
+      case 10: return MIGRATION_QUIESCENT;
+      case 11: return COMMAND_REVOKED_QUIESCENT;
+      case 12: return COMMAND_FENCE_READY;
+      case 13: return NODE_UNTOUCHED;
+      default: return null;
     }
+  }
 
-    /**
-     * @param value The numeric wire value of the corresponding enum entry.
-     * @return The enum associated with the given numeric wire value.
-     */
-    public static DsUpgradeResult forNumber(int value) {
-        switch (value) {
-            case 0:
-                return DS_UPGRADE_RESULT_UNSPECIFIED;
-            case 1:
-                return SCHEMA_EMPTY;
-            case 2:
-                return SCHEMA_VERSION_READ;
-            case 3:
-                return SCHEMA_INITIALIZED;
-            case 4:
-                return SCHEMA_MIGRATED;
-            case 5:
-                return SCHEMA_VERIFIED;
-            case 6:
-                return NODE_PREPARED;
-            case 7:
-                return NODE_RESTORED;
-            case 8:
-                return REJECTED;
-            case 9:
-                return INDETERMINATE;
-            case 10:
-                return MIGRATION_QUIESCENT;
-            case 11:
-                return COMMAND_REVOKED_QUIESCENT;
-            case 12:
-                return COMMAND_FENCE_READY;
-            case 13:
-                return NODE_UNTOUCHED;
-            default:
-                return null;
-        }
+  public static com.google.protobuf.Internal.EnumLiteMap<DsUpgradeResult>
+      internalGetValueMap() {
+    return internalValueMap;
+  }
+  private static final com.google.protobuf.Internal.EnumLiteMap<
+      DsUpgradeResult> internalValueMap =
+        new com.google.protobuf.Internal.EnumLiteMap<DsUpgradeResult>() {
+          public DsUpgradeResult findValueByNumber(int number) {
+            return DsUpgradeResult.forNumber(number);
+          }
+        };
+
+  public final com.google.protobuf.Descriptors.EnumValueDescriptor
+      getValueDescriptor() {
+    if (this == UNRECOGNIZED) {
+      throw new java.lang.IllegalStateException(
+          "Can't get the descriptor of an unrecognized enum value.");
     }
+    return getDescriptor().getValues().get(ordinal());
+  }
+  public final com.google.protobuf.Descriptors.EnumDescriptor
+      getDescriptorForType() {
+    return getDescriptor();
+  }
+  public static final com.google.protobuf.Descriptors.EnumDescriptor
+      getDescriptor() {
+    return com.datasophon.grpc.api.WorkerProto.getDescriptor().getEnumTypes().get(2);
+  }
 
-    public static com.google.protobuf.Internal.EnumLiteMap<DsUpgradeResult> internalGetValueMap() {
-        return internalValueMap;
+  private static final DsUpgradeResult[] VALUES = values();
+
+  public static DsUpgradeResult valueOf(
+      com.google.protobuf.Descriptors.EnumValueDescriptor desc) {
+    if (desc.getType() != getDescriptor()) {
+      throw new java.lang.IllegalArgumentException(
+        "EnumValueDescriptor is not for this type.");
     }
-    private static final com.google.protobuf.Internal.EnumLiteMap<DsUpgradeResult> internalValueMap =
-            new com.google.protobuf.Internal.EnumLiteMap<DsUpgradeResult>() {
-                public DsUpgradeResult findValueByNumber(int number) {
-                    return DsUpgradeResult.forNumber(number);
-                }
-            };
-
-    public final com.google.protobuf.Descriptors.EnumValueDescriptor getValueDescriptor() {
-        if (this == UNRECOGNIZED) {
-            throw new java.lang.IllegalStateException(
-                    "Can't get the descriptor of an unrecognized enum value.");
-        }
-        return getDescriptor().getValues().get(ordinal());
+    if (desc.getIndex() == -1) {
+      return UNRECOGNIZED;
     }
-    public final com.google.protobuf.Descriptors.EnumDescriptor getDescriptorForType() {
-        return getDescriptor();
-    }
-    public static final com.google.protobuf.Descriptors.EnumDescriptor getDescriptor() {
-        return com.datasophon.grpc.api.WorkerProto.getDescriptor().getEnumTypes().get(2);
-    }
+    return VALUES[desc.getIndex()];
+  }
 
-    private static final DsUpgradeResult[] VALUES = values();
+  private final int value;
 
-    public static DsUpgradeResult valueOf(
-                                          com.google.protobuf.Descriptors.EnumValueDescriptor desc) {
-        if (desc.getType() != getDescriptor()) {
-            throw new java.lang.IllegalArgumentException(
-                    "EnumValueDescriptor is not for this type.");
-        }
-        if (desc.getIndex() == -1) {
-            return UNRECOGNIZED;
-        }
-        return VALUES[desc.getIndex()];
-    }
+  private DsUpgradeResult(int value) {
+    this.value = value;
+  }
 
-    private final int value;
-
-    private DsUpgradeResult(int value) {
-        this.value = value;
-    }
-
-    // @@protoc_insertion_point(enum_scope:com.datasophon.grpc.DsUpgradeResult)
+  // @@protoc_insertion_point(enum_scope:com.datasophon.grpc.DsUpgradeResult)
 }
+

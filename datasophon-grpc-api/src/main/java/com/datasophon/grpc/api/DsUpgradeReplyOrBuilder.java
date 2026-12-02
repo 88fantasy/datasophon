@@ -4,115 +4,121 @@
 // Protobuf Java Version: 3.25.5
 package com.datasophon.grpc.api;
 
-public interface DsUpgradeReplyOrBuilder
-        extends
-            // @@protoc_insertion_point(interface_extends:com.datasophon.grpc.DsUpgradeReply)
-            com.google.protobuf.MessageOrBuilder {
+public interface DsUpgradeReplyOrBuilder extends
+    // @@protoc_insertion_point(interface_extends:com.datasophon.grpc.DsUpgradeReply)
+    com.google.protobuf.MessageOrBuilder {
 
-    /**
-     * <code>.com.datasophon.grpc.DsUpgradeResult result = 1;</code>
-     * @return The enum numeric value on the wire for result.
-     */
-    int getResultValue();
-    /**
-     * <code>.com.datasophon.grpc.DsUpgradeResult result = 1;</code>
-     * @return The result.
-     */
-    com.datasophon.grpc.api.DsUpgradeResult getResult();
+  /**
+   * <code>.com.datasophon.grpc.DsUpgradeResult result = 1;</code>
+   * @return The enum numeric value on the wire for result.
+   */
+  int getResultValue();
+  /**
+   * <code>.com.datasophon.grpc.DsUpgradeResult result = 1;</code>
+   * @return The result.
+   */
+  com.datasophon.grpc.api.DsUpgradeResult getResult();
 
-    /**
-     * <code>string upgrade_id = 2;</code>
-     * @return The upgradeId.
-     */
-    java.lang.String getUpgradeId();
-    /**
-     * <code>string upgrade_id = 2;</code>
-     * @return The bytes for upgradeId.
-     */
-    com.google.protobuf.ByteString getUpgradeIdBytes();
+  /**
+   * <code>string upgrade_id = 2;</code>
+   * @return The upgradeId.
+   */
+  java.lang.String getUpgradeId();
+  /**
+   * <code>string upgrade_id = 2;</code>
+   * @return The bytes for upgradeId.
+   */
+  com.google.protobuf.ByteString
+      getUpgradeIdBytes();
 
-    /**
-     * <code>string schema_version = 3;</code>
-     * @return The schemaVersion.
-     */
-    java.lang.String getSchemaVersion();
-    /**
-     * <code>string schema_version = 3;</code>
-     * @return The bytes for schemaVersion.
-     */
-    com.google.protobuf.ByteString getSchemaVersionBytes();
+  /**
+   * <code>string schema_version = 3;</code>
+   * @return The schemaVersion.
+   */
+  java.lang.String getSchemaVersion();
+  /**
+   * <code>string schema_version = 3;</code>
+   * @return The bytes for schemaVersion.
+   */
+  com.google.protobuf.ByteString
+      getSchemaVersionBytes();
 
-    /**
-     * <code>string schema_fingerprint = 4;</code>
-     * @return The schemaFingerprint.
-     */
-    java.lang.String getSchemaFingerprint();
-    /**
-     * <code>string schema_fingerprint = 4;</code>
-     * @return The bytes for schemaFingerprint.
-     */
-    com.google.protobuf.ByteString getSchemaFingerprintBytes();
+  /**
+   * <code>string schema_fingerprint = 4;</code>
+   * @return The schemaFingerprint.
+   */
+  java.lang.String getSchemaFingerprint();
+  /**
+   * <code>string schema_fingerprint = 4;</code>
+   * @return The bytes for schemaFingerprint.
+   */
+  com.google.protobuf.ByteString
+      getSchemaFingerprintBytes();
 
-    /**
-     * <code>string target_package_sha256 = 5;</code>
-     * @return The targetPackageSha256.
-     */
-    java.lang.String getTargetPackageSha256();
-    /**
-     * <code>string target_package_sha256 = 5;</code>
-     * @return The bytes for targetPackageSha256.
-     */
-    com.google.protobuf.ByteString getTargetPackageSha256Bytes();
+  /**
+   * <code>string target_package_sha256 = 5;</code>
+   * @return The targetPackageSha256.
+   */
+  java.lang.String getTargetPackageSha256();
+  /**
+   * <code>string target_package_sha256 = 5;</code>
+   * @return The bytes for targetPackageSha256.
+   */
+  com.google.protobuf.ByteString
+      getTargetPackageSha256Bytes();
 
-    /**
-     * <code>string detail = 6;</code>
-     * @return The detail.
-     */
-    java.lang.String getDetail();
-    /**
-     * <code>string detail = 6;</code>
-     * @return The bytes for detail.
-     */
-    com.google.protobuf.ByteString getDetailBytes();
+  /**
+   * <code>string detail = 6;</code>
+   * @return The detail.
+   */
+  java.lang.String getDetail();
+  /**
+   * <code>string detail = 6;</code>
+   * @return The bytes for detail.
+   */
+  com.google.protobuf.ByteString
+      getDetailBytes();
 
-    /**
-     * <code>.com.datasophon.grpc.DsNodeKind node_kind = 7;</code>
-     * @return The enum numeric value on the wire for nodeKind.
-     */
-    int getNodeKindValue();
-    /**
-     * <code>.com.datasophon.grpc.DsNodeKind node_kind = 7;</code>
-     * @return The nodeKind.
-     */
-    com.datasophon.grpc.api.DsNodeKind getNodeKind();
+  /**
+   * <code>.com.datasophon.grpc.DsNodeKind node_kind = 7;</code>
+   * @return The enum numeric value on the wire for nodeKind.
+   */
+  int getNodeKindValue();
+  /**
+   * <code>.com.datasophon.grpc.DsNodeKind node_kind = 7;</code>
+   * @return The nodeKind.
+   */
+  com.datasophon.grpc.api.DsNodeKind getNodeKind();
 
-    /**
-     * <pre>
-     * Original directory/link state read back from the durable Worker node journal.
-     * </pre>
-     *
-     * <code>string node_state_json = 8;</code>
-     * @return The nodeStateJson.
-     */
-    java.lang.String getNodeStateJson();
-    /**
-     * <pre>
-     * Original directory/link state read back from the durable Worker node journal.
-     * </pre>
-     *
-     * <code>string node_state_json = 8;</code>
-     * @return The bytes for nodeStateJson.
-     */
-    com.google.protobuf.ByteString getNodeStateJsonBytes();
+  /**
+   * <pre>
+   * Original directory/link state read back from the durable Worker node journal.
+   * </pre>
+   *
+   * <code>string node_state_json = 8;</code>
+   * @return The nodeStateJson.
+   */
+  java.lang.String getNodeStateJson();
+  /**
+   * <pre>
+   * Original directory/link state read back from the durable Worker node journal.
+   * </pre>
+   *
+   * <code>string node_state_json = 8;</code>
+   * @return The bytes for nodeStateJson.
+   */
+  com.google.protobuf.ByteString
+      getNodeStateJsonBytes();
 
-    /**
-     * <code>string command_id = 9;</code>
-     * @return The commandId.
-     */
-    java.lang.String getCommandId();
-    /**
-     * <code>string command_id = 9;</code>
-     * @return The bytes for commandId.
-     */
-    com.google.protobuf.ByteString getCommandIdBytes();
+  /**
+   * <code>string command_id = 9;</code>
+   * @return The commandId.
+   */
+  java.lang.String getCommandId();
+  /**
+   * <code>string command_id = 9;</code>
+   * @return The bytes for commandId.
+   */
+  com.google.protobuf.ByteString
+      getCommandIdBytes();
 }

@@ -145,6 +145,8 @@ message DsUpgradeRequest {
     optional bool schema_mutation_dispatched = 17;
     // Required for the v1 durable command fence; absent means legacy, with no reconciliation proof.
     string command_id = 18;
+    // Generic physical service name; empty defaults to "DS" for backward compatibility.
+    string service_name = 19;
 }
 
 enum DsUpgradeResult {
