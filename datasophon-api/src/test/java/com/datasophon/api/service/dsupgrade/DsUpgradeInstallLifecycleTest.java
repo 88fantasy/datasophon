@@ -300,7 +300,7 @@ class DsUpgradeInstallLifecycleTest {
                 mock(ClusterServiceRoleGroupConfigService.class), frameServices, mock(FrameServiceRoleService.class),
                 hosts, mock(ClusterServiceCommandService.class), mock(ClusterServiceCommandHostService.class),
                 mock(ClusterServiceCommandHostCommandService.class), mock(DAGService.class),
-                null, workerCalls, List.of());
+                null, null, workerCalls, List.of());
         private final ServiceUpgradeServiceImpl service = new ServiceUpgradeServiceImpl(attempts, admission,
                 mock(ServiceUpgradeRecoveryService.class), mock(ClusterServiceRoleInstanceService.class),
                 mock(ClusterServiceRoleInstanceWebuisService.class));

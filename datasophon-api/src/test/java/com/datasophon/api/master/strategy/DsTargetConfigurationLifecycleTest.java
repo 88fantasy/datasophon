@@ -191,7 +191,7 @@ class DsTargetConfigurationLifecycleTest {
                 configs, definitions, mock(FrameServiceRoleService.class), hosts,
                 mock(ClusterServiceCommandService.class), mock(ClusterServiceCommandHostService.class),
                 mock(ClusterServiceCommandHostCommandService.class), mock(DAGService.class),
-                null, worker, List.of());
+                null, null, worker, List.of());
         private final ServiceUpgradeServiceImpl upgrades = spy(new ServiceUpgradeServiceImpl(
                 attemptStore, admission, mock(ServiceUpgradeRecoveryService.class),
                 roles, mock(ClusterServiceRoleInstanceWebuisService.class)));

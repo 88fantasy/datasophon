@@ -26,14 +26,21 @@ import com.datasophon.api.controller.ApiController;
 import com.datasophon.api.dto.ApiResponse;
 import com.datasophon.api.dto.dsupgrade.DsUpgradeConfirmationRequest;
 import com.datasophon.api.dto.dsupgrade.DsUpgradePrepareRequest;
+import com.datasophon.api.dto.dsupgrade.DsUpgradeReconcileRequest;
+import com.datasophon.api.dto.dsupgrade.DsUpgradeReconcileResponse;
 import com.datasophon.api.dto.dsupgrade.DsUpgradeStatusResponse;
+import com.datasophon.api.dto.upgrade.ServiceUpgradePrepareRequest;
+import com.datasophon.api.dto.upgrade.ServiceUpgradeStatusResponse;
 import com.datasophon.api.exceptions.BusinessException;
 import com.datasophon.api.security.ImportedReadOnly;
 import com.datasophon.api.service.ClusterRoleUserService;
-import com.datasophon.api.service.dsupgrade.DsUpgradeService;
+import com.datasophon.api.service.ClusterServiceInstanceService;
+import com.datasophon.api.service.upgrade.ServiceUpgradeService;
 import com.datasophon.api.utils.SecurityUtils;
 import com.datasophon.common.Constants;
 import com.datasophon.dao.entity.UserInfoEntity;
+
+import org.apache.commons.lang3.StringUtils;
 
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -52,7 +59,8 @@ import lombok.RequiredArgsConstructor;
 @RequiredArgsConstructor
 public class DsUpgradeV2Controller extends ApiController {
 
-    private final DsUpgradeService dsUpgradeService;
+    private final ServiceUpgradeService serviceUpgradeService;
+    private final ClusterServiceInstanceService serviceInstances;
     private final ClusterRoleUserService clusterRoleUserService;
 
     @ImportedReadOnly("准备 DS 升级")
@@ -61,7 +69,19 @@ public class DsUpgradeV2Controller extends ApiController {
                                                         @Valid @RequestBody DsUpgradePrepareRequest request,
                                                         @RequestAttribute(Constants.SESSION_USER) UserInfoEntity user) {
         requireClusterManager(clusterId, user);
-        return ApiResponse.ok(dsUpgradeService.prepare(clusterId, request, user.getUsername()));
+        if (request.getTargetFrameServiceId() == null || !Boolean.TRUE.equals(request.getSchedulingDrained())
+                || !Boolean.TRUE.equals(request.getBackupRecoverabilityConfirmed())
+                || StringUtils.isBlank(request.getBackupReference()) || StringUtils.isBlank(user.getUsername())) {
+            throw new BusinessException("升级前必须确认调度已排空、备份可恢复，并提供备份引用");
+        }
+        requireDsInstance(clusterId, request.getServiceInstanceId());
+        var upgradeRequest = new ServiceUpgradePrepareRequest();
+        upgradeRequest.setServiceInstanceId(request.getServiceInstanceId());
+        upgradeRequest.setTargetFrameServiceId(request.getTargetFrameServiceId());
+        upgradeRequest.setSchedulingDrained(request.getSchedulingDrained());
+        upgradeRequest.setBackupReference(request.getBackupReference());
+        upgradeRequest.setBackupRecoverabilityConfirmed(request.getBackupRecoverabilityConfirmed());
+        return ApiResponse.ok(serviceUpgradeService.prepare(clusterId, upgradeRequest, user.getUsername()).toLegacyStatus());
     }
 
     @GetMapping("/{upgradeId}")
@@ -69,7 +89,7 @@ public class DsUpgradeV2Controller extends ApiController {
                                                        @PathVariable String upgradeId,
                                                        @RequestAttribute(Constants.SESSION_USER) UserInfoEntity user) {
         requireClusterManager(clusterId, user);
-        return ApiResponse.ok(dsUpgradeService.status(clusterId, upgradeId));
+        return ApiResponse.ok(requireDsAttempt(clusterId, upgradeId).toLegacyStatus());
     }
 
     @GetMapping("/instances/{instanceId}/current")
@@ -77,7 +97,9 @@ public class DsUpgradeV2Controller extends ApiController {
                                                         @PathVariable Integer instanceId,
                                                         @RequestAttribute(Constants.SESSION_USER) UserInfoEntity user) {
         requireClusterManager(clusterId, user);
-        return ApiResponse.ok(dsUpgradeService.current(clusterId, instanceId));
+        requireDsInstance(clusterId, instanceId);
+        var attempt = serviceUpgradeService.current(clusterId, instanceId);
+        return ApiResponse.ok(attempt == null ? null : attempt.toLegacyStatus());
     }
 
     @ImportedReadOnly("取消未执行的 DS 升级")
@@ -85,7 +107,8 @@ public class DsUpgradeV2Controller extends ApiController {
     public ApiResponse<DsUpgradeStatusResponse> cancel(@PathVariable Integer clusterId, @PathVariable String upgradeId,
                                                        @RequestAttribute(Constants.SESSION_USER) UserInfoEntity user) {
         requireClusterManager(clusterId, user);
-        return ApiResponse.ok(dsUpgradeService.cancel(clusterId, upgradeId, user.getUsername()));
+        requireDsAttempt(clusterId, upgradeId);
+        return ApiResponse.ok(serviceUpgradeService.cancel(clusterId, upgradeId, user.getUsername()).toLegacyStatus());
     }
 
     @ImportedReadOnly("收口 DS 失败新装尝试")
@@ -95,8 +118,9 @@ public class DsUpgradeV2Controller extends ApiController {
                                                                    @Valid @RequestBody DsUpgradeConfirmationRequest request,
                                                                    @RequestAttribute(Constants.SESSION_USER) UserInfoEntity user) {
         requireClusterManager(clusterId, user);
-        return ApiResponse.ok(dsUpgradeService.closeFailedInstall(clusterId, upgradeId,
-                request.getConfirmed(), user.getUsername()));
+        requireDsAttempt(clusterId, upgradeId);
+        return ApiResponse.ok(serviceUpgradeService.closeFailedInstall(clusterId, upgradeId,
+                request.getConfirmed(), user.getUsername()).toLegacyStatus());
     }
 
     @ImportedReadOnly("确认停止新版 DS 角色")
@@ -106,8 +130,9 @@ public class DsUpgradeV2Controller extends ApiController {
                                                                     @Valid @RequestBody DsUpgradeConfirmationRequest request,
                                                                     @RequestAttribute(Constants.SESSION_USER) UserInfoEntity user) {
         requireClusterManager(clusterId, user);
-        return ApiResponse.ok(dsUpgradeService.confirmRollbackStop(
-                clusterId, upgradeId, request.getConfirmed(), user.getUsername()));
+        requireDsAttempt(clusterId, upgradeId);
+        return ApiResponse.ok(serviceUpgradeService.confirmRollbackStop(
+                clusterId, upgradeId, request.getConfirmed(), user.getUsername()).toLegacyStatus());
     }
 
     @ImportedReadOnly("确认 DS 数据库备份已恢复")
@@ -117,8 +142,9 @@ public class DsUpgradeV2Controller extends ApiController {
                                                                       @Valid @RequestBody DsUpgradeConfirmationRequest request,
                                                                       @RequestAttribute(Constants.SESSION_USER) UserInfoEntity user) {
         requireClusterManager(clusterId, user);
-        return ApiResponse.ok(dsUpgradeService.confirmBackupRestored(clusterId, upgradeId,
-                request.getConfirmed(), request.getBackupReference(), user.getUsername()));
+        requireDsAttempt(clusterId, upgradeId);
+        return ApiResponse.ok(serviceUpgradeService.confirmBackupRestored(clusterId, upgradeId,
+                request.getConfirmed(), request.getBackupReference(), user.getUsername()).toLegacyStatus());
     }
 
     @ImportedReadOnly("确认 DS 升级已通过 L06 验收")
@@ -128,19 +154,42 @@ public class DsUpgradeV2Controller extends ApiController {
                                                                   @Valid @RequestBody DsUpgradeConfirmationRequest request,
                                                                   @RequestAttribute(Constants.SESSION_USER) UserInfoEntity user) {
         requireClusterManager(clusterId, user);
-        return ApiResponse.ok(dsUpgradeService.accept(clusterId, upgradeId,
-                request.getConfirmed(), user.getUsername()));
+        requireDsAttempt(clusterId, upgradeId);
+        return ApiResponse.ok(serviceUpgradeService.accept(clusterId, upgradeId,
+                request.getConfirmed(), user.getUsername()).toLegacyStatus());
     }
 
     @ImportedReadOnly("核对 DS 中断命令")
     @PostMapping("/{upgradeId}/reconcile-interrupted")
-    public ApiResponse<com.datasophon.api.dto.dsupgrade.DsUpgradeReconcileResponse> reconcileInterrupted(
-                                                                                                         @PathVariable Integer clusterId, @PathVariable String upgradeId,
-                                                                                                         @Valid @RequestBody com.datasophon.api.dto.dsupgrade.DsUpgradeReconcileRequest request,
-                                                                                                         @RequestAttribute(Constants.SESSION_USER) UserInfoEntity user) {
+    public ApiResponse<DsUpgradeReconcileResponse> reconcileInterrupted(
+                                                                        @PathVariable Integer clusterId, @PathVariable String upgradeId,
+                                                                        @Valid @RequestBody DsUpgradeReconcileRequest request,
+                                                                        @RequestAttribute(Constants.SESSION_USER) UserInfoEntity user) {
         requireClusterManager(clusterId, user);
-        return ApiResponse.ok(dsUpgradeService.reconcileInterrupted(clusterId, upgradeId, request.getCommandId(),
-                request.getConfirmed(), user.getUsername()));
+        requireDsAttempt(clusterId, upgradeId);
+        var result = serviceUpgradeService.reconcileInterrupted(clusterId, upgradeId, request.getCommandId(),
+                request.getConfirmed(), user.getUsername());
+        var checks = result.checks().stream()
+                .map(check -> new DsUpgradeReconcileResponse.Check(
+                        check.operation(), check.hostname(), check.verified(), check.result()))
+                .toList();
+        return ApiResponse.ok(new DsUpgradeReconcileResponse(
+                result.reconciled(), result.commandId(), result.attempt().toLegacyStatus(), checks));
+    }
+
+    private void requireDsInstance(Integer clusterId, Integer instanceId) {
+        var instance = instanceId == null ? null : serviceInstances.getById(instanceId);
+        if (instance == null || !clusterId.equals(instance.getClusterId()) || !"DS".equalsIgnoreCase(instance.getServiceName())) {
+            throw new BusinessException("DS 服务实例不存在或不属于指定集群");
+        }
+    }
+
+    private ServiceUpgradeStatusResponse requireDsAttempt(Integer clusterId, String upgradeId) {
+        var attempt = serviceUpgradeService.status(clusterId, upgradeId);
+        if (!"DS".equalsIgnoreCase(attempt.getServiceName())) {
+            throw new BusinessException("升级尝试不属于 DS 服务");
+        }
+        return attempt;
     }
 
     private void requireClusterManager(Integer clusterId, UserInfoEntity user) {

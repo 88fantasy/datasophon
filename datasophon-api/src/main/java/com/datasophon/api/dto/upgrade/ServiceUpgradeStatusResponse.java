@@ -23,9 +23,13 @@
 package com.datasophon.api.dto.upgrade;
 
 import com.datasophon.api.dto.dsupgrade.DsUpgradeStatusResponse;
+import com.datasophon.api.service.upgrade.UpgradeJson;
 import com.datasophon.dao.entity.ServiceUpgradeAttemptEntity;
 
+import java.util.ArrayList;
 import java.util.Date;
+import java.util.List;
+import java.util.Map;
 
 import lombok.Data;
 
@@ -102,6 +106,13 @@ public class ServiceUpgradeStatusResponse {
 
     private Date updateTime;
 
+    private List<NodeProgress> nodeProgress = List.of();
+
+    private List<String> pendingConfirmations = List.of();
+
+    public record NodeProgress(String hostname, String roleName, String operation, String result) {
+    }
+
     public static ServiceUpgradeStatusResponse from(ServiceUpgradeAttemptEntity entity) {
         ServiceUpgradeStatusResponse response = new ServiceUpgradeStatusResponse();
         response.setUpgradeId(entity.getUpgradeId());
@@ -139,7 +150,33 @@ public class ServiceUpgradeStatusResponse {
         response.setReconciledBy(entity.getReconciledBy());
         response.setReconciledTime(entity.getReconciledTime());
         response.setUpdateTime(entity.getUpdateTime());
+        response.setNodeProgress(readNodeProgress(entity.getNodeStateJson()));
+        if ("AWAITING_ACCEPTANCE".equals(entity.getPhase())) {
+            response.setPendingConfirmations(List.of("ACCEPTANCE"));
+        } else if ("ROLLBACK_WAIT_BACKUP_RESTORE".equals(entity.getPhase())) {
+            response.setPendingConfirmations(List.of("BACKUP_RESTORE"));
+        }
         return response;
+    }
+
+    private static List<NodeProgress> readNodeProgress(String nodeStateJson) {
+        List<NodeProgress> progress = new ArrayList<>();
+        UpgradeJson.parseObjectOrEmpty(nodeStateJson).forEach((hostname, roles) -> {
+            if (roles instanceof Map<?, ?> roleStates) {
+                roleStates.forEach((role, state) -> {
+                    if (role instanceof String roleName && state instanceof Map<?, ?> operations) {
+                        operations.forEach((key, value) -> {
+                            if (key instanceof String operation && value instanceof String result
+                                    && result.matches("[A-Z][A-Z0-9_]*")) {
+                                progress.add(new NodeProgress(hostname, "_service".equals(roleName) ? null : roleName,
+                                        operation, result));
+                            }
+                        });
+                    }
+                });
+            }
+        });
+        return progress;
     }
 
     public DsUpgradeStatusResponse toLegacyStatus() {

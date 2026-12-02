@@ -24,6 +24,9 @@ package com.datasophon.api.controller.v2;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -34,25 +37,77 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-import com.datasophon.api.dto.dsupgrade.DsUpgradeStatusResponse;
+import com.datasophon.api.dto.upgrade.ServiceUpgradeReconcileResponse;
+import com.datasophon.api.dto.upgrade.ServiceUpgradeStatusResponse;
 import com.datasophon.api.exceptions.BusinessException;
 import com.datasophon.api.service.ClusterRoleUserService;
-import com.datasophon.api.service.dsupgrade.DsUpgradeService;
+import com.datasophon.api.service.ClusterServiceInstanceService;
+import com.datasophon.api.service.upgrade.ServiceUpgradeService;
 import com.datasophon.common.Constants;
+import com.datasophon.dao.entity.ClusterServiceInstanceEntity;
 import com.datasophon.dao.entity.UserInfoEntity;
 
+import java.util.List;
+
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 class DsUpgradeV2ControllerTest {
-    private final DsUpgradeService service = mock(DsUpgradeService.class);
+    private final ServiceUpgradeService service = mock(ServiceUpgradeService.class);
     private final ClusterRoleUserService managers = mock(ClusterRoleUserService.class);
-    private final DsUpgradeV2Controller controller = new DsUpgradeV2Controller(service, managers);
+    private final ClusterServiceInstanceService instances = mock(ClusterServiceInstanceService.class);
+    private final DsUpgradeV2Controller controller = new DsUpgradeV2Controller(service, instances, managers);
+
+    @BeforeEach
+    void dsInstance() {
+        var instance = new ClusterServiceInstanceEntity();
+        instance.setClusterId(5);
+        instance.setServiceName("DS");
+        doReturn(instance).when(instances).getById(17);
+    }
+
+    private ServiceUpgradeStatusResponse givenAttempt(String id) {
+        var attempt = new ServiceUpgradeStatusResponse();
+        attempt.setServiceName("DS");
+        when(service.status(5, id)).thenReturn(attempt);
+        return attempt;
+    }
+
+    @Test
+    void legacyPreparePassesBackupEvidenceAndKeepsResponseShape() throws Exception {
+        var response = new ServiceUpgradeStatusResponse();
+        response.setPhase("PREPARED");
+        var manager = user(1);
+        manager.setUsername("operator");
+        when(service.prepare(eq(5), argThat(request -> request.getServiceInstanceId() == 17
+                && request.getTargetFrameServiceId() == 23 && request.getSchedulingDrained()
+                && request.getBackupRecoverabilityConfirmed() && "backup".equals(request.getBackupReference())),
+                eq("operator"))).thenReturn(response);
+        MockMvcBuilders.standaloneSetup(controller).build()
+                .perform(post("/v2/cluster/5/ds-upgrade/prepare")
+                        .requestAttr(Constants.SESSION_USER, manager).contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"serviceInstanceId":17,"targetFrameServiceId":23,"schedulingDrained":true,
+                                "backupRecoverabilityConfirmed":true,"backupReference":"backup"}
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.phase").value("PREPARED"))
+                .andExpect(jsonPath("$.data.upgradeMode").doesNotExist());
+    }
+
+    @Test
+    void legacyRecoveryCannotOperateOnAnotherService() {
+        givenAttempt("upgrade").setServiceName("RUSTFS");
+        assertThatThrownBy(() -> controller.cancel(5, "upgrade", user(1))).isInstanceOf(BusinessException.class);
+        verify(service).status(5, "upgrade");
+        verifyNoMoreInteractions(service);
+    }
 
     @Test
     void adminCanDiscoverUpgradeUsingTheInstanceRoute() throws Exception {
-        DsUpgradeStatusResponse status = new DsUpgradeStatusResponse();
+        ServiceUpgradeStatusResponse status = new ServiceUpgradeStatusResponse();
         status.setUpgradeId("upgrade-17");
         status.setPhase("AWAITING_ACCEPTANCE");
         when(service.current(5, 17)).thenReturn(status);
@@ -62,7 +117,8 @@ class DsUpgradeV2ControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.success").value(true))
                 .andExpect(jsonPath("$.data.upgradeId").value("upgrade-17"))
-                .andExpect(jsonPath("$.data.phase").value("AWAITING_ACCEPTANCE"));
+                .andExpect(jsonPath("$.data.phase").value("AWAITING_ACCEPTANCE"))
+                .andExpect(jsonPath("$.data.nodeProgress").doesNotExist());
         verify(service).current(5, 17);
         verifyNoMoreInteractions(service);
     }
@@ -95,6 +151,8 @@ class DsUpgradeV2ControllerTest {
         when(managers.isClusterManager(7, "5")).thenReturn(true);
         var manager = user(7);
         manager.setUsername("cluster-manager");
+        var attempt = givenAttempt("upgrade-17");
+        when(service.accept(5, "upgrade-17", true, "cluster-manager")).thenReturn(attempt);
         controller.confirmAcceptance(5, "upgrade-17", request, manager);
         verify(service).accept(5, "upgrade-17", true, "cluster-manager");
     }
@@ -111,6 +169,10 @@ class DsUpgradeV2ControllerTest {
         when(managers.isClusterManager(7, "5")).thenReturn(true);
         var manager = user(7);
         manager.setUsername("cluster-manager");
+        var upgrade = givenAttempt("upgrade-17");
+        var install = givenAttempt("install-17");
+        when(service.cancel(5, "upgrade-17", "cluster-manager")).thenReturn(upgrade);
+        when(service.closeFailedInstall(5, "install-17", true, "cluster-manager")).thenReturn(install);
         var mvc = MockMvcBuilders.standaloneSetup(controller).build();
         mvc.perform(post("/v2/cluster/5/ds-upgrade/upgrade-17/cancel")
                 .requestAttr(Constants.SESSION_USER, manager)).andExpect(status().isOk());
@@ -131,10 +193,17 @@ class DsUpgradeV2ControllerTest {
         when(managers.isClusterManager(7, "5")).thenReturn(true);
         var manager = user(7);
         manager.setUsername("cluster-manager");
+        var attempt = givenAttempt("upgrade");
+        when(service.reconcileInterrupted(5, "upgrade", "command", true, "cluster-manager"))
+                .thenReturn(new ServiceUpgradeReconcileResponse(false, "command", attempt,
+                        List.of(new ServiceUpgradeReconcileResponse.Check("COMMAND", "ddh-01", false, "UNKNOWN"))));
         var mvc = MockMvcBuilders.standaloneSetup(controller).build();
         mvc.perform(post("/v2/cluster/5/ds-upgrade/upgrade/reconcile-interrupted")
                 .requestAttr(Constants.SESSION_USER, manager).contentType(MediaType.APPLICATION_JSON)
-                .content("{\"confirmed\":true,\"commandId\":\"command\"}")).andExpect(status().isOk());
+                .content("{\"confirmed\":true,\"commandId\":\"command\"}")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.checks[0].hostname").value("ddh-01"))
+                .andExpect(jsonPath("$.data.reconciled").value(false));
+        verify(service).status(5, "upgrade");
         verify(service).reconcileInterrupted(5, "upgrade", "command", true, "cluster-manager");
         mvc.perform(post("/v2/cluster/5/ds-upgrade/upgrade/reconcile-interrupted")
                 .requestAttr(Constants.SESSION_USER, manager).contentType(MediaType.APPLICATION_JSON)
