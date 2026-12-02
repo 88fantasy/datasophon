@@ -118,6 +118,7 @@ class DsUpgradeInstallLifecycleTest {
         doNothing().when(upgrades).assertCommandAllowed(any(), any(), any());
         doNothing().when(upgrades).assertTargetRolesMatch(eq(attempt), any());
         doNothing().when(upgrades).pinNodePlan(attempt);
+        doNothing().when(upgrades).openCommandFence(attempt, COMMAND_ID);
         doReturn(java.util.Map.of()).when(upgrades).targetConfigFileMap(eq(attempt), nullable(ClusterServiceRoleGroupConfig.class));
         doNothing().when(upgrades).advance(anyString(), any(), any(), anyString());
         doNothing().when(upgrades).finish(anyString(), any(), any(), anyString(), anyString());
@@ -182,6 +183,7 @@ class DsUpgradeInstallLifecycleTest {
         doNothing().when(upgrades).assertCommandAllowed(any(), any(), any());
         doNothing().when(upgrades).assertTargetRolesMatch(eq(attempt), any());
         doNothing().when(upgrades).pinNodePlan(attempt);
+        doNothing().when(upgrades).openCommandFence(attempt, COMMAND_ID);
         doReturn(java.util.Map.of()).when(upgrades).targetConfigFileMap(eq(attempt), nullable(ClusterServiceRoleGroupConfig.class));
         doNothing().when(upgrades).advance(anyString(), any(), any(), anyString());
         doNothing().when(upgrades).finish(anyString(), any(), any(), anyString(), anyString());

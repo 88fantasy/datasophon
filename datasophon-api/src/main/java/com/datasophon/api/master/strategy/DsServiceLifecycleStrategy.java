@@ -105,8 +105,13 @@ public class DsServiceLifecycleStrategy implements ServiceLifecycleStrategy {
             return;
         }
 
-        boolean reservedOperatorStop = STOP_SERVICE.equals(serviceNode.getCommandType())
-                && dsUpgradeService.operatorStopAttempt(serviceInstanceId, serviceNode.getCommandId()) != null;
+        DsUpgradeAttemptEntity operatorStop = STOP_SERVICE.equals(serviceNode.getCommandType())
+                ? dsUpgradeService.operatorStopAttempt(serviceInstanceId, serviceNode.getCommandId())
+                : null;
+        boolean reservedOperatorStop = operatorStop != null;
+        if (reservedOperatorStop) {
+            dsUpgradeService.openCommandFence(operatorStop, serviceNode.getCommandId());
+        }
         for (ServiceRoleInfo role : roles) {
             if (!reservedOperatorStop) {
                 role.setUpgradeId(null);
@@ -137,6 +142,7 @@ public class DsServiceLifecycleStrategy implements ServiceLifecycleStrategy {
         ServiceRoleInfo targetMaster = requireMaster(targetRoles);
         dsUpgradeService.assertTargetRolesMatch(attempt, targetRoles);
         dsUpgradeService.pinNodePlan(attempt);
+        dsUpgradeService.openCommandFence(attempt, serviceNode.getCommandId());
 
         String upgradeId = attempt.getUpgradeId();
         String digest = attempt.getTargetPackageSha256();

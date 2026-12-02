@@ -469,6 +469,38 @@ public class DsUpgradeService {
         }
     }
 
+    /** All fixed source/target Workers must enroll before any role, node or schema mutation. */
+    public void openCommandFence(DsUpgradeAttemptEntity requested, String commandId) {
+        DsUpgradeAttemptEntity attempt = attempts.requireCommandFenceEnrollment(requested.getUpgradeId(), commandId);
+        attempts.assertExecutionLockHeld(attempt.getServiceInstanceId());
+        boolean deployment = Objects.equals(commandId, attempt.getCommandId())
+                && DsUpgradePhase.PREPARED.name().equals(attempt.getPhase());
+        boolean operatorStop = Objects.equals(commandId, attempt.getOperatorStopCommandId())
+                && DsUpgradePhase.STOPPING_OPERATOR.name().equals(attempt.getPhase());
+        if (!deployment && !operatorStop) {
+            throw new BusinessException("DS 协议确认只能在绑定命令首次派发前执行");
+        }
+        JSONObject plan = parseObjectOrEmpty(attempt.getNodePlanJson());
+        if (plan.isEmpty() || plan.keySet().stream().anyMatch(StringUtils::isBlank)) {
+            throw new BusinessException("DS 派发前缺少固定节点计划，拒绝服务变更");
+        }
+        List<String> hosts = plan.keySet().stream().sorted().toList();
+        for (String hostname : hosts) {
+            attempts.assertExecutionLockHeld(attempt.getServiceInstanceId());
+            DsUpgradeRequest request = DsUpgradeRequest.newBuilder().setOperation(DsUpgradeOperation.OPEN_COMMAND)
+                    .setUpgradeId(attempt.getUpgradeId()).setCommandId(commandId).setClusterId(attempt.getClusterId())
+                    .setServiceInstanceId(attempt.getServiceInstanceId()).setTargetPackageSha256(attempt.getTargetPackageSha256()).build();
+            DsUpgradeReply reply = workerCalls.executeDsUpgrade(hostname, request, 30);
+            if (reply == null || reply.getResult() != DsUpgradeResult.COMMAND_FENCE_READY
+                    || !Objects.equals(reply.getCommandId(), commandId) || !Objects.equals(reply.getUpgradeId(), attempt.getUpgradeId())
+                    || !StringUtils.equalsIgnoreCase(reply.getTargetPackageSha256(), attempt.getTargetPackageSha256())) {
+                throw new BusinessException("Worker 未确认 DS 持久撤销协议，拒绝服务变更：" + hostname);
+            }
+        }
+        attempts.assertExecutionLockHeld(attempt.getServiceInstanceId());
+        attempts.pinCommandFenceReady(attempt.getUpgradeId(), commandId, attempt.getNodePlanJson(), hosts);
+    }
+
     public Map<Generators, List<ServiceConfig>> targetConfigFileMap(
                                                                     DsUpgradeAttemptEntity attempt, ClusterServiceRoleGroupConfig savedConfig) {
         FrameServiceEntity target = frameServices.getById(attempt.getTargetFrameServiceId());

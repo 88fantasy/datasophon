@@ -229,7 +229,35 @@ class DsServiceLifecycleStrategyTest {
         return role;
     }
 
+    @Test
+    void capabilityFailurePreventsEveryDeploymentSideEffect() {
+        DsUpgradeService upgrades = mock(DsUpgradeService.class);
+        runInMockedInstanceLock(upgrades);
+        DsUpgradeAttemptEntity attempt = new DsUpgradeAttemptEntity();
+        attempt.setUpgradeId(UPGRADE_ID);
+        attempt.setServiceInstanceId(17);
+        attempt.setOperationKind("UPGRADE");
+        when(upgrades.beginDeployment("command")).thenReturn(attempt);
+        doThrow(new BusinessException("Worker 不支持撤销协议")).when(upgrades).openCommandFence(attempt, "command");
+        WorkerCallAdapter worker = mock(WorkerCallAdapter.class);
+        ServiceRoleExecutor executor = mock(ServiceRoleExecutor.class);
+        DsServiceLifecycleStrategy strategy = new DsServiceLifecycleStrategy(upgrades, worker, executor, mock(ClusterServiceRoleGroupConfigService.class));
+        ServiceRoleInfo role = new ServiceRoleInfo();
+        role.setName("MasterServer");
+        role.setServiceInstanceId(17);
+        ServiceNode node = new ServiceNode();
+        node.setServiceName("DS");
+        node.setCommandId("command");
+        node.setCommandType(CommandType.UPGRADE_SERVICE);
+        node.setMasterRoles(List.of(role));
+        assertThatThrownBy(() -> strategy.execute(node)).hasMessageContaining("不支持撤销协议");
+        verify(upgrades, never()).verifySourceBeforeMutation(any());
+        verify(upgrades, never()).advance(anyString(), any(), any(), anyString());
+        org.mockito.Mockito.verifyNoInteractions(worker, executor);
+    }
+
     static void runInMockedInstanceLock(DsUpgradeService upgrades) {
+        org.mockito.Mockito.doNothing().when(upgrades).openCommandFence(any(DsUpgradeAttemptEntity.class), anyString());
         doAnswer(invocation -> {
             invocation.getArgument(3, Runnable.class).run();
             return null;

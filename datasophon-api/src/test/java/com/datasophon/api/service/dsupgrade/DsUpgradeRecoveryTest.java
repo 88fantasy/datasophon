@@ -192,6 +192,103 @@ class DsUpgradeRecoveryTest {
         }
     }
 
+    @Test
+    void newBindingsPinFenceEnrollmentWhileLegacyBindingsRemainUnenrolled() throws Exception {
+        try (Fixture f = new Fixture()) {
+            f.mapper.insert(upgrade("upgrade"));
+            f.store.bindDeployment("upgrade", TARGET, "3.4.3", "target-ddl", "deployment-command");
+            var enrolled = f.store.requireCommandFenceEnrollment("upgrade", "deployment-command");
+            assertThat(JSON.parseArray(enrolled.getOperationHistoryJson())).hasSize(2);
+            f.store.bindDeployment("upgrade", TARGET, "3.4.3", "target-ddl", "deployment-command");
+            assertThat(JSON.parseArray(f.store.findByUpgradeId("upgrade").getOperationHistoryJson())).hasSize(2);
+        }
+        try (Fixture f = new Fixture()) {
+            var legacy = upgrade("legacy");
+            legacy.setCommandId("legacy-command");
+            f.mapper.insert(legacy);
+            f.store.bindDeployment("legacy", TARGET, "3.4.3", "target-ddl", "legacy-command");
+            assertThatThrownBy(() -> f.store.requireCommandFenceEnrollment("legacy", "legacy-command"))
+                    .hasMessageContaining("历史 DS 命令");
+        }
+    }
+
+    @Test
+    void readinessProofPinsTheExactHostSetAndCannotBeReplayed() throws Exception {
+        try (Fixture f = new Fixture()) {
+            var attempt = upgrade("upgrade");
+            attempt.setNodePlanJson("{\"source\":{},\"target\":{}}");
+            f.mapper.insert(attempt);
+            f.store.bindDeployment("upgrade", TARGET, "3.4.3", "target-ddl", "deployment-command");
+            f.store.withRollbackExecutionLock(INSTANCE, () -> {
+                assertThatThrownBy(() -> f.store.pinCommandFenceReady("upgrade", "deployment-command", attempt.getNodePlanJson(), List.of("target")))
+                        .hasMessageContaining("节点计划");
+                f.store.pinCommandFenceReady("upgrade", "deployment-command", attempt.getNodePlanJson(), List.of("source", "target"));
+                assertThatThrownBy(() -> f.store.pinCommandFenceReady("upgrade", "deployment-command", attempt.getNodePlanJson(), List.of("source", "target")))
+                        .hasMessageContaining("禁止自动重放");
+                return null;
+            });
+            var saved = f.store.findByUpgradeId("upgrade");
+            var history = JSON.parseArray(saved.getOperationHistoryJson());
+            assertThat(history).hasSize(3);
+            assertThat(history.getJSONObject(2).getList("hosts", String.class)).containsExactly("source", "target");
+            assertThat(saved.getNodeStateJson()).isEqualTo("{}");
+            assertThat(saved.getPhase()).isEqualTo("PREPARED");
+        }
+    }
+
+    @Test
+    void readinessProofCannotOverwriteHistoryChangedBeforeCompareAndSet() throws Exception {
+        try (Fixture f = new Fixture()) {
+            var attempt = upgrade("upgrade");
+            attempt.setNodePlanJson("{\"host\":{}}");
+            f.mapper.insert(attempt);
+            f.store.bindDeployment("upgrade", TARGET, "3.4.3", "target-ddl", "deployment-command");
+            DsUpgradeAttemptMapper racing = mock(DsUpgradeAttemptMapper.class, org.mockito.AdditionalAnswers.delegatesTo(f.mapper));
+            org.mockito.Mockito.doAnswer(call -> {
+                var changed = f.store.findByUpgradeId("upgrade");
+                var history = JSON.parseArray(changed.getOperationHistoryJson());
+                history.add(JSON.parseObject("{\"operation\":\"EXTERNAL_AUDIT\"}"));
+                changed.setOperationHistoryJson(history.toJSONString());
+                f.mapper.updateById(changed);
+                return f.mapper.update(null, call.getArgument(1, com.baomidou.mybatisplus.core.conditions.Wrapper.class));
+            }).when(racing).update(org.mockito.ArgumentMatchers.isNull(), any(com.baomidou.mybatisplus.core.conditions.Wrapper.class));
+            ReflectionTestUtils.setField(f.store, "baseMapper", racing);
+            f.store.withRollbackExecutionLock(INSTANCE, () -> {
+                assertThatThrownBy(() -> f.store.pinCommandFenceReady("upgrade", "deployment-command", attempt.getNodePlanJson(), List.of("host")))
+                        .hasMessageContaining("证明写入失败");
+                return null;
+            });
+            var saved = f.store.findActive(INSTANCE);
+            assertThat(saved.getOperationHistoryJson()).contains("EXTERNAL_AUDIT").doesNotContain("COMMAND_FENCE_V1_READY");
+            assertThat(saved.getPhase()).isEqualTo("PREPARED");
+        }
+    }
+
+    @Test
+    void installFenceMetadataAloneDoesNotPreventNoSideEffectsClosure() throws Exception {
+        try (Fixture f = new Fixture()) {
+            var attempt = install("install");
+            f.store.createInstallAfterAdmission(attempt);
+            assertThat(f.store.requireCommandFenceEnrollment("install", INSTALL_COMMAND)).isNotNull();
+            f.installCommand(CommandState.FAILED);
+            assertThat(f.service.closeFailedInstall(CLUSTER, "install", true, "operator").getPhase()).isEqualTo("CANCELLED");
+            assertThat(f.store.findActive(INSTANCE)).isNull();
+        }
+    }
+
+    @Test
+    void operatorStopReservationPinsItsOwnCommandEnrollment() throws Exception {
+        try (Fixture f = new Fixture()) {
+            var attempt = upgrade("upgrade");
+            attempt.setPhase("AWAITING_ACCEPTANCE");
+            attempt.setCommandId("old-command");
+            f.mapper.insert(attempt);
+            f.store.reserveOperatorStop("upgrade", INSTANCE, "stop-command");
+            assertThat(f.store.requireCommandFenceEnrollment("upgrade", "stop-command").getOperatorStopCommandId()).isEqualTo("stop-command");
+            assertThatThrownBy(() -> f.store.requireCommandFenceEnrollment("upgrade", "old-command")).hasMessageContaining("历史 DS 命令");
+        }
+    }
+
     private static DsUpgradeAttemptEntity upgrade(String id) {
         DsUpgradeAttemptEntity attempt = attempt(id, "UPGRADE", DsUpgradePhase.PREPARED);
         attempt.setSourceFrameServiceId(SOURCE);
