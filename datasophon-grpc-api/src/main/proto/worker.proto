@@ -101,6 +101,8 @@ enum DsUpgradeOperation {
     VERIFY_MIGRATION_QUIESCENCE = 7;
     // Persists revocation before checking RPC-chain exit. Process/schema quiescence is separate.
     REVOKE_COMMAND = 8;
+    // Durable enrollment must precede tagged mutations and any reconciliation proof.
+    OPEN_COMMAND = 9;
 }
 
 // Node kind is explicit for new API callers; unspecified only supports legacy existing nodes.
@@ -155,6 +157,7 @@ enum DsUpgradeResult {
     INDETERMINATE = 9;
     MIGRATION_QUIESCENT = 10;
     COMMAND_REVOKED_QUIESCENT = 11;
+    COMMAND_FENCE_READY = 12;
 }
 
 message DsUpgradeReply {

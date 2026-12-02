@@ -50,6 +50,14 @@ public enum DsUpgradeOperation
      * <code>REVOKE_COMMAND = 8;</code>
      */
     REVOKE_COMMAND(8),
+    /**
+     * <pre>
+     * Durable enrollment must precede tagged mutations and any reconciliation proof.
+     * </pre>
+     *
+     * <code>OPEN_COMMAND = 9;</code>
+     */
+    OPEN_COMMAND(9),
     UNRECOGNIZED(-1),
     ;
 
@@ -93,6 +101,14 @@ public enum DsUpgradeOperation
      * <code>REVOKE_COMMAND = 8;</code>
      */
     public static final int REVOKE_COMMAND_VALUE = 8;
+    /**
+     * <pre>
+     * Durable enrollment must precede tagged mutations and any reconciliation proof.
+     * </pre>
+     *
+     * <code>OPEN_COMMAND = 9;</code>
+     */
+    public static final int OPEN_COMMAND_VALUE = 9;
 
     public final int getNumber() {
         if (this == UNRECOGNIZED) {
@@ -136,6 +152,8 @@ public enum DsUpgradeOperation
                 return VERIFY_MIGRATION_QUIESCENCE;
             case 8:
                 return REVOKE_COMMAND;
+            case 9:
+                return OPEN_COMMAND;
             default:
                 return null;
         }

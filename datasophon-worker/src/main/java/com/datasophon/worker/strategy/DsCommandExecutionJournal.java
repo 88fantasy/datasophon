@@ -53,6 +53,26 @@ public final class DsCommandExecutionJournal {
         this.root = root.toAbsolutePath().normalize();
     }
 
+    /** Register support durably before the Manager dispatches any mutation for this command. */
+    public void open(DsCommandIdentity identity) throws Exception {
+        Path directory = directory(identity);
+        withControlLock(directory, () -> {
+            bind(directory, identity);
+            rejectRevoked(directory);
+            if (Files.exists(directory.resolve("active"), LinkOption.NOFOLLOW_LINKS)) {
+                throw new RejectedException("DS command has prior active execution evidence");
+            }
+            Path enrolled = directory.resolve("enrolled");
+            if (!Files.exists(enrolled, LinkOption.NOFOLLOW_LINKS)) {
+                writeNew(enrolled, binding(identity));
+            }
+            if (!enrolled(directory, identity)) {
+                throw new RejectedException("Invalid DS command enrollment");
+            }
+            return null;
+        });
+    }
+
     public <T> T execute(DsCommandIdentity identity, Callable<T> action, Predicate<T> successful) throws Exception {
         Path directory = directory(identity);
         try (FileChannel channel = lockChannel(directory.resolve("execution.lock")); FileLock lock = tryLock(channel)) {
@@ -61,8 +81,9 @@ public final class DsCommandExecutionJournal {
             }
             withControlLock(directory, () -> {
                 bind(directory, identity);
-                if (Files.exists(directory.resolve("revoked"), LinkOption.NOFOLLOW_LINKS)) {
-                    throw new RejectedException("DS command has been revoked");
+                rejectRevoked(directory);
+                if (!enrolled(directory, identity)) {
+                    throw new RejectedException("DS command requires durable enrollment before execution");
                 }
                 if (Files.exists(directory.resolve("active"), LinkOption.NOFOLLOW_LINKS)) {
                     throw new IOException("DS command has uncertain prior execution evidence");
@@ -96,9 +117,22 @@ public final class DsCommandExecutionJournal {
                 throw new IOException("Invalid DS command revocation identity");
             }
             try (FileChannel channel = lockChannel(directory.resolve("execution.lock")); FileLock lock = tryLock(channel)) {
-                return lock != null && !Files.exists(directory.resolve("active"), LinkOption.NOFOLLOW_LINKS);
+                return enrolled(directory, identity) && lock != null
+                        && !Files.exists(directory.resolve("active"), LinkOption.NOFOLLOW_LINKS);
             }
         });
+    }
+
+    private static void rejectRevoked(Path directory) throws RejectedException {
+        if (Files.exists(directory.resolve("revoked"), LinkOption.NOFOLLOW_LINKS)) {
+            throw new RejectedException("DS command has been revoked");
+        }
+    }
+
+    private static boolean enrolled(Path directory, DsCommandIdentity identity) throws IOException {
+        Path enrolled = directory.resolve("enrolled");
+        return Files.isRegularFile(enrolled, LinkOption.NOFOLLOW_LINKS)
+                && Files.readString(enrolled).equals(binding(identity));
     }
 
     private static String scope(DsCommandIdentity identity) {

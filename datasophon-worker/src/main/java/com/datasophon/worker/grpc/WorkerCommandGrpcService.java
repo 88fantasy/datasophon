@@ -463,7 +463,12 @@ public class WorkerCommandGrpcService extends WorkerCommandServiceGrpc.WorkerCom
     private void replyToDsUpgrade(DsUpgradeRequest request, StreamObserver<DsUpgradeReply> obs, Context context) {
         DsUpgradeReply reply;
         try {
-            if (request.getOperation() == DsUpgradeOperation.REVOKE_COMMAND) {
+            if (request.getOperation() == DsUpgradeOperation.OPEN_COMMAND) {
+                commandJournal.open(commandIdentity(request));
+                reply = DsUpgradeReply.newBuilder().setUpgradeId(request.getUpgradeId())
+                        .setTargetPackageSha256(request.getTargetPackageSha256())
+                        .setResult(DsUpgradeResult.COMMAND_FENCE_READY).setDetail("Durable command fence protocol v1 is ready").build();
+            } else if (request.getOperation() == DsUpgradeOperation.REVOKE_COMMAND) {
                 boolean exited = commandJournal.revokeAndVerify(commandIdentity(request));
                 reply = DsUpgradeReply.newBuilder().setUpgradeId(request.getUpgradeId())
                         .setTargetPackageSha256(request.getTargetPackageSha256())

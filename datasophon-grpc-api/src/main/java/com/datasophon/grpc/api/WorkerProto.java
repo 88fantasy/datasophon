@@ -85,61 +85,62 @@ public final class WorkerProto {
                         "_groups\030\003 \001(\t\"B\n\022FileOperateRequest\022\014\n\004p" +
                         "ath\030\001 \001(\t\022\017\n\007content\030\002 \001(\t\022\r\n\005lines\030\003 \003(" +
                         "\t\"A\n\022AlertConfigRequest\022\022\n\ncluster_id\030\001 " +
-                        "\001(\005\022\027\n\017config_map_json\030\002 \001(\t*\345\001\n\022DsUpgra" +
+                        "\001(\005\022\027\n\017config_map_json\030\002 \001(\t*\367\001\n\022DsUpgra" +
                         "deOperation\022$\n DS_UPGRADE_OPERATION_UNSP" +
                         "ECIFIED\020\000\022\022\n\016INSPECT_SCHEMA\020\001\022\025\n\021INITIAL" +
                         "IZE_SCHEMA\020\002\022\022\n\016MIGRATE_SCHEMA\020\003\022\021\n\rVERI" +
                         "FY_SCHEMA\020\004\022\020\n\014PREPARE_NODE\020\005\022\020\n\014RESTORE" +
                         "_NODE\020\006\022\037\n\033VERIFY_MIGRATION_QUIESCENCE\020\007" +
-                        "\022\022\n\016REVOKE_COMMAND\020\010*C\n\nDsNodeKind\022\034\n\030DS" +
-                        "_NODE_KIND_UNSPECIFIED\020\000\022\014\n\010EXISTING\020\001\022\t" +
-                        "\n\005ADDED\020\002*\240\002\n\017DsUpgradeResult\022!\n\035DS_UPGR" +
-                        "ADE_RESULT_UNSPECIFIED\020\000\022\020\n\014SCHEMA_EMPTY" +
-                        "\020\001\022\027\n\023SCHEMA_VERSION_READ\020\002\022\026\n\022SCHEMA_IN" +
-                        "ITIALIZED\020\003\022\023\n\017SCHEMA_MIGRATED\020\004\022\023\n\017SCHE" +
-                        "MA_VERIFIED\020\005\022\021\n\rNODE_PREPARED\020\006\022\021\n\rNODE" +
-                        "_RESTORED\020\007\022\014\n\010REJECTED\020\010\022\021\n\rINDETERMINA" +
-                        "TE\020\t\022\027\n\023MIGRATION_QUIESCENT\020\n\022\035\n\031COMMAND" +
-                        "_REVOKED_QUIESCENT\020\0132\343\013\n\024WorkerCommandSe" +
-                        "rvice\022K\n\004Ping\022 .com.datasophon.grpc.Ping" +
-                        "Request\032!.com.datasophon.grpc.ExecResult" +
-                        "Pb\022W\n\nExecuteCmd\022&.com.datasophon.grpc.E" +
-                        "xecuteCmdRequest\032!.com.datasophon.grpc.E" +
-                        "xecResultPb\022O\n\006GetLog\022\".com.datasophon.g" +
-                        "rpc.GetLogRequest\032!.com.datasophon.grpc." +
-                        "ExecResultPb\022`\n\022InstallServiceRole\022\'.com" +
-                        ".datasophon.grpc.ServiceRoleRequest\032!.co" +
-                        "m.datasophon.grpc.ExecResultPb\022b\n\024Config" +
-                        "ureServiceRole\022\'.com.datasophon.grpc.Ser" +
-                        "viceRoleRequest\032!.com.datasophon.grpc.Ex" +
-                        "ecResultPb\022^\n\020StartServiceRole\022\'.com.dat" +
-                        "asophon.grpc.ServiceRoleRequest\032!.com.da" +
-                        "tasophon.grpc.ExecResultPb\022]\n\017StopServic" +
-                        "eRole\022\'.com.datasophon.grpc.ServiceRoleR" +
+                        "\022\022\n\016REVOKE_COMMAND\020\010\022\020\n\014OPEN_COMMAND\020\t*C" +
+                        "\n\nDsNodeKind\022\034\n\030DS_NODE_KIND_UNSPECIFIED" +
+                        "\020\000\022\014\n\010EXISTING\020\001\022\t\n\005ADDED\020\002*\271\002\n\017DsUpgrad" +
+                        "eResult\022!\n\035DS_UPGRADE_RESULT_UNSPECIFIED" +
+                        "\020\000\022\020\n\014SCHEMA_EMPTY\020\001\022\027\n\023SCHEMA_VERSION_R" +
+                        "EAD\020\002\022\026\n\022SCHEMA_INITIALIZED\020\003\022\023\n\017SCHEMA_" +
+                        "MIGRATED\020\004\022\023\n\017SCHEMA_VERIFIED\020\005\022\021\n\rNODE_" +
+                        "PREPARED\020\006\022\021\n\rNODE_RESTORED\020\007\022\014\n\010REJECTE" +
+                        "D\020\010\022\021\n\rINDETERMINATE\020\t\022\027\n\023MIGRATION_QUIE" +
+                        "SCENT\020\n\022\035\n\031COMMAND_REVOKED_QUIESCENT\020\013\022\027" +
+                        "\n\023COMMAND_FENCE_READY\020\0142\343\013\n\024WorkerComman" +
+                        "dService\022K\n\004Ping\022 .com.datasophon.grpc.P" +
+                        "ingRequest\032!.com.datasophon.grpc.ExecRes" +
+                        "ultPb\022W\n\nExecuteCmd\022&.com.datasophon.grp" +
+                        "c.ExecuteCmdRequest\032!.com.datasophon.grp" +
+                        "c.ExecResultPb\022O\n\006GetLog\022\".com.datasopho" +
+                        "n.grpc.GetLogRequest\032!.com.datasophon.gr" +
+                        "pc.ExecResultPb\022`\n\022InstallServiceRole\022\'." +
+                        "com.datasophon.grpc.ServiceRoleRequest\032!" +
+                        ".com.datasophon.grpc.ExecResultPb\022b\n\024Con" +
+                        "figureServiceRole\022\'.com.datasophon.grpc." +
+                        "ServiceRoleRequest\032!.com.datasophon.grpc" +
+                        ".ExecResultPb\022^\n\020StartServiceRole\022\'.com." +
+                        "datasophon.grpc.ServiceRoleRequest\032!.com" +
+                        ".datasophon.grpc.ExecResultPb\022]\n\017StopSer" +
+                        "viceRole\022\'.com.datasophon.grpc.ServiceRo" +
+                        "leRequest\032!.com.datasophon.grpc.ExecResu" +
+                        "ltPb\022`\n\022RestartServiceRole\022\'.com.datasop" +
+                        "hon.grpc.ServiceRoleRequest\032!.com.dataso" +
+                        "phon.grpc.ExecResultPb\022_\n\021ServiceRoleSta" +
+                        "tus\022\'.com.datasophon.grpc.ServiceRoleReq" +
+                        "uest\032!.com.datasophon.grpc.ExecResultPb\022" +
+                        "^\n\020ExecuteDsUpgrade\022%.com.datasophon.grp" +
+                        "c.DsUpgradeRequest\032#.com.datasophon.grpc" +
+                        ".DsUpgradeReply\022[\n\017CreateUnixGroup\022%.com" +
+                        ".datasophon.grpc.UnixGroupRequest\032!.com." +
+                        "datasophon.grpc.ExecResultPb\022[\n\017DeleteUn" +
+                        "ixGroup\022%.com.datasophon.grpc.UnixGroupR" +
                         "equest\032!.com.datasophon.grpc.ExecResultP" +
-                        "b\022`\n\022RestartServiceRole\022\'.com.datasophon" +
-                        ".grpc.ServiceRoleRequest\032!.com.datasopho" +
-                        "n.grpc.ExecResultPb\022_\n\021ServiceRoleStatus" +
-                        "\022\'.com.datasophon.grpc.ServiceRoleReques" +
-                        "t\032!.com.datasophon.grpc.ExecResultPb\022^\n\020" +
-                        "ExecuteDsUpgrade\022%.com.datasophon.grpc.D" +
-                        "sUpgradeRequest\032#.com.datasophon.grpc.Ds" +
-                        "UpgradeReply\022[\n\017CreateUnixGroup\022%.com.da" +
-                        "tasophon.grpc.UnixGroupRequest\032!.com.dat" +
-                        "asophon.grpc.ExecResultPb\022[\n\017DeleteUnixG" +
-                        "roup\022%.com.datasophon.grpc.UnixGroupRequ" +
-                        "est\032!.com.datasophon.grpc.ExecResultPb\022Y" +
-                        "\n\016CreateUnixUser\022$.com.datasophon.grpc.U" +
-                        "nixUserRequest\032!.com.datasophon.grpc.Exe" +
-                        "cResultPb\022Y\n\016DeleteUnixUser\022$.com.dataso" +
-                        "phon.grpc.UnixUserRequest\032!.com.datasoph" +
-                        "on.grpc.ExecResultPb\022Y\n\013OperateFile\022\'.co" +
-                        "m.datasophon.grpc.FileOperateRequest\032!.c" +
-                        "om.datasophon.grpc.ExecResultPb\022a\n\023Gener" +
-                        "ateAlertConfig\022\'.com.datasophon.grpc.Ale" +
-                        "rtConfigRequest\032!.com.datasophon.grpc.Ex" +
-                        "ecResultPbB(\n\027com.datasophon.grpc.apiB\013W" +
-                        "orkerProtoP\001b\006proto3"
+                        "b\022Y\n\016CreateUnixUser\022$.com.datasophon.grp" +
+                        "c.UnixUserRequest\032!.com.datasophon.grpc." +
+                        "ExecResultPb\022Y\n\016DeleteUnixUser\022$.com.dat" +
+                        "asophon.grpc.UnixUserRequest\032!.com.datas" +
+                        "ophon.grpc.ExecResultPb\022Y\n\013OperateFile\022\'" +
+                        ".com.datasophon.grpc.FileOperateRequest\032" +
+                        "!.com.datasophon.grpc.ExecResultPb\022a\n\023Ge" +
+                        "nerateAlertConfig\022\'.com.datasophon.grpc." +
+                        "AlertConfigRequest\032!.com.datasophon.grpc" +
+                        ".ExecResultPbB(\n\027com.datasophon.grpc.api" +
+                        "B\013WorkerProtoP\001b\006proto3"
         };
         descriptor = com.google.protobuf.Descriptors.FileDescriptor
                 .internalBuildGeneratedFileFrom(descriptorData,

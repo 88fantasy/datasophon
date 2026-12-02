@@ -375,6 +375,8 @@ class WorkerCommandGrpcServiceTest {
 
     @Test
     void revokedCommandRejectsAllLateRoleMutationsIncludingUnownedSourceStop() throws Exception {
+        assertThat(stub.executeDsUpgrade(commandRequest(DsUpgradeOperation.OPEN_COMMAND)).getResult())
+                .isEqualTo(DsUpgradeResult.COMMAND_FENCE_READY);
         DsUpgradeReply fence = stub.executeDsUpgrade(commandRequest(DsUpgradeOperation.REVOKE_COMMAND));
         assertThat(fence.getResult()).isEqualTo(DsUpgradeResult.COMMAND_REVOKED_QUIESCENT);
         assertThat(fence.getCommandId()).isEqualTo("command");
@@ -395,6 +397,8 @@ class WorkerCommandGrpcServiceTest {
     @Test
     void schemaRevocationWaitsForInFlightChainAndFencesDelayedReplay() throws Exception {
         DsUpgradeRequest request = commandRequest(DsUpgradeOperation.INITIALIZE_SCHEMA);
+        assertThat(stub.executeDsUpgrade(commandRequest(DsUpgradeOperation.OPEN_COMMAND)).getResult())
+                .isEqualTo(DsUpgradeResult.COMMAND_FENCE_READY);
         CountDownLatch started = new CountDownLatch(1);
         CountDownLatch finish = new CountDownLatch(1);
         doAnswer(call -> {
@@ -419,6 +423,16 @@ class WorkerCommandGrpcServiceTest {
         assertThat(replay.getResult()).isEqualTo(DsUpgradeResult.REJECTED);
         assertThat(replay.getCommandId()).isEqualTo("command");
         verify(schemaMigration, times(1)).execute(eq(request), any(), any());
+    }
+
+    @Test
+    void unknownCommandRevocationAndUnenrolledMutationCannotReturnSafetyProof() {
+        DsUpgradeReply reply = stub.executeDsUpgrade(commandRequest(DsUpgradeOperation.REVOKE_COMMAND));
+        assertThat(reply.getResult()).isEqualTo(DsUpgradeResult.INDETERMINATE);
+        assertThat(stub.executeDsUpgrade(commandRequest(DsUpgradeOperation.OPEN_COMMAND)).getResult())
+                .isEqualTo(DsUpgradeResult.REJECTED);
+        DsUpgradeRequest unknown = commandRequest(DsUpgradeOperation.INITIALIZE_SCHEMA).toBuilder().setCommandId("another-command").build();
+        assertThat(stub.executeDsUpgrade(unknown).getResult()).isEqualTo(DsUpgradeResult.REJECTED);
     }
 
     private static DsUpgradeRequest commandRequest(DsUpgradeOperation operation) {

@@ -41,8 +41,29 @@ class DsCommandExecutionJournalTest {
     private final com.datasophon.common.model.DsCommandIdentity id = new com.datasophon.common.model.DsCommandIdentity(5, 17, "upgrade", "command");
 
     @Test
+    void unknownLegacyCommandCannotBeCertifiedAsRevokedAndQuiescent() throws Exception {
+        DsCommandExecutionJournal journal = new DsCommandExecutionJournal(root.resolve("unknown"));
+        assertThat(journal.revokeAndVerify(id)).isFalse();
+        assertThat(new DsCommandExecutionJournal(root.resolve("unknown")).revokeAndVerify(id)).isFalse();
+        assertThatThrownBy(() -> journal.open(id)).hasMessageContaining("revoked");
+    }
+
+    @Test
+    void taggedMutationRequiresPriorDurableEnrollment() {
+        DsCommandExecutionJournal journal = new DsCommandExecutionJournal(root.resolve("unenrolled"));
+        AtomicBoolean ran = new AtomicBoolean();
+        assertThatThrownBy(() -> journal.execute(id, () -> {
+            ran.set(true);
+            return true;
+        }, Boolean.TRUE::equals))
+                .hasMessageContaining("enrollment");
+        assertThat(ran).isFalse();
+    }
+
+    @Test
     void revocationSurvivesNewJournalInstancesAndRejectsLateRequests() throws Exception {
         DsCommandExecutionJournal first = new DsCommandExecutionJournal(root);
+        first.open(id);
         assertThat(first.revokeAndVerify(id)).isTrue();
         AtomicBoolean ran = new AtomicBoolean();
         DsCommandExecutionJournal restarted = new DsCommandExecutionJournal(root);
@@ -58,6 +79,7 @@ class DsCommandExecutionJournalTest {
     @Test
     void revocationDoesNotClaimAnInFlightChainHasExited() throws Exception {
         DsCommandExecutionJournal journal = new DsCommandExecutionJournal(root);
+        journal.open(id);
         CountDownLatch started = new CountDownLatch(1);
         CountDownLatch finish = new CountDownLatch(1);
         CompletableFuture<Boolean> action = CompletableFuture.supplyAsync(() -> {
@@ -85,10 +107,12 @@ class DsCommandExecutionJournalTest {
     @Test
     void unsuccessfulOrThrowingActionsLeaveUncertainEvidenceAndCannotBeReplayed() throws Exception {
         DsCommandExecutionJournal journal = new DsCommandExecutionJournal(root);
+        journal.open(id);
         assertThat(journal.execute(id, () -> false, Boolean.TRUE::equals)).isFalse();
         assertThat(new DsCommandExecutionJournal(root).revokeAndVerify(id)).isFalse();
         assertThatThrownBy(() -> journal.execute(id, () -> true, Boolean.TRUE::equals)).isInstanceOf(Exception.class);
         var other = new com.datasophon.common.model.DsCommandIdentity(5, 17, "upgrade", "another-command");
+        journal.open(other);
         assertThatThrownBy(() -> journal.execute(other, () -> {
             throw new IllegalStateException("lost response");
         }, Boolean.TRUE::equals))
@@ -99,17 +123,20 @@ class DsCommandExecutionJournalTest {
     @Test
     void bindsCommandToOneAttemptWithoutBlockingUnrelatedCommands() throws Exception {
         DsCommandExecutionJournal journal = new DsCommandExecutionJournal(root);
+        journal.open(id);
         assertThat(journal.execute(id, () -> true, Boolean.TRUE::equals)).isTrue();
         var wrong = new com.datasophon.common.model.DsCommandIdentity(5, 17, "another-attempt", "command");
         assertThatThrownBy(() -> journal.revokeAndVerify(wrong)).hasMessageContaining("identity");
         assertThat(journal.revokeAndVerify(id)).isTrue();
         var other = new com.datasophon.common.model.DsCommandIdentity(5, 17, "upgrade", "another-command");
+        journal.open(other);
         assertThat(journal.execute(other, () -> true, Boolean.TRUE::equals)).isTrue();
     }
 
     @Test
     void interruptedJournalAndSymlinkedStorageFailClosed() throws Exception {
         DsCommandExecutionJournal journal = new DsCommandExecutionJournal(root.resolve("journal"));
+        journal.open(id);
         assertThat(journal.execute(id, () -> true, Boolean.TRUE::equals)).isTrue();
         Path commandDirectory;
         try (var dirs = Files.list(root.resolve("journal"))) {
