@@ -54,6 +54,10 @@ public final class DsCommandDispatchContext {
         }
     }
 
+    public static DsCommandIdentity current() {
+        return CURRENT.get();
+    }
+
     static void attach(BaseCommand command) {
         validateRole(command.getServiceName(), command.getClusterId());
         command.setDsCommandIdentity(CURRENT.get());

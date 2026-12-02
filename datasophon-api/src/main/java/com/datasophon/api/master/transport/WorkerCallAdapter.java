@@ -60,6 +60,8 @@ public interface WorkerCallAdapter {
 
     DsUpgradeReply executeDsUpgrade(String hostname, DsUpgradeRequest request, long deadlineSeconds);
 
+    DsUpgradeReply inspectDsInstall(String hostname, GenerateServiceConfigCommand command);
+
     // ─── Auxiliary ───────────────────────────────────────────────────────────
 
     ExecResult createUnixGroup(String hostname, CreateUnixGroupCommand cmd);

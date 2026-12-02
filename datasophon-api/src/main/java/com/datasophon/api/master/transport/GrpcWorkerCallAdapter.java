@@ -103,6 +103,12 @@ public class GrpcWorkerCallAdapter implements WorkerCallAdapter {
         return client.executeDsUpgrade(hostname, DsCommandDispatchContext.attach(request), deadlineSeconds);
     }
 
+    @Override
+    public DsUpgradeReply inspectDsInstall(String hostname, GenerateServiceConfigCommand command) {
+        DsCommandDispatchContext.attach(command);
+        return client.inspectDsInstall(hostname, command);
+    }
+
     // ─── Phase 3 ──────────────────────────────────────────────────────────────
 
     @Override

@@ -332,6 +332,32 @@ class WorkerCommandClientTest {
         assertThat(reply.getNodeStateJson()).isEqualTo(state);
     }
 
+    @Test
+    void installAdmissionSerializesResolvedConfigSeparatelyAndPreservesExecutionIdentity() throws Exception {
+        GenerateServiceConfigCommand cmd = new GenerateServiceConfigCommand();
+        cmd.setClusterId(5);
+        cmd.setServiceName("DS");
+        cmd.setServiceRoleName("MasterServer");
+        var identity = new com.datasophon.common.model.DsCommandIdentity(5, 17, "upgrade", "command");
+        cmd.setDsCommandIdentity(identity);
+        cmd.setExpectedPackageSha256("a".repeat(64));
+        Generators generator = new Generators();
+        generator.setFilename("env.sh");
+        ServiceConfig config = new ServiceConfig();
+        config.setName("databaseUrl");
+        config.setValue("jdbc:mysql://host/ds");
+        cmd.setCofigFileMap(java.util.Map.of(generator, List.of(config)));
+        fakeService.dsUpgradeReply = DsUpgradeReply.newBuilder().setResult(DsUpgradeResult.SCHEMA_EMPTY).build();
+        assertThat(client.inspectDsInstall(HOSTNAME, cmd).getResult()).isEqualTo(DsUpgradeResult.SCHEMA_EMPTY);
+        ServiceRoleRequest request = fakeService.lastServiceRoleRequest;
+        assertThat(request.getJsonPayload()).doesNotContain("cofigFileMap", "jdbc:mysql");
+        assertThat(MAPPER.readValue(request.getJsonPayload(), GenerateServiceConfigCommand.class).getDsCommandIdentity()).isEqualTo(identity);
+        List<ConfigFileEntry> entries = MAPPER.readValue(request.getConfigMapJson(), new TypeReference<List<ConfigFileEntry>>() {
+        });
+        assertThat(entries.getFirst().getConfigs().getFirst().getValue()).isEqualTo(config.getValue());
+        assertThat(cmd.getCofigFileMap()).hasSize(1);
+    }
+
     // ─── Phase 2: configureServiceRole ───────────────────────────────────────
 
     @Test
@@ -722,6 +748,13 @@ class WorkerCommandClientTest {
             lastServiceRoleRequest = request;
             obs.onNext(serviceRoleResponse != null ? serviceRoleResponse : ExecResultPb.getDefaultInstance());
             obs.onCompleted();
+        }
+
+        @Override
+        public void inspectDsInstall(ServiceRoleRequest request, StreamObserver<DsUpgradeReply> observer) {
+            lastServiceRoleRequest = request;
+            observer.onNext(dsUpgradeReply);
+            observer.onCompleted();
         }
 
         @Override

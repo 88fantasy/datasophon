@@ -211,6 +211,17 @@ public class WorkerCommandClient {
                 .executeDsUpgrade(request);
     }
 
+    public DsUpgradeReply inspectDsInstall(String hostname, GenerateServiceConfigCommand command) {
+        try {
+            ServiceRoleRequest request = ServiceRoleRequest.newBuilder().setServiceName(nullToEmpty(command.getServiceName()))
+                    .setServiceRoleName(nullToEmpty(command.getServiceRoleName())).setJsonPayload(objectMapper.writeValueAsString(command))
+                    .setConfigMapJson(objectMapper.writeValueAsString(ConfigFileEntry.fromMap(command.getCofigFileMap()))).build();
+            return getStub(hostname).withDeadlineAfter(30, TimeUnit.SECONDS).inspectDsInstall(request);
+        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+            throw new IllegalArgumentException("DS install admission configuration could not be serialized");
+        }
+    }
+
     // ─── Phase 3 API ─────────────────────────────────────────────────────────
 
     /** 创建 Unix 组（对应 UnixGroupActor create）。 */
