@@ -93,7 +93,8 @@ public final class DolphinSchedulerRoleStopVerifier {
     }
 
     public static boolean supports(ServiceRoleOperateCommand command) {
-        return command != null && "DS".equals(command.getServiceName()) && role(command.getServiceRoleName()) != null;
+        return command != null && "DS".equalsIgnoreCase(command.getServiceName())
+                && role(command.getServiceRoleName()) != null;
     }
 
     public static ExecResult status(ServiceRoleOperateCommand command, Logger logger) {
@@ -314,14 +315,7 @@ public final class DolphinSchedulerRoleStopVerifier {
         Path process = Path.of("/proc", Long.toString(pid));
         Path roleDir = context.installDir().resolve(context.role().processName()).toRealPath();
         Path startScript = roleDir.resolve("bin/start.sh");
-        if (!Files.isRegularFile(startScript) || Files.isSymbolicLink(startScript)
-                || !startScript.toRealPath().equals(startScript)
-                || !"bash".equals(executableName(process.resolve("exe")))
-                || !process.resolve("cwd").toRealPath().equals(roleDir)) {
-            return null;
-        }
-        List<String> arguments = commandArguments(process.resolve("cmdline"));
-        if (arguments.size() != 2 || !matchesLauncherScript(startScript, arguments.get(1))) {
+        if (!isVerifiedLauncherProcess(process, roleDir, startScript)) {
             return null;
         }
         ProcessHandle child = ProcessHandle.of(jvm.pid()).filter(ProcessHandle::isAlive).orElse(null);
@@ -334,6 +328,18 @@ public final class DolphinSchedulerRoleStopVerifier {
         ProcessIdentity launcher = new ProcessIdentity(pid, started.toEpochMilli());
         return sameProcess(parent, launcher) && sameProcess(child, jvm)
                 && child.parent().map(p -> p.pid() == pid).orElse(false) ? launcher : null;
+    }
+
+    static boolean isVerifiedLauncherProcess(Path process, Path roleDir, Path startScript) throws IOException {
+        Path realRoleDir = roleDir.toRealPath();
+        Path realStartScript = startScript.toRealPath();
+        if (!Files.isRegularFile(realStartScript) || Files.isSymbolicLink(realStartScript)
+                || !"bash".equals(executableName(process.resolve("exe")))
+                || !process.resolve("cwd").toRealPath().equals(realRoleDir)) {
+            return false;
+        }
+        List<String> arguments = commandArguments(process.resolve("cmdline"));
+        return arguments.size() == 2 && matchesLauncherScript(realStartScript, arguments.get(1));
     }
 
     static boolean matchesLauncherScript(Path startScript, String launcherArgument) throws IOException {

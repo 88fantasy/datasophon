@@ -26,6 +26,8 @@ import com.datasophon.common.Constants;
 import com.datasophon.common.command.BaseCommand;
 import com.datasophon.common.command.GenerateServiceConfigCommand;
 import com.datasophon.common.command.InstallServiceRoleCommand;
+import com.datasophon.common.utils.SemanticVersionUtils;
+import com.datasophon.common.utils.Sha256Utils;
 import com.datasophon.grpc.api.DsNodeKind;
 import com.datasophon.grpc.api.DsUpgradeOperation;
 import com.datasophon.grpc.api.DsUpgradeReply;
@@ -49,6 +51,7 @@ import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Properties;
 import java.util.concurrent.Callable;
 import java.util.concurrent.TimeUnit;
@@ -63,38 +66,43 @@ import org.slf4j.LoggerFactory;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 
-/** Performs the DS program-directory transitions for one upgrade attempt. */
-public final class DsNodeDeployment {
+/** Performs bounded program-directory transitions for one physical-service upgrade attempt. */
+public final class ServiceNodeDeployment {
 
-    public static final String OWNER_MARKER = ".datasophon-ds-upgrade-owner";
+    public static final String OWNER_MARKER = ".datasophon-upgrade-owner";
+    static final String LEGACY_OWNER_MARKER = ".datasophon-ds-upgrade-owner";
+    static final String STATE_DIRECTORY = ".datasophon-node-deployments";
+    static final String LEGACY_STATE_DIRECTORY = ".ds-node-deployments";
 
-    private static final Logger LOG = LoggerFactory.getLogger(DsNodeDeployment.class);
+    private static final String DEFAULT_SERVICE_NAME = "DS";
     private static final ObjectMapper NODE_STATE_MAPPER = new ObjectMapper();
     private static final ReentrantLock NODE_OPERATION_LOCK = new ReentrantLock();
-    private static final String STATE_DIRECTORY = ".ds-node-deployments";
     private static final String STATE_KEY = "state";
     private static final String RESERVED = "RESERVED";
     private static final String INSTALLED = "INSTALLED";
     private static final Pattern COMPONENT = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._-]{0,254}");
-    private static final Pattern VERSION = Pattern.compile("[0-9]+\\.[0-9]+\\.[0-9]+");
-    private static final Pattern SHA256 = Pattern.compile("(?i)[0-9a-f]{64}");
     private static final Pattern VERSION_IN_DIRECTORY = Pattern.compile("(?:^|[-._])([0-9]+\\.[0-9]+\\.[0-9]+)(?:-bin)?$");
 
     private final Path installRoot;
 
-    public DsNodeDeployment() {
+    public ServiceNodeDeployment() {
         this(Paths.get(Constants.INSTALL_PATH));
     }
 
-    DsNodeDeployment(Path installRoot) {
+    ServiceNodeDeployment(Path installRoot) {
         this.installRoot = installRoot.toAbsolutePath().normalize();
     }
 
     public DsUpgradeReply execute(DsUpgradeRequest request) {
-        return execute(request, () -> false);
+        return execute(request, LoggerFactory.getLogger(ServiceNodeDeployment.class), () -> false);
     }
 
     public DsUpgradeReply execute(DsUpgradeRequest request, BooleanSupplier cancelled) {
+        return execute(request, LoggerFactory.getLogger(ServiceNodeDeployment.class), cancelled);
+    }
+
+    public DsUpgradeReply execute(DsUpgradeRequest request, Logger logger, BooleanSupplier cancelled) {
+        Logger effectiveLogger = logger != null ? logger : LoggerFactory.getLogger(ServiceNodeDeployment.class);
         String upgradeId = request == null ? "" : request.getUpgradeId();
         String sha256 = request == null ? "" : request.getTargetPackageSha256();
         try {
@@ -119,14 +127,15 @@ public final class DsNodeDeployment {
         } catch (RejectedException e) {
             return reply(DsUpgradeResult.REJECTED, upgradeId, sha256, e.getMessage());
         } catch (Exception e) {
-            LOG.error("DS node deployment result is indeterminate for upgrade {}: {}", upgradeId, e.getMessage(), e);
+            effectiveLogger.error("Service node deployment result is indeterminate for upgrade {}: {}",
+                    upgradeId, e.getMessage(), e);
             return reply(DsUpgradeResult.INDETERMINATE, upgradeId, sha256, "节点目录操作结果不确定：" + e.getMessage());
         }
     }
 
     private DsUpgradeReply inspect(RequestData data) throws IOException, RejectedException {
-        Path state = stateFile(data.upgradeId);
-        if (Files.notExists(state, LinkOption.NOFOLLOW_LINKS)) {
+        Path state = existingStateFile(data.upgradeId);
+        if (state == null) {
             Record pristine = plan(data);
             return nodeReply(DsUpgradeResult.NODE_UNTOUCHED, data.upgradeId, data.sha256, "节点仍保持原状，未重放 PREPARE", pristine);
         }
@@ -163,20 +172,26 @@ public final class DsNodeDeployment {
         if (identity == null || command.getUpgradeId() != null) {
             return withUpgradeOwnership(command, action);
         }
-        if (!"DS".equals(command.getServiceName()) || !java.util.Objects.equals(command.getClusterId(), identity.clusterId())) {
+        if (command.getServiceName() == null || command.getServiceName().isBlank()
+                || !Objects.equals(command.getClusterId(), identity.clusterId())) {
             throw new RejectedException("源角色状态请求与执行身份不匹配");
         }
         return withNodeOperationLock(installRoot, () -> {
-            Path state = stateFile(identity.upgradeId());
+            Path state = existingStateFile(identity.upgradeId());
             String original = command.getDecompressPackageName();
-            if (Files.notExists(state, LinkOption.NOFOLLOW_LINKS)) {
+            if (state == null) {
                 return action.call();
             }
             Record record = readRecord(state);
-            DsUpgradeRequest source = DsUpgradeRequest.newBuilder().setUpgradeId(identity.upgradeId())
-                    .setClusterId(identity.clusterId()).setServiceInstanceId(identity.serviceInstanceId())
-                    .setCurrentInstallDir(original).setSourceProgramVersion(record.sourceProgramVersion)
-                    .setTargetPackageSha256(record.sha256).build();
+            DsUpgradeRequest source = DsUpgradeRequest.newBuilder()
+                    .setServiceName(normalizeServiceName(command.getServiceName()))
+                    .setUpgradeId(identity.upgradeId())
+                    .setClusterId(identity.clusterId())
+                    .setServiceInstanceId(identity.serviceInstanceId())
+                    .setCurrentInstallDir(original == null ? "" : original)
+                    .setSourceProgramVersion(record.sourceProgramVersion)
+                    .setTargetPackageSha256(record.sha256)
+                    .build();
             DsUpgradeRequest resolved = resolveInspectionSource(source);
             command.setDecompressPackageName(resolved.getCurrentInstallDir());
             try {
@@ -189,10 +204,9 @@ public final class DsNodeDeployment {
 
     /** Resolves and uses the original program directory under the same lock as prepare and restore. */
     public <T> T withInspectionSource(DsUpgradeRequest request, Function<DsUpgradeRequest, T> action) throws Exception {
-        if ((request.getOperation() != DsUpgradeOperation.INSPECT_SCHEMA
+        if (request.getOperation() != DsUpgradeOperation.INSPECT_SCHEMA
                 && request.getOperation() != DsUpgradeOperation.VERIFY_MIGRATION_QUIESCENCE
-                && request.getOperation() != DsUpgradeOperation.MIGRATE_SCHEMA)
-                || request.getExpectedSchemaFingerprint().isBlank()) {
+                && request.getOperation() != DsUpgradeOperation.MIGRATE_SCHEMA) {
             return action.apply(request);
         }
         if (!COMPONENT.matcher(request.getUpgradeId()).matches()) {
@@ -202,8 +216,8 @@ public final class DsNodeDeployment {
     }
 
     private DsUpgradeRequest resolveInspectionSource(DsUpgradeRequest request) throws IOException, RejectedException {
-        Path statePath = stateFile(request.getUpgradeId());
-        if (Files.notExists(statePath, LinkOption.NOFOLLOW_LINKS)) {
+        Path statePath = existingStateFile(request.getUpgradeId());
+        if (statePath == null) {
             return request;
         }
         if (!Files.isRegularFile(statePath, LinkOption.NOFOLLOW_LINKS)) {
@@ -213,7 +227,9 @@ public final class DsNodeDeployment {
         if (record.nodeKind != DsNodeKind.EXISTING) {
             throw new RejectedException("新增节点没有旧程序目录可供 schema 检查");
         }
+        String requestedService = normalizeServiceName(request.getServiceName());
         if (!record.upgradeId.equals(request.getUpgradeId())
+                || !record.serviceName.equalsIgnoreCase(requestedService)
                 || record.clusterId != request.getClusterId()
                 || record.serviceInstanceId != request.getServiceInstanceId()
                 || !record.currentInstallDir.equals(request.getCurrentInstallDir())
@@ -231,10 +247,14 @@ public final class DsNodeDeployment {
             }
             inspectionSource = retained;
         }
-        if (!record.sourceFileKey.equals(readSourceFileKey(inspectionSource))) {
-            throw new RejectedException("旧程序目录身份与 PREPARE 日志不一致");
+        try {
+            requireSourceIdentity(inspectionSource, record);
+        } catch (IOException e) {
+            throw new RejectedException(e.getMessage());
         }
-        return inspectionSource.equals(source) ? request : request.toBuilder().setCurrentInstallDir(record.previousInstallDir).build();
+        return inspectionSource.equals(source)
+                ? request
+                : request.toBuilder().setCurrentInstallDir(record.previousInstallDir).build();
     }
 
     /** Runs an upgrade role command under the node lock after rechecking target ownership. */
@@ -257,7 +277,7 @@ public final class DsNodeDeployment {
         Path root = Paths.get(Constants.INSTALL_PATH);
         return withCommandOwnership(root, command.getServiceName(), command.getUpgradeId(),
                 command.getExpectedPackageSha256(), command.getDecompressPackageName(), true, () -> {
-                    if (!java.util.Objects.equals(command.getNormalPkgDir(), command.getDecompressPackageName())) {
+                    if (!Objects.equals(command.getNormalPkgDir(), command.getDecompressPackageName())) {
                         rejectMissingUpgradeIdForAttempt(root, command.getServiceName(), command.getUpgradeId(),
                                 command.getExpectedPackageSha256(), command.getNormalPkgDir());
                     }
@@ -291,7 +311,12 @@ public final class DsNodeDeployment {
                                               String targetInstallDir, boolean allowReserved, Callable<T> action) throws Exception {
         root = root.toAbsolutePath().normalize();
         if (upgradeId == null || upgradeId.isBlank()) {
-            if (!"DS".equalsIgnoreCase(serviceName)) {
+            boolean hasPinnedSha = sha256 != null && !sha256.isBlank();
+            boolean hasTargetDir = targetInstallDir != null && !targetInstallDir.isBlank();
+            if (!hasPinnedSha && !hasTargetDir && !DEFAULT_SERVICE_NAME.equalsIgnoreCase(serviceName)) {
+                return action.call();
+            }
+            if (!Files.isDirectory(root) && !hasPinnedSha && !DEFAULT_SERVICE_NAME.equalsIgnoreCase(serviceName)) {
                 return action.call();
             }
             Path operationRoot = root;
@@ -305,11 +330,11 @@ public final class DsNodeDeployment {
 
     static <T> T withNodeOperationLock(Path root, Callable<T> action) throws Exception {
         if (action == null) {
-            throw new IllegalArgumentException("DS 节点操作不能为空");
+            throw new IllegalArgumentException("节点操作不能为空");
         }
         root = root.toAbsolutePath().normalize();
         if (!Files.isDirectory(root)) {
-            throw new RejectedException("Worker 安装根目录不存在，拒绝执行 DS 节点操作");
+            throw new RejectedException("Worker 安装根目录不存在，拒绝执行节点操作");
         }
         Path stateDirectory = root.resolve(STATE_DIRECTORY);
         Files.createDirectories(stateDirectory);
@@ -318,7 +343,7 @@ public final class DsNodeDeployment {
         }
         Path lockPath = stateDirectory.resolve("operation.lock");
         if (!NODE_OPERATION_LOCK.tryLock(5, TimeUnit.SECONDS)) {
-            throw new RejectedException("DS 节点有操作正在执行，请稍后重试");
+            throw new RejectedException("节点有操作正在执行，请稍后重试");
         }
         try {
             try (
@@ -328,10 +353,10 @@ public final class DsNodeDeployment {
                 try {
                     fileLock = lockChannel.tryLock();
                 } catch (OverlappingFileLockException e) {
-                    throw new RejectedException("DS 节点有操作正在执行，请稍后重试");
+                    throw new RejectedException("节点有操作正在执行，请稍后重试");
                 }
                 if (fileLock == null) {
-                    throw new RejectedException("DS 节点有操作正在执行，请稍后重试");
+                    throw new RejectedException("节点有操作正在执行，请稍后重试");
                 }
                 try (fileLock) {
                     return action.call();
@@ -350,14 +375,13 @@ public final class DsNodeDeployment {
         if (upgradeId == null || upgradeId.isBlank()) {
             return action.call();
         }
-        if (!COMPONENT.matcher(upgradeId).matches() || sha256 == null || !SHA256.matcher(sha256).matches()
+        if (!COMPONENT.matcher(upgradeId).matches() || !Sha256Utils.isValidHex(sha256)
                 || targetInstallDir == null || !COMPONENT.matcher(targetInstallDir).matches()) {
             throw new IllegalArgumentException("升级 ID、制品摘要或目标目录无效");
         }
         root = root.toAbsolutePath().normalize();
-        Path stateDirectory = root.resolve(STATE_DIRECTORY);
-        if (!Files.isDirectory(stateDirectory) || Files.isSymbolicLink(stateDirectory)) {
-            throw new IllegalStateException("DS 节点部署日志目录不可用，拒绝升级角色操作");
+        if (!usableStateDirectoryExists(root)) {
+            throw new IllegalStateException("节点部署日志目录不可用，拒绝升级角色操作");
         }
         Path target = root.resolve(targetInstallDir).normalize();
         if (!root.equals(target.getParent())) {
@@ -365,13 +389,13 @@ public final class DsNodeDeployment {
         }
         Path operationRoot = root;
         return withNodeOperationLock(operationRoot, () -> {
-            DsNodeDeployment deployment = new DsNodeDeployment(operationRoot);
+            ServiceNodeDeployment deployment = new ServiceNodeDeployment(operationRoot);
             if (!deployment.matchesOwner(target, upgradeId, sha256)) {
-                throw new IllegalStateException("DS 目标目录不属于当前升级尝试，拒绝迟到的角色操作");
+                throw new IllegalStateException("目标目录不属于当前升级尝试，拒绝迟到的角色操作");
             }
             String state = deployment.ownerState(target);
             if (!INSTALLED.equals(state) && !(allowReserved && RESERVED.equals(state))) {
-                throw new IllegalStateException("DS 目标目录尚未完成预留，拒绝角色操作");
+                throw new IllegalStateException("目标目录尚未完成预留或状态无效，拒绝角色操作");
             }
             return action.call();
         });
@@ -379,7 +403,7 @@ public final class DsNodeDeployment {
 
     public static void rejectMissingUpgradeIdForAttempt(Path root, String serviceName, String upgradeId, String sha256,
                                                         String targetInstallDir) throws IOException {
-        if (!"DS".equalsIgnoreCase(serviceName) || (upgradeId != null && !upgradeId.isBlank())) {
+        if (upgradeId != null && !upgradeId.isBlank()) {
             return;
         }
         boolean pinned = sha256 != null && !sha256.isBlank();
@@ -387,26 +411,39 @@ public final class DsNodeDeployment {
             return;
         }
         if (targetInstallDir == null || !COMPONENT.matcher(targetInstallDir).matches()) {
-            throw new IllegalArgumentException("DS 操作必须提供合法目标目录");
+            throw new IllegalArgumentException("节点操作必须提供合法目标目录");
         }
         Path normalizedRoot = root.toAbsolutePath().normalize();
         Path target = normalizedRoot.resolve(targetInstallDir).normalize();
         if (!normalizedRoot.equals(target.getParent())) {
             throw new IllegalArgumentException("目标程序目录超出 Worker 安装根目录");
         }
-        Path marker = target.resolve(OWNER_MARKER);
-        if (Files.notExists(marker, LinkOption.NOFOLLOW_LINKS)) {
+        Path marker = resolveExistingOwnerMarker(target);
+        if (marker == null) {
             return;
         }
         Path actualTarget = target.toRealPath();
-        if (pinned || !normalizedRoot.toRealPath().equals(actualTarget.getParent())
-                || !INSTALLED.equals(getTargetOwnerState(actualTarget))) {
-            throw new IllegalStateException("DS 目标目录带有升级尝试归属，当前命令缺少 upgradeId");
+        if (pinned || !normalizedRoot.toRealPath().equals(actualTarget.getParent())) {
+            throw new IllegalStateException("目标目录带有升级尝试归属，当前命令缺少 upgradeId");
+        }
+        Properties ownerProps = new ServiceNodeDeployment(normalizedRoot).readOwner(actualTarget);
+        String state = ownerProps.getProperty(STATE_KEY, "");
+        if (!INSTALLED.equals(state)) {
+            throw new IllegalStateException("目标目录带有升级尝试归属，当前命令缺少 upgradeId");
+        }
+        String recordedService = ownerProps.getProperty("serviceName", "");
+        if (!recordedService.isBlank() && serviceName != null && !serviceName.isBlank()
+                && !recordedService.equalsIgnoreCase(serviceName.trim())) {
+            throw new IllegalStateException("目标目录所属服务与当前命令不一致");
         }
     }
 
     private DsUpgradeReply prepare(RequestData data) throws IOException, RejectedException {
         Path stateFile = stateFile(data.upgradeId);
+        Path existing = existingStateFile(data.upgradeId);
+        if (existing != null) {
+            stateFile = existing;
+        }
         Record record;
         boolean newPlan = false;
         if (Files.exists(stateFile)) {
@@ -439,8 +476,8 @@ public final class DsNodeDeployment {
     }
 
     private DsUpgradeReply restore(RequestData data) throws IOException, RejectedException {
-        Path stateFile = stateFile(data.upgradeId);
-        if (!Files.exists(stateFile)) {
+        Path stateFile = existingStateFile(data.upgradeId);
+        if (stateFile == null) {
             throw new RejectedException("没有该升级尝试的本地 PREPARE 日志");
         }
         Record record = readRecord(stateFile);
@@ -513,6 +550,7 @@ public final class DsNodeDeployment {
         }
 
         Record record = new Record();
+        record.serviceName = data.serviceName;
         record.upgradeId = data.upgradeId;
         record.clusterId = data.clusterId;
         record.serviceInstanceId = data.serviceInstanceId;
@@ -542,7 +580,7 @@ public final class DsNodeDeployment {
 
     private void reserveTarget(Record record, Path stateFile, boolean newPlan) throws IOException, RejectedException {
         Path target = child(record.targetInstallDir);
-        if (Files.exists(target, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+        if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
             if (matchesOwner(target, record.upgradeId, record.sha256)) {
                 String targetFileKey = fileKey(target);
                 if (!record.targetFileKey.isEmpty() && !record.targetFileKey.equals(targetFileKey)) {
@@ -611,8 +649,8 @@ public final class DsNodeDeployment {
             return;
         }
 
-        boolean sourceExists = Files.exists(source, java.nio.file.LinkOption.NOFOLLOW_LINKS);
-        boolean previousExists = Files.exists(previous, java.nio.file.LinkOption.NOFOLLOW_LINKS);
+        boolean sourceExists = Files.exists(source, LinkOption.NOFOLLOW_LINKS);
+        boolean previousExists = Files.exists(previous, LinkOption.NOFOLLOW_LINKS);
         if (sourceExists && !previousExists) {
             requireSourceIdentity(source, record);
             Files.move(source, previous, StandardCopyOption.ATOMIC_MOVE);
@@ -636,7 +674,7 @@ public final class DsNodeDeployment {
             return;
         }
         Path link = child(record.stableLink);
-        if (Files.exists(link, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+        if (Files.exists(link, LinkOption.NOFOLLOW_LINKS)) {
             if (!Files.isSymbolicLink(link)
                     || !Files.readSymbolicLink(link).toString().equals(record.originalLinkTarget)) {
                 throw new IOException("稳定软链在 PREPARE 期间发生变化，拒绝删除");
@@ -655,7 +693,7 @@ public final class DsNodeDeployment {
         if (record.targetFileKey.isEmpty() || !record.targetFileKey.equals(fileKey(target))) {
             throw new IOException("PREPARE 目标目录身份与升级日志不一致");
         }
-        if (Files.exists(child(record.stableLink), java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+        if (Files.exists(child(record.stableLink), LinkOption.NOFOLLOW_LINKS)) {
             throw new IOException("PREPARE 后稳定软链仍存在");
         }
         if (record.nodeKind == DsNodeKind.EXISTING) {
@@ -693,7 +731,7 @@ public final class DsNodeDeployment {
 
     private void verifyTargetOwnershipIfPresent(Record record) throws IOException {
         Path target = child(record.targetInstallDir);
-        if (Files.exists(target, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+        if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
             boolean markerMatches = matchesOwner(target, record.upgradeId, record.sha256);
             boolean directoryMatches = !record.targetFileKey.isEmpty() && record.targetFileKey.equals(fileKey(target));
             boolean knownEmptyReservation = (isRestorePhase(record.phase) || "TARGET_DIRECTORY_CREATED".equals(record.phase))
@@ -718,8 +756,8 @@ public final class DsNodeDeployment {
             return;
         }
 
-        boolean sourceExists = Files.exists(source, java.nio.file.LinkOption.NOFOLLOW_LINKS);
-        boolean previousExists = Files.exists(previous, java.nio.file.LinkOption.NOFOLLOW_LINKS);
+        boolean sourceExists = Files.exists(source, LinkOption.NOFOLLOW_LINKS);
+        boolean previousExists = Files.exists(previous, LinkOption.NOFOLLOW_LINKS);
         if (!sourceExists && previousExists) {
             requireSourceIdentity(previous, record);
             Files.move(previous, source, StandardCopyOption.ATOMIC_MOVE);
@@ -752,7 +790,7 @@ public final class DsNodeDeployment {
         }
         Path source = child(record.currentInstallDir);
         Path target = child(record.targetInstallDir);
-        if (Files.exists(link, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+        if (Files.exists(link, LinkOption.NOFOLLOW_LINKS)) {
             if (!Files.isSymbolicLink(link)) {
                 throw new IOException("稳定软链路径被非软链对象占用，拒绝覆盖");
             }
@@ -778,7 +816,7 @@ public final class DsNodeDeployment {
             return;
         }
         Path target = child(record.targetInstallDir);
-        if (!Files.exists(target, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+        if (!Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
             return;
         }
         boolean markerMatches = matchesOwner(target, record.upgradeId, record.sha256);
@@ -795,6 +833,7 @@ public final class DsNodeDeployment {
 
     private void assertSameAttempt(Record record, RequestData data) throws RejectedException {
         if (!record.upgradeId.equals(data.upgradeId)
+                || !record.serviceName.equalsIgnoreCase(data.serviceName)
                 || record.clusterId != data.clusterId
                 || record.serviceInstanceId != data.serviceInstanceId
                 || record.nodeKind != data.nodeKind
@@ -814,7 +853,14 @@ public final class DsNodeDeployment {
         DsUpgradeOperation operation = request.getOperation();
         if (operation != DsUpgradeOperation.PREPARE_NODE && operation != DsUpgradeOperation.RESTORE_NODE
                 && operation != DsUpgradeOperation.INSPECT_NODE) {
-            throw new RejectedException("DsNodeDeployment 只处理 PREPARE_NODE、RESTORE_NODE 和 INSPECT_NODE");
+            throw new RejectedException("ServiceNodeDeployment 只处理 PREPARE_NODE、RESTORE_NODE 和 INSPECT_NODE");
+        }
+        String rawServiceName = request.getServiceName();
+        String serviceName;
+        if (rawServiceName == null || rawServiceName.isBlank()) {
+            serviceName = DEFAULT_SERVICE_NAME;
+        } else {
+            serviceName = requireComponent(rawServiceName.trim(), "service_name");
         }
         String upgradeId = request.getUpgradeId();
         if (upgradeId.isBlank() || !COMPONENT.matcher(upgradeId).matches()) {
@@ -852,15 +898,15 @@ public final class DsNodeDeployment {
             throw new RejectedException("旧目录、目标目录和稳定软链必须使用不同单段名称");
         }
         String version = request.getSourceProgramVersion();
-        if (!VERSION.matcher(version).matches()) {
+        if (!SemanticVersionUtils.isValid(version)) {
             throw new RejectedException("source_program_version 必须是已核实的三段数字版本");
         }
         String sha256 = request.getTargetPackageSha256();
-        if (!SHA256.matcher(sha256).matches()) {
+        if (!Sha256Utils.isValidHex(sha256)) {
             throw new RejectedException("target_package_sha256 必须是 64 位十六进制摘要");
         }
-        return new RequestData(operation, upgradeId, request.getClusterId(), request.getServiceInstanceId(), nodeKind, current,
-                target, link, version, sha256.toLowerCase(java.util.Locale.ROOT));
+        return new RequestData(operation, serviceName, upgradeId, request.getClusterId(), request.getServiceInstanceId(),
+                nodeKind, current, target, link, version, Sha256Utils.normalizeHex(sha256));
     }
 
     private String requireComponent(String name, String fieldName) throws RejectedException {
@@ -880,6 +926,24 @@ public final class DsNodeDeployment {
 
     private Path stateFile(String upgradeId) {
         return installRoot.resolve(STATE_DIRECTORY).resolve(upgradeId + ".properties");
+    }
+
+    private Path existingStateFile(String upgradeId) {
+        Path primary = stateFile(upgradeId);
+        if (Files.exists(primary, LinkOption.NOFOLLOW_LINKS)) {
+            return primary;
+        }
+        Path legacy = installRoot.resolve(LEGACY_STATE_DIRECTORY).resolve(upgradeId + ".properties");
+        return Files.exists(legacy, LinkOption.NOFOLLOW_LINKS) ? legacy : null;
+    }
+
+    private static boolean usableStateDirectoryExists(Path root) {
+        Path primary = root.resolve(STATE_DIRECTORY);
+        if (Files.isDirectory(primary) && !Files.isSymbolicLink(primary)) {
+            return true;
+        }
+        Path legacy = root.resolve(LEGACY_STATE_DIRECTORY);
+        return Files.isDirectory(legacy) && !Files.isSymbolicLink(legacy);
     }
 
     private Path resolveLinkTarget(Path link, Path target) {
@@ -907,8 +971,8 @@ public final class DsNodeDeployment {
         if (!Files.isDirectory(directory) || Files.isSymbolicLink(directory)) {
             return false;
         }
-        Path marker = directory.resolve(OWNER_MARKER);
-        if (!Files.isRegularFile(marker) || Files.isSymbolicLink(marker)) {
+        Path marker = resolveExistingOwnerMarker(directory);
+        if (marker == null) {
             return false;
         }
         Properties properties = new Properties();
@@ -925,9 +989,11 @@ public final class DsNodeDeployment {
     }
 
     private Properties readOwner(Path directory) throws IOException {
-        Path marker = directory.resolve(OWNER_MARKER);
-        if (!Files.isDirectory(directory) || Files.isSymbolicLink(directory)
-                || !Files.isRegularFile(marker) || Files.isSymbolicLink(marker)) {
+        if (!Files.isDirectory(directory) || Files.isSymbolicLink(directory)) {
+            throw new IOException("目标目录所有权标记不存在或不是普通文件");
+        }
+        Path marker = resolveExistingOwnerMarker(directory);
+        if (marker == null) {
             throw new IOException("目标目录所有权标记不存在或不是普通文件");
         }
         Properties properties = new Properties();
@@ -937,8 +1003,21 @@ public final class DsNodeDeployment {
         return properties;
     }
 
+    private static Path resolveExistingOwnerMarker(Path directory) {
+        Path primary = directory.resolve(OWNER_MARKER);
+        if (Files.isRegularFile(primary, LinkOption.NOFOLLOW_LINKS)) {
+            return primary;
+        }
+        Path legacy = directory.resolve(LEGACY_OWNER_MARKER);
+        if (Files.isRegularFile(legacy, LinkOption.NOFOLLOW_LINKS)) {
+            return legacy;
+        }
+        return null;
+    }
+
     private void writeOwner(Path directory, Record record, String state) throws IOException {
         Properties properties = new Properties();
+        properties.setProperty("serviceName", record.serviceName);
         properties.setProperty("upgradeId", record.upgradeId);
         properties.setProperty("clusterId", Integer.toString(record.clusterId));
         properties.setProperty("serviceInstanceId", Integer.toString(record.serviceInstanceId));
@@ -949,25 +1028,28 @@ public final class DsNodeDeployment {
     }
 
     public static boolean isOwnedTarget(Path directory, String upgradeId, String sha256) throws IOException {
-        return new DsNodeDeployment(directory.getParent()).matchesOwner(directory, upgradeId, sha256);
+        return new ServiceNodeDeployment(directory.getParent()).matchesOwner(directory, upgradeId, sha256);
     }
 
     public static String getTargetOwnerState(Path directory) throws IOException {
-        return new DsNodeDeployment(directory.getParent()).ownerState(directory);
+        return new ServiceNodeDeployment(directory.getParent()).ownerState(directory);
     }
 
     public static void markTargetInstalled(Path directory, String upgradeId, String sha256) throws IOException {
-        DsNodeDeployment deployment = new DsNodeDeployment(directory.getParent());
+        ServiceNodeDeployment deployment = new ServiceNodeDeployment(directory.getParent());
         if (!deployment.matchesOwner(directory, upgradeId, sha256)) {
             throw new IOException("正式安装目标不属于该升级尝试");
         }
+        Path marker = resolveExistingOwnerMarker(directory);
         Properties properties = deployment.readOwner(directory);
         properties.setProperty(STATE_KEY, INSTALLED);
-        writePropertiesAtomically(directory.resolve(OWNER_MARKER), properties);
+        writePropertiesAtomically(marker != null ? marker : directory.resolve(OWNER_MARKER), properties);
     }
 
     private void writeRecord(Path path, Record record) throws IOException {
+        Files.createDirectories(path.getParent());
         Properties properties = new Properties();
+        properties.setProperty("serviceName", record.serviceName);
         properties.setProperty("upgradeId", record.upgradeId);
         properties.setProperty("clusterId", Integer.toString(record.clusterId));
         properties.setProperty("serviceInstanceId", Integer.toString(record.serviceInstanceId));
@@ -996,6 +1078,10 @@ public final class DsNodeDeployment {
             properties.load(input);
         }
         Record record = new Record();
+        String storedServiceName = properties.getProperty("serviceName");
+        record.serviceName = storedServiceName == null || storedServiceName.isBlank()
+                ? DEFAULT_SERVICE_NAME
+                : storedServiceName.trim();
         record.upgradeId = requiredProperty(properties, "upgradeId");
         record.clusterId = Integer.parseInt(requiredProperty(properties, "clusterId"));
         record.serviceInstanceId = Integer.parseInt(requiredProperty(properties, "serviceInstanceId"));
@@ -1026,17 +1112,21 @@ public final class DsNodeDeployment {
         record.targetWasAbsent = Boolean.parseBoolean(requiredProperty(properties, "targetWasAbsent"));
         record.targetFileKey = properties.getProperty("targetFileKey", "");
         record.phase = requiredProperty(properties, "phase");
-        if (!COMPONENT.matcher(record.upgradeId).matches()
+        if (!COMPONENT.matcher(record.serviceName).matches()
+                || !COMPONENT.matcher(record.upgradeId).matches()
                 || !COMPONENT.matcher(record.targetInstallDir).matches()
                 || !COMPONENT.matcher(record.stableLink).matches()
-                || !VERSION.matcher(record.sourceProgramVersion).matches()
-                || !SHA256.matcher(record.sha256).matches()
+                || record.stableLink.equals(record.targetInstallDir)
+                || !SemanticVersionUtils.isValid(record.sourceProgramVersion)
+                || !Sha256Utils.isValidHex(record.sha256)
                 || !isKnownPhase(record.phase) || !record.targetWasAbsent) {
             throw new IOException("升级日志路径或身份字段无效");
         }
         if (record.nodeKind == DsNodeKind.EXISTING) {
             if (!COMPONENT.matcher(record.currentInstallDir).matches()
                     || !COMPONENT.matcher(record.previousInstallDir).matches()
+                    || record.currentInstallDir.equals(record.targetInstallDir)
+                    || record.stableLink.equals(record.currentInstallDir)
                     || !record.sourceExisted || !record.stableLinkExisted || record.sourceFileKey.isBlank()
                     || record.originalLinkTarget.isBlank()
                     || !resolveLinkTarget(child(record.stableLink), Paths.get(record.originalLinkTarget))
@@ -1060,6 +1150,10 @@ public final class DsNodeDeployment {
             record.nodeStateJson = persistedNodeState;
         }
         return record;
+    }
+
+    private static String normalizeServiceName(String raw) {
+        return raw == null || raw.isBlank() ? DEFAULT_SERVICE_NAME : raw.trim();
     }
 
     private boolean parseBoolean(Properties properties, String key, boolean legacyDefault) throws IOException {
@@ -1090,7 +1184,7 @@ public final class DsNodeDeployment {
         try {
             try (FileChannel channel = FileChannel.open(temporary, StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING)) {
                 java.io.ByteArrayOutputStream output = new java.io.ByteArrayOutputStream();
-                properties.store(output, "Datasophon DS node deployment state");
+                properties.store(output, "Datasophon service node deployment state");
                 ByteBuffer buffer = ByteBuffer.wrap(output.toByteArray());
                 while (buffer.hasRemaining()) {
                     channel.write(buffer);
@@ -1105,10 +1199,11 @@ public final class DsNodeDeployment {
 
     private void deleteContentsKeepingOwnerMarker(Path directory) throws IOException {
         Path marker = directory.resolve(OWNER_MARKER);
+        Path legacyMarker = directory.resolve(LEGACY_OWNER_MARKER);
         Files.walkFileTree(directory, new SimpleFileVisitor<>() {
             @Override
             public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) throws IOException {
-                if (!file.equals(marker)) {
+                if (!file.equals(marker) && !file.equals(legacyMarker)) {
                     Files.delete(file);
                 }
                 return FileVisitResult.CONTINUE;
@@ -1125,7 +1220,8 @@ public final class DsNodeDeployment {
                 return FileVisitResult.CONTINUE;
             }
         });
-        Files.delete(marker);
+        Files.deleteIfExists(marker);
+        Files.deleteIfExists(legacyMarker);
         Files.delete(directory);
     }
 
@@ -1192,6 +1288,7 @@ public final class DsNodeDeployment {
 
     private static final class RequestData {
         private final DsUpgradeOperation operation;
+        private final String serviceName;
         private final String upgradeId;
         private final int clusterId;
         private final int serviceInstanceId;
@@ -1202,9 +1299,11 @@ public final class DsNodeDeployment {
         private final String sourceProgramVersion;
         private final String sha256;
 
-        private RequestData(DsUpgradeOperation operation, String upgradeId, int clusterId, int serviceInstanceId, DsNodeKind nodeKind,
-                            String currentInstallDir, String targetInstallDir, String stableLink, String sourceProgramVersion, String sha256) {
+        private RequestData(DsUpgradeOperation operation, String serviceName, String upgradeId, int clusterId,
+                            int serviceInstanceId, DsNodeKind nodeKind, String currentInstallDir,
+                            String targetInstallDir, String stableLink, String sourceProgramVersion, String sha256) {
             this.operation = operation;
+            this.serviceName = serviceName;
             this.upgradeId = upgradeId;
             this.clusterId = clusterId;
             this.serviceInstanceId = serviceInstanceId;
@@ -1218,6 +1317,7 @@ public final class DsNodeDeployment {
     }
 
     private static final class Record {
+        private String serviceName;
         private String upgradeId;
         private int clusterId;
         private int serviceInstanceId;

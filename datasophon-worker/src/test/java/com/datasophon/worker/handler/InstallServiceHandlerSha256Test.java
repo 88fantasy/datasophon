@@ -35,7 +35,7 @@ import com.datasophon.common.storage.PackageStorage;
 import com.datasophon.common.storage.StorageUtils;
 import com.datasophon.common.storage.vo.DownloadResult;
 import com.datasophon.common.utils.ExecResult;
-import com.datasophon.worker.strategy.DsNodeDeployment;
+import com.datasophon.worker.strategy.ServiceNodeDeployment;
 
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
@@ -100,7 +100,7 @@ class InstallServiceHandlerSha256Test {
     void rejectsOrdinaryInstallIntoReservedDirectoryBeforeDownload() throws Exception {
         Path installRoot = Files.createDirectories(Path.of(Constants.INSTALL_PATH));
         Path target = Files.createTempDirectory(installRoot, "reserved-install-");
-        Path marker = target.resolve(DsNodeDeployment.OWNER_MARKER);
+        Path marker = target.resolve(ServiceNodeDeployment.OWNER_MARKER);
         try {
             Files.writeString(marker, "state=RESERVED\n");
             InstallServiceRoleCommand command = command(null);
@@ -118,6 +118,36 @@ class InstallServiceHandlerSha256Test {
             assertThat(decompressed).isFalse();
             verifyNoInteractions(storage);
             assertThat(Files.readString(marker)).isEqualTo("state=RESERVED\n");
+        } finally {
+            Files.deleteIfExists(marker);
+            Files.deleteIfExists(target);
+        }
+    }
+
+    @Test
+    void rejectsNonDsOrdinaryInstallIntoReservedDirectoryBeforeDownload() throws Exception {
+        Path installRoot = Files.createDirectories(Path.of(Constants.INSTALL_PATH));
+        Path target = Files.createTempDirectory(installRoot, "reserved-spark-install-");
+        Path marker = target.resolve(ServiceNodeDeployment.OWNER_MARKER);
+        try {
+            Files.writeString(marker, "serviceName=SPARK\nstate=RESERVED\n");
+            InstallServiceRoleCommand command = command(null);
+            command.setServiceName("SPARK");
+            command.setServiceRoleName("SparkThriftServer");
+            command.setNormalPkgDir(target.getFileName().toString());
+            command.setDecompressPackageName(command.getNormalPkgDir());
+            PackageStorage storage = storageReturning(packageFile());
+            AtomicBoolean decompressed = new AtomicBoolean();
+            RecordingInstallHandler handler = new RecordingInstallHandler(decompressed);
+            handler.init(command);
+
+            ExecResult result = install(handler, command, storage);
+
+            assertThat(result.isSuccess()).isFalse();
+            assertThat(result.getExecOut()).contains("缺少 upgradeId");
+            assertThat(decompressed).isFalse();
+            verifyNoInteractions(storage);
+            assertThat(Files.readString(marker)).contains("state=RESERVED");
         } finally {
             Files.deleteIfExists(marker);
             Files.deleteIfExists(target);

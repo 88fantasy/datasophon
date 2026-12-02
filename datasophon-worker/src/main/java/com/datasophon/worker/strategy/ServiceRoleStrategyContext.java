@@ -63,6 +63,9 @@ public class ServiceRoleStrategyContext {
         map.put("SparkThriftServer", new SparkThriftHandlerStrategy("SPARK3", "SparkThriftServer"));
         // DolphinScheduler
         map.put("MasterServer", new DSMasterHandlerStrategy("DS", "MasterServer"));
+        map.put("ApiServer", new DSApiHandlerStrategy("DS", "ApiServer"));
+        map.put("WorkerServer", new DSWorkerHandlerStrategy("DS", "WorkerServer"));
+        map.put("AlertServer", new DSAlertHandlerStrategy("DS", "AlertServer"));
         // nacos
         map.put("NacosServer", new NacosMasterHandlerStrategy("NACOS", "NacosServer"));
 

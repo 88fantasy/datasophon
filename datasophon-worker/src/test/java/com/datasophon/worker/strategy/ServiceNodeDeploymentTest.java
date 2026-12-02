@@ -57,7 +57,7 @@ import org.junit.jupiter.api.io.TempDir;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
-class DsNodeDeploymentTest {
+class ServiceNodeDeploymentTest {
 
     private static final String SHA256 = "a".repeat(64);
 
@@ -66,11 +66,11 @@ class DsNodeDeploymentTest {
     @TempDir
     Path installRoot;
 
-    private DsNodeDeployment deployment;
+    private ServiceNodeDeployment deployment;
 
     @BeforeEach
     void setUp() throws Exception {
-        deployment = new DsNodeDeployment(installRoot);
+        deployment = new ServiceNodeDeployment(installRoot);
     }
 
     @Test
@@ -82,12 +82,12 @@ class DsNodeDeploymentTest {
         assertThat(pristine.getResult()).isEqualTo(DsUpgradeResult.NODE_UNTOUCHED);
         assertThat(source).isDirectory();
         assertThat(link).isSymbolicLink();
-        assertThat(installRoot.resolve(".ds-node-deployments/upgrade-123.properties")).doesNotExist();
+        assertThat(installRoot.resolve(".datasophon-node-deployments/upgrade-123.properties")).doesNotExist();
         DsUpgradeReply prepared = deployment.execute(request(DsUpgradeOperation.PREPARE_NODE));
-        Path journal = installRoot.resolve(".ds-node-deployments/upgrade-123.properties");
+        Path journal = installRoot.resolve(".datasophon-node-deployments/upgrade-123.properties");
         String evidence = Files.readString(journal);
         Path target = installRoot.resolve("apache-dolphinscheduler-3.4.3-bin");
-        DsNodeDeployment.markTargetInstalled(target, "upgrade-123", SHA256);
+        ServiceNodeDeployment.markTargetInstalled(target, "upgrade-123", SHA256);
         Files.createSymbolicLink(link, target.getFileName());
         DsUpgradeReply readback = deployment.execute(request(DsUpgradeOperation.INSPECT_NODE));
         assertThat(readback.getResult()).isEqualTo(DsUpgradeResult.NODE_PREPARED);
@@ -129,15 +129,15 @@ class DsNodeDeploymentTest {
         assertThat(source).doesNotExist();
         assertThat(Files.readString(retained.resolve("conf/dolphinscheduler_env.sh"))).isEqualTo("old-config");
         assertThat(link).doesNotExist();
-        assertThat(DsNodeDeployment.isOwnedTarget(target, "upgrade-123", SHA256)).isTrue();
-        assertThat(DsNodeDeployment.getTargetOwnerState(target)).isEqualTo("RESERVED");
-        assertThat(new DsNodeDeployment(installRoot).execute(request(DsUpgradeOperation.PREPARE_NODE)).getResult())
+        assertThat(ServiceNodeDeployment.isOwnedTarget(target, "upgrade-123", SHA256)).isTrue();
+        assertThat(ServiceNodeDeployment.getTargetOwnerState(target)).isEqualTo("RESERVED");
+        assertThat(new ServiceNodeDeployment(installRoot).execute(request(DsUpgradeOperation.PREPARE_NODE)).getResult())
                 .isEqualTo(DsUpgradeResult.NODE_PREPARED);
         assertThat(installRoot.resolve("apache-dolphinscheduler-3.4.1-3.4.1")).doesNotExist();
 
         Files.writeString(target.resolve("partial-install.file"), "partial");
-        DsNodeDeployment.markTargetInstalled(target, "upgrade-123", SHA256);
-        DsNodeDeployment restartedWorker = new DsNodeDeployment(installRoot);
+        ServiceNodeDeployment.markTargetInstalled(target, "upgrade-123", SHA256);
+        ServiceNodeDeployment restartedWorker = new ServiceNodeDeployment(installRoot);
         DsUpgradeReply restored = restartedWorker.execute(request(DsUpgradeOperation.RESTORE_NODE));
 
         assertThat(restored.getResult()).isEqualTo(DsUpgradeResult.NODE_RESTORED);
@@ -183,7 +183,7 @@ class DsNodeDeploymentTest {
         assertThat(deployment.execute(request(DsUpgradeOperation.PREPARE_NODE)).getResult())
                 .isEqualTo(DsUpgradeResult.NODE_PREPARED);
 
-        DsUpgradeRequest relocated = new DsNodeDeployment(installRoot).withInspectionSource(inspection, Function.identity());
+        DsUpgradeRequest relocated = new ServiceNodeDeployment(installRoot).withInspectionSource(inspection, Function.identity());
         assertThat(relocated.getCurrentInstallDir()).isEqualTo("apache-dolphinscheduler-3.4.1");
         assertThat(relocated.getExpectedSchemaFingerprint()).isEqualTo(inspection.getExpectedSchemaFingerprint());
         assertThat(Files.readString(installRoot.resolve(relocated.getCurrentInstallDir())
@@ -206,7 +206,7 @@ class DsNodeDeploymentTest {
         assertThat(deployment.execute(request(DsUpgradeOperation.PREPARE_NODE)).getResult())
                 .isEqualTo(DsUpgradeResult.NODE_PREPARED);
 
-        DsUpgradeRequest relocated = new DsNodeDeployment(installRoot).withInspectionSource(inspection, Function.identity());
+        DsUpgradeRequest relocated = new ServiceNodeDeployment(installRoot).withInspectionSource(inspection, Function.identity());
 
         assertThat(relocated.getCurrentInstallDir()).isEqualTo("apache-dolphinscheduler-3.4.1");
         assertThat(relocated.getExpectedSchemaFingerprint()).isEqualTo(inspection.getExpectedSchemaFingerprint());
@@ -237,17 +237,17 @@ class DsNodeDeploymentTest {
                 .isEqualTo(DsUpgradeResult.NODE_PREPARED);
         DsUpgradeRequest inspection = inspectionRequest();
         assertThatThrownBy(() -> deployment.withInspectionSource(inspection.toBuilder().setServiceInstanceId(9).build(), Function.identity()))
-                .isInstanceOf(DsNodeDeployment.RejectedException.class)
+                .isInstanceOf(ServiceNodeDeployment.RejectedException.class)
                 .hasMessageContaining("日志身份不一致");
         assertThatThrownBy(() -> deployment.withInspectionSource(inspection.toBuilder().setTargetPackageSha256("c".repeat(64)).build(),
                 Function.identity()))
-                .isInstanceOf(DsNodeDeployment.RejectedException.class)
+                .isInstanceOf(ServiceNodeDeployment.RejectedException.class)
                 .hasMessageContaining("日志身份不一致");
 
         Files.move(installRoot.resolve("apache-dolphinscheduler-3.4.1"), installRoot.resolve("retained-original"));
         createOldInstall("apache-dolphinscheduler-3.4.1");
         assertThatThrownBy(() -> deployment.withInspectionSource(inspection, Function.identity()))
-                .isInstanceOf(DsNodeDeployment.RejectedException.class)
+                .isInstanceOf(ServiceNodeDeployment.RejectedException.class)
                 .hasMessageContaining("目录身份与 PREPARE 日志不一致");
     }
 
@@ -288,7 +288,7 @@ class DsNodeDeploymentTest {
 
     @Test
     void nodeOperationRejectsBusyFileLockBeforeCreatingTarget() throws Exception {
-        Path lockDirectory = Files.createDirectory(installRoot.resolve(".ds-node-deployments"));
+        Path lockDirectory = Files.createDirectory(installRoot.resolve(".datasophon-node-deployments"));
         try (
                 var channel = FileChannel.open(lockDirectory.resolve("operation.lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE);
                 var ignored = channel.lock()) {
@@ -314,7 +314,7 @@ class DsNodeDeploymentTest {
         assertThat(Files.readString(source.resolve("conf/dolphinscheduler_env.sh"))).isEqualTo("old-config");
         assertThat(Files.readSymbolicLink(link)).isEqualTo(source.getFileName());
         assertThat(Files.readString(target.resolve("keep.me"))).isEqualTo("preexisting");
-        assertThat(installRoot.resolve(".ds-node-deployments/upgrade-123.properties")).doesNotExist();
+        assertThat(installRoot.resolve(".datasophon-node-deployments/upgrade-123.properties")).doesNotExist();
     }
 
     @Test
@@ -335,7 +335,7 @@ class DsNodeDeploymentTest {
         assertThat(state.get("originalLinkTarget").asText()).isEmpty();
         assertThat(state.get("targetWasAbsent").asBoolean()).isTrue();
 
-        Path stateFile = installRoot.resolve(".ds-node-deployments/upgrade-123.properties");
+        Path stateFile = installRoot.resolve(".datasophon-node-deployments/upgrade-123.properties");
         Properties persisted = new Properties();
         try (InputStream input = Files.newInputStream(stateFile)) {
             persisted.load(input);
@@ -344,10 +344,10 @@ class DsNodeDeploymentTest {
         assertThat(persisted.getProperty("nodeStateJson")).isEqualTo(prepared.getNodeStateJson());
         assertThat(persisted.getProperty("sourceExisted")).isEqualTo("false");
         assertThat(persisted.getProperty("stableLinkExisted")).isEqualTo("false");
-        assertThat(DsNodeDeployment.getTargetOwnerState(installRoot.resolve("apache-dolphinscheduler-3.4.3-bin")))
+        assertThat(ServiceNodeDeployment.getTargetOwnerState(installRoot.resolve("apache-dolphinscheduler-3.4.3-bin")))
                 .isEqualTo("RESERVED");
 
-        DsUpgradeReply repeated = new DsNodeDeployment(installRoot).execute(request);
+        DsUpgradeReply repeated = new ServiceNodeDeployment(installRoot).execute(request);
         assertThat(repeated.getResult()).isEqualTo(DsUpgradeResult.NODE_PREPARED);
         assertThat(repeated.getNodeKind()).isEqualTo(DsNodeKind.ADDED);
         assertThat(repeated.getNodeStateJson()).isEqualTo(prepared.getNodeStateJson());
@@ -359,7 +359,7 @@ class DsNodeDeploymentTest {
         Path target = installRoot.resolve("apache-dolphinscheduler-3.4.3-bin");
         Path link = installRoot.resolve("ds");
         Files.writeString(target.resolve("partial-install.file"), "partial");
-        DsNodeDeployment.markTargetInstalled(target, "upgrade-123", SHA256);
+        ServiceNodeDeployment.markTargetInstalled(target, "upgrade-123", SHA256);
         Files.createSymbolicLink(link, target.getFileName());
 
         DsUpgradeRequest restore = addedRequest(DsUpgradeOperation.RESTORE_NODE);
@@ -372,7 +372,7 @@ class DsNodeDeploymentTest {
         assertThat(link).doesNotExist();
         assertThat(installRoot.resolve("apache-dolphinscheduler")).doesNotExist();
 
-        DsUpgradeReply repeated = new DsNodeDeployment(installRoot).execute(restore);
+        DsUpgradeReply repeated = new ServiceNodeDeployment(installRoot).execute(restore);
         assertThat(repeated.getResult()).isEqualTo(DsUpgradeResult.NODE_RESTORED);
         assertThat(repeated.getNodeKind()).isEqualTo(DsNodeKind.ADDED);
         assertThat(repeated.getNodeStateJson()).isEqualTo(prepared.getNodeStateJson());
@@ -380,7 +380,7 @@ class DsNodeDeploymentTest {
 
     @Test
     void freshInstallWithPinnedShaAndNoOwnerDoesNotNeedUpgradeId() throws Exception {
-        DsNodeDeployment.rejectMissingUpgradeIdForAttempt(installRoot, "DS", "", SHA256,
+        ServiceNodeDeployment.rejectMissingUpgradeIdForAttempt(installRoot, "DS", "", SHA256,
                 "apache-dolphinscheduler-3.4.3-bin");
     }
 
@@ -389,7 +389,7 @@ class DsNodeDeploymentTest {
         assertThat(deployment.execute(addedRequest(DsUpgradeOperation.PREPARE_NODE)).getResult())
                 .isEqualTo(DsUpgradeResult.NODE_PREPARED);
 
-        assertThatThrownBy(() -> DsNodeDeployment.rejectMissingUpgradeIdForAttempt(installRoot, "DS", "", SHA256,
+        assertThatThrownBy(() -> ServiceNodeDeployment.rejectMissingUpgradeIdForAttempt(installRoot, "DS", "", SHA256,
                 "apache-dolphinscheduler-3.4.3-bin"))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("缺少 upgradeId");
@@ -402,15 +402,15 @@ class DsNodeDeploymentTest {
         ServiceRoleOperateCommand command = dsRoleCommand(CommandType.START_SERVICE);
         command.setDecompressPackageName("apache-dolphinscheduler-3.4.3-bin");
 
-        assertThatThrownBy(() -> DsNodeDeployment.withUpgradeOwnership(installRoot, command, () -> {
+        assertThatThrownBy(() -> ServiceNodeDeployment.withUpgradeOwnership(installRoot, command, () -> {
             Files.writeString(installRoot.resolve("unexpected-start"), "must not run");
             return null;
         })).isInstanceOf(IllegalStateException.class).hasMessageContaining("缺少 upgradeId");
         assertThat(installRoot.resolve("unexpected-start")).doesNotExist();
 
         Path target = installRoot.resolve(command.getDecompressPackageName());
-        DsNodeDeployment.markTargetInstalled(target, "upgrade-123", SHA256);
-        assertThat(DsNodeDeployment.withUpgradeOwnership(installRoot, command, () -> "started"))
+        ServiceNodeDeployment.markTargetInstalled(target, "upgrade-123", SHA256);
+        assertThat(ServiceNodeDeployment.withUpgradeOwnership(installRoot, command, () -> "started"))
                 .isEqualTo("started");
     }
 
@@ -422,7 +422,7 @@ class DsNodeDeploymentTest {
 
         assertThat(deployment.execute(conflicting).getResult()).isEqualTo(DsUpgradeResult.REJECTED);
         assertThat(installRoot.resolve(conflicting.getTargetInstallDir())).doesNotExist();
-        assertThat(installRoot.resolve(".ds-node-deployments/upgrade-123.properties")).doesNotExist();
+        assertThat(installRoot.resolve(".datasophon-node-deployments/upgrade-123.properties")).doesNotExist();
     }
 
     @Test
@@ -430,23 +430,23 @@ class DsNodeDeploymentTest {
         Path targetConflictRoot = Files.createDirectory(installRoot.resolve("target-conflict"));
         Path target = Files.createDirectory(targetConflictRoot.resolve("apache-dolphinscheduler-3.4.3-bin"));
         Files.writeString(target.resolve("keep.me"), "foreign-target");
-        DsUpgradeReply targetReply = new DsNodeDeployment(targetConflictRoot)
+        DsUpgradeReply targetReply = new ServiceNodeDeployment(targetConflictRoot)
                 .execute(addedRequest(DsUpgradeOperation.PREPARE_NODE));
 
         assertThat(targetReply.getResult()).isEqualTo(DsUpgradeResult.REJECTED);
         assertThat(Files.readString(target.resolve("keep.me"))).isEqualTo("foreign-target");
-        assertThat(targetConflictRoot.resolve(".ds-node-deployments/upgrade-123.properties")).doesNotExist();
+        assertThat(targetConflictRoot.resolve(".datasophon-node-deployments/upgrade-123.properties")).doesNotExist();
 
         Path linkConflictRoot = Files.createDirectory(installRoot.resolve("link-conflict"));
         Path link = linkConflictRoot.resolve("ds");
         Files.createSymbolicLink(link, Path.of("missing-target"));
-        DsUpgradeReply linkReply = new DsNodeDeployment(linkConflictRoot)
+        DsUpgradeReply linkReply = new ServiceNodeDeployment(linkConflictRoot)
                 .execute(addedRequest(DsUpgradeOperation.PREPARE_NODE));
 
         assertThat(linkReply.getResult()).isEqualTo(DsUpgradeResult.REJECTED);
         assertThat(Files.isSymbolicLink(link)).isTrue();
         assertThat(Files.readSymbolicLink(link)).isEqualTo(Path.of("missing-target"));
-        assertThat(linkConflictRoot.resolve(".ds-node-deployments/upgrade-123.properties")).doesNotExist();
+        assertThat(linkConflictRoot.resolve(".datasophon-node-deployments/upgrade-123.properties")).doesNotExist();
     }
 
     @Test
@@ -464,7 +464,7 @@ class DsNodeDeploymentTest {
         assertThat(Files.isSymbolicLink(link)).isTrue();
         assertThat(Files.readSymbolicLink(link)).isEqualTo(foreignTarget.getFileName());
         assertThat(target).exists();
-        assertThat(DsNodeDeployment.isOwnedTarget(target, "upgrade-123", SHA256)).isTrue();
+        assertThat(ServiceNodeDeployment.isOwnedTarget(target, "upgrade-123", SHA256)).isTrue();
     }
 
     @Test
@@ -472,7 +472,7 @@ class DsNodeDeploymentTest {
         assertThat(deployment.execute(addedRequest(DsUpgradeOperation.PREPARE_NODE)).getResult())
                 .isEqualTo(DsUpgradeResult.NODE_PREPARED);
         Path target = installRoot.resolve("apache-dolphinscheduler-3.4.3-bin");
-        DsNodeDeployment.markTargetInstalled(target, "upgrade-123", SHA256);
+        ServiceNodeDeployment.markTargetInstalled(target, "upgrade-123", SHA256);
 
         ExecutorService executor = Executors.newFixedThreadPool(2);
         CountDownLatch actionStarted = new CountDownLatch(1);
@@ -480,7 +480,7 @@ class DsNodeDeploymentTest {
         CountDownLatch restoreStarted = new CountDownLatch(1);
         DsUpgradeRequest restoreRequest = addedRequest(DsUpgradeOperation.RESTORE_NODE);
         try {
-            Future<Void> roleAction = executor.submit(() -> DsNodeDeployment.withUpgradeOwnership(
+            Future<Void> roleAction = executor.submit(() -> ServiceNodeDeployment.withUpgradeOwnership(
                     installRoot, "upgrade-123", SHA256, "apache-dolphinscheduler-3.4.3-bin", false, () -> {
                         actionStarted.countDown();
                         assertThat(releaseAction.await(5, TimeUnit.SECONDS)).isTrue();
@@ -501,7 +501,7 @@ class DsNodeDeploymentTest {
             assertThat(target).exists();
 
             assertThat(deployment.execute(restoreRequest).getResult()).isEqualTo(DsUpgradeResult.NODE_RESTORED);
-            assertThatThrownBy(() -> DsNodeDeployment.withUpgradeOwnership(
+            assertThatThrownBy(() -> ServiceNodeDeployment.withUpgradeOwnership(
                     installRoot, "upgrade-123", SHA256, "apache-dolphinscheduler-3.4.3-bin", false, () -> true))
                     .isInstanceOf(IllegalStateException.class)
                     .hasMessageContaining("不属于当前升级尝试");
@@ -521,7 +521,7 @@ class DsNodeDeploymentTest {
         CountDownLatch releaseStart = new CountDownLatch(1);
         CountDownLatch statusRead = new CountDownLatch(1);
         try {
-            Future<Void> start = executor.submit(() -> DsNodeDeployment.withUpgradeOwnership(
+            Future<Void> start = executor.submit(() -> ServiceNodeDeployment.withUpgradeOwnership(
                     installRoot, startCommand, () -> {
                         startEntered.countDown();
                         assertThat(releaseStart.await(5, TimeUnit.SECONDS)).isTrue();
@@ -531,7 +531,7 @@ class DsNodeDeploymentTest {
             assertThat(startEntered.await(5, TimeUnit.SECONDS)).isTrue();
 
             Future<String> status = executor.submit(
-                    () -> DsNodeDeployment.withUpgradeOwnership(installRoot, statusCommand, () -> {
+                    () -> ServiceNodeDeployment.withUpgradeOwnership(installRoot, statusCommand, () -> {
                         statusRead.countDown();
                         return roleState.get();
                     }));
@@ -555,7 +555,7 @@ class DsNodeDeploymentTest {
         assertThat(deployment.execute(request(DsUpgradeOperation.PREPARE_NODE)).getResult())
                 .isEqualTo(DsUpgradeResult.NODE_PREPARED);
 
-        Path stateFile = installRoot.resolve(".ds-node-deployments/upgrade-123.properties");
+        Path stateFile = installRoot.resolve(".datasophon-node-deployments/upgrade-123.properties");
         Properties persisted = new Properties();
         try (InputStream input = Files.newInputStream(stateFile)) {
             persisted.load(input);
@@ -607,7 +607,7 @@ class DsNodeDeploymentTest {
                 .isEqualTo(DsUpgradeResult.NODE_PREPARED);
 
         Path target = installRoot.resolve("apache-dolphinscheduler-3.4.3-bin");
-        Files.delete(target.resolve(DsNodeDeployment.OWNER_MARKER));
+        Files.delete(target.resolve(ServiceNodeDeployment.OWNER_MARKER));
         Files.writeString(target.resolve("unknown.file"), "do-not-delete");
 
         DsUpgradeReply reply = deployment.execute(request(DsUpgradeOperation.RESTORE_NODE));
@@ -626,9 +626,9 @@ class DsNodeDeploymentTest {
                 .isEqualTo(DsUpgradeResult.NODE_PREPARED);
 
         Path target = installRoot.resolve("apache-dolphinscheduler-3.4.3-bin");
-        Path marker = target.resolve(DsNodeDeployment.OWNER_MARKER);
+        Path marker = target.resolve(ServiceNodeDeployment.OWNER_MARKER);
         Files.delete(marker);
-        Path stateFile = installRoot.resolve(".ds-node-deployments/upgrade-123.properties");
+        Path stateFile = installRoot.resolve(".datasophon-node-deployments/upgrade-123.properties");
         Properties state = new Properties();
         try (InputStream input = Files.newInputStream(stateFile)) {
             state.load(input);
@@ -638,7 +638,7 @@ class DsNodeDeploymentTest {
             state.store(output, "simulated interruption after owner marker removal");
         }
 
-        DsUpgradeReply reply = new DsNodeDeployment(installRoot).execute(request(DsUpgradeOperation.RESTORE_NODE));
+        DsUpgradeReply reply = new ServiceNodeDeployment(installRoot).execute(request(DsUpgradeOperation.RESTORE_NODE));
 
         assertThat(reply.getResult()).isEqualTo(DsUpgradeResult.NODE_RESTORED);
         assertThat(Files.readString(source.resolve("conf/dolphinscheduler_env.sh"))).isEqualTo("old-config");
@@ -654,14 +654,14 @@ class DsNodeDeploymentTest {
         assertThat(deployment.execute(request(DsUpgradeOperation.PREPARE_NODE)).getResult())
                 .isEqualTo(DsUpgradeResult.NODE_PREPARED);
         Path target = installRoot.resolve("apache-dolphinscheduler-3.4.3-bin");
-        DsNodeDeployment.markTargetInstalled(target, "upgrade-123", SHA256);
+        ServiceNodeDeployment.markTargetInstalled(target, "upgrade-123", SHA256);
 
         ExecutorService executor = Executors.newFixedThreadPool(2);
         CountDownLatch actionStarted = new CountDownLatch(1);
         CountDownLatch releaseAction = new CountDownLatch(1);
         CountDownLatch restoreStarted = new CountDownLatch(1);
         try {
-            Future<Void> roleAction = executor.submit(() -> DsNodeDeployment.withUpgradeOwnership(
+            Future<Void> roleAction = executor.submit(() -> ServiceNodeDeployment.withUpgradeOwnership(
                     installRoot, "upgrade-123", SHA256, "apache-dolphinscheduler-3.4.3-bin", false, () -> {
                         actionStarted.countDown();
                         assertThat(releaseAction.await(5, TimeUnit.SECONDS)).isTrue();
@@ -686,7 +686,7 @@ class DsNodeDeploymentTest {
             assertThat(deployment.execute(request(DsUpgradeOperation.RESTORE_NODE)).getResult())
                     .isEqualTo(DsUpgradeResult.NODE_RESTORED);
 
-            assertThatThrownBy(() -> DsNodeDeployment.withUpgradeOwnership(
+            assertThatThrownBy(() -> ServiceNodeDeployment.withUpgradeOwnership(
                     installRoot, "upgrade-123", SHA256, "apache-dolphinscheduler-3.4.3-bin", false, () -> true))
                     .isInstanceOf(IllegalStateException.class)
                     .hasMessageContaining("不属于当前升级尝试");
@@ -715,6 +715,111 @@ class DsNodeDeploymentTest {
         assertThat(reply.getResult()).isEqualTo(DsUpgradeResult.REJECTED);
         assertThat(source).exists();
         assertThat(Files.readSymbolicLink(link)).isEqualTo(source.getFileName());
+    }
+
+    @Test
+    void supportsGenericPhysicalServiceLifecycleAndRestoresCleanly() throws Exception {
+        Path sparkSource = Files.createDirectories(installRoot.resolve("spark-3.3.1/conf")).getParent();
+        Files.writeString(sparkSource.resolve("conf/spark-defaults.conf"), "spark.master yarn\n");
+        Path sparkLink = installRoot.resolve("spark");
+        Files.createSymbolicLink(sparkLink, sparkSource.getFileName());
+
+        DsUpgradeRequest prepareSpark = DsUpgradeRequest.newBuilder()
+                .setOperation(DsUpgradeOperation.PREPARE_NODE)
+                .setServiceName("SPARK")
+                .setUpgradeId("spark-upgrade-42")
+                .setClusterId(7)
+                .setServiceInstanceId(22)
+                .setCurrentInstallDir("spark-3.3.1")
+                .setTargetInstallDir("spark-3.5.0")
+                .setStableLink("spark")
+                .setSourceProgramVersion("3.3.1")
+                .setTargetPackageSha256(SHA256)
+                .build();
+
+        DsUpgradeReply prepared = deployment.execute(prepareSpark);
+        assertThat(prepared.getResult()).isEqualTo(DsUpgradeResult.NODE_PREPARED);
+        assertThat(sparkLink).doesNotExist();
+        assertThat(ServiceNodeDeployment.getTargetOwnerState(installRoot.resolve("spark-3.5.0"))).isEqualTo("RESERVED");
+
+        DsUpgradeReply inspected = deployment.execute(prepareSpark.toBuilder()
+                .setOperation(DsUpgradeOperation.INSPECT_NODE).build());
+        assertThat(inspected.getResult()).isEqualTo(DsUpgradeResult.NODE_PREPARED);
+
+        DsUpgradeReply restored = deployment.execute(prepareSpark.toBuilder()
+                .setOperation(DsUpgradeOperation.RESTORE_NODE).build());
+        assertThat(restored.getResult()).isEqualTo(DsUpgradeResult.NODE_RESTORED);
+        assertThat(installRoot.resolve("spark-3.5.0")).doesNotExist();
+        assertThat(Files.readSymbolicLink(sparkLink)).isEqualTo(sparkSource.getFileName());
+    }
+
+    @Test
+    void nonDsOrdinaryCommandWithoutUpgradeIdOrShaCannotUseReservedTarget() throws Exception {
+        Path sparkTarget = installRoot.resolve("spark-3.5.0");
+        DsUpgradeRequest prepareAddedSpark = DsUpgradeRequest.newBuilder()
+                .setOperation(DsUpgradeOperation.PREPARE_NODE)
+                .setServiceName("SPARK")
+                .setUpgradeId("spark-added-43")
+                .setClusterId(7)
+                .setServiceInstanceId(23)
+                .setNodeKind(DsNodeKind.ADDED)
+                .setTargetInstallDir("spark-3.5.0")
+                .setStableLink("spark")
+                .setSourceProgramVersion("3.5.0")
+                .setTargetPackageSha256(SHA256)
+                .build();
+        assertThat(deployment.execute(prepareAddedSpark).getResult()).isEqualTo(DsUpgradeResult.NODE_PREPARED);
+
+        ServiceRoleOperateCommand ordinaryCommand = new ServiceRoleOperateCommand();
+        ordinaryCommand.setServiceName("SPARK");
+        ordinaryCommand.setServiceRoleName("SparkThriftServer");
+        ordinaryCommand.setCommandType(CommandType.START_SERVICE);
+        ordinaryCommand.setDecompressPackageName("spark-3.5.0");
+
+        assertThatThrownBy(() -> ServiceNodeDeployment.withUpgradeOwnership(installRoot, ordinaryCommand, () -> "ran"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("缺少 upgradeId");
+
+        ServiceNodeDeployment.markTargetInstalled(sparkTarget, "spark-added-43", SHA256);
+        assertThat(ServiceNodeDeployment.withUpgradeOwnership(installRoot, ordinaryCommand, () -> "started"))
+                .isEqualTo("started");
+    }
+
+    @Test
+    void migrateSchemaResolvesInspectionSourceWithoutFingerprintAndRejectsIdentityDrift() throws Exception {
+        Path source = createOldInstall("apache-dolphinscheduler");
+        Files.createSymbolicLink(installRoot.resolve("ds"), source.getFileName());
+        assertThat(deployment.execute(request(DsUpgradeOperation.PREPARE_NODE)).getResult())
+                .isEqualTo(DsUpgradeResult.NODE_PREPARED);
+
+        DsUpgradeRequest migrateWithoutFingerprint = request(DsUpgradeOperation.MIGRATE_SCHEMA);
+        DsUpgradeRequest resolved = deployment.withInspectionSource(migrateWithoutFingerprint, Function.identity());
+        assertThat(resolved.getCurrentInstallDir()).isEqualTo("apache-dolphinscheduler-3.4.1");
+
+        DsUpgradeRequest wrongService = migrateWithoutFingerprint.toBuilder().setServiceName("SPARK").build();
+        assertThatThrownBy(() -> deployment.withInspectionSource(wrongService, Function.identity()))
+                .isInstanceOf(ServiceNodeDeployment.RejectedException.class)
+                .hasMessageContaining("身份不一致");
+    }
+
+    @Test
+    void addedNodeWithSameLinkAndTargetIsRejectedForAnyService() {
+        DsUpgradeRequest invalidAdded = DsUpgradeRequest.newBuilder()
+                .setOperation(DsUpgradeOperation.PREPARE_NODE)
+                .setServiceName("SPARK")
+                .setUpgradeId("spark-added-invalid")
+                .setClusterId(7)
+                .setServiceInstanceId(24)
+                .setNodeKind(DsNodeKind.ADDED)
+                .setTargetInstallDir("spark-3.5.0")
+                .setStableLink("spark-3.5.0")
+                .setSourceProgramVersion("3.5.0")
+                .setTargetPackageSha256(SHA256)
+                .build();
+
+        DsUpgradeReply reply = deployment.execute(invalidAdded);
+        assertThat(reply.getResult()).isEqualTo(DsUpgradeResult.REJECTED);
+        assertThat(reply.getDetail()).contains("不同单段名称");
     }
 
     private Path createOldInstall(String name) throws Exception {

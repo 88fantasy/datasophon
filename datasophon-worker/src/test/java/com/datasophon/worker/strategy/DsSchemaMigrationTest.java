@@ -935,6 +935,74 @@ class DsSchemaMigrationTest {
         assertThat(reply.getDetail()).contains("process did not exit");
     }
 
+    @Test
+    void terminateProcessTreeRecoversFromTransientGroupScanFailureAndRespectsTimeout() throws Exception {
+        Process recoverable = new ProcessBuilder("/bin/sleep", "30").start();
+        try {
+            AtomicInteger rounds = new AtomicInteger();
+            boolean stopped = DsProcessTreeRunner.terminateProcessTree(
+                    recoverable, 0L, new java.util.HashSet<>(), pid -> {
+                    },
+                    (pgid, tree) -> {
+                        if (rounds.incrementAndGet() == 1) {
+                            throw new IOException("transient /proc failure");
+                        }
+                    }, 300L, 1000L);
+            assertThat(stopped).isTrue();
+            assertThat(recoverable.isAlive()).isFalse();
+        } finally {
+            recoverable.destroyForcibly();
+        }
+
+        Process stubborn = new ProcessBuilder("/bin/sleep", "30").start();
+        try {
+            long startNanos = System.nanoTime();
+            boolean terminated = DsProcessTreeRunner.terminateProcessTree(
+                    stubborn, 0L, new java.util.HashSet<>(), pid -> {
+                    },
+                    (pgid, tree) -> {
+                        throw new IOException("persistent /proc failure");
+                    }, 50L, 120L);
+            long elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
+            assertThat(terminated).isFalse();
+            assertThat(elapsedMillis).isLessThan(3000L);
+        } finally {
+            stubborn.destroyForcibly();
+            stubborn.waitFor(2, TimeUnit.SECONDS);
+        }
+    }
+
+    @Test
+    void processGroupMembersSkipsUnrelatedAccessDeniedStatWithoutSelfMatch(@TempDir Path procRoot) throws Exception {
+        Path pidDir = Files.createDirectories(procRoot.resolve("4242"));
+        Path stat = Files.writeString(pidDir.resolve("stat"), "4242 (sleep) S 1 100 100");
+        java.nio.file.attribute.PosixFilePermissions.fromString("---------");
+        Files.setPosixFilePermissions(stat, java.util.EnumSet.noneOf(java.nio.file.attribute.PosixFilePermission.class));
+        try {
+            assertThat(DsProcessTreeRunner.processGroupMembers(procRoot, 100L)).isEmpty();
+        } finally {
+            Files.setPosixFilePermissions(stat,
+                    java.util.EnumSet.of(java.nio.file.attribute.PosixFilePermission.OWNER_READ,
+                            java.nio.file.attribute.PosixFilePermission.OWNER_WRITE));
+        }
+    }
+
+    @Test
+    void schemaPackageResolvesUniqueMysqlConnectorGlobAndRejectsMissingOrAmbiguous(@TempDir Path installRoot) throws Exception {
+        Path libDir = Files.createDirectories(installRoot.resolve("datasophon-worker/lib"));
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> DsSchemaPackage.findWorkerMysqlConnector(installRoot))
+                .isInstanceOf(IOException.class)
+                .hasMessageContaining("unavailable");
+
+        Path jar1 = Files.writeString(libDir.resolve("mysql-connector-j-8.4.0.jar"), "jar");
+        assertThat(DsSchemaPackage.findWorkerMysqlConnector(installRoot)).isEqualTo(jar1);
+
+        Files.writeString(libDir.resolve("mysql-connector-j-9.0.0.jar"), "jar2");
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> DsSchemaPackage.findWorkerMysqlConnector(installRoot))
+                .isInstanceOf(IOException.class)
+                .hasMessageContaining("Multiple Worker MySQL Connector/J");
+    }
+
     private DsSchemaMigration migration(DsSchemaMigration.DatabaseAccess databaseAccess, Path receiptRoot) {
         return new DsSchemaMigration(installDir -> settings(), databaseAccess,
                 (packageName, sha256, installDir, version, upgradeId, logger) -> {

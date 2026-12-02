@@ -35,8 +35,10 @@ import java.nio.file.AccessDeniedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.PosixFilePermission;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
@@ -627,6 +629,59 @@ class DolphinSchedulerRoleStopVerifierTest {
                             return false;
                         }
                     }).toList();
+        }
+    }
+
+    @Test
+    void acceptsSymlinkLauncherPathAndDeletedBashExecutable(@TempDir Path root) throws Exception {
+        Path realInstall = Files.createDirectories(root.resolve("apache-dolphinscheduler-3.4.3-bin/master-server/bin"));
+        Path realRoleDir = realInstall.getParent().toRealPath();
+        Path realStartScript = realRoleDir.resolve("bin/start.sh");
+        Files.writeString(realStartScript, "#!/usr/bin/env bash\n");
+        Path stableLink = root.resolve("ds");
+        Files.createSymbolicLink(stableLink, root.resolve("apache-dolphinscheduler-3.4.3-bin"));
+
+        Path procProcess = Files.createDirectories(root.resolve("proc/4321"));
+        Files.createSymbolicLink(procProcess.resolve("exe"), Path.of("/usr/bin/bash (deleted)"));
+        Files.createSymbolicLink(procProcess.resolve("cwd"), realRoleDir);
+        Path symlinkScriptArg = stableLink.resolve("master-server/bin/start.sh");
+        Files.write(procProcess.resolve("cmdline"),
+                ("bash\0" + symlinkScriptArg + "\0").getBytes(java.nio.charset.StandardCharsets.UTF_8));
+
+        assertThat(DolphinSchedulerRoleStopVerifier.isVerifiedLauncherProcess(
+                procProcess, realRoleDir, realStartScript)).isTrue();
+    }
+
+    @Test
+    void skipsUnrelatedProcAccessDeniedButFailsClosedOnTargetRoleAccessDenied(@TempDir Path root) throws Exception {
+        Path procRoot = Files.createDirectories(root.resolve("proc"));
+        Path unrelated = Files.createDirectories(procRoot.resolve("100"));
+        Path unrelatedCmdline = Files.writeString(unrelated.resolve("cmdline"), "root-daemon\0");
+        Files.createSymbolicLink(unrelated.resolve("exe"), Path.of("/sbin/init"));
+        Files.setPosixFilePermissions(unrelatedCmdline, EnumSet.noneOf(PosixFilePermission.class));
+
+        try {
+            DolphinSchedulerRoleStopVerifier.ProcessSnapshot snapshot =
+                    DolphinSchedulerRoleStopVerifier.inspectLinuxProcesses(
+                            procRoot, "org.apache.dolphinscheduler.server.master.MasterServer", 999L);
+            assertThat(snapshot.known()).isTrue();
+            assertThat(snapshot.processes()).isEmpty();
+
+            Path daemonDir = Files.createDirectories(procRoot.resolve("999"));
+            Path daemonCmdline = Files.writeString(daemonDir.resolve("cmdline"), "hidden");
+            Files.setPosixFilePermissions(daemonCmdline, EnumSet.noneOf(PosixFilePermission.class));
+
+            DolphinSchedulerRoleStopVerifier.ProcessSnapshot blockedSnapshot =
+                    DolphinSchedulerRoleStopVerifier.inspectLinuxProcesses(
+                            procRoot, "org.apache.dolphinscheduler.server.master.MasterServer", 999L);
+            assertThat(blockedSnapshot.known()).isFalse();
+        } finally {
+            Files.setPosixFilePermissions(unrelatedCmdline, EnumSet.of(PosixFilePermission.OWNER_READ));
+            Path daemonDir = procRoot.resolve("999");
+            if (Files.exists(daemonDir.resolve("cmdline"))) {
+                Files.setPosixFilePermissions(daemonDir.resolve("cmdline"),
+                        EnumSet.of(PosixFilePermission.OWNER_READ));
+            }
         }
     }
 

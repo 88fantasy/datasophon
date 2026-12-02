@@ -48,13 +48,22 @@ import com.datasophon.grpc.api.GetLogRequest;
 import com.datasophon.grpc.api.PingRequest;
 import com.datasophon.grpc.api.ServiceRoleRequest;
 import com.datasophon.grpc.api.WorkerCommandServiceGrpc;
+import com.datasophon.worker.strategy.AbstractDolphinSchedulerRoleStrategy;
+import com.datasophon.worker.strategy.DSAlertHandlerStrategy;
+import com.datasophon.worker.strategy.DSApiHandlerStrategy;
+import com.datasophon.worker.strategy.DSMasterHandlerStrategy;
+import com.datasophon.worker.strategy.DSWorkerHandlerStrategy;
 import com.datasophon.worker.strategy.DsSchemaMigration;
+import com.datasophon.worker.strategy.ServiceRoleStrategy;
+import com.datasophon.worker.strategy.ServiceRoleStrategyContext;
+import com.datasophon.worker.utils.TaskConstants;
 
 import java.io.IOException;
 import java.net.URL;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
@@ -103,7 +112,7 @@ class WorkerCommandGrpcServiceTest {
     private DsSchemaMigration schemaMigration;
     @TempDir
     private Path commandJournalDirectory;
-    private final Path nodeLockDirectory = Path.of(Constants.INSTALL_PATH, ".ds-node-deployments");
+    private final Path nodeLockDirectory = Path.of(Constants.INSTALL_PATH, ".datasophon-node-deployments");
     private boolean nodeLockDirectoryExisted;
     private boolean nodeLockFileExisted;
     private boolean installRootExisted;
@@ -307,6 +316,34 @@ class WorkerCommandGrpcServiceTest {
             assertThat(start.getExecOut()).as(role + " start").contains("无法验证 DolphinScheduler 元数据库");
             assertThat(restart.getExecResult()).as(role + " restart").isFalse();
             assertThat(restart.getExecOut()).as(role + " restart").contains("无法验证 DolphinScheduler 元数据库");
+        }
+    }
+
+    @Test
+    @DisplayName("DS 四角色全部归口至 ServiceRoleStrategyContext 且按角色实例 logger 分流任务日志")
+    void allDolphinSchedulerRolesRouteThroughStrategyContextWithTaskScopedLogger() throws Exception {
+        Map<String, Class<?>> expected = Map.of(
+                "MasterServer", DSMasterHandlerStrategy.class,
+                "ApiServer", DSApiHandlerStrategy.class,
+                "WorkerServer", DSWorkerHandlerStrategy.class,
+                "AlertServer", DSAlertHandlerStrategy.class);
+        for (var entry : expected.entrySet()) {
+            ServiceRoleStrategy strategy = ServiceRoleStrategyContext.getServiceRoleHandler(entry.getKey());
+            assertThat(strategy).isInstanceOf(entry.getValue());
+            AbstractDolphinSchedulerRoleStrategy dsStrategy = (AbstractDolphinSchedulerRoleStrategy) strategy;
+            assertThat(dsStrategy.getLogger().getName()).isEqualTo(
+                    TaskConstants.createLoggerName("DS", entry.getKey(), entry.getValue()));
+
+            ServiceRoleOperateCommand lowercaseDs = new ServiceRoleOperateCommand();
+            lowercaseDs.setServiceName("ds");
+            lowercaseDs.setServiceRoleName(entry.getKey());
+            lowercaseDs.setDecompressPackageName("missing-ds-schema-gate-package");
+            lowercaseDs.setCommandType(CommandType.START_SERVICE);
+            ExecResultPb start = stub.startServiceRole(ServiceRoleRequest.newBuilder()
+                    .setJsonPayload(new ObjectMapper().writeValueAsString(lowercaseDs))
+                    .build());
+            assertThat(start.getExecResult()).isFalse();
+            assertThat(start.getExecOut()).contains("无法验证 DolphinScheduler 元数据库");
         }
     }
 

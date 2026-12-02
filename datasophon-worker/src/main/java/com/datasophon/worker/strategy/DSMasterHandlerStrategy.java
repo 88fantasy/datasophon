@@ -22,29 +22,10 @@
 
 package com.datasophon.worker.strategy;
 
-import com.datasophon.common.command.ServiceRoleOperateCommand;
-import com.datasophon.common.enums.CommandType;
-import com.datasophon.common.utils.ExecResult;
-import com.datasophon.worker.handler.ServiceHandler;
-
-public class DSMasterHandlerStrategy extends AbstractHandlerStrategy implements ServiceRoleStrategy {
+/** Strategy handler for DolphinScheduler MasterServer. */
+public class DSMasterHandlerStrategy extends AbstractDolphinSchedulerRoleStrategy {
 
     public DSMasterHandlerStrategy(String serviceName, String serviceRoleName) {
         super(serviceName, serviceRoleName);
-    }
-
-    @Override
-    public ExecResult handler(ServiceRoleOperateCommand command) {
-        ServiceHandler serviceHandler = new ServiceHandler(command.getServiceName(), command.getServiceRoleName());
-        if (isRestart(command.getCommandType())) {
-            return serviceHandler.restart(command.getRestartRunner(), command);
-        }
-        return serviceHandler.start(command.getStartRunner(), command.getStatusRunner(),
-                command, command.getRunAs(), command.isCheckStatus());
-    }
-
-    private static boolean isRestart(CommandType commandType) {
-        return CommandType.RESTART_SERVICE.equals(commandType)
-                || CommandType.RESTART_WITH_CONFIG.equals(commandType);
     }
 }

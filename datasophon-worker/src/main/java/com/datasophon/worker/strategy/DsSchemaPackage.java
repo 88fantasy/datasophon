@@ -25,6 +25,7 @@ package com.datasophon.worker.strategy;
 import com.datasophon.common.Constants;
 import com.datasophon.common.storage.StorageUtils;
 import com.datasophon.common.storage.vo.DownloadResult;
+import com.datasophon.common.utils.Sha256Utils;
 
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry;
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream;
@@ -40,14 +41,11 @@ import java.nio.file.SimpleFileVisitor;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.PosixFilePermission;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
@@ -55,9 +53,11 @@ import org.slf4j.Logger;
 
 final class DsSchemaPackage {
 
-    private static final String WORKER_MYSQL_CONNECTOR = "datasophon-worker/lib/mysql-connector-j-8.2.0.jar";
+    private static final String WORKER_LIB_DIRECTORY = "datasophon-worker/lib";
 
-    private static final String STAGED_CONNECTOR_NAME = "datasophon-worker-mysql-connector-j-8.2.0.jar";
+    private static final String MYSQL_CONNECTOR_PREFIX = "mysql-connector-j-";
+
+    private static final String JAR_SUFFIX = ".jar";
 
     private DsSchemaPackage() {
     }
@@ -93,13 +93,10 @@ final class DsSchemaPackage {
                     || !expectedVersion.equals(Files.readString(softVersion).trim())) {
                 throw new IOException("DolphinScheduler target package version or upgrade script is invalid");
             }
-            Path workerConnector = installRoot.resolve(WORKER_MYSQL_CONNECTOR).normalize();
-            if (!workerConnector.startsWith(installRoot) || !Files.isRegularFile(workerConnector)) {
-                throw new IOException("Worker MySQL Connector/J is unavailable");
-            }
+            Path workerConnector = findWorkerMysqlConnector(installRoot);
             Path toolsLibs = packageRoot.resolve("tools/libs");
             Files.createDirectories(toolsLibs);
-            Path stagedConnector = toolsLibs.resolve(STAGED_CONNECTOR_NAME);
+            Path stagedConnector = toolsLibs.resolve("datasophon-worker-" + workerConnector.getFileName());
             Files.copy(workerConnector, stagedConnector, StandardCopyOption.COPY_ATTRIBUTES);
             failIfInterrupted();
             logger.info("Verified and staged DolphinScheduler package, official schema script, and Connector/J");
@@ -339,27 +336,41 @@ final class DsSchemaPackage {
         return copied;
     }
 
+    static Path findWorkerMysqlConnector(Path installRoot) throws IOException {
+        Path libDir = installRoot.resolve(WORKER_LIB_DIRECTORY).normalize();
+        if (!libDir.startsWith(installRoot) || !Files.isDirectory(libDir)) {
+            throw new IOException("Worker MySQL Connector/J is unavailable");
+        }
+        List<Path> matches;
+        try (var entries = Files.list(libDir)) {
+            matches = entries
+                    .filter(Files::isRegularFile)
+                    .filter(path -> {
+                        String fileName = path.getFileName().toString();
+                        return fileName.startsWith(MYSQL_CONNECTOR_PREFIX) && fileName.endsWith(JAR_SUFFIX);
+                    })
+                    .sorted()
+                    .toList();
+        }
+        if (matches.size() != 1) {
+            throw new IOException(matches.isEmpty()
+                    ? "Worker MySQL Connector/J is unavailable"
+                    : "Multiple Worker MySQL Connector/J jars found: " + matches.size());
+        }
+        return matches.get(0);
+    }
+
     private static void failIfInterrupted() throws IOException {
         if (Thread.currentThread().isInterrupted()) {
             throw new IOException("DolphinScheduler package staging was interrupted");
         }
     }
 
-    private static String sha256(Path file) throws IOException, NoSuchAlgorithmException {
-        MessageDigest digest = MessageDigest.getInstance("SHA-256");
-        try (var input = Files.newInputStream(file)) {
-            byte[] buffer = new byte[64 * 1024];
-            int count;
-            while ((count = input.read(buffer)) != -1) {
-                failIfInterrupted();
-                digest.update(buffer, 0, count);
-            }
-        }
-        StringBuilder hex = new StringBuilder(64);
-        for (byte value : digest.digest()) {
-            hex.append(String.format(Locale.ROOT, "%02x", value & 0xff));
-        }
-        return hex.toString();
+    private static String sha256(Path file) throws IOException {
+        failIfInterrupted();
+        String hex = Sha256Utils.sha256Hex(file);
+        failIfInterrupted();
+        return hex;
     }
 
     static boolean isFileName(String value) {
@@ -373,7 +384,7 @@ final class DsSchemaPackage {
     }
 
     private static boolean isSha256(String value) {
-        return value != null && value.matches("(?i)[0-9a-f]{64}");
+        return Sha256Utils.isValidHex(value);
     }
 
     private static String idToken(String upgradeId) {
