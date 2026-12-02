@@ -170,6 +170,27 @@ class DsServiceLifecycleStrategyTest {
     }
 
     @Test
+    void nonemptyDatabaseAdmissionBlocksEveryInstallAndSchemaSideEffect() {
+        DsUpgradeService upgrades = mock(DsUpgradeService.class);
+        runInMockedInstanceLock(upgrades);
+        WorkerCallAdapter worker = mock(WorkerCallAdapter.class);
+        ServiceRoleExecutor roles = mock(ServiceRoleExecutor.class);
+        DsServiceLifecycleStrategy strategy = new DsServiceLifecycleStrategy(upgrades, worker, roles,
+                mock(ClusterServiceRoleGroupConfigService.class));
+        DsUpgradeAttemptEntity attempt = new DsUpgradeAttemptEntity();
+        attempt.setUpgradeId(UPGRADE_ID);
+        attempt.setServiceInstanceId(17);
+        attempt.setOperationKind("INSTALL");
+        ServiceNode node = node("DS", CommandType.INSTALL_SERVICE, role("master", "MasterServer", CommandType.INSTALL_SERVICE));
+        node.setCommandId("install-command");
+        when(upgrades.beginDeployment("install-command")).thenReturn(attempt);
+        doThrow(new BusinessException("专用空库核验失败")).when(upgrades).inspectInstallDatabase(eq(attempt), any(), eq("install-command"));
+        assertThatThrownBy(() -> strategy.execute(node)).hasMessageContaining("专用空库");
+        org.mockito.Mockito.verifyNoInteractions(worker);
+        verify(upgrades, never()).advance(anyString(), any(), any(), anyString());
+    }
+
+    @Test
     void ordinaryDsStartClearsUpgradeOwnershipBeforeDefaultRoleExecution() throws Exception {
         DsUpgradeService upgrades = mock(DsUpgradeService.class);
         runInMockedInstanceLock(upgrades);
@@ -257,6 +278,7 @@ class DsServiceLifecycleStrategyTest {
     }
 
     static void runInMockedInstanceLock(DsUpgradeService upgrades) {
+        org.mockito.Mockito.doReturn("b".repeat(64)).when(upgrades).inspectInstallDatabase(any(DsUpgradeAttemptEntity.class), any(ServiceRoleInfo.class), anyString());
         org.mockito.Mockito.doNothing().when(upgrades).openCommandFence(any(DsUpgradeAttemptEntity.class), anyString());
         doAnswer(invocation -> {
             invocation.getArgument(3, Runnable.class).run();

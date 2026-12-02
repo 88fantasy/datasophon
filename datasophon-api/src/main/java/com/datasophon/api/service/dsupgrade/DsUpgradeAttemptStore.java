@@ -31,6 +31,8 @@ import com.datasophon.dao.entity.ClusterServiceRoleInstanceEntity;
 import com.datasophon.dao.entity.DsUpgradeAttemptEntity;
 import com.datasophon.dao.entity.FrameServiceEntity;
 import com.datasophon.dao.entity.cmd.ClusterServiceCommandEntity;
+import com.datasophon.dao.entity.cmd.ClusterServiceCommandHostCommandEntity;
+import com.datasophon.dao.entity.cmd.ClusterServiceCommandHostEntity;
 import com.datasophon.dao.enums.CommandState;
 import com.datasophon.dao.enums.ServiceState;
 import com.datasophon.dao.mapper.ClusterServiceInstanceMapper;
@@ -39,7 +41,11 @@ import com.datasophon.dao.mapper.ClusterServiceRoleGroupConfigMapper;
 import com.datasophon.dao.mapper.ClusterServiceRoleInstanceMapper;
 import com.datasophon.dao.mapper.DsUpgradeAttemptMapper;
 import com.datasophon.dao.mapper.FrameServiceMapper;
+import com.datasophon.dao.mapper.cmd.ClusterServiceCommandHostCommandMapper;
+import com.datasophon.dao.mapper.cmd.ClusterServiceCommandHostMapper;
 import com.datasophon.dao.mapper.cmd.ClusterServiceCommandMapper;
+import com.datasophon.grpc.api.DsUpgradeReply;
+import com.datasophon.grpc.api.DsUpgradeResult;
 
 import org.apache.commons.lang3.StringUtils;
 
@@ -93,6 +99,11 @@ public class DsUpgradeAttemptStore extends ServiceImpl<DsUpgradeAttemptMapper, D
 
     @Autowired
     private ClusterServiceRoleGroupConfigMapper roleGroupConfigMapper;
+
+    @Autowired
+    private ClusterServiceCommandHostMapper commandHostMapper;
+    @Autowired
+    private ClusterServiceCommandHostCommandMapper hostCommandMapper;
 
     private final ThreadLocal<RollbackLock> rollbackLock = new ThreadLocal<>();
 
@@ -449,6 +460,205 @@ public class DsUpgradeAttemptStore extends ServiceImpl<DsUpgradeAttemptMapper, D
         }
     }
 
+    public void recordInstallPreflight(String upgradeId, String commandId, String hostname, DsUpgradeReply reply) {
+        DsUpgradeAttemptEntity attempt = requireCommandFenceEnrollment(upgradeId, commandId);
+        requireRollbackExecutionLock(attempt.getServiceInstanceId());
+        if (!"INSTALL".equals(attempt.getOperationKind()) || !DsUpgradePhase.PREPARED.name().equals(attempt.getPhase())) {
+            throw new BusinessException("DS 安装前空库检查只能在首次派发前记录");
+        }
+        JSONArray history = fenceHistory(attempt);
+        JSONObject event = fenceEvent(attempt, commandId, "INSTALL_SCHEMA_PREFLIGHT");
+        event.put("hostname", hostname);
+        event.put("result", reply == null ? "INDETERMINATE" : reply.getResult().name());
+        if (reply != null) {
+            event.put("schemaFingerprint", reply.getSchemaFingerprint());
+        }
+        history.add(event);
+        if (!update(pendingDagWrite(new LambdaUpdateWrapper<DsUpgradeAttemptEntity>()
+                .eq(DsUpgradeAttemptEntity::getUpgradeId, upgradeId).eq(DsUpgradeAttemptEntity::getPhase, DsUpgradePhase.PREPARED.name())
+                .eq(DsUpgradeAttemptEntity::getOperationHistoryJson, attempt.getOperationHistoryJson())
+                .set(DsUpgradeAttemptEntity::getOperationHistoryJson, history.toJSONString())
+                .set(DsUpgradeAttemptEntity::getLastOperation, "INSTALL_SCHEMA_PREFLIGHT")
+                .set(DsUpgradeAttemptEntity::getLastResult, event.getString("result"))
+                .set(DsUpgradeAttemptEntity::getUpdateTime, new Date())))) {
+            throw new BusinessException("DS 安装前检查记录写入失败");
+        }
+    }
+
+    public record ReconciliationSnapshot(DsUpgradeAttemptEntity attempt, String commandId, CommandState commandState,
+                                         boolean beforeDispatch, boolean alreadyReconciled, List<String> hosts) {
+    }
+
+    @Transactional
+    public ReconciliationSnapshot reconciliationSnapshot(Integer clusterId, String upgradeId, String commandId) {
+        DsUpgradeAttemptEntity initial = findByUpgradeId(upgradeId);
+        if (initial == null) {
+            throw new BusinessException("DS 尝试不存在");
+        }
+        requireRollbackExecutionLock(initial.getServiceInstanceId());
+        lockServiceInstance(initial.getServiceInstanceId());
+        DsUpgradeAttemptEntity attempt = getOne(new LambdaQueryWrapper<DsUpgradeAttemptEntity>()
+                .eq(DsUpgradeAttemptEntity::getUpgradeId, upgradeId).last("FOR UPDATE"));
+        if (attempt == null || !Objects.equals(clusterId, attempt.getClusterId())
+                || !Objects.equals(attempt.getServiceInstanceId(), attempt.getActiveServiceInstanceId())
+                || (!Objects.equals(commandId, attempt.getCommandId()) && !Objects.equals(commandId, attempt.getOperatorStopCommandId()))) {
+            throw new BusinessException("DS 命令不属于当前活动尝试");
+        }
+        ClusterServiceCommandEntity command = commandMapper.selectOne(new LambdaQueryWrapper<ClusterServiceCommandEntity>()
+                .eq(ClusterServiceCommandEntity::getCommandId, commandId).last("FOR UPDATE"));
+        boolean operatorStop = Objects.equals(commandId, attempt.getOperatorStopCommandId());
+        int expectedType = operatorStop ? CommandType.STOP_SERVICE.getValue()
+                : "INSTALL".equals(attempt.getOperationKind()) ? CommandType.INSTALL_SERVICE.getValue() : CommandType.UPGRADE_SERVICE.getValue();
+        if (command == null || !Objects.equals(command.getClusterId(), clusterId)
+                || !Objects.equals(command.getServiceInstanceId(), attempt.getServiceInstanceId())
+                || !"DS".equalsIgnoreCase(command.getServiceName()) || !Objects.equals(command.getCommandType(), expectedType)) {
+            throw new BusinessException("DS 绑定命令身份不匹配");
+        }
+        JSONArray history = fenceHistory(attempt);
+        boolean already = history.stream().anyMatch(value -> value instanceof JSONObject event
+                && "RECONCILE_INTERRUPTED".equals(event.getString("operation")) && commandId.equals(event.getString("commandId")));
+        if (already && command.getCommandState() == CommandState.FAILED) {
+            return new ReconciliationSnapshot(attempt, commandId, command.getCommandState(), false, true, List.of());
+        }
+        DsUpgradePhase phase = DsUpgradePhase.valueOf(attempt.getPhase());
+        if (phase.isTerminal() || phase.name().startsWith("ROLLBACK_")
+                || (command.getCommandState() != CommandState.WAIT && command.getCommandState() != CommandState.RUNNING
+                        && command.getCommandState() != CommandState.FAILED)) {
+            throw new BusinessException("DS 命令或尝试已离开可核对状态");
+        }
+        requireCommandFenceEnrollment(upgradeId, commandId);
+        if (commandMapper.selectCount(new LambdaQueryWrapper<ClusterServiceCommandEntity>()
+                .eq(ClusterServiceCommandEntity::getServiceInstanceId, attempt.getServiceInstanceId())
+                .ne(ClusterServiceCommandEntity::getCommandId, commandId)
+                .in(ClusterServiceCommandEntity::getCommandState, CommandState.WAIT, CommandState.RUNNING)) > 0) {
+            throw new BusinessException("DS 实例还有其他在途命令，不能只收口当前命令");
+        }
+        boolean beforeDispatch = JSON.parseObject(attempt.getNodeStateJson()).isEmpty()
+                && history.stream().allMatch(value -> value instanceof JSONObject event
+                        && (isCommandFenceMetadata(value, attempt, commandId) || "INSPECT_SCHEMA".equals(event.getString("operation"))));
+        if (beforeDispatch) {
+            return new ReconciliationSnapshot(attempt, commandId, command.getCommandState(), true, false, List.of());
+        }
+        JSONObject ready = null;
+        for (Object value : history) {
+            if (isCommandFenceMetadata(value, attempt, commandId) && "COMMAND_FENCE_V1_READY".equals(((JSONObject) value).getString("operation"))) {
+                if (ready != null) {
+                    throw new BusinessException("DS 协议证明重复");
+                }
+                ready = (JSONObject) value;
+            }
+        }
+        JSONObject plan = JSON.parseObject(attempt.getNodePlanJson());
+        if (ready == null || plan == null || plan.isEmpty() || ready.getJSONArray("hosts") == null) {
+            throw new BusinessException("DS 缺少派发前全部主机协议证明");
+        }
+        List<String> hosts = ready.getList("hosts", String.class);
+        if (hosts.size() != new HashSet<>(hosts).size() || !new TreeSet<>(hosts).equals(new TreeSet<>(plan.keySet()))) {
+            throw new BusinessException("DS 协议证明主机集合与节点计划不一致");
+        }
+        return new ReconciliationSnapshot(attempt, commandId, command.getCommandState(), false, false, hosts.stream().sorted().toList());
+    }
+
+    @Transactional
+    public void finishReconciliation(ReconciliationSnapshot snapshot, String operator, Object checks,
+                                     Map<String, DsUpgradeReply> nodeReplies) {
+        DsUpgradeAttemptEntity attempt = snapshot.attempt();
+        requireRollbackExecutionLock(attempt.getServiceInstanceId());
+        lockServiceInstance(attempt.getServiceInstanceId());
+        if (!snapshot.beforeDispatch()) {
+            var hosts = commandHostMapper.selectList(new LambdaQueryWrapper<ClusterServiceCommandHostEntity>()
+                    .eq(ClusterServiceCommandHostEntity::getCommandId, snapshot.commandId()).last("FOR UPDATE"));
+            var roles = hostCommandMapper.selectList(new LambdaQueryWrapper<ClusterServiceCommandHostCommandEntity>()
+                    .eq(ClusterServiceCommandHostCommandEntity::getCommandId, snapshot.commandId()).last("FOR UPDATE"));
+            if (hosts.stream().anyMatch(host -> !snapshot.hosts().contains(host.getHostname()))
+                    || roles.stream().anyMatch(role -> !snapshot.hosts().contains(role.getHostname()))) {
+                throw new BusinessException("DS 子命令主机超出已核对范围");
+            }
+        }
+        JSONArray history = fenceHistory(attempt);
+        JSONObject nodes = JSON.parseObject(attempt.getNodeStateJson());
+        for (var entry : nodeReplies.entrySet()) {
+            var reply = entry.getValue();
+            JSONObject node = nodes.getJSONObject(entry.getKey());
+            if (node == null) {
+                node = new JSONObject();
+                nodes.put(entry.getKey(), node);
+            }
+            JSONObject state = node.getJSONObject("_service");
+            if (state == null) {
+                state = new JSONObject();
+                node.put("_service", state);
+            }
+            if (reply.getResult() == DsUpgradeResult.NODE_PREPARED) {
+                JSONObject original = JSON.parseObject(reply.getNodeStateJson());
+                if (state.getJSONObject("nodeOriginalState") != null && !state.getJSONObject("nodeOriginalState").equals(original)) {
+                    throw new BusinessException("DS 节点原状与已保存证据冲突");
+                }
+                state.put("nodeOriginalState", original);
+                state.put("PREPARE_NODE", "NODE_PREPARED");
+            } else if (reply.getResult() == DsUpgradeResult.NODE_UNTOUCHED) {
+                state.put("PREPARE_NODE", "REJECTED_UNTOUCHED");
+            }
+        }
+        JSONObject event = fenceEvent(attempt, snapshot.commandId(), "RECONCILE_INTERRUPTED");
+        event.put("beforeDispatch", snapshot.beforeDispatch());
+        event.put("operator", operator);
+        event.put("checks", checks);
+        event.put("previousPhase", attempt.getPhase());
+        history.add(event);
+        String phase = snapshot.beforeDispatch() || DsUpgradePhase.AWAITING_ACCEPTANCE.name().equals(attempt.getPhase())
+                ? attempt.getPhase()
+                : Objects.equals(snapshot.commandId(), attempt.getOperatorStopCommandId())
+                        ? DsUpgradePhase.STOPPED_OPERATOR.name()
+                        : DsUpgradePhase.INDETERMINATE.name();
+        int attemptUpdated = baseMapper.update(null, new LambdaUpdateWrapper<DsUpgradeAttemptEntity>()
+                .eq(DsUpgradeAttemptEntity::getUpgradeId, attempt.getUpgradeId())
+                .eq(DsUpgradeAttemptEntity::getActiveServiceInstanceId, attempt.getServiceInstanceId())
+                .eq(DsUpgradeAttemptEntity::getPhase, attempt.getPhase())
+                .eq(DsUpgradeAttemptEntity::getOperationHistoryJson, attempt.getOperationHistoryJson())
+                .eq(DsUpgradeAttemptEntity::getNodeStateJson, attempt.getNodeStateJson())
+                .eq(DsUpgradeAttemptEntity::getNodePlanJson, attempt.getNodePlanJson())
+                .eq(attempt.getRoleSnapshotJson() != null, DsUpgradeAttemptEntity::getRoleSnapshotJson, attempt.getRoleSnapshotJson())
+                .isNull(attempt.getRoleSnapshotJson() == null, DsUpgradeAttemptEntity::getRoleSnapshotJson)
+                .set(DsUpgradeAttemptEntity::getNodeStateJson, nodes.toJSONString())
+                .set(DsUpgradeAttemptEntity::getOperationHistoryJson, history.toJSONString())
+                .set(DsUpgradeAttemptEntity::getPhase, phase)
+                .set(DsUpgradeAttemptEntity::getLastOperation, "RECONCILE_INTERRUPTED")
+                .set(DsUpgradeAttemptEntity::getLastResult, "COMMAND_CLOSED_ATTEMPT_RETAINED")
+                .set(DsUpgradeAttemptEntity::getUpdateTime, new Date()));
+        if (attemptUpdated != 1) {
+            throw new BusinessException("DS 核对期间证据已改变，拒绝收口");
+        }
+        int commandUpdated = commandMapper.update(null, new LambdaUpdateWrapper<ClusterServiceCommandEntity>()
+                .eq(ClusterServiceCommandEntity::getCommandId, snapshot.commandId())
+                .eq(ClusterServiceCommandEntity::getServiceInstanceId, attempt.getServiceInstanceId())
+                .eq(ClusterServiceCommandEntity::getCommandState, snapshot.commandState())
+                .set(ClusterServiceCommandEntity::getCommandState, CommandState.FAILED)
+                .set(ClusterServiceCommandEntity::getEndTime, new Date()));
+        if (commandUpdated != 1) {
+            throw new BusinessException("DS 绑定命令已变化，拒绝部分收口");
+        }
+        commandHostMapper.update(null, new LambdaUpdateWrapper<ClusterServiceCommandHostEntity>()
+                .eq(ClusterServiceCommandHostEntity::getCommandId, snapshot.commandId())
+                .in(ClusterServiceCommandHostEntity::getCommandState, CommandState.WAIT, CommandState.RUNNING)
+                .set(ClusterServiceCommandHostEntity::getCommandState, CommandState.FAILED));
+        hostCommandMapper.update(null, new LambdaUpdateWrapper<ClusterServiceCommandHostCommandEntity>()
+                .eq(ClusterServiceCommandHostCommandEntity::getCommandId, snapshot.commandId())
+                .in(ClusterServiceCommandHostCommandEntity::getCommandState, CommandState.WAIT, CommandState.RUNNING)
+                .set(ClusterServiceCommandHostCommandEntity::getCommandState, CommandState.FAILED)
+                .set(ClusterServiceCommandHostCommandEntity::getResultMsg, "中断命令已核对收口，升级尝试仍保留"));
+        assertRollbackExecutionLock();
+    }
+
+    private <T> LambdaUpdateWrapper<T> pendingDagWrite(LambdaUpdateWrapper<T> update) {
+        var identity = com.datasophon.api.master.transport.DsCommandDispatchContext.current();
+        if (identity != null) {
+            update.apply("EXISTS (SELECT 1 FROM t_ddh_cluster_service_command c WHERE c.command_id = {0} AND c.service_instance_id = {1} AND c.command_state IN (0,1))",
+                    identity.commandId(), identity.serviceInstanceId());
+        }
+        return update;
+    }
+
     private static String enrollCommandFence(DsUpgradeAttemptEntity attempt, String commandId) {
         if (StringUtils.isBlank(commandId)) {
             throw new BusinessException("DS 协议登记缺少命令 ID");
@@ -488,7 +698,9 @@ public class DsUpgradeAttemptStore extends ServiceImpl<DsUpgradeAttemptMapper, D
             return false;
         }
         String operation = event.getString("operation");
-        return ("COMMAND_FENCE_V1_REQUIRED".equals(operation) || "COMMAND_FENCE_V1_READY".equals(operation))
+        return ("COMMAND_FENCE_V1_REQUIRED".equals(operation) || "COMMAND_FENCE_V1_READY".equals(operation)
+                || "INSTALL_SCHEMA_PREFLIGHT".equals(operation)
+                || ("RECONCILE_INTERRUPTED".equals(operation) && Boolean.TRUE.equals(event.getBoolean("beforeDispatch"))))
                 && Objects.equals(event.getInteger("protocolVersion"), 1)
                 && Objects.equals(event.getString("upgradeId"), attempt.getUpgradeId())
                 && Objects.equals(event.getString("commandId"), commandId)
@@ -502,6 +714,10 @@ public class DsUpgradeAttemptStore extends ServiceImpl<DsUpgradeAttemptMapper, D
                 || StringUtils.isBlank(commandId)
                 || (!Objects.equals(commandId, attempt.getCommandId()) && !Objects.equals(commandId, attempt.getOperatorStopCommandId()))) {
             throw new BusinessException("DS 命令不属于当前活动升级尝试");
+        }
+        if (fenceHistory(attempt).stream().anyMatch(value -> value instanceof JSONObject event
+                && "RECONCILE_INTERRUPTED".equals(event.getString("operation")) && commandId.equals(event.getString("commandId")))) {
+            throw new BusinessException("DS 命令已核对收口，禁止旧执行者重新派发");
         }
         long matches = fenceHistory(attempt).stream().filter(value -> isCommandFenceMetadata(value, attempt, commandId)
                 && "COMMAND_FENCE_V1_REQUIRED".equals(((JSONObject) value).getString("operation"))).count();
@@ -555,16 +771,23 @@ public class DsUpgradeAttemptStore extends ServiceImpl<DsUpgradeAttemptMapper, D
         if (wasClosed(attempt, CANCEL_PREPARED)) {
             return attempt;
         }
-        if (!DsUpgradePhase.PREPARED.name().equals(attempt.getPhase()) || attempt.getCommandId() != null
-                || attempt.getOperatorStopCommandId() != null) {
+        if (!DsUpgradePhase.PREPARED.name().equals(attempt.getPhase()) || attempt.getOperatorStopCommandId() != null) {
             throw new BusinessException("DS 仅可取消未绑定命令的待执行升级尝试");
         }
         verifyIdleAttempt(attempt);
         JSONArray history = undispatchedHistory(attempt);
-        if (history.size() != 1 || !(history.getFirst() instanceof JSONObject event)
-                || !"INSPECT_SCHEMA".equals(event.getString("operation"))
-                || !"INSPECT_SCHEMA".equals(attempt.getLastOperation())) {
-            throw new BusinessException("DS 升级尝试有未知或已派发操作，保留实例占位");
+        boolean original = attempt.getCommandId() == null && history.size() == 1
+                && history.getFirst() instanceof JSONObject event && "INSPECT_SCHEMA".equals(event.getString("operation"))
+                && "INSPECT_SCHEMA".equals(attempt.getLastOperation());
+        boolean reconciled = attempt.getCommandId() != null
+                && history.stream().allMatch(value -> value instanceof JSONObject event
+                        && ("INSPECT_SCHEMA".equals(event.getString("operation")) || isCommandFenceMetadata(value, attempt, attempt.getCommandId())))
+                && history.stream().anyMatch(value -> value instanceof JSONObject event && "RECONCILE_INTERRUPTED".equals(event.getString("operation"))
+                        && Boolean.TRUE.equals(event.getBoolean("beforeDispatch")) && attempt.getCommandId().equals(event.getString("commandId")))
+                && commandMapper.selectById(attempt.getCommandId()) != null
+                && commandMapper.selectById(attempt.getCommandId()).getCommandState() == CommandState.FAILED;
+        if (!original && !reconciled) {
+            throw new BusinessException("DS 仅可取消未绑定命令或已核对未派发的升级尝试，保留实例占位");
         }
         return finishClosure(attempt, history, CANCEL_PREPARED, "CANCELLED", operator);
     }
@@ -689,7 +912,7 @@ public class DsUpgradeAttemptStore extends ServiceImpl<DsUpgradeAttemptMapper, D
         if (next.isTerminal()) {
             update.set(DsUpgradeAttemptEntity::getActiveServiceInstanceId, null);
         }
-        if (!update(update)) {
+        if (!update(pendingDagWrite(update))) {
             throw new BusinessException("DS 升级状态已改变，拒绝重复执行操作");
         }
     }
@@ -697,7 +920,7 @@ public class DsUpgradeAttemptStore extends ServiceImpl<DsUpgradeAttemptMapper, D
     public void updateReceipts(String upgradeId, String nodeStateJson, String operationHistoryJson,
                                String receiptJson, String operation, String result, String error) {
         assertRollbackExecutionLock();
-        boolean updated = update(new LambdaUpdateWrapper<DsUpgradeAttemptEntity>()
+        boolean updated = update(pendingDagWrite(new LambdaUpdateWrapper<DsUpgradeAttemptEntity>()
                 .eq(DsUpgradeAttemptEntity::getUpgradeId, upgradeId)
                 .ne(DsUpgradeAttemptEntity::getPhase, DsUpgradePhase.CANCELLED.name())
                 .set(DsUpgradeAttemptEntity::getNodeStateJson, nodeStateJson)
@@ -706,17 +929,17 @@ public class DsUpgradeAttemptStore extends ServiceImpl<DsUpgradeAttemptMapper, D
                 .set(DsUpgradeAttemptEntity::getLastOperation, operation)
                 .set(DsUpgradeAttemptEntity::getLastResult, result)
                 .set(DsUpgradeAttemptEntity::getLastError, error)
-                .set(DsUpgradeAttemptEntity::getUpdateTime, new Date()));
+                .set(DsUpgradeAttemptEntity::getUpdateTime, new Date())));
         if (!updated) {
             throw new BusinessException("DS 升级尝试状态记录写入失败");
         }
     }
 
     public void updateRoleSnapshot(String upgradeId, String roleSnapshotJson) {
-        boolean updated = update(new LambdaUpdateWrapper<DsUpgradeAttemptEntity>()
+        boolean updated = update(pendingDagWrite(new LambdaUpdateWrapper<DsUpgradeAttemptEntity>()
                 .eq(DsUpgradeAttemptEntity::getUpgradeId, upgradeId)
                 .set(DsUpgradeAttemptEntity::getRoleSnapshotJson, roleSnapshotJson)
-                .set(DsUpgradeAttemptEntity::getUpdateTime, new Date()));
+                .set(DsUpgradeAttemptEntity::getUpdateTime, new Date())));
         if (!updated) {
             throw new BusinessException("DS 升级角色快照写入失败");
         }
@@ -727,13 +950,13 @@ public class DsUpgradeAttemptStore extends ServiceImpl<DsUpgradeAttemptMapper, D
         if (nodePlanJson == null || nodePlanJson.isBlank()) {
             throw new BusinessException("DS 升级节点计划不能为空");
         }
-        if (!update(new LambdaUpdateWrapper<DsUpgradeAttemptEntity>()
+        if (!update(pendingDagWrite(new LambdaUpdateWrapper<DsUpgradeAttemptEntity>()
                 .eq(DsUpgradeAttemptEntity::getUpgradeId, upgradeId)
                 .eq(DsUpgradeAttemptEntity::getPhase, DsUpgradePhase.PREPARED.name())
                 .and(condition -> condition.isNull(DsUpgradeAttemptEntity::getNodePlanJson)
                         .or().eq(DsUpgradeAttemptEntity::getNodePlanJson, nodePlanJson))
                 .set(DsUpgradeAttemptEntity::getNodePlanJson, nodePlanJson)
-                .set(DsUpgradeAttemptEntity::getUpdateTime, new Date()))) {
+                .set(DsUpgradeAttemptEntity::getUpdateTime, new Date())))) {
             throw new BusinessException("DS 升级节点计划已固定或阶段已改变，拒绝覆盖");
         }
     }
@@ -845,11 +1068,11 @@ public class DsUpgradeAttemptStore extends ServiceImpl<DsUpgradeAttemptMapper, D
 
     public void updateSchemaIdentity(String upgradeId, String schemaVersion, String schemaFingerprint) {
         assertRollbackExecutionLock();
-        boolean updated = update(new LambdaUpdateWrapper<DsUpgradeAttemptEntity>()
+        boolean updated = update(pendingDagWrite(new LambdaUpdateWrapper<DsUpgradeAttemptEntity>()
                 .eq(DsUpgradeAttemptEntity::getUpgradeId, upgradeId)
                 .set(DsUpgradeAttemptEntity::getObservedSchemaVersion, schemaVersion)
                 .set(DsUpgradeAttemptEntity::getSchemaFingerprint, schemaFingerprint)
-                .set(DsUpgradeAttemptEntity::getUpdateTime, new Date()));
+                .set(DsUpgradeAttemptEntity::getUpdateTime, new Date())));
         if (!updated) {
             throw new BusinessException("DS schema 身份回写失败");
         }

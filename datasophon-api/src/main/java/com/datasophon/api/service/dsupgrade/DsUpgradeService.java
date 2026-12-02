@@ -23,6 +23,8 @@
 package com.datasophon.api.service.dsupgrade;
 
 import com.datasophon.api.dto.dsupgrade.DsUpgradePrepareRequest;
+import com.datasophon.api.dto.dsupgrade.DsUpgradeReconcileResponse;
+import com.datasophon.api.dto.dsupgrade.DsUpgradeReconcileResponse.Check;
 import com.datasophon.api.dto.dsupgrade.DsUpgradeStatusResponse;
 import com.datasophon.api.exceptions.BusinessException;
 import com.datasophon.api.load.GlobalVariables;
@@ -270,6 +272,164 @@ public class DsUpgradeService {
         DsUpgradeAttemptEntity attempt = requireRecoveryAttempt(clusterId, upgradeId, "INSTALL", username);
         return attempts.withRollbackExecutionLock(attempt.getServiceInstanceId(), () -> DsUpgradeStatusResponse.from(
                 attempts.closeFailedInstall(clusterId, attempt.getServiceInstanceId(), upgradeId, username.trim())));
+    }
+
+    public DsUpgradeReconcileResponse reconcileInterrupted(Integer clusterId, String upgradeId, String commandId,
+                                                           Boolean confirmed, String username) {
+        DsUpgradeAttemptEntity attempt = requireAttempt(upgradeId);
+        if (!Boolean.TRUE.equals(confirmed) || StringUtils.isAnyBlank(commandId, username)
+                || !Objects.equals(clusterId, attempt.getClusterId())) {
+            throw new BusinessException("中断核对必须明确确认同一集群、尝试、命令和操作人");
+        }
+        return attempts.withRollbackExecutionLock(attempt.getServiceInstanceId(), () -> {
+            List<Check> checks = new ArrayList<>();
+            DsUpgradeAttemptStore.ReconciliationSnapshot snapshot;
+            try {
+                snapshot = attempts.reconciliationSnapshot(clusterId, upgradeId, commandId);
+            } catch (BusinessException e) {
+                checks.add(new Check("ADMISSION", null, false, e.getMessage()));
+                return reconcileResponse(upgradeId, commandId, false, checks);
+            }
+            if (snapshot.alreadyReconciled()) {
+                checks.add(new Check("COMMAND", null, true, "ALREADY_RECONCILED"));
+                return reconcileResponse(upgradeId, commandId, true, checks);
+            }
+            Map<String, DsUpgradeReply> nodeReplies = new HashMap<>();
+            if (snapshot.beforeDispatch()) {
+                checks.add(new Check("DISPATCH", null, true, "DURABLE_ORDER_PROVES_NO_SERVICE_MUTATION"));
+            } else {
+                for (String hostname : snapshot.hosts()) {
+                    try {
+                        attempts.assertExecutionLockHeld(attempt.getServiceInstanceId());
+                        DsUpgradeReply reply = workerCalls.executeDsUpgrade(hostname, DsUpgradeRequest.newBuilder()
+                                .setOperation(DsUpgradeOperation.REVOKE_COMMAND).setUpgradeId(upgradeId).setCommandId(commandId)
+                                .setClusterId(clusterId).setServiceInstanceId(attempt.getServiceInstanceId())
+                                .setTargetPackageSha256(attempt.getTargetPackageSha256()).build(), 30);
+                        boolean safe = reply != null && reply.getResult() == DsUpgradeResult.COMMAND_REVOKED_QUIESCENT
+                                && commandId.equals(reply.getCommandId()) && upgradeId.equals(reply.getUpgradeId())
+                                && StringUtils.equalsIgnoreCase(attempt.getTargetPackageSha256(), reply.getTargetPackageSha256());
+                        checks.add(new Check("REVOKE_COMMAND", hostname, safe, safe ? "RPC_CHAINS_EXITED" : "UNPROVEN"));
+                    } catch (Exception e) {
+                        checks.add(new Check("REVOKE_COMMAND", hostname, false, "UNREACHABLE_OR_UNCERTAIN"));
+                    }
+                }
+                if (checks.stream().allMatch(Check::verified)) {
+                    inspectReconciliationState(snapshot.attempt(), commandId, checks, nodeReplies);
+                }
+            }
+            if (checks.stream().anyMatch(check -> !check.verified())) {
+                return reconcileResponse(upgradeId, commandId, false, checks);
+            }
+            try {
+                attempts.finishReconciliation(snapshot, username.trim(), checks, nodeReplies);
+            } catch (BusinessException e) {
+                checks.add(new Check("COMMIT", null, false, e.getMessage()));
+                return reconcileResponse(upgradeId, commandId, false, checks);
+            }
+            return reconcileResponse(upgradeId, commandId, true, checks);
+        });
+    }
+
+    private DsUpgradeReconcileResponse reconcileResponse(String upgradeId, String commandId, boolean reconciled, List<Check> checks) {
+        return new DsUpgradeReconcileResponse(reconciled, commandId, DsUpgradeStatusResponse.from(requireAttempt(upgradeId)), checks);
+    }
+
+    private void inspectReconciliationState(DsUpgradeAttemptEntity attempt, String commandId, List<Check> checks,
+                                            Map<String, DsUpgradeReply> nodeReplies) {
+        try {
+            if (!"UPGRADE".equals(attempt.getOperationKind())) {
+                checks.add(new Check("INSTALL_SIDE_EFFECTS", null, false, "REQUIRES_VERIFIED_MANUAL_RECOVERY"));
+                return;
+            }
+            List<ServiceRoleInfo> sources = sourceRoles(attempt);
+            List<ServiceRoleInfo> targets = targetRoles(attempt);
+            ServiceRoleInfo master = sourceMaster(attempt);
+            boolean migrationDispatched = migrationMayHaveRun(attempt, master.getHostname());
+            DsUpgradeReply schema = workerCalls.executeDsUpgrade(master.getHostname(), DsUpgradeRequest.newBuilder()
+                    .setOperation(DsUpgradeOperation.VERIFY_MIGRATION_QUIESCENCE).setUpgradeId(attempt.getUpgradeId())
+                    .setCommandId(commandId).setClusterId(attempt.getClusterId()).setServiceInstanceId(attempt.getServiceInstanceId())
+                    .setCurrentInstallDir(attempt.getCurrentInstallDir()).setSourceProgramVersion(attempt.getSourceProgramVersion())
+                    .setExpectedSchemaFingerprint(attempt.getSchemaFingerprint()).setTargetPackageSha256(attempt.getTargetPackageSha256())
+                    .setSchemaMutationDispatched(migrationDispatched).build(), 60);
+            boolean schemaQuiet = schema != null && schema.getResult() == DsUpgradeResult.MIGRATION_QUIESCENT
+                    && attempt.getUpgradeId().equals(schema.getUpgradeId()) && commandId.equals(schema.getCommandId())
+                    && StringUtils.equalsIgnoreCase(attempt.getSchemaFingerprint(), schema.getSchemaFingerprint())
+                    && StringUtils.equalsIgnoreCase(attempt.getTargetPackageSha256(), schema.getTargetPackageSha256());
+            if (DsUpgradePhase.AWAITING_ACCEPTANCE.name().equals(attempt.getPhase())) {
+                schemaQuiet &= schema != null && attempt.getTargetProgramVersion().equals(schema.getSchemaVersion());
+            }
+            checks.add(new Check("MIGRATION_QUIESCENCE", master.getHostname(), schemaQuiet, schemaQuiet ? "QUIESCENT" : "UNPROVEN"));
+            for (ServiceRoleInfo source : sources) {
+                boolean stoppedRequired = migrationDispatched;
+                inspectReconciliationRole(attempt, commandId, source, true, stoppedRequired, checks);
+            }
+            for (ServiceRoleInfo target : targets) {
+                if (!nodeReplies.containsKey(target.getHostname())) {
+                    DsUpgradeRequest request = nodeRequest(attempt, DsUpgradeOperation.INSPECT_NODE, target).toBuilder().setCommandId(commandId).build();
+                    DsUpgradeReply reply = workerCalls.executeDsUpgrade(target.getHostname(), request, 30);
+                    boolean prepared = reply != null && reply.getResult() == DsUpgradeResult.NODE_PREPARED
+                            && nodeReceiptMatches(attempt, target.getHostname(), DsUpgradeOperation.PREPARE_NODE, reply);
+                    boolean untouched = reply != null && reply.getResult() == DsUpgradeResult.NODE_UNTOUCHED
+                            && nodeReceiptMatches(attempt, target.getHostname(), DsUpgradeOperation.PREPARE_NODE, reply)
+                            && !"NODE_PREPARED".equals(operationState(attempt, target.getHostname(), null, "PREPARE_NODE"));
+                    boolean matching = reply != null && attempt.getUpgradeId().equals(reply.getUpgradeId()) && commandId.equals(reply.getCommandId())
+                            && StringUtils.equalsIgnoreCase(attempt.getTargetPackageSha256(), reply.getTargetPackageSha256());
+                    checks.add(new Check("INSPECT_NODE", target.getHostname(), matching && (prepared || untouched),
+                            matching && (prepared || untouched) ? reply.getResult().name() : "UNPROVEN"));
+                    if (matching && (prepared || untouched)) {
+                        nodeReplies.put(target.getHostname(), reply);
+                    }
+                }
+                boolean operatorStop = Objects.equals(commandId, attempt.getOperatorStopCommandId());
+                if (operatorStop || mayHaveReceivedStart(operationState(attempt, target.getHostname(), target.getName(), "START_TARGET_ROLE"))) {
+                    inspectReconciliationRole(attempt, commandId, target, false, operatorStop, checks);
+                }
+            }
+        } catch (Exception e) {
+            checks.add(new Check("READBACK", null, false, "EVIDENCE_UNAVAILABLE"));
+        }
+    }
+
+    private void inspectReconciliationRole(DsUpgradeAttemptEntity attempt, String commandId, ServiceRoleInfo role,
+                                           boolean source, boolean stoppedRequired, List<Check> checks) throws Exception {
+        if (role.getRoleType() == com.datasophon.common.enums.ServiceRoleType.CLIENT) {
+            checks.add(new Check("ROLE_STATUS", role.getHostname(), true, "CLIENT_NO_PROCESS"));
+            return;
+        }
+        ExecResult status = new ServiceStatusHandler().handlerRequest(role,
+                new DsCommandIdentity(attempt.getClusterId(), attempt.getServiceInstanceId(), attempt.getUpgradeId(), commandId));
+        boolean stopped = status != null && !status.isSuccess() && "DS_STOP_VERIFIED".equals(status.getExecOut());
+        boolean running = status != null && status.isSuccess();
+        boolean known = stopped || (running && !stoppedRequired);
+        if (!source && DsUpgradePhase.AWAITING_ACCEPTANCE.name().equals(attempt.getPhase())) {
+            known &= running;
+        }
+        checks.add(new Check(source ? "SOURCE_ROLE_STATUS" : "TARGET_ROLE_STATUS", role.getHostname(), known,
+                stopped ? role.getName() + ":STOPPED" : running ? role.getName() + ":RUNNING" : role.getName() + ":UNPROVEN"));
+    }
+
+    public String inspectInstallDatabase(DsUpgradeAttemptEntity attempt, ServiceRoleInfo role, String commandId) {
+        attempts.assertExecutionLockHeld(attempt.getServiceInstanceId());
+        com.datasophon.common.command.GenerateServiceConfigCommand command = new com.datasophon.common.command.GenerateServiceConfigCommand();
+        command.setClusterId(attempt.getClusterId());
+        command.setServiceName(DS_SERVICE_NAME);
+        command.setServiceRoleName(role.getName());
+        command.setExpectedPackageSha256(attempt.getTargetPackageSha256());
+        command.setCofigFileMap(role.getConfigFileMap());
+        command.setDsCommandIdentity(new DsCommandIdentity(attempt.getClusterId(), attempt.getServiceInstanceId(), attempt.getUpgradeId(), commandId));
+        DsUpgradeReply reply = null;
+        try {
+            reply = workerCalls.inspectDsInstall(role.getHostname(), command);
+        } catch (Exception e) {
+            /* Read-only admission failed; no service change is allowed. */ }
+        attempts.recordInstallPreflight(attempt.getUpgradeId(), commandId, role.getHostname(), reply);
+        if (reply == null || reply.getResult() != DsUpgradeResult.SCHEMA_EMPTY || !commandId.equals(reply.getCommandId())
+                || !attempt.getUpgradeId().equals(reply.getUpgradeId())
+                || !StringUtils.equalsIgnoreCase(attempt.getTargetPackageSha256(), reply.getTargetPackageSha256())
+                || !reply.getSchemaFingerprint().matches("(?i)[0-9a-f]{64}")) {
+            throw new BusinessException("DS 安装前未核实专用空库，未派发安装：" + role.getHostname());
+        }
+        return reply.getSchemaFingerprint();
     }
 
     private DsUpgradeAttemptEntity requireRecoveryAttempt(Integer clusterId, String upgradeId, String operationKind,
@@ -1256,7 +1416,8 @@ public class DsUpgradeService {
                 request.setSourceProgramVersion(attempt.getSourceProgramVersion())
                         .setSourceSchemaVersion(attempt.getSourceSchemaVersion());
             }
-            if (operation == DsUpgradeOperation.PREPARE_NODE || operation == DsUpgradeOperation.RESTORE_NODE) {
+            if (operation == DsUpgradeOperation.PREPARE_NODE || operation == DsUpgradeOperation.RESTORE_NODE
+                    || operation == DsUpgradeOperation.INSPECT_NODE) {
                 JSONObject plan = parseObjectOrEmpty(attempt.getNodePlanJson())
                         .getJSONObject(targetRole.getHostname());
                 if (plan == null) {

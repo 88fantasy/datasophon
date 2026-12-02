@@ -143,6 +143,23 @@ public class DsServiceLifecycleStrategy implements ServiceLifecycleStrategy {
         dsUpgradeService.assertTargetRolesMatch(attempt, targetRoles);
         dsUpgradeService.pinNodePlan(attempt);
         dsUpgradeService.openCommandFence(attempt, serviceNode.getCommandId());
+        if (!upgrade) {
+            String fingerprint = null;
+            java.util.Set<String> inspected = new java.util.HashSet<>();
+            for (ServiceRoleInfo role : targetRoles) {
+                if (!inspected.add(role.getHostname())) {
+                    continue;
+                }
+                role.setCommandType(serviceNode.getCommandType());
+                prepareTargetRoleInfo(attempt, role);
+                String actual = dsUpgradeService.inspectInstallDatabase(attempt, role, serviceNode.getCommandId());
+                if (fingerprint != null && !fingerprint.equalsIgnoreCase(actual)) {
+                    throw new BusinessException("DS 各节点空库身份不一致，未派发安装");
+                }
+                fingerprint = actual;
+            }
+            attempt.setSchemaFingerprint(fingerprint);
+        }
 
         String upgradeId = attempt.getUpgradeId();
         String digest = attempt.getTargetPackageSha256();
