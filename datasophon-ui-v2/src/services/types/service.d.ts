@@ -16,6 +16,9 @@ declare namespace DATASOPHON {
     /** 成功安装或升级的完成时间；DS 升级取验收完成时间。 */
     versionTime?: string | null;
     versionTimeType?: 'INSTALL' | 'UPGRADE' | null;
+    latestAvailableVersion?: string;
+    upgradeAvailable?: boolean;
+    serviceUpgrade?: (DsUpgradeSummary & { upgradeId: string; upgradeMode: string }) | null;
     dsUpgrade?: DsUpgradeSummary | null;
     createTime?: string;
     updateTime?: string;

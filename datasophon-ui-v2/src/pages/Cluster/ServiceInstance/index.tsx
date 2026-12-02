@@ -34,7 +34,7 @@ import {
 } from '@/services/service';
 import ApisixGatewayPanel from './ApisixGateway';
 import DorisActiveTask from './DorisActiveTask';
-import DsUpgradeAcceptance from './DsUpgradeAcceptance';
+import ServiceUpgradePanel from './ServiceUpgradePanel';
 import DsWorkflowPanel from './DsWorkflow';
 import InstanceTab from './Instance';
 import K8sResource from './K8sResource';
@@ -185,6 +185,22 @@ const ServiceInstance: React.FC = () => {
     }
   };
 
+  const verifiedService =
+    serviceInfo?.id === numericInstanceId &&
+    serviceInfo.clusterId === numericClusterId
+      ? serviceInfo
+      : null;
+  const currentService =
+    verifiedService &&
+    ((clusterCtx?.clusterId === numericClusterId
+      ? clusterCtx.serviceList?.find(
+          (service) =>
+            service.id === numericInstanceId &&
+            service.clusterId === numericClusterId,
+        )
+      : undefined) ??
+      verifiedService);
+
   const tabBarExtraContent = useMemo(() => {
     const webUiButton = webUis?.length ? (
       <Dropdown
@@ -204,11 +220,10 @@ const ServiceInstance: React.FC = () => {
     return {
       right: (
         <Space>
-          {!isK8s && serviceInfo?.serviceName === 'DS' && (
-            <DsUpgradeAcceptance
-              clusterId={numericClusterId}
-              instanceId={numericInstanceId}
-              onAccepted={refreshServiceInfo}
+          {!isK8s && currentService && (
+            <ServiceUpgradePanel
+              service={currentService}
+              onRefresh={refreshServiceInfo}
             />
           )}
           {webUiButton}
@@ -228,9 +243,8 @@ const ServiceInstance: React.FC = () => {
     webUis,
     serviceInfo,
     deleting,
-    numericClusterId,
-    numericInstanceId,
     isK8s,
+    currentService,
     refreshServiceInfo,
   ]);
 
@@ -475,18 +489,6 @@ const ServiceInstance: React.FC = () => {
       children: <QueueTab clusterId={numericClusterId} />,
     });
   }
-  const listedService =
-    clusterCtx?.clusterId === numericClusterId
-      ? clusterCtx.serviceList?.find(
-          (service) => service.id === numericInstanceId,
-        )
-      : undefined;
-  const currentService =
-    listedService ??
-    (serviceInfo?.id === numericInstanceId &&
-    serviceInfo.clusterId === numericClusterId
-      ? serviceInfo
-      : null);
   return (
     <>
       {currentService && <ServiceInfoHeader service={currentService} />}

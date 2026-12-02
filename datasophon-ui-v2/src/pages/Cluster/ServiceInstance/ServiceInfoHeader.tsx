@@ -3,33 +3,59 @@ import DsUpgradePhaseTag, {
   isAcceptedUpgrade,
 } from '@/components/DsUpgradePhaseTag';
 import { serviceStatePresentation } from '@/utils/serviceState';
+import { useUpgradeText } from '@/utils/upgradeText';
+
+const stateLabels = {
+  1: 'runtimeWaiting',
+  2: 'runtimeHealthy',
+  3: 'runtimeWarning',
+  4: 'runtimeFailed',
+} as const;
 
 export default function ServiceInfoHeader({
   service,
 }: {
   service: DATASOPHON.ServiceInstanceInfo;
 }) {
+  const t = useUpgradeText();
   const runtime = serviceStatePresentation(service.serviceStateCode);
-  const summary = service.serviceName === 'DS' ? service.dsUpgrade : null;
+  const summary = service.serviceUpgrade ?? service.dsUpgrade;
   const timeLabel =
     service.versionTimeType === 'UPGRADE'
-      ? '升级时间'
+      ? 'upgradeTime'
       : service.versionTimeType === 'INSTALL'
-        ? '安装时间'
-        : '安装/升级时间';
+        ? 'installTime'
+        : 'versionTime';
   return (
-    <section aria-label="服务信息" style={{ marginBottom: 16 }}>
+    <section aria-label={t('serviceInfo')} className="mb-4">
       <Space wrap>
         <strong>{service.label || service.serviceName}</strong>
-        <Tag title="平台登记版本">
+        <Tag title={t('registeredVersion')}>
           {service.registeredProgramVersion
             ? `v${service.registeredProgramVersion}`
-            : '版本未知'}
+            : t('unknownVersion')}
         </Tag>
         <span>
-          {timeLabel}：{service.versionTime ?? '未知'}
+          {t('labelValue', {
+            label: t(timeLabel),
+            value: service.versionTime ?? t('unknown'),
+          })}
         </span>
-        <Badge status={runtime.status} text={`运行状态：${runtime.text}`} />
+        <Badge
+          status={runtime.status}
+          text={t('runtime', {
+            state: t(
+              stateLabels[
+                service.serviceStateCode as keyof typeof stateLabels
+              ] ?? 'runtimeUnknown',
+            ),
+          })}
+        />
+        {service.upgradeAvailable && service.latestAvailableVersion && (
+          <Tag color="blue">
+            {t('badge', { version: service.latestAvailableVersion })}
+          </Tag>
+        )}
         {summary && (
           <DsUpgradePhaseTag
             phase={summary.phase}
@@ -39,28 +65,42 @@ export default function ServiceInfoHeader({
         {summary && !isAcceptedUpgrade(summary) && (
           <>
             <span>
-              {summary.operationKind === 'INSTALL' ? '安装' : '升级'}版本：
-              {summary.sourceProgramVersion ?? '—'} →{' '}
-              {summary.targetProgramVersion ?? '—'}
+              {t(
+                summary.operationKind === 'INSTALL'
+                  ? 'installVersionChange'
+                  : 'upgradeVersionChange',
+                {
+                  source: summary.sourceProgramVersion ?? '—',
+                  target: summary.targetProgramVersion ?? '—',
+                },
+              )}
             </span>
+            {(service.serviceName === 'DS' ||
+              summary.observedSchemaVersion) && (
+              <span>
+                {t('schema', {
+                  version:
+                    summary.observedSchemaVersion ?? t('unverifiedSchema'),
+                })}
+              </span>
+            )}
             <span>
-              已观测 schema：{summary.observedSchemaVersion ?? '待核实'}
+              {t('updated', { time: summary.updateTime ?? t('unknown') })}
             </span>
-            <span>升级记录更新于：{summary.updateTime ?? '未知'}</span>
           </>
         )}
       </Space>
       {summary?.configRestricted && (
         <Alert
-          style={{ marginTop: 8 }}
+          className="mt-2"
           type="warning"
           showIcon
-          title="配置受升级保护限制"
-          description={
+          title={t('configRestricted')}
+          description={t(
             summary.phase === 'AWAITING_ACCEPTANCE'
-              ? '当前升级待管理员确认验收；确认后将更新平台登记版本并解除升级期间的配置限制。'
-              : '当前尝试尚未收口，配置修改受限；请联系管理员处理当前阶段。'
-          }
+              ? 'configAcceptance'
+              : 'configActive',
+          )}
         />
       )}
     </section>

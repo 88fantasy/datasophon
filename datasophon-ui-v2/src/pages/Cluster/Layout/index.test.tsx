@@ -17,7 +17,13 @@ import ClusterContext from '@/context/ClusterContext';
 import { listClusters } from '@/services/cluster';
 import { listAllK8sInstances } from '@/services/k8s';
 import { listClusterServices } from '@/services/service';
+import { refreshRepositoryVersions } from '@/services/serviceUpgrade';
 import ClusterLayout from './index';
+
+const { auth, feedback } = vi.hoisted(() => ({
+  auth: { user: undefined as DATASOPHON.CurrentUser | undefined },
+  feedback: { success: vi.fn(), error: vi.fn(), warning: vi.fn() },
+}));
 
 vi.mock('@umijs/max', () => ({
   history: {
@@ -49,6 +55,7 @@ vi.mock('@umijs/max', () => ({
     formatMessage: ({ defaultMessage }: { defaultMessage: string }) =>
       defaultMessage,
   }),
+  useModel: () => ({ initialState: { currentUser: auth.user } }),
   useLocation: () => history.location,
   useParams: () => ({ clusterId: history.location.pathname.split('/')[2] }),
 }));
@@ -110,6 +117,7 @@ vi.mock('antd', async () => {
   );
 
   return {
+    App: { useApp: () => ({ message: feedback }) },
     Alert: ({
       title,
       description,
@@ -200,6 +208,10 @@ vi.mock('antd', async () => {
   };
 });
 
+vi.mock('@/services/serviceUpgrade', async (original) => ({
+  ...(await original<typeof import('@/services/serviceUpgrade')>()),
+  refreshRepositoryVersions: vi.fn(),
+}));
 vi.mock('@/services/cluster', () => ({ listClusters: vi.fn() }));
 vi.mock('@/services/k8s', () => ({
   listAllK8sInstances: vi.fn(),
@@ -229,6 +241,33 @@ describe('ClusterLayout', () => {
       success: true,
       data: [],
     } as never);
+  });
+
+  it('lets the system administrator sync repository metadata and reloads the list', async () => {
+    auth.user = {
+      userid: 1,
+      name: 'admin',
+      email: 'admin@example.test',
+      access: 'admin',
+    };
+    try {
+      vi.mocked(refreshRepositoryVersions).mockResolvedValue({
+        metaStorageAvailable: true,
+        errors: [],
+      });
+      render(<ClusterLayout />);
+      await screen.findByText('cluster page');
+      await waitFor(() => expect(listClusterServices).toHaveBeenCalled());
+      const reads = vi.mocked(listClusterServices).mock.calls.length;
+      fireEvent.click(screen.getByText('同步仓库版本'));
+      await waitFor(() =>
+        expect(feedback.success).toHaveBeenCalledWith('仓库版本已同步'),
+      );
+      expect(refreshRepositoryVersions).toHaveBeenCalledTimes(1);
+      expect(listClusterServices).toHaveBeenCalledTimes(reads + 1);
+    } finally {
+      auth.user = undefined;
+    }
   });
 
   it('keeps the cluster sidebar flush with the shared content area on every child route', async () => {

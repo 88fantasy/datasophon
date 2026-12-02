@@ -1,7 +1,16 @@
 import { render, screen } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import DsUpgradePhaseTag from '@/components/DsUpgradePhaseTag';
 import ServiceInfoHeader from './ServiceInfoHeader';
+
+vi.mock('@umijs/max', () => ({
+  useIntl: () => ({
+    formatMessage: (
+      { defaultMessage }: { defaultMessage: string },
+      values?: Record<string, string>,
+    ) => defaultMessage.replace(/\{(\w+)\}/g, (_, key) => values?.[key] ?? ''),
+  }),
+}));
 
 const service = {
   id: 17,

@@ -15,9 +15,17 @@ import {
   UploadOutlined,
 } from '@ant-design/icons';
 import { PageContainer } from '@ant-design/pro-components';
-import { history, Outlet, useIntl, useLocation, useParams } from '@umijs/max';
+import {
+  history,
+  Outlet,
+  useIntl,
+  useLocation,
+  useModel,
+  useParams,
+} from '@umijs/max';
 import {
   Alert,
+  App,
   Badge,
   Breadcrumb,
   Button,
@@ -41,6 +49,12 @@ import ClusterContext from '@/context/ClusterContext';
 import { listClusters } from '@/services/cluster';
 import { listAllK8sInstances } from '@/services/k8s';
 import { listClusterServices } from '@/services/service';
+import {
+  refreshRepositoryVersions,
+  upgradeError,
+} from '@/services/serviceUpgrade';
+import { isSystemAdmin } from '@/utils/clusterPermission';
+import { useUpgradeText } from '@/utils/upgradeText';
 import { serviceStatePresentation } from '@/utils/serviceState';
 import AddServiceModal from '../AddService/AddServiceModal';
 import UploadManifestModal from '../Deploy/UploadManifestModal';
@@ -114,47 +128,20 @@ interface ServiceMenuItemProps {
 }
 
 const ServiceMenuItem: React.FC<ServiceMenuItemProps> = ({ service }) => {
+  const t = useUpgradeText();
   const badgeStatus = STATE_BADGE_COLOR[service.serviceStateCode] ?? 'default';
-  const summary =
-    service.serviceName.toUpperCase() === 'DS' &&
-    !isAcceptedUpgrade(service.dsUpgrade)
-      ? service.dsUpgrade
-      : null;
+  const attempt = service.serviceUpgrade ?? service.dsUpgrade;
+  const summary = !isAcceptedUpgrade(attempt) ? attempt : null;
   const tooltip = `${service.label || service.serviceName}；运行状态：${serviceStatePresentation(service.serviceStateCode).text}；告警数：${service.alertNum ?? 0}${service.needRestart ? '；需要重启' : ''}${summary ? `；阶段：${summary.phase}；升级记录更新于：${summary.updateTime ?? '未知'}` : ''}`;
   return (
-    <div
-      style={{
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        width: '100%',
-      }}
-      title={tooltip}
-    >
-      <span
-        style={{
-          overflow: 'hidden',
-          textOverflow: 'ellipsis',
-          whiteSpace: 'nowrap',
-          flex: 1,
-          minWidth: 0,
-          lineHeight: '20px',
-        }}
-      >
-        <span
-          style={{
-            display: 'block',
-            overflow: 'hidden',
-            textOverflow: 'ellipsis',
-          }}
-        >
+    <div className="flex w-full items-center justify-between" title={tooltip}>
+      <span className="min-w-0 flex-1 leading-5">
+        <span className="block truncate">
           <Badge status={badgeStatus} />
-          <span style={{ marginLeft: 8 }}>
-            {service.label || service.serviceName}
-          </span>
+          <span className="ms-2">{service.label || service.serviceName}</span>
         </span>
         {summary && (
-          <span style={{ display: 'block', marginLeft: 14 }}>
+          <span className="ms-3.5 block">
             <DsUpgradePhaseTag
               phase={summary.phase}
               operationKind={summary.operationKind}
@@ -162,32 +149,25 @@ const ServiceMenuItem: React.FC<ServiceMenuItemProps> = ({ service }) => {
             />
           </span>
         )}
+        {service.upgradeAvailable && service.latestAvailableVersion && (
+          <span className="ms-3.5 block truncate">
+            <Tag color="blue">
+              {t('badge', { version: service.latestAvailableVersion })}
+            </Tag>
+          </span>
+        )}
       </span>
       <span
-        style={{
-          display: 'inline-flex',
-          alignItems: 'center',
-          gap: 4,
-          marginLeft: 8,
-          flexShrink: 0,
-        }}
+        className="ms-2 inline-flex shrink-0 items-center gap-1"
         onClick={(e) => e.stopPropagation()}
       >
         {service.alertNum > 0 && (
-          <Tag
-            color="orange"
-            style={{
-              margin: 0,
-              fontSize: 10,
-              lineHeight: '16px',
-              padding: '0 4px',
-            }}
-          >
+          <Tag className="m-0 px-1 text-xs" color="orange">
             {service.alertNum}
           </Tag>
         )}
         {service.needRestart && (
-          <ReloadOutlined style={{ color: '#999', fontSize: 11 }} />
+          <ReloadOutlined className="text-xs opacity-60" />
         )}
       </span>
     </div>
@@ -197,6 +177,11 @@ const ServiceMenuItem: React.FC<ServiceMenuItemProps> = ({ service }) => {
 const ClusterLayout: React.FC = () => {
   const { styles } = useStyles();
   const intl = useIntl();
+  const t = useUpgradeText();
+  const { initialState } = useModel('@@initialState');
+  const { message } = App.useApp();
+  const [syncing, setSyncing] = useState(false);
+  const syncingRef = useRef(false);
   const location = useLocation();
   const { clusterId } = useParams<{ clusterId: string }>();
   const numericClusterId = Number(clusterId);
@@ -266,6 +251,28 @@ const ClusterLayout: React.FC = () => {
       await serviceRefresh.current.run();
     }
   }, [numericClusterId]);
+
+  const syncRepository = async () => {
+    if (syncingRef.current || !isSystemAdmin(initialState?.currentUser)) return;
+    syncingRef.current = true;
+    setSyncing(true);
+    try {
+      const result = await refreshRepositoryVersions();
+      await refreshServices();
+      if (!result.metaStorageAvailable || result.errors?.length) {
+        message.warning(
+          [t('syncPartial'), ...(result.errors ?? [])].join(' · '),
+        );
+      } else {
+        message.success(t('synced'));
+      }
+    } catch (cause) {
+      message.error(upgradeError(cause, t('syncFailed')));
+    } finally {
+      syncingRef.current = false;
+      setSyncing(false);
+    }
+  };
 
   useEffect(() => {
     setServiceList([]);
@@ -464,9 +471,11 @@ const ClusterLayout: React.FC = () => {
         children: services.map((s) => ({
           key: `/cluster/${numericClusterId}/service/${s.id}`,
           label: <ServiceMenuItem service={s} />,
-          style:
-            s.dsUpgrade && !isAcceptedUpgrade(s.dsUpgrade)
-              ? { height: 60, lineHeight: '20px' }
+          className:
+            s.upgradeAvailable ||
+            ((s.serviceUpgrade ?? s.dsUpgrade) &&
+              !isAcceptedUpgrade(s.serviceUpgrade ?? s.dsUpgrade))
+              ? '!h-auto !min-h-[60px] !py-1 !leading-5'
               : undefined,
         })),
       });
@@ -681,6 +690,15 @@ const ClusterLayout: React.FC = () => {
                 </div>
                 {clusterInfo.archType !== 'k8s' && (
                   <div className={styles.clusterActions}>
+                    {isSystemAdmin(initialState?.currentUser) && (
+                      <Button
+                        icon={<ReloadOutlined />}
+                        loading={syncing}
+                        onClick={() => void syncRepository()}
+                      >
+                        {t('sync')}
+                      </Button>
+                    )}
                     <Dropdown
                       menu={{
                         items: [
