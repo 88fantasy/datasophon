@@ -118,6 +118,7 @@ Doris 网络优先级固定 `fe_priority_networks=192.168.10.0/24`、`be_priorit
 | Doris 4.1.3 升级 | 2026-08 | 已完成 | `1 FE + 3 BE` 均为 `doris-4.1.3-rc02-7126cf65d96`。升级中曾遇 BE 崩溃循环：持续 Stream Load 写 `otel.otel_logs` 时 SIGSEGV（`streamvbyte_decode`），**与版本无关**，4.0.6 与 4.1.3 节点同时崩溃；排查时写入源有三处：OTel Collector、Flink 作业、FE `AuditLoader` |
 | Flink 1.20.x OTLP metrics reporter | 2026-08-23 | `PASSED`（范围有限） | `datasophon-flink-metrics-otel` 以 plugin 加载，Flink → OTLP/gRPC → OTel Collector → Doris 链路打通，Gauge/Sum 语义与 `job_id`/`job_name` 属性正确；1.20.0/1.20.4/1.20.5 均 `clean verify`。未覆盖项见 §3 |
 | RustFS 1.0.0 升级 | 2026-09-24 | `PASS WITH DEVIATIONS` | ddh-01 从 `1.0.0-beta.8` 原地升级；5 个 bucket 对象数不变，SeaTunnel/DS/Gravitino Paimon/Spark S3A/Flink S3 读写均通过，`multiobjectdelete` 可开启；`RustfsMonitor` 18 个面板中 15 个有数据 |
+| DS 3.4.3 与升级状态界面 | 2026-11-29 | 已部署，用户已完成平台确认验收 | 六个 DS JVM 的实际打开 jar 内置版本均为3.4.3；新 Manager API/前端已部署，侧栏/详情/确认框取消验证通过。实例29经用户确认验收后为SUCCEEDED，已绑定frame21/3.4.3；完成标签隐藏及物理服务版本/完成时间头部已部署；DS显示升级时间2026-11-29 20:39:58。新任务实跑与其他演练未由本轮执行；[最新验证](../.scratch/ds-3.4.3-upgrade/evidence/version-time-2026-11-29/report.md) |
 | 阶段 B Hadoop 扩展 | — | BLOCKED | 单独立项 |
 
 ---
@@ -139,3 +140,4 @@ Doris 网络优先级固定 `fe_priority_networks=192.168.10.0/24`、`be_priorit
 | 11 | RustFS「磁盘 IOPS（按盘）」面板为空：`rustfs_system_drive_*` 仅在有真实 iostat 采样时上报 | 看板适配问题，非升级回退 |
 | 12 | RustFS 设置 OBS endpoint 后不再写 stdout，日志只经 OTLP 导出（默认 `error` 级），目前 `otel_logs` 里没有 RustFS 日志，无法区分"无错误"与"导出失败" | 本地排障可临时设 `RUSTFS_OBS_LOG_STDOUT_ENABLED=true` |
 | 13 | RustFS aarch64 未实机验证 | — |
+| 14 | DS升级后的独立业务/回退场景证据仍按原记录 | 固定DDL阻断已修复，用户已完成平台确认验收并回写3.4.3；本会话未补做新任务实跑或被跳过的回退演练。[当前回执](../.scratch/ds-3.4.3-upgrade/evidence/post-acceptance-ui-2026-11-29/report.md) |

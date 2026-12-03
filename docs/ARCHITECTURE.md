@@ -283,18 +283,62 @@ flowchart TB
 - **K8SDAGExecutor** 负责 K8s 集群:节点动作改为 `kubectl apply` / Helm Chart 操作,通过 `datasophon-k8s-agent` 落地。
 - **服务粒度**与**角色粒度**分两层:DAG 节点是服务(如 HDFS)。`DAGExecutor` 先匹配 `ServiceLifecycleStrategy`:一个匹配时交给该策略执行,多个匹配时报错;没有匹配时由 `ServiceRoleExecutor` 执行角色流程。角色动作通过 Worker 通信落到对应主机。
 
-#### DolphinScheduler 服务级升级
+#### 物理服务升级
 
-DS 的安装、升级和常用服务启停由 `DsServiceLifecycleStrategy` 匹配,并由 `DsUpgradeService` 管理升级尝试、准入与阶段记录。升级要求外部备份引用及可恢复性确认;平台持久化确认信息,不因此自动验证外部备份。运维需在升级前暂停调度和新提交、排空并准备备份。
+物理服务可在 Nexus 的 `raw/meta/datacluster-physical/<SERVICE>/<version>/` 下并存发布多个版本，每个版本目录包含自己的 `service_ddl.json`、模板和 Hook 资源。`t_ddh_frame_service` 以 `(frame_id, service_name, service_version)` 唯一标识版本定义，`meta_path` 记录版本子目录，平铺定义使用空字符串。初装列表返回 `availableVersions`，默认选中最新版本，用户可选择其他可用版本。安装按选定的 `frameServiceId` 绑定定义，并将 `meta_path` 随角色命令传给 Worker，供配置模板和 Hook 下载定位相应版本。
 
-```text
-备份确认 → 停齐旧角色 → 单节点迁移并核验 schema → 准备节点
-         → 分发安装 → 配置 → 验证目标 → 启动 → AWAITING_ACCEPTANCE
+服务版本定义由 Nexus 同步至元数据中心。物理服务实例绑定当前版本的 DDL，可通过 `/v2/cluster/{clusterId}/service-upgrades` 查询候选、预览配置差异、准备并执行升级。预览按目标定义保留仍有效的现网配置，列出新增、废弃和默认值变化。执行接口将升级尝试、命令和单服务 DAG 一起提交，随后启动 DAG。旧 DS REST 路由沿用原请求和响应结构，委托给同一个 `ServiceUpgradeService`。
+
+| 模式 | 升级 | 回滚 |
+|------|------|------|
+| `STATELESS_DIRECT` | `StatelessDirectUpgradeStrategy` 停止旧角色，准备节点，验证并安装新包，应用合并配置，启动并核对新版。目标策略决定是否要求人工验收。 | 一次确认后恢复节点程序、稳定软链和配置，再启动旧角色。 |
+| `STATEFUL_FULL_STOP` | `StatefulFullStopUpgradeStrategy` 在确认排空和备份后停止所有旧角色，通过迁移适配器迁移并核对 schema，再部署和启动新版，进入 `AWAITING_ACCEPTANCE`。 | 首次确认停止新版并核对迁移静默。运维独立恢复原备份并核对库身份，第二次确认后恢复节点及配置并启动旧角色。 |
+
+**正常升级与验收**
+
+```mermaid
+flowchart TB
+    Preview["选择目标版本并预览配置差异"] --> Prepared["PREPARED<br/>已准备升级"]
+    Prepared -->|尚未绑定执行命令时取消| Cancelled["CANCELLED<br/>释放占位"]
+    Prepared -->|提交升级命令与 DAG| Stop["STOPPING_OLD_ROLES<br/>停旧角色"]
+    Stop -->|有状态| Migrate["MIGRATING_SCHEMA<br/>迁移数据库"]
+    Migrate --> Migrated["SCHEMA_MIGRATED<br/>迁移已完成"]
+    Migrated --> PrepareNodes["PREPARING_NODES<br/>记录节点原状并准备部署"]
+    Stop -->|无状态| PrepareNodes
+    PrepareNodes --> Install["INSTALLING_TARGET<br/>安装目标版本"]
+    Install --> Configure["CONFIGURING_TARGET<br/>应用合并配置"]
+    Configure -->|有状态| Verify["VERIFYING_SCHEMA<br/>核验目标 schema 和节点"]
+    Verify --> Start["STARTING_TARGET<br/>启动新版并核对角色"]
+    Configure -->|无状态| Start
+    Start -->|有状态或策略要求人工验收| Await["AWAITING_ACCEPTANCE<br/>等待验收"]
+    Await -->|确认验收| Success["SUCCEEDED<br/>写回目标版本和配置，释放占位"]
+    Start -->|无状态且策略允许自动验收| Success
 ```
 
-控制面核对源实例、库、角色、目标包和节点计划,调用 Worker 的 DS 专用 gRPC 操作;Worker 负责暂存目标包、执行官方 schema 脚本、验证结构以及节点部署/恢复。旧角色退出和迁移结果不明确时阻断后续分发和启动。新装走初始化 schema 分支;升级启动后等待受保护的人工验收,验收后才完成升级状态和目标版本绑定。
+**失败、中断核对与回滚**
 
-回滚分两次确认:先停止新版角色,再由运维恢复数据库备份;第二次确认后执行节点程序、链接和配置恢复。节点归属和部分失败记录用于约束恢复范围,不应盲目删除来源不明的目录。备份可恢复性、回滚演练和现场验收必须各自有证据,不能由流程代码或成功启动推断。
+```mermaid
+flowchart TB
+    Running["执行中的升级"] -->|明确失败或执行结果不确定| Failed["FAILED / INDETERMINATE<br/>保留升级占位"]
+    Running -->|Manager 中断且命令仍为 RUNNING| Reconcile{"中断核对<br/>确认命令撤销、RPC 链退出和必要的静默证据"}
+    Reconcile -->|证据不足| Hold["保留命令与升级占位"]
+    Reconcile -->|迁移或部署中断，核对通过| Closed["命令收口为 FAILED<br/>升级尝试为 INDETERMINATE，保留占位"]
+    Closed --> Admit{"满足回滚准入"}
+    Failed --> Admit
+    Await["AWAITING_ACCEPTANCE"] --> Admit
+    Admit -->|操作者确认| StopTarget["ROLLBACK_STOPPING_TARGET<br/>核对节点归属并停止需停角色"]
+    StopTarget -->|有状态，迁移静默核验通过| WaitBackup["ROLLBACK_WAIT_BACKUP_RESTORE<br/>运维恢复原备份"]
+    WaitBackup -->|第二次确认| Restore["ROLLBACK_RESTORING_NODES<br/>有状态先核验恢复库，再恢复目录、软链和配置"]
+    StopTarget -->|无状态，停机核验通过| Restore
+    Restore --> Restart["ROLLBACK_STARTING_OLD<br/>按 sortNum 升序启动旧角色"]
+    Restart --> RolledBack["ROLLED_BACK<br/>释放升级占位"]
+```
+
+控制面在 `t_ddh_service_upgrade_attempt` 保存尝试、阶段、节点回执和操作历史。实例执行锁和版本校验防止执行、验收及恢复同时写入。验收事务写回目标版本绑定和合并后的配置。中断核对要求确认当前尝试与绑定命令，并核对受影响节点的撤销和退出证据。证据不足时保留占位。备份可恢复性、回滚和现场验收各自需要独立证据。
+
+DS 迁移失败后，Worker 在当次调用确认进程树退出并持久化回执时记录命令链退出。迁移结果仍为 `INDETERMINATE`，旧命令撤销后拒绝重放。Manager 还需核对迁移静默、源角色和节点归属，才能收口中断命令并进入回滚。
+
+接入一个组件时，先在 Nexus 发布可并存的源、目标版本 DDL 和对应制品。核对角色拓扑、安装目录、稳定软链及目标归档的 SHA-256，在目标 DDL 的 `upgradePolicy` 声明升级模式、兼容源版本和备份或验收要求。角色配置、启停和健康检查继续复用对应 Worker 策略。有 schema 迁移的组件还需实现并验证 `ServiceMigrationAdapter`。DS 的 `DsMigrationAdapter` 兼容既有 `schemaUpgrade` 定义，使用 Worker 的专用操作验证空库新装、迁移、静默和备份恢复。
 
 `ServiceHookDispatcher` 是独立的异步后置扩展,当前在安装 DAG 节点成功后分发 `POST_INSTALL`;条件不满足、未就绪或未知 action 会跳过,异常只记录警告而不改变 DAG 状态。因此它不承担 DS schema 迁移、启动放行或回滚等需要同步失败传播的门禁。
 
