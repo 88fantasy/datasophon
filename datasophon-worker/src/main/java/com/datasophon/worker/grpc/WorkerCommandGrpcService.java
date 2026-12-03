@@ -605,8 +605,8 @@ public class WorkerCommandGrpcService extends WorkerCommandServiceGrpc.WorkerCom
             if (identity == null) {
                 return action.call();
             }
-            if (!"DS".equalsIgnoreCase(serviceName) || !Objects.equals(clusterId, identity.clusterId())) {
-                throw new IllegalArgumentException("DS command fence identity does not match the role request");
+            if (StrUtil.isBlank(serviceName) || !Objects.equals(clusterId, identity.clusterId())) {
+                throw new IllegalArgumentException("Command fence identity does not match the role request");
             }
             return commandJournal.execute(identity, action, result -> result != null && result.isSuccess());
         };

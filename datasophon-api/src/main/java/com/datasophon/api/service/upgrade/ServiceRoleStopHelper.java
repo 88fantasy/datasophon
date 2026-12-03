@@ -32,9 +32,12 @@ import com.datasophon.common.utils.ExecResult;
 import java.util.Comparator;
 import java.util.List;
 
+import lombok.extern.slf4j.Slf4j;
+
 /**
  * Centralizes role stop receipt interpretation and failure persistence across deployment and rollback paths (N3).
  */
+@Slf4j
 public final class ServiceRoleStopHelper {
 
     public static final String DS_STOP_VERIFIED = "DS_STOP_VERIFIED";
@@ -91,9 +94,10 @@ public final class ServiceRoleStopHelper {
             } catch (BusinessException e) {
                 throw e;
             } catch (Exception e) {
+                log.error("停止角色 {} @ {} 异常: {}", role.getName(), role.getHostname(), e.getMessage(), e);
                 recorder.record(operation, role.getHostname(), role.getName(), "INDETERMINATE");
                 failureStopper.fail(operation, "INDETERMINATE");
-                throw new BusinessException("角色停止结果不确定：" + role.getName() + " @ " + role.getHostname());
+                throw new BusinessException("角色停止结果不确定：" + role.getName() + " @ " + role.getHostname() + ": " + e.getMessage(), e);
             }
         }
     }

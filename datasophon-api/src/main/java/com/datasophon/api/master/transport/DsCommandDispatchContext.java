@@ -84,8 +84,8 @@ public final class DsCommandDispatchContext {
 
     private static void validateRole(String serviceName, Integer clusterId) {
         DsCommandIdentity identity = CURRENT.get();
-        if (identity != null && (!"DS".equalsIgnoreCase(serviceName) || !Objects.equals(clusterId, identity.clusterId()))) {
-            throw new IllegalArgumentException("DS role request does not match its command execution context");
+        if (identity != null && (serviceName == null || serviceName.isBlank() || !Objects.equals(clusterId, identity.clusterId()))) {
+            throw new IllegalArgumentException("Service role request does not match its command execution context");
         }
     }
 }

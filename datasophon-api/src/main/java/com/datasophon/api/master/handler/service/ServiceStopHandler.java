@@ -38,6 +38,7 @@ public class ServiceStopHandler extends ServiceHandler {
     public ExecResult handlerRequest(ServiceRoleInfo serviceRoleInfo) throws Exception {
         // 停止
         ServiceRoleOperateCommand cmd = new ServiceRoleOperateCommand();
+        cmd.setClusterId(serviceRoleInfo.getClusterId());
         cmd.setServiceName(serviceRoleInfo.getParentName());
         cmd.setServiceRoleName(serviceRoleInfo.getName());
         cmd.setUpgradeId(serviceRoleInfo.getUpgradeId());

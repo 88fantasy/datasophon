@@ -469,6 +469,48 @@ class WorkerCommandGrpcServiceTest {
     }
 
     @Test
+    void genericNonDsRoleMutationsHonorOpenAndRevokedCommandFenceAndRejectClusterMismatch() throws Exception {
+        assertThat(stub.executeDsUpgrade(commandRequest(DsUpgradeOperation.OPEN_COMMAND)).getResult())
+                .isEqualTo(DsUpgradeResult.COMMAND_FENCE_READY);
+
+        ServiceRoleOperateCommand wrongCluster = new ServiceRoleOperateCommand();
+        wrongCluster.setClusterId(99);
+        wrongCluster.setServiceName("OTELCOLLECTOR");
+        wrongCluster.setServiceRoleName("OtelCollector");
+        wrongCluster.setDecompressPackageName("otelcol-contrib_0.156.0");
+        wrongCluster.setDsCommandIdentity(new com.datasophon.common.model.DsCommandIdentity(5, 17, "upgrade", "command"));
+        ExecResultPb mismatch = stub.stopServiceRole(ServiceRoleRequest.newBuilder()
+                .setJsonPayload(new ObjectMapper().writeValueAsString(wrongCluster)).build());
+        assertThat(mismatch.getExecResult()).isFalse();
+        assertThat(mismatch.getExecOut()).contains("does not match");
+
+        ServiceRoleOperateCommand validOtel = new ServiceRoleOperateCommand();
+        validOtel.setClusterId(5);
+        validOtel.setServiceName("OTELCOLLECTOR");
+        validOtel.setServiceRoleName("OtelCollector");
+        validOtel.setDecompressPackageName("otelcol-contrib_0.156.0");
+        validOtel.setDsCommandIdentity(new com.datasophon.common.model.DsCommandIdentity(5, 17, "upgrade", "command"));
+        ServiceRoleRequest validReq = ServiceRoleRequest.newBuilder()
+                .setJsonPayload(new ObjectMapper().writeValueAsString(validOtel)).build();
+        try (MockedStatic<ServiceRoleStrategyContext> strategies = mockStatic(ServiceRoleStrategyContext.class)) {
+            ServiceRoleStrategy otelStrategy = org.mockito.Mockito.mock(ServiceRoleStrategy.class);
+            org.mockito.Mockito.when(otelStrategy.stop(any())).thenReturn(ExecResult.success("stopped"));
+            strategies.when(() -> ServiceRoleStrategyContext.getServiceRoleHandler("OtelCollector")).thenReturn(otelStrategy);
+
+            ExecResultPb openResult = stub.stopServiceRole(validReq);
+            assertThat(openResult.getExecResult()).isTrue();
+            assertThat(openResult.getExecOut()).isEqualTo("stopped");
+
+            assertThat(stub.executeDsUpgrade(commandRequest(DsUpgradeOperation.REVOKE_COMMAND)).getResult())
+                    .isEqualTo(DsUpgradeResult.COMMAND_REVOKED_QUIESCENT);
+            ExecResultPb revokedResult = stub.stopServiceRole(validReq);
+            assertThat(revokedResult.getExecResult()).isFalse();
+            assertThat(revokedResult.getExecOut()).contains("revoked");
+            verify(otelStrategy, times(1)).stop(any());
+        }
+    }
+
+    @Test
     void schemaRevocationWaitsForInFlightChainAndFencesDelayedReplay() throws Exception {
         DsUpgradeRequest request = commandRequest(DsUpgradeOperation.INITIALIZE_SCHEMA);
         assertThat(stub.executeDsUpgrade(commandRequest(DsUpgradeOperation.OPEN_COMMAND)).getResult())

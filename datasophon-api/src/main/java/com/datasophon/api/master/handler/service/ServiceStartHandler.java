@@ -56,6 +56,7 @@ public class ServiceStartHandler extends ServiceHandler {
         // 启动
         Map<String, String> globalVariables = GlobalVariables.getVariables(serviceRoleInfo.getClusterId());
         ServiceRoleOperateCommand cmd = new ServiceRoleOperateCommand();
+        cmd.setClusterId(serviceRoleInfo.getClusterId());
         cmd.setServiceName(serviceRoleInfo.getParentName());
         cmd.setServiceRoleName(serviceRoleInfo.getName());
         cmd.setUpgradeId(serviceRoleInfo.getUpgradeId());

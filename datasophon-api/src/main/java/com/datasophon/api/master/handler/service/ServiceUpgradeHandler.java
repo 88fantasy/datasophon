@@ -46,6 +46,7 @@ public class ServiceUpgradeHandler extends ServiceHandler {
                 serviceRoleInfo.getName(), packageName);
 
         InstallServiceRoleCommand installServiceRoleCommand = new InstallServiceRoleCommand();
+        installServiceRoleCommand.setClusterId(serviceRoleInfo.getClusterId());
         installServiceRoleCommand.setFrameCode(serviceRoleInfo.getFrameCode());
         installServiceRoleCommand.setMetaPath(serviceRoleInfo.getMetaPath());
         installServiceRoleCommand.setServiceName(serviceRoleInfo.getParentName());
