@@ -43,9 +43,9 @@ public interface FrameServiceService extends IService<FrameServiceEntity> {
 
     List<FrameServiceEntity> listNewest(Integer clusterId, Boolean newest);
 
-    Result getServiceListByServiceIds(List<Integer> serviceIds);
+    List<FrameServiceEntity> listNewest(Integer clusterId, Boolean newest, java.util.Map<String, String> preferredVersions);
 
-    FrameServiceEntity getServiceByFrameIdAndServiceName(Integer id, String serviceName);
+    Result getServiceListByServiceIds(List<Integer> serviceIds);
 
     FrameServiceEntity getServiceByFrameIdAndServiceNameAndVersion(Integer frameId, String serviceName, String version);
 

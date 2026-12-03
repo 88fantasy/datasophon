@@ -25,29 +25,51 @@ package com.datasophon.api.service.upgrade;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import com.datasophon.api.dto.upgrade.ServiceUpgradePrepareRequest;
 import com.datasophon.api.dto.upgrade.ServiceUpgradeReconcileResponse;
 import com.datasophon.api.exceptions.BusinessException;
+import com.datasophon.api.master.DAGExecutor;
 import com.datasophon.api.master.strategy.ServiceRoleExecutor;
 import com.datasophon.api.master.transport.WorkerCallAdapter;
+import com.datasophon.api.service.ClusterInfoService;
+import com.datasophon.api.service.ClusterServiceInstanceRoleGroupService;
+import com.datasophon.api.service.ClusterServiceInstanceService;
+import com.datasophon.api.service.ClusterServiceRoleGroupConfigService;
 import com.datasophon.api.service.ClusterServiceRoleInstanceService;
 import com.datasophon.api.service.ClusterServiceRoleInstanceWebuisService;
+import com.datasophon.api.service.FrameServiceRoleService;
+import com.datasophon.api.service.FrameServiceService;
+import com.datasophon.api.service.cmd.ClusterServiceCommandHostCommandService;
+import com.datasophon.api.service.cmd.ClusterServiceCommandHostService;
+import com.datasophon.api.service.cmd.ClusterServiceCommandService;
+import com.datasophon.api.service.dag.DAGService;
+import com.datasophon.api.service.host.ClusterHostService;
+import com.datasophon.api.service.upgrade.impl.ServiceUpgradeAdmissionServiceImpl;
 import com.datasophon.api.service.upgrade.impl.ServiceUpgradeAttemptStoreImpl;
 import com.datasophon.api.service.upgrade.impl.ServiceUpgradeRecoveryServiceImpl;
 import com.datasophon.common.enums.CommandType;
 import com.datasophon.common.model.Generators;
 import com.datasophon.common.model.ServiceConfig;
+import com.datasophon.common.model.ServiceNode;
+import com.datasophon.dao.entity.ClusterInfoEntity;
 import com.datasophon.dao.entity.ClusterServiceInstanceEntity;
 import com.datasophon.dao.entity.ClusterServiceInstanceRoleGroup;
 import com.datasophon.dao.entity.ClusterServiceRoleGroupConfig;
+import com.datasophon.dao.entity.ClusterServiceRoleInstanceEntity;
 import com.datasophon.dao.entity.FrameServiceEntity;
+import com.datasophon.dao.entity.FrameServiceRoleEntity;
 import com.datasophon.dao.entity.ServiceUpgradeAttemptEntity;
 import com.datasophon.dao.entity.cmd.ClusterServiceCommandEntity;
+import com.datasophon.dao.enums.ClusterArchType;
 import com.datasophon.dao.enums.CommandState;
 import com.datasophon.dao.enums.NeedRestart;
+import com.datasophon.dao.enums.RoleType;
 import com.datasophon.dao.enums.ServiceState;
 import com.datasophon.dao.mapper.ClusterServiceInstanceMapper;
 import com.datasophon.dao.mapper.ClusterServiceInstanceRoleGroupMapper;
@@ -71,21 +93,29 @@ import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
+import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 import javax.sql.DataSource;
 
 import org.h2.jdbcx.JdbcDataSource;
 import org.junit.jupiter.api.Test;
+import org.mybatis.spring.SqlSessionTemplate;
+import org.mybatis.spring.transaction.SpringManagedTransactionFactory;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.test.util.ReflectionTestUtils;
 
+import com.alibaba.fastjson2.JSONObject;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.MybatisSqlSessionFactoryBuilder;
 
@@ -116,6 +146,75 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
             assertThat(cancelled.getCancelledBy()).isEqualTo("admin-1");
             assertThat(cancelled.getCancelledTime()).isNotNull();
             assertThat(f.store.findActive(INSTANCE_ID)).isNull();
+        }
+    }
+
+    @Test
+    void statelessPrepareCanBeCancelledAfterExecutionRollsBackAndCancellationIsIdempotent() throws Exception {
+        try (Fixture f = new Fixture(true)) {
+            StatelessFixture stateless = new StatelessFixture(f);
+            String upgradeId = stateless.prepare();
+            ServiceUpgradeAttemptEntity prepared = f.store.findByUpgradeId(upgradeId);
+            assertThat(prepared.getOperationHistoryJson()).contains("PREPARE_ADMISSION");
+            assertThat(prepared.getCommandId()).isNull();
+
+            when(stateless.definitions.getAllServiceRoleList(TARGET_FRAME_ID)).thenReturn(new ArrayList<>());
+            assertThatThrownBy(() -> stateless.admission.executeUpgrade(CLUSTER_ID, upgradeId, "admin"))
+                    .isInstanceOf(BusinessException.class)
+                    .hasMessageContaining("缺少可升级角色主机拓扑");
+            assertThat(f.commandMapper.selectCount(null)).isZero();
+            ServiceUpgradeAttemptEntity rolledBack = f.store.findByUpgradeId(upgradeId);
+            assertThat(rolledBack.getCommandId()).isNull();
+            assertThat(rolledBack.getOperationHistoryJson()).isEqualTo(prepared.getOperationHistoryJson());
+            verifyNoInteractions(stateless.executor);
+
+            var cancelled = f.recovery.cancel(CLUSTER_ID, upgradeId, "admin");
+            var repeated = f.recovery.cancel(CLUSTER_ID, upgradeId, "another-admin");
+            assertThat(cancelled.getPhase()).isEqualTo("CANCELLED");
+            assertThat(repeated.getCancelledBy()).isEqualTo("admin");
+            assertThat(f.store.findActive(INSTANCE_ID)).isNull();
+            var history = com.alibaba.fastjson2.JSON.parseArray(f.store.findByUpgradeId(upgradeId).getOperationHistoryJson(), JSONObject.class);
+            assertThat(history).extracting(event -> event.getString("operation"))
+                    .containsExactly("PREPARE_ADMISSION", "CANCEL_PREPARED");
+            assertThat(f.commandMapper.selectCount(null)).isZero();
+        }
+    }
+
+    @Test
+    void statelessDagRoundTripsMultiArchitectureRolesAndDispatchSeesCommittedCommand() throws Exception {
+        try (Fixture f = new Fixture(true)) {
+            StatelessFixture stateless = new StatelessFixture(f);
+            String upgradeId = stateless.prepare();
+            var written = new AtomicReference<ServiceNode>();
+            doAnswer(call -> {
+                List<com.datasophon.dao.entity.dag.NodeDefinitionEntity> nodes = call.getArgument(1);
+                written.set(JSONObject.parseObject(nodes.getFirst().getNodeConfig(), ServiceNode.class));
+                return null;
+            }).when(stateless.dag).saveNodes(eq("upgrade-dag"), any());
+            var committedCommand = new CompletableFuture<String>();
+            doAnswer(call -> {
+                try (
+                        var connection = f.db.getConnection();
+                        var statement = connection.prepareStatement("SELECT command_id FROM t_ddh_cluster_service_command");
+                        var rows = statement.executeQuery()) {
+                    committedCommand.complete(rows.next() ? rows.getString(1) : null);
+                } catch (Exception error) {
+                    committedCommand.completeExceptionally(error);
+                }
+                return null;
+            }).when(stateless.executor).execDAG(any());
+
+            var result = stateless.admission.executeUpgrade(CLUSTER_ID, upgradeId, "admin");
+            assertThat(result.dagId()).isEqualTo("upgrade-dag");
+            assertThat(committedCommand.get(5, TimeUnit.SECONDS)).isEqualTo(result.commandId());
+            assertThat(written.get().getMasterRoles()).singleElement().satisfies(role -> {
+                assertThat(role.getArchInfoMap()).containsOnlyKeys("x86_64", "aarch64");
+                assertThat(role.getArchInfoMap().get("x86_64").getPackageName()).isEqualTo("zk-3.8.4-x86.tar.gz");
+                assertThat(role.getArchInfoMap().get("aarch64").getPackageName()).isEqualTo("zk-3.8.4-arm.tar.gz");
+                assertThat(role.getUpgradeId()).isEqualTo(upgradeId);
+                assertThat(role.getExpectedPackageSha256()).isEqualTo(SHA256);
+                assertThat(role.getMetaPath()).isEqualTo("3.8.4");
+            });
         }
     }
 
@@ -260,9 +359,98 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
         }
     }
 
+    private static class StatelessFixture {
+
+        private final FrameServiceRoleService definitions = mock(FrameServiceRoleService.class);
+        private final DAGExecutor executor = mock(DAGExecutor.class);
+        private final DAGService dag = mock(DAGService.class);
+        private final ServiceUpgradeAdmissionServiceImpl admission;
+
+        private StatelessFixture(Fixture fixture) {
+            ClusterInfoService clusters = mock(ClusterInfoService.class);
+            var cluster = new ClusterInfoEntity();
+            cluster.setId(CLUSTER_ID);
+            cluster.setArchType(ClusterArchType.physical);
+            cluster.setClusterCode("stateless-v11-fixture");
+            cluster.setClusterFrame("DDH");
+            when(clusters.getById(CLUSTER_ID)).thenReturn(cluster);
+
+            ClusterServiceRoleInstanceService roles = mock(ClusterServiceRoleInstanceService.class);
+            var installed = new ClusterServiceRoleInstanceEntity();
+            installed.setId(99);
+            installed.setRoleGroupId(88);
+            installed.setClusterId(CLUSTER_ID);
+            installed.setRoleType(RoleType.MASTER);
+            installed.setHostname("fixture-node");
+            installed.setServiceRoleName("FixtureMaster");
+            when(roles.getServiceRoleInstanceListByServiceId(INSTANCE_ID)).thenReturn(List.of(installed));
+            when(fixture.roleInstanceMapper.selectList(any())).thenReturn(List.of(installed));
+
+            FrameServiceService frames = mock(FrameServiceService.class);
+            FrameServiceEntity source = fixture.frameMapper.selectById(SOURCE_FRAME_ID)
+                    .setServiceJson("{\"name\":\"ZOOKEEPER\",\"version\":\"3.6.3\"}")
+                    .setArch(arch("3.6.3"));
+            FrameServiceEntity target = fixture.frameMapper.selectById(TARGET_FRAME_ID)
+                    .setServiceJson("""
+                            {"name":"ZOOKEEPER","version":"3.8.4","upgradePolicy":{
+                              "mode":"STATELESS_DIRECT","packageSha256":"%s","stableLink":"zookeeper"
+                            }}
+                            """.formatted(SHA256))
+                    .setArch(arch("3.8.4"))
+                    .setMetaPath("3.8.4");
+            when(frames.getById(SOURCE_FRAME_ID)).thenReturn(source);
+            when(frames.getById(TARGET_FRAME_ID)).thenReturn(target);
+            var role = new FrameServiceRoleEntity().setServiceRoleName("FixtureMaster")
+                    .setServiceRoleType(RoleType.MASTER)
+                    .setServiceRoleJson("{\"name\":\"FixtureMaster\",\"roleType\":\"MASTER\"}");
+            when(definitions.getAllServiceRoleList(SOURCE_FRAME_ID)).thenReturn(new ArrayList<>(List.of(role)));
+            when(definitions.getAllServiceRoleList(TARGET_FRAME_ID)).thenReturn(new ArrayList<>(List.of(role)));
+
+            ClusterHostService hosts = mock(ClusterHostService.class);
+            var host = new com.datasophon.dao.entity.ClusterHostDO();
+            host.setCpuArchitecture("x86_64");
+            when(hosts.getClusterHostByHostname("fixture-node")).thenReturn(host);
+            ClusterServiceInstanceRoleGroupService groups = mock(ClusterServiceInstanceRoleGroupService.class);
+            when(groups.getDefaultRoleGroupByServiceInstanceId(INSTANCE_ID)).thenReturn(fixture.roleGroupMapper.selectById(88));
+
+            ClusterServiceCommandService commands = mock(ClusterServiceCommandService.class);
+            when(commands.save(any())).thenAnswer(call -> fixture.commandMapper.insert(call.<ClusterServiceCommandEntity>getArgument(0)) == 1);
+            ClusterServiceCommandHostService commandHosts = mock(ClusterServiceCommandHostService.class);
+            when(commandHosts.saveBatch(any())).thenReturn(true);
+            ClusterServiceCommandHostCommandService hostCommands = mock(ClusterServiceCommandHostCommandService.class);
+            when(hostCommands.saveBatch(any())).thenReturn(true);
+            when(dag.saveDAG(eq(CLUSTER_ID), any())).thenReturn("upgrade-dag");
+            var transactionManager = new DataSourceTransactionManager(fixture.db);
+            admission = new ServiceUpgradeAdmissionServiceImpl(fixture.store, clusters,
+                    mock(ClusterServiceInstanceService.class), roles, groups, mock(ClusterServiceRoleGroupConfigService.class),
+                    frames, definitions, hosts, commands, commandHosts, hostCommands, dag,
+                    transactionManager, executor, fixture.workers, List.of());
+        }
+
+        private String prepare() {
+            System.setProperty("commonPropertiesLocation", Path.of("..", "conf", "api.properties").toAbsolutePath().toString());
+            var request = new ServiceUpgradePrepareRequest();
+            request.setServiceInstanceId(INSTANCE_ID);
+            request.setTargetFrameServiceId(TARGET_FRAME_ID);
+            request.setSchedulingDrained(true);
+            return admission.prepare(CLUSTER_ID, request, "admin").getUpgradeId();
+        }
+
+        private String arch(String version) {
+            return """
+                    {
+                      "x86_64":{"packageName":"zk-%1$s-x86.tar.gz","decompressPackageName":"zk-%1$s"},
+                      "aarch64":{"packageName":"zk-%1$s-arm.tar.gz","decompressPackageName":"zk-%1$s"}
+                    }
+                    """.formatted(version);
+        }
+    }
+
     private static class Fixture implements AutoCloseable {
 
         private final SqlSession session;
+        private final JdbcDataSource db = new JdbcDataSource();
+        private final ClusterServiceRoleInstanceMapper roleInstanceMapper = mock(ClusterServiceRoleInstanceMapper.class);
         private final ServiceUpgradeAttemptMapper mapper;
         private final ClusterServiceInstanceMapper instanceMapper;
         private final FrameServiceMapper frameMapper;
@@ -276,7 +464,10 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
         private final ServiceUpgradeRecoveryServiceImpl recovery;
 
         private Fixture() throws Exception {
-            JdbcDataSource db = new JdbcDataSource();
+            this(false);
+        }
+
+        private Fixture(boolean springTransactions) throws Exception {
             db.setURL("jdbc:h2:mem:srv-upgrade-test-" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1");
             try (var conn = db.getConnection(); var st = conn.createStatement()) {
                 st.execute(Files.readString(Path.of("src/main/resources/db/migration/2.3.5/V2.3.5__DDL.sql")));
@@ -290,6 +481,7 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
                         CREATE TABLE t_ddh_frame_service (
                           id int NOT NULL AUTO_INCREMENT, frame_id int, frame_code varchar(64), service_name varchar(64),
                           label varchar(64), service_version varchar(64), service_desc varchar(255), arch longtext,
+                          meta_path varchar(255) NOT NULL DEFAULT '',
                           dependencies varchar(255), decompress_package_name varchar(255), sort_num int, type varchar(64),
                           service_config longtext, config_file_json longtext, config_file_json_md5 varchar(64), service_json longtext, service_json_md5 varchar(64),
                           installed int, PRIMARY KEY (id)
@@ -316,7 +508,8 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
                         )""");
             }
             MybatisConfiguration cfg = new MybatisConfiguration();
-            cfg.setEnvironment(new Environment("test", new JdbcTransactionFactory(), db));
+            cfg.setEnvironment(new Environment("test",
+                    springTransactions ? new SpringManagedTransactionFactory() : new JdbcTransactionFactory(), db));
             cfg.addMapper(ServiceUpgradeAttemptMapper.class);
             cfg.addMapper(ClusterServiceInstanceMapper.class);
             cfg.addMapper(FrameServiceMapper.class);
@@ -326,7 +519,8 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
             cfg.addMapper(ClusterServiceInstanceRoleGroupMapper.class);
             cfg.addMapper(ClusterServiceRoleGroupConfigMapper.class);
             cfg.addMapper(ClusterServiceRoleInstanceMapper.class);
-            session = new MybatisSqlSessionFactoryBuilder().build(cfg).openSession(true);
+            var factory = new MybatisSqlSessionFactoryBuilder().build(cfg);
+            session = springTransactions ? new SqlSessionTemplate(factory) : factory.openSession(true);
 
             mapper = session.getMapper(ServiceUpgradeAttemptMapper.class);
             instanceMapper = session.getMapper(ClusterServiceInstanceMapper.class);
@@ -334,7 +528,6 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
             commandMapper = session.getMapper(ClusterServiceCommandMapper.class);
             roleGroupMapper = session.getMapper(ClusterServiceInstanceRoleGroupMapper.class);
             roleGroupConfigMapper = session.getMapper(ClusterServiceRoleGroupConfigMapper.class);
-            ClusterServiceRoleInstanceMapper roleInstanceMapper = mock(ClusterServiceRoleInstanceMapper.class);
             when(roleInstanceMapper.selectCount(any())).thenReturn(0L);
 
             seedClusterData();
@@ -467,7 +660,9 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
 
         @Override
         public void close() {
-            session.close();
+            if (!(session instanceof SqlSessionTemplate)) {
+                session.close();
+            }
         }
     }
 

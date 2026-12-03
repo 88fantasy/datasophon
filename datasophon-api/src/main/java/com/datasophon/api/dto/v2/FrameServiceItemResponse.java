@@ -42,6 +42,8 @@ public class FrameServiceItemResponse {
     private String label;
     private String serviceVersion;
     private String serviceDesc;
+    private String metaPath;
+    private List<FrameServiceEntity.VersionOption> availableVersions;
     private Boolean installed;
     /** 部署清单中是否被勾选（addService 向导上下文，非清单场景为 null）。 */
     private Boolean selected;
@@ -58,6 +60,8 @@ public class FrameServiceItemResponse {
         r.setLabel(entity.getLabel());
         r.setServiceVersion(entity.getServiceVersion());
         r.setServiceDesc(entity.getServiceDesc());
+        r.setMetaPath(entity.getMetaPath());
+        r.setAvailableVersions(entity.getAvailableVersions());
         r.setInstalled(entity.getInstalled());
         r.setSelected(entity.getSelected());
         return r;

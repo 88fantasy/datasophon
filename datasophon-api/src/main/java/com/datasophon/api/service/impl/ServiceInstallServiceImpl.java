@@ -76,6 +76,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 import org.slf4j.Logger;
@@ -199,10 +200,16 @@ public class ServiceInstallServiceImpl implements ServiceInstallService {
 
     @Override
     public List<ServiceConfig> getServiceConfigFromDdl(Integer clusterId, String serviceName) {
+        return getServiceConfigFromDdl(clusterId, serviceName, null);
+    }
+
+    @Override
+    public List<ServiceConfig> getServiceConfigFromDdl(Integer clusterId, String serviceName, Integer frameServiceId) {
         ClusterInfoEntity clusterInfo = clusterInfoService.getById(clusterId);
         ClusterServiceInstanceEntity instance = serviceInstanceService
                 .getServiceInstanceByClusterIdAndServiceName(clusterId, serviceName);
-        FrameServiceEntity frameService = configDefinition(clusterInfo, serviceName, instance);
+        FrameServiceEntity selected = requireSelectedDefinition(clusterInfo, serviceName, frameServiceId);
+        FrameServiceEntity frameService = configDefinition(clusterInfo, serviceName, instance, selected);
         return configsFromDefinition(clusterId, serviceName, frameService);
     }
 
@@ -248,7 +255,22 @@ public class ServiceInstallServiceImpl implements ServiceInstallService {
 
     @Override
     public void saveServiceConfig(Integer clusterId, String serviceName, List<ServiceConfig> list, Integer roleGroupId) {
-        applyServiceConfig(clusterId, serviceName, list, roleGroupId, null);
+        saveServiceConfig(clusterId, serviceName, list, roleGroupId, null);
+    }
+
+    @Override
+    public void saveServiceConfig(Integer clusterId, String serviceName, List<ServiceConfig> list, Integer roleGroupId,
+                                  Integer frameServiceId) {
+        ClusterInfoEntity cluster = clusterInfoService.getById(clusterId);
+        applyServiceConfig(cluster, serviceName, list, roleGroupId,
+                requireSelectedDefinition(cluster, serviceName, frameServiceId), false);
+    }
+
+    @Override
+    public void saveDeploymentServiceConfig(Integer clusterId, String serviceName, Integer frameServiceId) {
+        ClusterInfoEntity cluster = clusterInfoService.getById(clusterId);
+        applyServiceConfig(cluster, serviceName, null, -1,
+                requireSelectedDefinition(cluster, serviceName, Objects.requireNonNull(frameServiceId)), true);
     }
 
     @Override
@@ -256,20 +278,20 @@ public class ServiceInstallServiceImpl implements ServiceInstallService {
         if (StringUtils.isBlank(targetVersion)) {
             throw new BusinessException("DS 部署缺少目标版本");
         }
-        applyServiceConfig(clusterId, "DS", null, -1, targetVersion);
+        ClusterInfoEntity cluster = clusterInfoService.getById(clusterId);
+        applyServiceConfig(cluster, "DS", null, -1, requireDsDeploymentTarget(cluster, targetVersion), true);
     }
 
-    private void applyServiceConfig(Integer clusterId, String serviceName, List<ServiceConfig> list, Integer roleGroupId,
-                                    String dsTargetVersion) {
+    private void applyServiceConfig(ClusterInfoEntity clusterInfo, String serviceName, List<ServiceConfig> list,
+                                    Integer roleGroupId, FrameServiceEntity selected, boolean deployment) {
+        Integer clusterId = clusterInfo.getId();
         ClusterServiceInstanceEntity serviceInstanceEntity = serviceInstanceService
                 .getServiceInstanceByClusterIdAndServiceName(clusterId, serviceName);
-        ClusterInfoEntity clusterInfo = clusterInfoService.getById(clusterId);
-        FrameServiceEntity deploymentTarget = dsTargetVersion == null ? null : requireDsDeploymentTarget(clusterInfo, dsTargetVersion);
         boolean existingDs = serviceInstanceEntity != null && "DS".equalsIgnoreCase(serviceInstanceEntity.getServiceName());
         if (serviceInstanceEntity != null) {
-            serviceInstanceEntity = deploymentTarget == null
+            serviceInstanceEntity = !deployment
                     ? upgradeMutationGuard.lockMutableInstance(serviceInstanceEntity.getId(), "修改配置")
-                    : upgradeMutationGuard.lockDeploymentWrite(clusterId, serviceInstanceEntity.getId(), deploymentTarget, "修改部署配置");
+                    : upgradeMutationGuard.lockDeploymentWrite(clusterId, serviceInstanceEntity.getId(), selected, "修改部署配置");
             if (serviceInstanceEntity == null) {
                 throw new BusinessException("服务实例已被删除，请刷新后重试");
             }
@@ -295,9 +317,9 @@ public class ServiceInstallServiceImpl implements ServiceInstallService {
             }
         }
 
-        FrameServiceEntity frameServiceEntity = serviceInstanceEntity == null && deploymentTarget != null ? deploymentTarget
-                : configDefinition(clusterInfo, serviceName, serviceInstanceEntity);
-        if (deploymentTarget != null) {
+        FrameServiceEntity frameServiceEntity = configDefinition(clusterInfo, serviceName, serviceInstanceEntity,
+                deployment && serviceInstanceEntity != null ? null : selected);
+        if (deployment) {
             list = configsFromDefinition(clusterId, serviceName, frameServiceEntity);
         }
         ServiceConfigMap.put(clusterInfo.getClusterCode() + Constants.UNDERLINE + serviceName + Constants.CONFIG, list);
@@ -321,7 +343,8 @@ public class ServiceInstallServiceImpl implements ServiceInstallService {
         for (ServiceConfig serviceConfig : list) {
             map.put(serviceConfig.getName(), serviceConfig);
         }
-        Map<Generators, List<ServiceConfig>> configFileMap = buildConfigFileMap(serviceName, clusterInfo, frameServiceEntity, map);
+        Map<Generators, List<ServiceConfig>> configFileMap = buildConfigFileMap(serviceName, clusterInfo, frameServiceEntity, map,
+                selected != null || (serviceInstanceEntity != null && serviceInstanceEntity.getFrameServiceId() != null));
 
         ClusterServiceInstanceRoleGroup serviceInstanceRoleGroup = null;
         if (serviceInstanceEntity == null) {
@@ -361,6 +384,9 @@ public class ServiceInstallServiceImpl implements ServiceInstallService {
         }
         groupConfigService.save(newConfig);
         // update service instance
+        if (serviceInstanceEntity.getFrameServiceId() == null && ServiceState.WAIT_INSTALL.equals(serviceInstanceEntity.getServiceState())) {
+            serviceInstanceEntity.setFrameServiceId(frameServiceEntity.getId());
+        }
         serviceInstanceEntity.setUpdateTime(new Date());
         serviceInstanceEntity.setLabel(frameServiceEntity.getLabel());
         serviceInstanceService.updateById(serviceInstanceEntity);
@@ -391,7 +417,13 @@ public class ServiceInstallServiceImpl implements ServiceInstallService {
 
     @Override
     public void saveServiceRoleHostMapping(Integer clusterId, List<ServiceRoleHostMapping> list) {
-        applyServiceRoleHostMapping(clusterId, list, null);
+        applyServiceRoleHostMapping(clusterInfoService.getById(clusterId), list, Map.of());
+    }
+
+    @Override
+    public void saveDeploymentRoleHostMapping(Integer clusterId, List<ServiceRoleHostMapping> list,
+                                              Map<String, FrameServiceEntity> targets) {
+        applyServiceRoleHostMapping(clusterInfoService.getById(clusterId), list, targets);
     }
 
     @Override
@@ -399,28 +431,28 @@ public class ServiceInstallServiceImpl implements ServiceInstallService {
         if (StringUtils.isBlank(targetVersion)) {
             throw new BusinessException("DS 部署缺少目标版本");
         }
-        applyServiceRoleHostMapping(clusterId, list, targetVersion);
+        ClusterInfoEntity cluster = clusterInfoService.getById(clusterId);
+        applyServiceRoleHostMapping(cluster, list, Map.of("DS", requireDsDeploymentTarget(cluster, targetVersion)));
     }
 
     @SuppressWarnings("unchecked")
-    private void applyServiceRoleHostMapping(Integer clusterId, List<ServiceRoleHostMapping> list, String dsTargetVersion) {
-        ClusterInfoEntity clusterInfo = clusterInfoService.getById(clusterId);
+    private void applyServiceRoleHostMapping(ClusterInfoEntity clusterInfo, List<ServiceRoleHostMapping> list,
+                                             Map<String, FrameServiceEntity> targets) {
+        Integer clusterId = clusterInfo.getId();
         Map<String, String> servicesByRole = new HashMap<>();
         for (ServiceRoleHostMapping mapping : list) {
             serviceValidation(mapping);
             servicesByRole.computeIfAbsent(mapping.getServiceRole(), role -> getServiceName(clusterInfo.getClusterFrame(), role));
         }
-        if (dsTargetVersion != null) {
-            ClusterServiceInstanceEntity instance = serviceInstanceService.getServiceInstanceByClusterIdAndServiceName(clusterId, "DS");
-            FrameServiceEntity target = requireDsDeploymentTarget(clusterInfo, dsTargetVersion);
+        Set<String> affected = new java.util.TreeSet<>(targets.keySet());
+        affected.addAll(servicesByRole.values());
+        for (String service : affected) {
+            ClusterServiceInstanceEntity instance = serviceInstanceService.getServiceInstanceByClusterIdAndServiceName(clusterId, service);
             if (instance != null) {
-                upgradeMutationGuard.lockDeploymentWrite(clusterId, instance.getId(), target, "更改部署主机映射");
-            }
-        } else {
-            for (String affectedService : servicesByRole.values().stream().distinct().sorted().toList()) {
-                ClusterServiceInstanceEntity instance = serviceInstanceService
-                        .getServiceInstanceByClusterIdAndServiceName(clusterId, affectedService);
-                if (instance != null) {
+                FrameServiceEntity target = targets.get(service);
+                if (target != null) {
+                    upgradeMutationGuard.lockDeploymentWrite(clusterId, instance.getId(), target, "更改部署主机映射");
+                } else {
                     upgradeMutationGuard.lockMutableInstance(instance.getId(), "更改主机映射");
                 }
             }
@@ -485,7 +517,14 @@ public class ServiceInstallServiceImpl implements ServiceInstallService {
     }
 
     @Override
-    public void downloadTemplate(String frameCode, String serviceName, String templateName, HttpServletResponse response) throws IOException {
+    public void downloadTemplate(String frameCode, String serviceName, String templateName, String metaPath, HttpServletResponse response) throws IOException {
+        String path;
+        try {
+            path = ServiceMetaItem.normalizeVersionPath(metaPath);
+        } catch (IllegalArgumentException e) {
+            response.sendError(HttpServletResponse.SC_BAD_REQUEST, e.getMessage());
+            return;
+        }
         if (!isSafeTemplatePath(templateName)
                 || (StringUtils.isNotBlank(frameCode) && !isSafePathSegment(frameCode))
                 || (StringUtils.isNotBlank(serviceName) && !isSafePathSegment(serviceName))) {
@@ -519,7 +558,7 @@ public class ServiceInstallServiceImpl implements ServiceInstallService {
         try (OutputStream out = response.getOutputStream()) {
             boolean found = StringUtils.isNotBlank(frameCode)
                     && StringUtils.isNotBlank(serviceName)
-                    && downloadTemplateFromMeta(frameCode, serviceName, templateName, out);
+                    && downloadTemplateFromMeta(frameCode, serviceName, templateName, path, out);
             if (!found) {
                 found = downloadTemplateFromFlatPath(templateName, out);
             }
@@ -534,19 +573,33 @@ public class ServiceInstallServiceImpl implements ServiceInstallService {
      * 按服务坐标从 meta 存储读取模板，对应 package/raw/meta/{frameCode}/{serviceName}/templates/{templateName}
      * 取不到（资源不存在 / meta 存储未启用）返回 false，交由调用方回退到扁平模板路径。
      */
-    private boolean downloadTemplateFromMeta(String frameCode, String serviceName, String templateName, OutputStream out) throws IOException {
+    private boolean downloadTemplateFromMeta(String frameCode, String serviceName, String templateName,
+                                             String metaPath, OutputStream out) throws IOException {
+        MetaStorage metaStorage;
         try {
-            MetaStorage metaStorage = StorageUtils.getMetaStorage();
-            ServiceMetaItem item = new ServiceMetaItem();
-            item.setFramework(frameCode);
-            item.setServiceName(serviceName);
-            item.setType(MetaStorage.PHYSICAL);
-            metaStorage.downResource(item, "templates/" + templateName, () -> out);
-            return true;
-        } catch (FileNotFoundException e) {
-            return false;
+            metaStorage = StorageUtils.getMetaStorage();
         } catch (IllegalStateException e) {
             logger.warn("meta storage unavailable, fallback to flat template path, templateName: {}, {}", templateName, e.getMessage());
+            return false;
+        }
+        ServiceMetaItem item = new ServiceMetaItem();
+        item.setFramework(frameCode);
+        item.setServiceName(serviceName);
+        item.setType(MetaStorage.PHYSICAL);
+        String resource = "templates/" + templateName;
+        if (!metaPath.isEmpty()) {
+            item.setVersionPath(metaPath);
+            try {
+                metaStorage.downResource(item, resource, () -> out);
+                return true;
+            } catch (FileNotFoundException missingVersionTemplate) {
+                item.setVersionPath(null);
+            }
+        }
+        try {
+            metaStorage.downResource(item, resource, () -> out);
+            return true;
+        } catch (FileNotFoundException missingFlatTemplate) {
             return false;
         }
     }
@@ -677,15 +730,31 @@ public class ServiceInstallServiceImpl implements ServiceInstallService {
         return serviceInstanceEntity;
     }
 
+    private FrameServiceEntity requireSelectedDefinition(ClusterInfoEntity cluster, String serviceName, Integer id) {
+        if (id == null) {
+            return null;
+        }
+        FrameServiceEntity selected = frameService.getById(id);
+        if (selected == null || !Objects.equals(selected.getServiceName(), serviceName)
+                || !Objects.equals(selected.getFrameCode(), cluster.getClusterFrame())) {
+            throw new ServiceException(400, "指定服务版本不属于当前集群框架或服务");
+        }
+        return selected;
+    }
+
     private FrameServiceEntity configDefinition(ClusterInfoEntity clusterInfo, String serviceName,
-                                                ClusterServiceInstanceEntity instance) {
-        if (instance != null) {
-            if (instance.getFrameServiceId() != null) {
-                return serviceDefinitionResolver.resolveForInstance(instance);
+                                                ClusterServiceInstanceEntity instance, FrameServiceEntity selected) {
+        if (instance != null && instance.getFrameServiceId() != null) {
+            if (selected != null && !Objects.equals(instance.getFrameServiceId(), selected.getId())) {
+                throw new ServiceException(400, "所选版本与服务实例绑定版本不一致");
             }
-            if ("DS".equalsIgnoreCase(serviceName)) {
-                throw new ServiceException(500, "DS 服务实例当前定义不存在或与集群框架不匹配");
-            }
+            return serviceDefinitionResolver.resolveForInstance(instance);
+        }
+        if (selected != null && (instance == null || ServiceState.WAIT_INSTALL.equals(instance.getServiceState()))) {
+            return selected;
+        }
+        if (instance != null && "DS".equalsIgnoreCase(serviceName)) {
+            throw new ServiceException(500, "DS 服务实例当前定义不存在或与集群框架不匹配");
         }
         return frameService.getServiceByFrameCodeAndServiceName(clusterInfo.getClusterFrame(), serviceName);
     }
@@ -694,7 +763,7 @@ public class ServiceInstallServiceImpl implements ServiceInstallService {
                                                                     String serviceName,
                                                                     ClusterInfoEntity clusterInfo,
                                                                     FrameServiceEntity frameService,
-                                                                    Map<String, ServiceConfig> map) {
+                                                                    Map<String, ServiceConfig> map, boolean bound) {
         if (frameService != null && StringUtils.isNotBlank(frameService.getConfigFileJson())) {
             Map<Generators, List<ServiceConfig>> configFileMap = new HashMap<>();
             Map<Generators, List<ServiceConfig>> configMap = ServiceConfigUtils.parseConfigFileMap(frameService.getConfigFileJson());
@@ -711,6 +780,9 @@ public class ServiceInstallServiceImpl implements ServiceInstallService {
                 configFileMap.put(generators, serviceConfigs);
             });
             return configFileMap;
+        }
+        if (bound) {
+            return new HashMap<>();
         }
         String cacheKey = clusterInfo.getClusterFrame()
                 + Constants.UNDERLINE

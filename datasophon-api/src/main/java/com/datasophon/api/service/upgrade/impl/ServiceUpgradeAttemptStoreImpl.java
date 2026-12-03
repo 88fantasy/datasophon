@@ -415,7 +415,7 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
         }
         Map<String, Object> nodeState = UpgradeJson.parseObjectOrEmpty(attempt.getNodeStateJson());
         boolean beforeDispatch = nodeState.isEmpty() && history.stream().allMatch(event -> isCommandFenceMetadata(event, attempt, commandId)
-                || "INSPECT_SCHEMA".equals(event.get("operation")));
+                || isPreparationEvent(event));
         if (beforeDispatch) {
             return new ReconciliationSnapshot(attempt, commandId, command.getCommandState(), true, false, List.of());
         }
@@ -542,10 +542,9 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
         }
         verifyIdleAttempt(attempt);
         List<Map<String, Object>> history = undispatchedHistory(attempt);
-        boolean original = attempt.getCommandId() == null && history.stream().allMatch(event -> "INSPECT_SCHEMA".equals(event.get("operation")) || "PREPARE_SNAPSHOT".equals(event.get("operation")));
+        boolean original = attempt.getCommandId() == null && history.stream().allMatch(this::isPreparationEvent);
         boolean reconciled = attempt.getCommandId() != null
-                && history.stream().allMatch(event -> "INSPECT_SCHEMA".equals(event.get("operation"))
-                        || "PREPARE_SNAPSHOT".equals(event.get("operation"))
+                && history.stream().allMatch(event -> isPreparationEvent(event)
                         || isCommandFenceMetadata(event, attempt, attempt.getCommandId()))
                 && history.stream().anyMatch(event -> "RECONCILE_INTERRUPTED".equals(event.get("operation"))
                         && Boolean.TRUE.equals(event.get("beforeDispatch"))
@@ -1327,6 +1326,12 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
     private boolean wasClosed(ServiceUpgradeAttemptEntity attempt, String operation) {
         return ServiceUpgradePhase.CANCELLED.name().equals(attempt.getPhase())
                 && attempt.getActiveServiceInstanceId() == null && operation.equals(attempt.getLastOperation());
+    }
+
+    private boolean isPreparationEvent(Map<String, Object> event) {
+        Object operation = event.get("operation");
+        return "PREPARE_ADMISSION".equals(operation) || "INSPECT_SCHEMA".equals(operation)
+                || "PREPARE_SNAPSHOT".equals(operation);
     }
 
     private void verifyIdleAttempt(ServiceUpgradeAttemptEntity attempt) {

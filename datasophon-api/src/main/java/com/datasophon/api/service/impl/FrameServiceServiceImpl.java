@@ -56,7 +56,6 @@ import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
-import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -132,6 +131,11 @@ public class FrameServiceServiceImpl extends ServiceImpl<FrameServiceMapper, Fra
 
     @Override
     public List<FrameServiceEntity> listNewest(Integer clusterId, Boolean newest) {
+        return listNewest(clusterId, newest, Map.of());
+    }
+
+    @Override
+    public List<FrameServiceEntity> listNewest(Integer clusterId, Boolean newest, Map<String, String> preferredVersions) {
         ClusterInfoEntity clusterInfo = clusterInfoMapper.selectById(clusterId);
         FrameInfoEntity frameInfo = frameInfoMapper.getFrameInfoByFrameCode(clusterInfo.getClusterFrame());
 
@@ -140,22 +144,26 @@ public class FrameServiceServiceImpl extends ServiceImpl<FrameServiceMapper, Fra
                 .orderByAsc(FrameServiceEntity::getServiceName)
                 .list();
         if (!Boolean.FALSE.equals(newest)) {
-            Map<String, FrameServiceEntity> existEntity = new HashMap<>();
-            list.forEach(newVal -> {
-                FrameServiceEntity old = existEntity.get(newVal.getServiceName());
-                if (old == null) {
-                    existEntity.put(newVal.getServiceName(), newVal);
-                } else {
-                    if (VersionUtil.compareVersions(old.getServiceVersion(), newVal.getServiceVersion()) < 0) {
-                        existEntity.put(newVal.getServiceName(), newVal);
-                    }
-                }
-            });
-            list = new ArrayList<>(existEntity.values());
-            list.sort(Comparator.comparing(FrameServiceEntity::getServiceName));
+            list = selectableVersions(list, preferredVersions);
         }
         setInstalled(clusterId, list);
         return list;
+    }
+
+    static List<FrameServiceEntity> selectableVersions(List<FrameServiceEntity> definitions,
+                                                       Map<String, String> preferredVersions) {
+        Map<String, List<FrameServiceEntity>> byName = definitions.stream()
+                .collect(Collectors.groupingBy(FrameServiceEntity::getServiceName));
+        return byName.values().stream().map(versions -> {
+            versions.sort((a, b) -> FrameServiceMapper.compareVersions(b.getServiceVersion(), a.getServiceVersion()));
+            FrameServiceEntity latest = versions.getFirst();
+            String preferred = preferredVersions.get(latest.getServiceName());
+            FrameServiceEntity row = versions.stream().filter(service -> Objects.equals(preferred, service.getServiceVersion()))
+                    .findFirst().orElse(latest);
+            row.setAvailableVersions(versions.stream().map(service -> new FrameServiceEntity.VersionOption(
+                    service.getId(), service.getServiceVersion(), service.getServiceDesc(), service == latest)).toList());
+            return row;
+        }).sorted(Comparator.comparing(FrameServiceEntity::getServiceName)).toList();
     }
 
     private void setInstalled(Integer clusterId, List<FrameServiceEntity> list) {
@@ -172,14 +180,6 @@ public class FrameServiceServiceImpl extends ServiceImpl<FrameServiceMapper, Fra
     public Result getServiceListByServiceIds(List<Integer> serviceIds) {
         Collection<FrameServiceEntity> list = this.listByIds(serviceIds);
         return Result.success(list);
-    }
-
-    @Override
-    public FrameServiceEntity getServiceByFrameIdAndServiceName(Integer frameId, String serviceName) {
-        return this.lambdaQuery()
-                .eq(FrameServiceEntity::getFrameId, frameId)
-                .eq(FrameServiceEntity::getServiceName, serviceName)
-                .one();
     }
 
     @Override
@@ -318,15 +318,10 @@ public class FrameServiceServiceImpl extends ServiceImpl<FrameServiceMapper, Fra
                 .anyMatch(other -> Objects.equals(removedEntity.getFrameCode(), other.getFrameCode())
                         && Objects.equals(removedEntity.getServiceName(), other.getServiceName()));
         try {
-            if (hasSiblingVersions) {
-                if (StringUtils.isNotBlank(removedEntity.getServiceVersion())) {
-                    metaStorage.removeVersionedPhysicalMeta(
-                            removedEntity.getFrameCode(),
-                            removedEntity.getServiceName(),
-                            removedEntity.getServiceVersion());
-                }
+            if (hasSiblingVersions && StringUtils.isEmpty(removedEntity.getMetaPath())) {
+                metaStorage.removeFlatPhysicalDdl(removedEntity.getFrameCode(), removedEntity.getServiceName());
             } else {
-                metaStorage.removePhysicalMeta(removedEntity.getFrameCode(), removedEntity.getServiceName());
+                metaStorage.removeMetaByPath(removedEntity.getFrameCode(), removedEntity.getServiceName(), removedEntity.getMetaPath());
             }
         } catch (Exception e) {
             log.warn("清理服务 {} ({}) 元数据失败，保留库删除结果: {}",

@@ -168,10 +168,7 @@ public class OtelScrapeConfigBuilder {
     private ServiceRoleInfo resolveRoleMeta(ClusterServiceInstanceEntity instance, String key,
                                             ClusterServiceRoleInstanceEntity role) {
         if (instance != null && definitionResolver != null) {
-            ServiceRoleInfo resolved = definitionResolver.resolveRoleInfoForInstance(instance, role.getServiceRoleName());
-            if (resolved != null) {
-                return resolved;
-            }
+            return definitionResolver.resolveRoleInfoForInstance(instance, role.getServiceRoleName());
         }
         return ServiceRoleMap.get(key);
     }
@@ -241,7 +238,7 @@ public class OtelScrapeConfigBuilder {
                 serviceInfoCache.put(instance.getId(), serviceInfo);
             }
         }
-        if (serviceInfo == null) {
+        if (serviceInfo == null && (instance == null || instance.getFrameServiceId() == null)) {
             serviceInfo = ServiceInfoMap.get(clusterFrame + Constants.UNDERLINE + serviceName);
         }
         if (serviceInfo == null || serviceInfo.getParameters() == null) {

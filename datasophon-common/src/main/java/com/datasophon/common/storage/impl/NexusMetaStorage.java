@@ -48,6 +48,9 @@ public class NexusMetaStorage extends NexusStorageSupport implements MetaStorage
             List<Component> flatComponents = NexusFacade.getCommonClient().listMatchedItem(REPO, String.format("/meta/*/*/%s", ddlName));
             collectParsedItems(flatComponents, type, ddlName, deduplicated);
             if (PHYSICAL.equals(type)) {
+                List<Component> standardComponents = NexusFacade.getCommonClient().listMatchedItem(
+                        REPO, String.format("/meta/*/*/*/%s", ddlName));
+                collectParsedItems(standardComponents, type, ddlName, deduplicated);
                 List<Component> versionedComponents = NexusFacade.getCommonClient().listMatchedItem(
                         REPO, String.format("/meta/*/*/%s/*/%s", VERSIONS_DIR, ddlName));
                 collectParsedItems(versionedComponents, type, ddlName, deduplicated);
@@ -128,13 +131,30 @@ public class NexusMetaStorage extends NexusStorageSupport implements MetaStorage
 
     @Override
     @SuppressWarnings("deprecated")
-    public void removeVersionedPhysicalMeta(String frameCode, String serviceName, String version) {
-        if (!isSafeSegment(frameCode) || !isSafeSegment(serviceName) || !isSafeSegment(version)) {
-            throw new IllegalArgumentException(
-                    String.format("Invalid versioned meta coordinates: %s/%s/%s", frameCode, serviceName, version));
+    public void removeMetaByPath(String frameCode, String serviceName, String metaPath) {
+        String base = physicalServicePath(frameCode, serviceName);
+        String path = ServiceMetaItem.normalizeVersionPath(metaPath);
+        if (!path.isEmpty()) {
+            NexusFileUtils.removeFolderFromRawRepo(base + "/" + path + "/");
+        } else if (listService(PHYSICAL).stream().anyMatch(item -> frameCode.equals(item.getFramework())
+                && serviceName.equals(item.getServiceName()) && StringUtils.isNotEmpty(item.getVersionPath()))) {
+            removeFlatPhysicalDdl(frameCode, serviceName);
+        } else {
+            NexusFileUtils.removeFolderFromRawRepo(base + "/");
         }
-        NexusFileUtils.removeFolderFromRawRepo(
-                String.format("/meta/%s/%s/%s/%s", frameCode, serviceName, VERSIONS_DIR, version));
+    }
+
+    @Override
+    @SuppressWarnings("deprecated")
+    public void removeFlatPhysicalDdl(String frameCode, String serviceName) {
+        NexusFileUtils.removeFileFromRawRepo(physicalServicePath(frameCode, serviceName) + "/" + Constants.SERVICE_DDL);
+    }
+
+    private String physicalServicePath(String frameCode, String serviceName) {
+        if (!isSafeSegment(frameCode) || !isSafeSegment(serviceName)) {
+            throw new IllegalArgumentException("Invalid physical service metadata coordinates");
+        }
+        return String.format("/meta/%s/%s", frameCode, serviceName);
     }
 
     private void collectParsedItems(List<Component> components, String type, String ddlName,
@@ -158,33 +178,34 @@ public class NexusMetaStorage extends NexusStorageSupport implements MetaStorage
     }
 
     private ServiceMetaItem parseServiceMetaItem(String rawName, String type, String ddlName) {
-        String normalized = StringUtils.strip(rawName, "/");
-        String[] parts = normalized.split("/");
-        if (parts.length == 4 && "meta".equals(parts[0]) && ddlName.equals(parts[3])
-                && isSafeSegment(parts[1]) && isSafeSegment(parts[2])) {
-            ServiceMetaItem item = new ServiceMetaItem();
-            item.setType(type);
-            item.setFramework(parts[1]);
-            item.setServiceName(parts[2]);
-            return item;
+        String[] parts = StringUtils.strip(rawName, "/").split("/");
+        if (parts.length < 4 || !"meta".equals(parts[0]) || !ddlName.equals(parts[parts.length - 1])
+                || !isSafeSegment(parts[1]) || !isSafeSegment(parts[2])) {
+            return null;
         }
-        if (PHYSICAL.equals(type) && parts.length == 6 && "meta".equals(parts[0])
-                && VERSIONS_DIR.equals(parts[3]) && ddlName.equals(parts[5])
-                && isSafeSegment(parts[1]) && isSafeSegment(parts[2]) && isSafeSegment(parts[4])) {
-            ServiceMetaItem item = new ServiceMetaItem();
-            item.setType(type);
-            item.setFramework(parts[1]);
-            item.setServiceName(parts[2]);
-            item.setVersionPath(VERSIONS_DIR + "/" + parts[4]);
-            return item;
+        String path;
+        if (parts.length == 4) {
+            path = "";
+        } else if (PHYSICAL.equals(type) && parts.length == 5 && ServiceMetaItem.isVersionSegment(parts[3])) {
+            path = parts[3];
+        } else if (PHYSICAL.equals(type) && parts.length == 6 && VERSIONS_DIR.equals(parts[3])
+                && ServiceMetaItem.isVersionSegment(parts[4])) {
+            path = VERSIONS_DIR + "/" + parts[4];
+        } else {
+            return null;
         }
-        return null;
+        ServiceMetaItem item = new ServiceMetaItem();
+        item.setType(type);
+        item.setFramework(parts[1]);
+        item.setServiceName(parts[2]);
+        item.setVersionPath(path);
+        return item;
     }
 
     private String baseMetaPath(ServiceMetaItem item) {
         String base = String.format("/meta/%s/%s", item.getFramework(), item.getServiceName());
-        String versionPath = StringUtils.strip(item.getVersionPath(), "/");
-        return StringUtils.isBlank(versionPath) ? base : base + "/" + versionPath;
+        String versionPath = ServiceMetaItem.normalizeVersionPath(item.getVersionPath());
+        return versionPath.isEmpty() ? base : base + "/" + versionPath;
     }
 
     private boolean isSafeSegment(String segment) {

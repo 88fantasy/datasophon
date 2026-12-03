@@ -27,6 +27,7 @@ import com.datasophon.api.service.ClusterServiceInstanceRoleGroupService;
 import com.datasophon.api.service.ClusterServiceInstanceService;
 import com.datasophon.api.service.ClusterServiceRoleGroupConfigService;
 import com.datasophon.api.service.ServiceInstallService;
+import com.datasophon.api.service.frame.ServiceDefinitionResolver;
 import com.datasophon.api.utils.PackageUtils;
 import com.datasophon.api.utils.ServiceConfigUtils;
 import com.datasophon.common.command.GenerateServiceConfigCommand;
@@ -39,6 +40,7 @@ import com.datasophon.common.utils.ExecResult;
 import com.datasophon.dao.entity.ClusterServiceInstanceEntity;
 import com.datasophon.dao.entity.ClusterServiceInstanceRoleGroup;
 import com.datasophon.dao.entity.ClusterServiceRoleGroupConfig;
+import com.datasophon.dao.entity.FrameServiceEntity;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -71,19 +73,22 @@ public class OtelCollectorConfigService {
     private final ClusterServiceInstanceService serviceInstanceService;
     private final ClusterServiceInstanceRoleGroupService roleGroupService;
     private final ClusterServiceRoleGroupConfigService roleGroupConfigService;
+    private final ServiceDefinitionResolver definitionResolver;
 
     public OtelCollectorConfigService(WorkerCallAdapter workerCallAdapter,
                                       ServiceInstallService installService,
                                       OtelScrapeConfigBuilder scrapeConfigBuilder,
                                       ClusterServiceInstanceService serviceInstanceService,
                                       ClusterServiceInstanceRoleGroupService roleGroupService,
-                                      ClusterServiceRoleGroupConfigService roleGroupConfigService) {
+                                      ClusterServiceRoleGroupConfigService roleGroupConfigService,
+                                      ServiceDefinitionResolver definitionResolver) {
         this.workerCallAdapter = workerCallAdapter;
         this.installService = installService;
         this.scrapeConfigBuilder = scrapeConfigBuilder;
         this.serviceInstanceService = serviceInstanceService;
         this.roleGroupService = roleGroupService;
         this.roleGroupConfigService = roleGroupConfigService;
+        this.definitionResolver = definitionResolver;
     }
 
     /**
@@ -101,7 +106,16 @@ public class OtelCollectorConfigService {
         cmd.setFrameCode(OtelSchema.FRAMEWORK);
         cmd.setServiceRoleName(ROLE_NAME);
         cmd.setCofigFileMap(fileMap);
-        cmd.setDecompressPackageName(decompressPackageName());
+        ClusterServiceInstanceEntity instance = serviceInstanceService
+                .getServiceInstanceByClusterIdAndServiceName(clusterId, SERVICE_NAME);
+        if (instance != null && instance.getFrameServiceId() != null) {
+            FrameServiceEntity definition = definitionResolver.resolveForInstance(instance);
+            cmd.setFrameCode(definition.getFrameCode());
+            cmd.setMetaPath(definition.getMetaPath());
+            cmd.setDecompressPackageName(definition.getDecompressPackageName());
+        } else {
+            cmd.setDecompressPackageName(decompressPackageName());
+        }
         return cmd;
     }
 

@@ -70,6 +70,10 @@ public class ServiceRoleInfo implements Serializable, ServiceRoleResource {
 
     private String frameCode;
 
+    private String metaPath;
+
+    private Integer frameServiceId;
+
     private Map<String, ArchInfo> archInfoMap;
 
     /**

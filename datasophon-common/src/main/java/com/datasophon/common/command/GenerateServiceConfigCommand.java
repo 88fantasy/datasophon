@@ -51,6 +51,8 @@ public class GenerateServiceConfigCommand implements Serializable, ServiceRoleRe
      */
     private String frameCode;
 
+    private String metaPath;
+
     private String decompressPackageName;
     /**
      * 创建解压目录

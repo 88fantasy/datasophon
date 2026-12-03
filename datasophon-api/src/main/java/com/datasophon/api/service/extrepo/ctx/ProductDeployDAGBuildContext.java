@@ -5,17 +5,18 @@ import com.datasophon.api.vo.extrepo.DAGNode;
 import com.datasophon.common.Constants;
 import com.datasophon.common.model.DAG;
 import com.datasophon.dao.entity.FrameServiceEntity;
+import com.datasophon.dao.mapper.FrameServiceMapper;
 import com.datasophon.dao.model.extrepo.DeploySrvModel;
 import com.datasophon.dao.model.extrepo.ServiceResource;
-
-import org.apache.hadoop.util.VersionUtil;
 
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -45,13 +46,17 @@ public class ProductDeployDAGBuildContext {
                             return a;
                         }));
         this.map.forEach((key, srvList) -> {
-            srvList.sort((s1, s2) -> -VersionUtil.compareVersions(s1.getServiceVersion(), s2.getServiceVersion()));
+            srvList.sort((s1, s2) -> FrameServiceMapper.compareVersions(s2.getServiceVersion(), s1.getServiceVersion()));
         });
     }
 
     public FrameServiceEntity getSrvEntity(DeploySrvModel srv) {
-        List<FrameServiceEntity> list = map.get(srv.getName());
-        return list == null ? null : list.stream().filter(s -> s.getServiceVersion().equals(srv.getVersion())).findFirst().orElse(null);
+        return findVersion(srv.getName(), srv.getVersion());
+    }
+
+    private FrameServiceEntity findVersion(String serviceName, String version) {
+        return map.getOrDefault(serviceName, List.of()).stream()
+                .filter(service -> Objects.equals(service.getServiceVersion(), version)).findFirst().orElse(null);
     }
 
     public FrameServiceEntity getHighestVersionSrv(String srvName) {
@@ -81,10 +86,18 @@ public class ProductDeployDAGBuildContext {
      */
     private void addDirectEdge(DAG<String, ?, Integer> dag, List<? extends ServiceResource> serviceList) {
         int edgeIdCounter = 0;
+        Map<String, FrameServiceEntity> selected = new HashMap<>();
+        serviceList.forEach(service -> {
+            FrameServiceEntity definition = findVersion(service.getName(), service.getVersion());
+            if (definition != null) {
+                selected.put(service.getName(), definition);
+            }
+        });
 
         for (int i = 0; i < serviceList.size(); i++) {
             ServiceResource start = serviceList.get(i);
-            Set<String> dependencies = getDependencies(start.getName());
+            Set<String> dependencies = new HashSet<>();
+            doAddDependencies(dependencies, start.getName(), selected);
 
             for (int j = 0; j < serviceList.size(); j++) {
                 // 不能自依赖
@@ -108,12 +121,15 @@ public class ProductDeployDAGBuildContext {
 
     public Set<String> getDependencies(String srv) {
         Set<String> visited = new HashSet<>();
-        doAddDependencies(visited, srv);
+        doAddDependencies(visited, srv, Map.of());
         return visited;
     }
 
-    private void doAddDependencies(Set<String> visited, String name) {
-        FrameServiceEntity entity = getHighestVersionSrv(name);
+    private void doAddDependencies(Set<String> visited, String name, Map<String, FrameServiceEntity> selected) {
+        FrameServiceEntity entity = selected.get(name);
+        if (entity == null) {
+            entity = getHighestVersionSrv(name);
+        }
         if (entity == null) {
             return;
         }
@@ -121,7 +137,7 @@ public class ProductDeployDAGBuildContext {
         for (String dependency : dependencies) {
             if (!visited.contains(dependency)) {
                 visited.add(dependency);
-                doAddDependencies(visited, dependency);
+                doAddDependencies(visited, dependency, selected);
             }
         }
     }

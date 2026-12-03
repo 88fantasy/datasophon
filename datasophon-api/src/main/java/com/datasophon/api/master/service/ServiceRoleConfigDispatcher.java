@@ -102,6 +102,7 @@ public class ServiceRoleConfigDispatcher {
         GenerateServiceConfigCommand command = new GenerateServiceConfigCommand();
         command.setClusterId(clusterInfo.getId());
         command.setFrameCode(clusterInfo.getClusterFrame());
+        command.setMetaPath(frameServiceEntity.getMetaPath());
         command.setServiceName(roleInstanceEntity.getServiceName());
         command.setServiceRoleName(roleInstanceEntity.getServiceRoleName());
         command.setPackageName(arch.getPackageName());

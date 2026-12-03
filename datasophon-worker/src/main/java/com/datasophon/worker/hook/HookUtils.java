@@ -1,5 +1,6 @@
 package com.datasophon.worker.hook;
 
+import com.datasophon.common.command.InstallServiceRoleCommand;
 import com.datasophon.common.command.ServiceRoleResource;
 import com.datasophon.common.enums.HookType;
 import com.datasophon.common.model.HookConfig;
@@ -57,6 +58,9 @@ public class HookUtils {
     public static HookContext createContext(HookConfig config, ServiceRoleResource resource, Map<String, String> global) {
         HookContext context = BeanUtil.toBean(config, HookContext.class);
         context.setServiceName(resource.getServiceName());
+        if (resource instanceof InstallServiceRoleCommand install) {
+            context.setMetaPath(install.getMetaPath());
+        }
         context.setPackageName(resource.getPackageName());
         context.setDecompressPackageName(resource.getDecompressPackageName());
         context.setServiceRoleName(resource.getServiceRoleName());

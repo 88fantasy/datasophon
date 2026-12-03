@@ -119,6 +119,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import com.alibaba.fastjson2.JSONObject;
 import com.fasterxml.jackson.core.type.TypeReference;
 
 import cn.hutool.core.collection.CollectionUtil;
@@ -554,7 +555,7 @@ public class ServiceUpgradeAdmissionServiceImpl implements ServiceUpgradeAdmissi
 
         NodeDefinitionEntity nodeEntity = new NodeDefinitionEntity();
         nodeEntity.setNodeName(targetInfo.getName());
-        nodeEntity.setNodeConfig(UpgradeJson.toJson(serviceNode));
+        nodeEntity.setNodeConfig(JSONObject.toJSONString(serviceNode));
 
         DagDefinition definition = new DagDefinition();
         definition.setDagName(String.format("升级服务-%s-%s",
@@ -1131,6 +1132,8 @@ public class ServiceUpgradeAdmissionServiceImpl implements ServiceUpgradeAdmissi
             role.setName(item.roleName());
             role.setParentName(attempt.getServiceName());
             role.setFrameCode(service.getFrameCode());
+            role.setMetaPath(service.getMetaPath());
+            role.setFrameServiceId(service.getId());
             role.setClusterId(attempt.getClusterId());
             role.setServiceInstanceId(attempt.getServiceInstanceId());
             role.setHostname(item.hostname());
@@ -1370,6 +1373,8 @@ public class ServiceUpgradeAdmissionServiceImpl implements ServiceUpgradeAdmissi
         roleInfo.setName(definition.getServiceRoleName());
         roleInfo.setParentName(service.getServiceName());
         roleInfo.setFrameCode(service.getFrameCode());
+        roleInfo.setMetaPath(service.getMetaPath());
+        roleInfo.setFrameServiceId(service.getId());
         roleInfo.setClusterId(clusterId);
         roleInfo.setServiceInstanceId(serviceInstanceId);
         roleInfo.setHostname(hostname);

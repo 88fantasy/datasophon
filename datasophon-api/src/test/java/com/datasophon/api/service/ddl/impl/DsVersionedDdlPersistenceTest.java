@@ -239,7 +239,7 @@ class DsVersionedDdlPersistenceTest {
                 .replace("apache-dolphinscheduler-3.4.3-bin.tar.gz", "apisix-3.11.0.tar.gz")
                 .replace("apache-dolphinscheduler-3.4.3-bin", "apisix-3.11.0");
         FrameServiceEntity v1 = loader.loadServicePhysicalDdl(List.of(), frame, "APISIX", ddlV1);
-        FrameServiceEntity v2 = loader.loadServicePhysicalDdl(List.of(), frame, "APISIX", ddlV2);
+        FrameServiceEntity v2 = loader.loadServicePhysicalDdl(List.of(), frame, "APISIX", ddlV2, "3.11.0");
         // 让另外一个服务也引用 v2 的主包，验证跨定义共享包保护
         FrameServiceEntity sibling = new FrameServiceEntity()
                 .setId(999)
@@ -264,12 +264,53 @@ class DsVersionedDdlPersistenceTest {
             assertTrue(service.removeById(v2.getId()));
 
             // 同服务还有 v1，仅删版本路径，不删整个 APISIX 目录
-            verify(metaStorage).removeVersionedPhysicalMeta(frame.getFrameCode(), "APISIX", "3.11.0");
+            verify(metaStorage).removeMetaByPath(frame.getFrameCode(), "APISIX", "3.11.0");
             verify(metaStorage, never()).removePhysicalMeta(frame.getFrameCode(), "APISIX");
             // apisix-3.11.0.tar.gz 仍被 sibling 引用，不得删除
             verify(packageStorage, never()).deletePackage("apisix-3.11.0.tar.gz");
         }
         assertNotNull(services.get(v1.getId()));
+    }
+
+    @Test
+    void editingAndReadingDefinitionsUsePersistedFlatAndVersionPaths() throws Exception {
+        var frameInfo = mock(com.datasophon.api.service.FrameInfoService.class);
+        when(frameInfo.getById(frame.getId())).thenReturn(frame);
+        ReflectionTestUtils.setField(loader, "frameInfoService", frameInfo);
+        when(clusters.list()).thenReturn(List.of());
+        String oldDdl = targetDdl.replace("3.4.3", "3.4.1");
+        FrameServiceEntity older = loader.loadServicePhysicalDdl(List.of(), frame, "DS", oldDdl);
+        FrameServiceEntity newer = loader.loadServicePhysicalDdl(List.of(), frame, "DS", targetDdl, "3.4.3");
+        MetaStorage storage = mock(MetaStorage.class);
+        var oldItem = new com.datasophon.common.storage.vo.ServiceMetaItem();
+        oldItem.setType(MetaStorage.PHYSICAL);
+        oldItem.setFramework(frame.getFrameCode());
+        oldItem.setServiceName("DS");
+        oldItem.setVersionPath("");
+        var newItem = new com.datasophon.common.storage.vo.ServiceMetaItem();
+        newItem.setType(MetaStorage.PHYSICAL);
+        newItem.setFramework(frame.getFrameCode());
+        newItem.setServiceName("DS");
+        newItem.setVersionPath("3.4.3");
+        try (var storageUtils = mockStatic(StorageUtils.class)) {
+            storageUtils.when(StorageUtils::getMetaStorage).thenReturn(storage);
+            loader.updateServicePhysicalDdl(older.getId(), oldDdl);
+            loader.updateServicePhysicalDdl(newer.getId(), targetDdl);
+            verify(storage).saveServiceDdl(oldItem, oldDdl);
+            verify(storage).saveServiceDdl(newItem, targetDdl);
+            older.setServiceJson(null);
+            newer.setServiceJson(null);
+            when(storage.getServiceDdL(oldItem)).thenReturn(oldDdl);
+            when(storage.getServiceDdL(newItem)).thenReturn(targetDdl);
+            assertEquals(oldDdl, loader.getServicePhysicalDdl(older.getId()));
+            assertEquals(targetDdl, loader.getServicePhysicalDdl(newer.getId()));
+
+            stubDefinitionDeletion(older.getId());
+            doAnswer(inv -> 1).when(mapper).deleteById(eq(older.getId()));
+            assertTrue(service.removeById(older.getId()));
+            verify(storage).removeFlatPhysicalDdl(frame.getFrameCode(), "DS");
+            verify(storage, never()).removeMetaByPath(frame.getFrameCode(), "DS", "3.4.3");
+        }
     }
 
     @Test

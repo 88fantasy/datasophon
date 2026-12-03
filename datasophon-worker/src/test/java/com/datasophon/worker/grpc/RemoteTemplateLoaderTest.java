@@ -95,15 +95,16 @@ class RemoteTemplateLoaderTest {
     }
 
     @Test
-    void frameCodeAndServiceNameAreAppendedAsQueryParams() throws Exception {
+    void frameCodeServiceNameAndMetaPathAreAppendedAsQueryParams() throws Exception {
         RemoteTemplateLoader scopedLoader = new RemoteTemplateLoader(
-                "http://127.0.0.1:" + server.getAddress().getPort(), "datacluster-physical", "APISIX");
+                "http://127.0.0.1:" + server.getAddress().getPort(), "datacluster-physical", "APISIX", "versions/1.1");
         scopedLoader.findTemplateSource("valid.ftl");
 
         assertThat(lastQuery.get())
                 .contains("templateName=valid.ftl")
                 .contains("frameCode=datacluster-physical")
-                .contains("serviceName=APISIX");
+                .contains("serviceName=APISIX")
+                .contains("metaPath=versions/1.1");
     }
 
     @Test

@@ -145,7 +145,7 @@ public class ServiceDefinitionResolverImpl implements ServiceDefinitionResolver 
                 return parsed;
             }
         }
-        if (StringUtils.isNotBlank(definition.getFrameCode())) {
+        if (instance.getFrameServiceId() == null && StringUtils.isNotBlank(definition.getFrameCode())) {
             ServiceInfo cached = ServiceInfoMap.get(definition.getFrameCode() + Constants.UNDERLINE + definition.getServiceName());
             if (cached != null) {
                 return cached;
@@ -176,7 +176,7 @@ public class ServiceDefinitionResolverImpl implements ServiceDefinitionResolver 
         ServiceRoleInfo roleInfo = StringUtils.isBlank(role.getServiceRoleJson())
                 ? null
                 : JSON.parseObject(role.getServiceRoleJson(), ServiceRoleInfo.class);
-        if (roleInfo == null && StringUtils.isNotBlank(role.getFrameCode())) {
+        if (roleInfo == null && instance.getFrameServiceId() == null && StringUtils.isNotBlank(role.getFrameCode())) {
             roleInfo = ServiceRoleMap.get(
                     role.getFrameCode() + Constants.UNDERLINE + instance.getServiceName() + Constants.UNDERLINE + roleName);
         }

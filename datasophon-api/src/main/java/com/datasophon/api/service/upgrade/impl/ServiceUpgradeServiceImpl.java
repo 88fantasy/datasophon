@@ -445,6 +445,7 @@ public class ServiceUpgradeServiceImpl implements ServiceUpgradeService {
         command.setClusterId(attempt.getClusterId());
         command.setServiceName(attempt.getServiceName());
         command.setServiceRoleName(role.getName());
+        command.setMetaPath(role.getMetaPath());
         command.setExpectedPackageSha256(attempt.getTargetPackageSha256());
         command.setCofigFileMap(role.getConfigFileMap());
         command.setDsCommandIdentity(new DsCommandIdentity(

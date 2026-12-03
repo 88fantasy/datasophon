@@ -66,6 +66,8 @@ public class InstallServiceRoleCommand extends BaseCommand implements Serializab
 
     private ServiceRoleType serviceRoleType;
 
+    private String metaPath;
+
     private Map<String, String> variables;
 
     private List<HookConfig> hooks;

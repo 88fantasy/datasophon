@@ -2037,6 +2037,8 @@ public class DsUpgradeService {
         roleInfo.setServiceInstanceId(serviceInstanceId);
         roleInfo.setHostname(installedRole.getHostname());
         roleInfo.setArchInfoMap(ServicePkgNameUtils.getArchInfo(source));
+        roleInfo.setMetaPath(source.getMetaPath());
+        roleInfo.setFrameServiceId(source.getId());
         roleInfo.setUpgradeId(null);
         roleInfo.setExpectedPackageSha256(null);
         return roleInfo;
@@ -2077,6 +2079,8 @@ public class DsUpgradeService {
             role.setServiceInstanceId(attempt.getServiceInstanceId());
             role.setHostname(hostname);
             role.setArchInfoMap(ServicePkgNameUtils.getArchInfo(service));
+            role.setMetaPath(service.getMetaPath());
+            role.setFrameServiceId(service.getId());
             role.setCreateDecompressDir(serviceInfo.getCreateDecompressDir());
             role.setUpgradeId(!source && "UPGRADE".equals(attempt.getOperationKind())
                     ? attempt.getUpgradeId()

@@ -47,6 +47,7 @@ import com.datasophon.api.service.cmd.ClusterServiceCommandService;
 import com.datasophon.api.service.upgrade.ServiceUpgradeMutationGuard;
 import com.datasophon.common.storage.MetaStorage;
 import com.datasophon.common.storage.StorageUtils;
+import com.datasophon.common.storage.vo.ServiceMetaItem;
 import com.datasophon.common.utils.nexus.NexusFacade;
 import com.datasophon.common.utils.nexus.client.CommonNexusClient;
 import com.datasophon.common.utils.nexus.client.RawRepoClient;
@@ -109,6 +110,40 @@ class ServiceInstallServiceImplDownloadTemplateTest {
                             && MetaStorage.PHYSICAL.equals(item.getType())),
                     eq("templates/apisix-config.ftl"),
                     any());
+        }
+    }
+
+    @Test
+    void selectsVersionedTemplatesAndFallsBackOnlyWhenMissing() throws Exception {
+        MetaStorage storage = mock(MetaStorage.class);
+        doAnswer(invocation -> {
+            ServiceMetaItem item = invocation.getArgument(0);
+            MetaStorage.OutputStreamSupplier out = invocation.getArgument(2);
+            String path = item.getVersionPath();
+            if ("1.2".equals(path)) {
+                throw new FileNotFoundException("version template absent");
+            }
+            out.get().write(java.util.Objects.toString(path, "flat").getBytes(StandardCharsets.UTF_8));
+            return null;
+        }).when(storage).downResource(any(), eq("templates/config.ftl"), any());
+        try (MockedStatic<StorageUtils> mocked = mockStatic(StorageUtils.class)) {
+            mocked.when(StorageUtils::getMetaStorage).thenReturn(storage);
+            for (String path : java.util.List.of("1.0", "1.1", "1.2")) {
+                MockHttpServletResponse response = new MockHttpServletResponse();
+                service.downloadTemplate("datacluster-physical", "APISIX", "config.ftl", path, response);
+                assertThat(response.getStatus()).isEqualTo(200);
+                assertThat(response.getContentAsString(StandardCharsets.UTF_8))
+                        .isEqualTo("1.2".equals(path) ? "flat" : path);
+            }
+        }
+    }
+
+    @Test
+    void rejectsInvalidVersionPathBeforeAccessingStorage() throws Exception {
+        for (String path : java.util.List.of("../1.1", "/1.1", "versions/../1.1", "1.1%2Fetc", "script")) {
+            MockHttpServletResponse response = new MockHttpServletResponse();
+            service.downloadTemplate("datacluster-physical", "APISIX", "config.ftl", path, response);
+            assertThat(response.getStatus()).isEqualTo(400);
         }
     }
 

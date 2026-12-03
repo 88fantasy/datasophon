@@ -158,15 +158,9 @@ public interface MetaStorage {
         removeMeta(frameCode, serviceName, PHYSICAL);
     }
 
-    /**
-     * 仅删除指定版本路径下的物理服务元数据，不影响同服务的其他版本定义。
-     * @param frameCode 框架代码
-     * @param serviceName 服务名称
-     * @param version 服务版本
-     */
-    default void removeVersionedPhysicalMeta(String frameCode, String serviceName, String version) {
-        removePhysicalMeta(frameCode, serviceName);
-    }
+    void removeMetaByPath(String frameCode, String serviceName, String metaPath);
+
+    void removeFlatPhysicalDdl(String frameCode, String serviceName);
 
     /**
      * 删除 K8s 服务的元数据

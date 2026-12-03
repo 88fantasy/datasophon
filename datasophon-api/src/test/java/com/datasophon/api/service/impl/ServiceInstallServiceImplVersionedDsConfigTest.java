@@ -26,6 +26,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyCollection;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
@@ -33,6 +36,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.datasophon.api.load.ServiceConfigFileMap;
+import com.datasophon.api.master.DAGExecutor;
 import com.datasophon.api.service.ClusterInfoService;
 import com.datasophon.api.service.ClusterServiceInstanceRoleGroupService;
 import com.datasophon.api.service.ClusterServiceInstanceService;
@@ -42,26 +46,42 @@ import com.datasophon.api.service.ClusterVariableService;
 import com.datasophon.api.service.FrameInfoService;
 import com.datasophon.api.service.FrameServiceRoleService;
 import com.datasophon.api.service.FrameServiceService;
+import com.datasophon.api.service.cmd.ClusterServiceCommandHostCommandService;
+import com.datasophon.api.service.cmd.ClusterServiceCommandHostService;
 import com.datasophon.api.service.cmd.ClusterServiceCommandService;
+import com.datasophon.api.service.dag.DAGService;
+import com.datasophon.api.service.extrepo.impl.PhysicalProductInstallServiceImpl;
+import com.datasophon.api.service.host.ClusterHostService;
 import com.datasophon.api.service.upgrade.ServiceUpgradeMutationGuard;
+import com.datasophon.api.service.upgrade.ServiceUpgradeService;
 import com.datasophon.common.Constants;
+import com.datasophon.common.cache.CacheUtils;
+import com.datasophon.common.cache.Namespace;
 import com.datasophon.common.model.Generators;
 import com.datasophon.common.model.ServiceConfig;
+import com.datasophon.common.model.ServiceNode;
 import com.datasophon.dao.entity.ClusterInfoEntity;
 import com.datasophon.dao.entity.ClusterServiceInstanceEntity;
 import com.datasophon.dao.entity.ClusterServiceInstanceRoleGroup;
 import com.datasophon.dao.entity.ClusterServiceRoleGroupConfig;
 import com.datasophon.dao.entity.FrameInfoEntity;
 import com.datasophon.dao.entity.FrameServiceEntity;
+import com.datasophon.dao.entity.FrameServiceRoleEntity;
+import com.datasophon.dao.entity.cmd.ClusterServiceCommandEntity;
+import com.datasophon.dao.entity.cmd.ClusterServiceCommandHostCommandEntity;
+import com.datasophon.dao.entity.dag.NodeDefinitionEntity;
 
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import com.alibaba.fastjson2.JSON;
 import com.baomidou.mybatisplus.core.conditions.Wrapper;
+import com.baomidou.mybatisplus.extension.conditions.query.LambdaQueryChainWrapper;
 
 class ServiceInstallServiceImplVersionedDsConfigTest {
 
@@ -189,6 +209,120 @@ class ServiceInstallServiceImplVersionedDsConfigTest {
                 () -> assertThat(saved.getConfigFileJson()).contains("source.conf").doesNotContain("target.conf"),
                 () -> assertThat(saved.getConfigFileJson()).contains("live-db"),
                 () -> assertThat(fixture.instance.getLabel()).isEqualTo("KAFKA 3.4.1"));
+    }
+
+    @Test
+    void versionOptionsKeepLatestFirstAndRespectAnExplicitManifestSelection() {
+        FrameServiceEntity old = new FrameServiceEntity().setId(4).setServiceName("KAFKA").setServiceVersion("1.0");
+        FrameServiceEntity latest = new FrameServiceEntity().setId(8).setServiceName("KAFKA").setServiceVersion("1.1");
+        List<FrameServiceEntity> versions = List.of(old, latest);
+        FrameServiceEntity row = FrameServiceServiceImpl.selectableVersions(versions, Map.of()).getFirst();
+        assertThat(row.getId()).isEqualTo(8);
+        assertThat(row.getAvailableVersions()).extracting(FrameServiceEntity.VersionOption::serviceVersion)
+                .containsExactly("1.1", "1.0");
+        assertThat(row.getAvailableVersions()).extracting(FrameServiceEntity.VersionOption::isLatest)
+                .containsExactly(true, false);
+        assertThat(FrameServiceServiceImpl.selectableVersions(versions, Map.of("KAFKA", "1.0")).getFirst().getId())
+                .isEqualTo(4);
+    }
+
+    @Test
+    void rejectsASelectedVersionFromAnotherFrameOrService() {
+        Fixture fixture = new Fixture("KAFKA");
+        when(fixture.instances.getServiceInstanceByClusterIdAndServiceName(1, "KAFKA")).thenReturn(null);
+        when(fixture.definitions.getById(51)).thenReturn(new FrameServiceEntity().setFrameCode("other").setServiceName("KAFKA"));
+        when(fixture.definitions.getById(52)).thenReturn(new FrameServiceEntity().setFrameCode(Fixture.FRAME).setServiceName("DS"));
+        for (int id : List.of(51, 52)) {
+            assertThatThrownBy(() -> fixture.service.getServiceConfigFromDdl(1, "KAFKA", id)).hasMessageContaining("不属于");
+            assertThatThrownBy(() -> fixture.service.saveServiceConfig(1, "KAFKA", List.of(config("edited")), -1, id))
+                    .hasMessageContaining("不属于");
+        }
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void freshInstallPersistsTheSelectedDefinitionAndUsesItToGenerateTheDag() {
+        Fixture fixture = new Fixture("KAFKA");
+        FrameServiceEntity selected = fixture.definitions.getById(4).setServiceVersion("1.0").setMetaPath("1.0")
+                .setServiceJson("{}").setArch("{\"common\":{\"packageName\":\"kafka-1.0.tar.gz\"}}");
+        fixture.target.setServiceVersion("1.1");
+        when(fixture.definitions.getFrameServiceList(1)).thenReturn(List.of(selected, fixture.target));
+        var created = new AtomicReference<ClusterServiceInstanceEntity>();
+        when(fixture.instances.getServiceInstanceByClusterIdAndServiceName(1, "KAFKA")).thenAnswer(call -> created.get());
+        doAnswer(call -> {
+            ClusterServiceInstanceEntity instance = call.getArgument(0);
+            instance.setId(29);
+            created.set(instance);
+            return true;
+        }).when(fixture.instances).save(any());
+        doAnswer(call -> {
+            ((ClusterServiceInstanceRoleGroup) call.getArgument(0)).setId(40);
+            return true;
+        }).when(fixture.roleGroups).save(any());
+
+        List<ServiceConfig> defaults = fixture.service.getServiceConfigFromDdl(1, "KAFKA", 4);
+        assertThat(defaults).singleElement().extracting(ServiceConfig::getValue).isEqualTo("source-default");
+        fixture.service.saveServiceConfig(1, "KAFKA", defaults, -1, 4);
+        assertThat(created.get().getFrameServiceId()).isEqualTo(4);
+        assertThat(fixture.savedConfig().getConfigFileJson()).contains("source.conf").doesNotContain("target.conf");
+
+        FrameServiceRoleService roles = mock(FrameServiceRoleService.class);
+        FrameServiceRoleEntity role = new FrameServiceRoleEntity().setServiceRoleName("FixtureMaster")
+                .setServiceRoleJson("{\"name\":\"FixtureMaster\",\"roleType\":\"MASTER\"}");
+        when(roles.getServiceRoleList(1, List.of(4), null)).thenReturn(new java.util.ArrayList<>(List.of(role)));
+        when(roles.getAllServiceRoleList(4)).thenReturn(List.of(role));
+        ClusterServiceCommandHostCommandService hostCommands = mock(ClusterServiceCommandHostCommandService.class);
+        ClusterServiceCommandService commands = mock(ClusterServiceCommandService.class);
+        LambdaQueryChainWrapper<ClusterServiceCommandEntity> commandQuery = mock(LambdaQueryChainWrapper.class);
+        LambdaQueryChainWrapper<ClusterServiceCommandHostCommandEntity> hostQuery = mock(LambdaQueryChainWrapper.class);
+        when(commandQuery.in(any(com.baomidou.mybatisplus.core.toolkit.support.SFunction.class), anyCollection())).thenReturn(commandQuery);
+        when(hostQuery.in(any(com.baomidou.mybatisplus.core.toolkit.support.SFunction.class), anyCollection())).thenReturn(hostQuery);
+        when(commands.lambdaQuery()).thenReturn(commandQuery);
+        when(hostCommands.lambdaQuery()).thenReturn(hostQuery);
+        doAnswer(call -> {
+            ClusterServiceCommandEntity saved = call.getArgument(0);
+            when(commandQuery.list()).thenReturn(List.of(saved));
+            return true;
+        }).when(commands).save(any());
+        doAnswer(call -> {
+            when(hostQuery.list()).thenReturn(new java.util.ArrayList<>(call.<List<ClusterServiceCommandHostCommandEntity>>getArgument(0)));
+            return true;
+        }).when(hostCommands).saveBatch(anyList());
+
+        ServiceUpgradeService upgrade = mock(ServiceUpgradeService.class);
+        when(upgrade.lockInstanceForCommand(created.get())).thenReturn(created.get());
+        PhysicalProductInstallServiceImpl install = new PhysicalProductInstallServiceImpl(fixture.service, fixture.instances,
+                roles, mock(ClusterServiceCommandHostService.class), hostCommands, commands, fixture.instances,
+                mock(ClusterServiceRoleInstanceService.class), mock(ClusterHostService.class), fixture.definitions,
+                upgrade, mock(DAGExecutor.class));
+        ReflectionTestUtils.setField(install, "clusterInfoService", fixture.clusters);
+        DAGService dag = mock(DAGService.class);
+        when(dag.saveDAG(eq(1), any())).thenReturn("dag-fixture");
+        ReflectionTestUtils.setField(install, "dagService", dag);
+
+        var mappingKey = Namespace.of("versioned-config-test-cluster", Constants.SERVICE_ROLE_HOST_MAPPING).toString();
+        CacheUtils.put(mappingKey, Map.of("FixtureMaster", List.of("fixture-host")));
+        String propertiesLocation = System.getProperty("commonPropertiesLocation");
+        System.setProperty("commonPropertiesLocation", java.nio.file.Path.of("..", "conf", "api.properties").toAbsolutePath().toString());
+        try {
+            assertThat(install.generateGenericInstallCommand(1, List.of("KAFKA"))).isEqualTo("dag-fixture");
+            verify(upgrade).assertDeploymentAdmission(created.get(), selected, com.datasophon.common.enums.CommandType.INSTALL_SERVICE);
+            ArgumentCaptor<List<NodeDefinitionEntity>> data = ArgumentCaptor.forClass(List.class);
+            verify(dag).saveNodes(eq("dag-fixture"), data.capture());
+            ServiceNode node = JSON.parseObject(data.getValue().getFirst().getNodeConfig(), ServiceNode.class);
+            assertThat(node.getMasterRoles()).singleElement()
+                    .satisfies(info -> assertAll(
+                            () -> assertThat(info.getFrameServiceId()).isEqualTo(4),
+                            () -> assertThat(info.getMetaPath()).isEqualTo("1.0"),
+                            () -> assertThat(info.getArchInfoMap().get("common").getPackageName()).isEqualTo("kafka-1.0.tar.gz")));
+        } finally {
+            CacheUtils.removeKey(mappingKey);
+            if (propertiesLocation == null) {
+                System.clearProperty("commonPropertiesLocation");
+            } else {
+                System.setProperty("commonPropertiesLocation", propertiesLocation);
+            }
+        }
     }
 
     private static ServiceConfig config(String value) {

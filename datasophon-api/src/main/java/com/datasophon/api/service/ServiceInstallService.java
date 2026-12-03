@@ -37,20 +37,34 @@ public interface ServiceInstallService {
 
     List<ServiceConfig> getServiceConfigFromDdl(Integer clusterId, String serviceName);
 
+    List<ServiceConfig> getServiceConfigFromDdl(Integer clusterId, String serviceName, Integer frameServiceId);
+
     void saveServiceConfig(Integer clusterId, String serviceName, List<ServiceConfig> configJson,
                            Integer roleGroupId);
+
+    void saveServiceConfig(Integer clusterId, String serviceName, List<ServiceConfig> configJson,
+                           Integer roleGroupId, Integer frameServiceId);
+
+    void saveDeploymentServiceConfig(Integer clusterId, String serviceName, Integer frameServiceId);
 
     /** Saves the default DS role configuration used by the current deployment transaction. */
     void saveDsDeploymentServiceConfig(Integer clusterId, String targetVersion);
 
     void saveServiceRoleHostMapping(Integer clusterId, List<ServiceRoleHostMapping> list);
 
+    void saveDeploymentRoleHostMapping(Integer clusterId, List<ServiceRoleHostMapping> list,
+                                       java.util.Map<String, com.datasophon.dao.entity.FrameServiceEntity> targets);
+
     /** Saves the DS mapping used by the current deployment transaction. */
     void saveDsDeploymentRoleHostMapping(Integer clusterId, List<ServiceRoleHostMapping> list, String targetVersion);
 
     Result getServiceRoleDeployOverview(Integer clusterId);
 
-    void downloadTemplate(String frameCode, String serviceName, String templateName, HttpServletResponse response) throws IOException;
+    default void downloadTemplate(String frameCode, String serviceName, String templateName, HttpServletResponse response) throws IOException {
+        downloadTemplate(frameCode, serviceName, templateName, null, response);
+    }
+
+    void downloadTemplate(String frameCode, String serviceName, String templateName, String metaPath, HttpServletResponse response) throws IOException;
 
     Result getServiceRoleHostMapping(Integer clusterId);
 

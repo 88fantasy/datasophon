@@ -1,5 +1,7 @@
 package com.datasophon.worker.utils;
 
+import org.apache.commons.lang3.StringUtils;
+
 import java.io.ByteArrayInputStream;
 import java.io.FileNotFoundException;
 import java.io.IOException;
@@ -9,8 +11,6 @@ import java.io.Reader;
 import java.net.URLEncoder;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
-
-import org.apache.commons.lang3.StringUtils;
 
 import cn.hutool.http.HttpResponse;
 import cn.hutool.http.HttpUtil;
@@ -27,6 +27,8 @@ public class RemoteTemplateLoader implements TemplateLoader {
 
     private final String serviceName;
 
+    private final String metaPath;
+
     public RemoteTemplateLoader(String baseUrl) {
         this(baseUrl, null, null);
     }
@@ -36,20 +38,28 @@ public class RemoteTemplateLoader implements TemplateLoader {
      * @param serviceName 服务名，与 frameCode 配合使用，可为空
      */
     public RemoteTemplateLoader(String baseUrl, String frameCode, String serviceName) {
+        this(baseUrl, frameCode, serviceName, null);
+    }
+
+    public RemoteTemplateLoader(String baseUrl, String frameCode, String serviceName, String metaPath) {
         this.baseUrl = baseUrl;
         this.frameCode = frameCode;
         this.serviceName = serviceName;
+        this.metaPath = metaPath;
     }
 
     @Override
     public Object findTemplateSource(String name) throws FileNotFoundException {
         StringBuilder downloadUrl = new StringBuilder(
-                String.format("%s/ddh/api/service/install/downloadTemplate?templateName=%s", baseUrl, name));
+                String.format("%s/ddh/api/service/install/downloadTemplate?templateName=%s", baseUrl, URLEncoder.encode(name, StandardCharsets.UTF_8)));
         if (StringUtils.isNotBlank(frameCode)) {
             downloadUrl.append("&frameCode=").append(URLEncoder.encode(frameCode, StandardCharsets.UTF_8));
         }
         if (StringUtils.isNotBlank(serviceName)) {
             downloadUrl.append("&serviceName=").append(URLEncoder.encode(serviceName, StandardCharsets.UTF_8));
+        }
+        if (StringUtils.isNotBlank(metaPath)) {
+            downloadUrl.append("&metaPath=").append(URLEncoder.encode(metaPath, StandardCharsets.UTF_8));
         }
         try (HttpResponse resp = HttpUtil.createGet(downloadUrl.toString()).execute()) {
             if (resp.getStatus() < 200 || resp.getStatus() >= 300) {

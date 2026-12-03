@@ -35,7 +35,6 @@ import com.datasophon.common.command.dag.DAGExecCommand;
 import com.datasophon.common.enums.CommandType;
 import com.datasophon.common.enums.ServiceRoleType;
 import com.datasophon.common.model.DAG;
-import com.datasophon.common.model.ServiceConfig;
 import com.datasophon.common.model.ServiceInfo;
 import com.datasophon.common.model.ServiceNode;
 import com.datasophon.common.model.ServiceRoleHostMapping;
@@ -205,38 +204,31 @@ public class PhysicalProductInstallServiceImpl extends ProductDeployHandlerSuppo
                     hostMapping.setServiceRole(role.getName());
                     hostMappings.add(hostMapping);
                 });
-        List<DeploySrvModel> dsTargets = apps.stream().filter(app -> "DS".equalsIgnoreCase(app.getName())).toList();
-        if (dsTargets.isEmpty()) {
-            serviceInstallService.saveServiceRoleHostMapping(dto.getClusterId(), hostMappings);
-        } else if (dsTargets.size() == 1) {
-            serviceInstallService.saveDsDeploymentRoleHostMapping(dto.getClusterId(), hostMappings, dsTargets.getFirst().getVersion());
-        } else {
-            throw new BusinessException("单次部署只能指定一个 DS 目标版本");
-        }
-        log.info("缓存存角色和host映射成功, 总共{}个映射", hostMappings.size());
-
-        // 保存应用的启动配置
-        apps.forEach(app -> {
-            if ("DS".equalsIgnoreCase(app.getName())) {
-                serviceInstallService.saveDsDeploymentServiceConfig(dto.getClusterId(), app.getVersion());
-            } else {
-                List<ServiceConfig> configs = serviceInstallService.getServiceConfigFromDdl(dto.getClusterId(), app.getName());
-                serviceInstallService.saveServiceConfig(dto.getClusterId(), app.getName(), configs, -1);
-            }
-        });
-        log.info("保存部署VOS格式的制品配置项成功");
-
         ClusterInfoEntity clusterInfo = clusterInfoService.getById(dto.getClusterId());
         List<FrameServiceEntity> serviceList = frameService.getFrameServiceList(clusterInfo.getId());
-        Map<String, FrameServiceEntity> srvDefMap = CollectionUtil.toMap(serviceList, new HashMap<>(), srv -> srv.getServiceName() + ":" + srv.getServiceVersion());
+        ProductDeployDAGBuildContext ctx = new ProductDeployDAGBuildContext(serviceList);
+        Map<String, FrameServiceEntity> targets = new HashMap<>();
+        for (DeploySrvModel app : apps) {
+            FrameServiceEntity target = ctx.getSrvEntity(app);
+            if (target == null) {
+                throw new BusinessException("部署目标版本不属于当前框架或不存在：" + app.getName() + " " + app.getVersion());
+            }
+            if (targets.putIfAbsent(app.getName(), target) != null) {
+                throw new BusinessException("单次部署只能指定一个服务版本：" + app.getName());
+            }
+        }
+        serviceInstallService.saveDeploymentRoleHostMapping(dto.getClusterId(), hostMappings, targets);
+        apps.forEach(app -> serviceInstallService.saveDeploymentServiceConfig(
+                dto.getClusterId(), app.getName(), targets.get(app.getName()).getId()));
+        log.info("保存部署VOS格式的制品配置项成功");
+
         List<String> commandIds = new ArrayList<>(apps.size());
         apps.forEach(srv -> {
-            String cmdId = doGenerateInstallCmd(clusterInfo, srvDefMap.get(srv.getName() + ":" + srv.getVersion()));
+            String cmdId = doGenerateInstallCmd(clusterInfo, targets.get(srv.getName()));
             commandIds.add(cmdId);
         });
         log.info("保存安装命令成功, 共需要安装{}个应用", commandIds.size());
 
-        ProductDeployDAGBuildContext ctx = new ProductDeployDAGBuildContext(serviceList);
         DAG<String, DAGNode, Integer> dag = ctx.buildDeployDAG(apps, t -> {
             DeploySrvModel srvModel = t.unwrap();
             DAGNode node = new DAGNode();
@@ -268,9 +260,9 @@ public class PhysicalProductInstallServiceImpl extends ProductDeployHandlerSuppo
                 .getServiceInstanceByClusterIdAndServiceName(cluster.getId(), frameService.getServiceName());
         serviceInstance = upgradeService.lockInstanceForCommand(serviceInstance);
         CommandType commandType = ServiceState.WAIT_INSTALL.equals(serviceInstance.getServiceState()) ? CommandType.INSTALL_SERVICE : CommandType.UPGRADE_SERVICE;
-        if (commandType == CommandType.INSTALL_SERVICE && "DS".equalsIgnoreCase(serviceInstance.getServiceName())
+        if (commandType == CommandType.INSTALL_SERVICE && serviceInstance.getFrameServiceId() != null
                 && !Objects.equals(serviceInstance.getFrameServiceId(), frameService.getId())) {
-            throw new BusinessException("DS 新装命令与服务实例固定的目标定义不一致");
+            throw new BusinessException("新装命令与服务实例固定的目标定义不一致");
         }
         ClusterServiceCommandEntity cmd = ServiceCommandUtils.generateCommandEntity(cluster.getId(), commandType, frameService.getServiceName());
         cmd.setServiceInstanceId(serviceInstance.getId());
@@ -416,6 +408,8 @@ public class PhysicalProductInstallServiceImpl extends ProductDeployHandlerSuppo
 
                     serviceRoleInfo.setArchInfoMap(ServicePkgNameUtils.getArchInfo(serviceEntity));
                     serviceRoleInfo.setFrameCode(serviceEntity.getFrameCode());
+                    serviceRoleInfo.setMetaPath(serviceEntity.getMetaPath());
+                    serviceRoleInfo.setFrameServiceId(serviceEntity.getId());
 
                     serviceRoleInfo.setCreateDecompressDir(serviceInfo.getCreateDecompressDir());
 
@@ -642,6 +636,8 @@ public class PhysicalProductInstallServiceImpl extends ProductDeployHandlerSuppo
 
                 oldOne.setCreateDecompressDir(serviceDef.getCreateDecompressDir());
                 oldOne.setArchInfoMap(ServicePkgNameUtils.getArchInfo(serviceEntity));
+                oldOne.setMetaPath(serviceEntity.getMetaPath());
+                oldOne.setFrameServiceId(serviceEntity.getId());
 
                 Optional.ofNullable(ServiceRoleStrategyContext.getServiceRoleHandler(newOne.getName()))
                         .ifPresent(ha -> ha.handlerServiceRoleInfo(oldOne, oldOne.getHostname()));
@@ -663,11 +659,21 @@ public class PhysicalProductInstallServiceImpl extends ProductDeployHandlerSuppo
 
         List<SimpleServiceResource> resources = new ArrayList<>();
         serviceNames.forEach(srv -> {
-            FrameServiceEntity entity = ctx.getHighestVersionSrv(srv);
-            SimpleServiceResource resource = new SimpleServiceResource(entity.getServiceName(), entity.getServiceVersion());
-            resources.add(resource);
-            String cmdId = doGenerateInstallCmd(clusterInfo, ctx.getHighestVersionSrv(srv));
-            commandIds.add(cmdId);
+            ClusterServiceInstanceEntity instance = clusterServiceInstanceService
+                    .getServiceInstanceByClusterIdAndServiceName(clusterId, srv);
+            Integer boundId = instance == null ? null : instance.getFrameServiceId();
+            FrameServiceEntity entity = boundId == null ? ctx.getHighestVersionSrv(srv)
+                    : ctx.getMap().getOrDefault(srv, List.of()).stream()
+                            .filter(definition -> boundId.equals(definition.getId())).findFirst().orElse(null);
+            if (entity == null) {
+                throw new BusinessException("找不到待安装服务的版本定义：" + srv);
+            }
+            if (instance == null || boundId == null) {
+                serviceInstallService.saveServiceConfig(clusterId, srv,
+                        serviceInstallService.getServiceConfigFromDdl(clusterId, srv, entity.getId()), -1, entity.getId());
+            }
+            resources.add(new SimpleServiceResource(entity.getServiceName(), entity.getServiceVersion()));
+            commandIds.add(doGenerateInstallCmd(clusterInfo, entity));
         });
 
         DAG<String, DAGNode, Integer> dag = ctx.buildDeployDAG(resources, rs -> {
@@ -826,9 +832,10 @@ public class PhysicalProductInstallServiceImpl extends ProductDeployHandlerSuppo
     @Override
     public List<FrameServiceEntity> listNewestByDeployment(DeploymentDTO dto) {
         DeploymentModel model = doParseDeploymentFile(dto);
-        List<String> serviceList = getTargetApps(model).stream().map(DeploySrvModel::getName).toList();
-        List<FrameServiceEntity> list = frameService.listNewest(dto.getClusterId(), true);
-        list.forEach(et -> et.setSelected(serviceList.contains(et.getServiceName())));
+        Map<String, String> preferredVersions = new HashMap<>();
+        getTargetApps(model).forEach(app -> preferredVersions.putIfAbsent(app.getName(), app.getVersion()));
+        List<FrameServiceEntity> list = frameService.listNewest(dto.getClusterId(), true, preferredVersions);
+        list.forEach(et -> et.setSelected(preferredVersions.containsKey(et.getServiceName())));
         return list;
     }
 

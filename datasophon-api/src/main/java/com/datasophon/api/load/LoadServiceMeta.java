@@ -35,7 +35,9 @@ import com.datasophon.dao.entity.ClusterVariable;
 import com.datasophon.dao.entity.FrameInfoEntity;
 import com.datasophon.dao.entity.FrameServiceEntity;
 
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -51,6 +53,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.alibaba.fastjson2.JSONObject;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 
 import cn.hutool.core.collection.CollUtil;
@@ -104,22 +107,7 @@ public class LoadServiceMeta implements ApplicationRunner {
         }
         Map<String, String> existingPhysicalDigests = snapshotPhysicalDigests();
         List<ServiceMetaItem> physicalDdlItems = metaStorage.listService(MetaStorage.PHYSICAL);
-        Map<String, List<ServiceMetaItem>> groupedPhysicalMap = physicalDdlItems.stream().collect(Collectors.groupingBy(ServiceMetaItem::getFramework));
-        groupedPhysicalMap.forEach((frameCode, items) -> {
-            FrameInfoEntity frameInfo = frameworkCache.computeIfAbsent(frameCode, c -> frameInfoService.saveFrameIfAbsent(frameCode));
-            for (ServiceMetaItem item : items) {
-                result.setPhysicalTotal(result.getPhysicalTotal() + 1);
-                try {
-                    String serviceDdl = metaStorage.getServiceDdL(item);
-                    FrameServiceEntity loaded = ddlMetaService.loadServicePhysicalDdl(clusters, frameInfo, item.getServiceName(), serviceDdl);
-                    result.setPhysicalLoaded(result.getPhysicalLoaded() + 1);
-                    recordPhysicalDiff(result, existingPhysicalDigests, frameCode, item, loaded);
-                } catch (Exception e) {
-                    logger.error("invalid service ddl file: {} {}", frameCode, item.getServiceName(), e);
-                    result.getErrors().add(formatError(frameCode, item.getServiceName(), e));
-                }
-            }
-        });
+        loadPhysicalItems(metaStorage, physicalDdlItems, clusters, frameworkCache, existingPhysicalDigests, result);
         List<ServiceMetaItem> k8sItems = metaStorage.listService(MetaStorage.K8S);
         Map<String, List<ServiceMetaItem>> groupedK8sMap = k8sItems.stream().collect(Collectors.groupingBy(ServiceMetaItem::getFramework));
         groupedK8sMap.forEach((frameCode, items) -> {
@@ -137,6 +125,54 @@ public class LoadServiceMeta implements ApplicationRunner {
             }
         });
         return result;
+    }
+
+    private record PhysicalDdl(ServiceMetaItem item, String content) {
+    }
+
+    private void loadPhysicalItems(MetaStorage storage, List<ServiceMetaItem> items,
+                                   List<ClusterInfoEntity> clusters, Map<String, FrameInfoEntity> frameworkCache,
+                                   Map<String, String> existingDigests, MetaReloadResult result) {
+        Map<String, List<PhysicalDdl>> definitions = new LinkedHashMap<>();
+        result.setPhysicalTotal(items.size());
+        for (ServiceMetaItem item : items) {
+            try {
+                String content = storage.getServiceDdL(item);
+                JSONObject ddl = JSONObject.parseObject(content);
+                if (ddl == null || !item.getServiceName().equals(ddl.getString("name"))) {
+                    throw new IllegalArgumentException("元数据目录与 DDL 的服务名称不一致");
+                }
+                String key = digestKey(item.getFramework(), item.getServiceName(), ddl.getString("version"));
+                definitions.computeIfAbsent(key, ignored -> new ArrayList<>()).add(new PhysicalDdl(item, content));
+            } catch (Exception e) {
+                recordPhysicalError(result, item, e);
+            }
+        }
+        definitions.forEach((key, entries) -> {
+            PhysicalDdl entry = entries.getFirst();
+            ServiceMetaItem item = entry.item();
+            if (entries.size() > 1) {
+                List<String> paths = entries.stream().map(ddl -> Objects.toString(ddl.item().getVersionPath(), ""))
+                        .map(path -> path.isEmpty() ? "." : path).toList();
+                recordPhysicalError(result, item, new IllegalStateException(key + " 在多个元数据路径定义 " + paths));
+                return;
+            }
+            try {
+                String frameCode = item.getFramework();
+                FrameInfoEntity frame = frameworkCache.computeIfAbsent(frameCode, frameInfoService::saveFrameIfAbsent);
+                FrameServiceEntity loaded = ddlMetaService.loadServicePhysicalDdl(
+                        clusters, frame, item.getServiceName(), entry.content(), item.getVersionPath());
+                result.setPhysicalLoaded(result.getPhysicalLoaded() + 1);
+                recordPhysicalDiff(result, existingDigests, frameCode, item, loaded);
+            } catch (Exception e) {
+                recordPhysicalError(result, item, e);
+            }
+        });
+    }
+
+    private void recordPhysicalError(MetaReloadResult result, ServiceMetaItem item, Exception error) {
+        logger.error("invalid service ddl file: {} {}", item.getFramework(), item.getServiceName(), error);
+        result.getErrors().add(formatError(item.getFramework(), item.getServiceName(), error));
     }
 
     private Map<String, String> snapshotPhysicalDigests() {

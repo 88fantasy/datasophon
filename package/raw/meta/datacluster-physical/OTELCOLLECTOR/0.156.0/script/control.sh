@@ -54,7 +54,7 @@ start() {
     done < "$env_file"
   fi
   echo "starting otelcol, logging to $log"
-  nohup $bin --config=$conf > $log 2>&1 &
+  nohup $bin --config=$conf > $log 2>&1 200>&- &
   echo $! > $pid
 }
 

@@ -339,6 +339,16 @@
     "note": "contrib 发行版含 dorisexporter，tarball 内无顶层目录（单二进制），DDL 设 createDecompressDir=true 由 Datasophon 自动创建 otelcol-contrib_0.156.0/ 目录"
   },
   {
+    "service": "OTELCOLLECTOR",
+    "arch": "x86_64",
+    "packageName": "otelcol-contrib_0.157.0_linux_amd64.tar.gz",
+    "decompressPackageName": "otelcol-contrib_0.157.0",
+    "downloadUrl": "https://github.com/open-telemetry/opentelemetry-collector-releases/releases/download/v0.157.0/otelcol-contrib_0.157.0_linux_amd64.tar.gz",
+    "status": "public",
+    "repoTypes": ["raw", "base"],
+    "note": "contrib 单二进制包，DDL 设 createDecompressDir=true；本版本包含已核验 SHA-256 的 x86_64 制品"
+  },
+  {
     "service": "RUSTFS",
     "arch": "x86_64",
     "packageName": "rustfs-linux-x86_64-musl-v1.0.0.zip",

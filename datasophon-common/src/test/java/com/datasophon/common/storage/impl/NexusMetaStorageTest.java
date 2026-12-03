@@ -23,7 +23,6 @@
 package com.datasophon.common.storage.impl;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -72,7 +71,7 @@ class NexusMetaStorageTest {
     }
 
     @Test
-    void listServicePhysicalScansFlatAndVersionedPaths() throws Exception {
+    void listServicePhysicalScansThreeLayoutsAndIgnoresReservedDirectories() throws Exception {
         Component flatDs = new Component();
         flatDs.setName("/meta/DDP-1.2.1/DS/service_ddl.json");
         Component flatInvalid = new Component();
@@ -80,21 +79,28 @@ class NexusMetaStorageTest {
         Component versionedApisix = new Component();
         versionedApisix.setName("/meta/DDP-1.2.1/APISIX/versions/3.11.0/service_ddl.json");
 
+        Component standard = new Component();
+        standard.setName("/meta/DDP-1.2.1/DS/3.4.3/service_ddl.json");
+        Component reserved = new Component();
+        reserved.setName("/meta/DDP-1.2.1/DS/templates/service_ddl.json");
+        when(commonClient.listMatchedItem("raw", "/meta/*/*/*/service_ddl.json"))
+                .thenReturn(List.of(standard, reserved));
         when(commonClient.listMatchedItem("raw", "/meta/*/*/service_ddl.json"))
                 .thenReturn(List.of(flatDs, flatInvalid));
         when(commonClient.listMatchedItem("raw", "/meta/*/*/versions/*/service_ddl.json"))
                 .thenReturn(List.of(versionedApisix));
 
         List<ServiceMetaItem> items = storage.listService(MetaStorage.PHYSICAL);
-        assertEquals(2, items.size());
+        assertEquals(3, items.size());
 
         assertEquals("DDP-1.2.1", items.get(0).getFramework());
         assertEquals("DS", items.get(0).getServiceName());
-        assertNull(items.get(0).getVersionPath());
+        assertEquals("", items.get(0).getVersionPath());
+        assertEquals("3.4.3", items.get(1).getVersionPath());
 
-        assertEquals("DDP-1.2.1", items.get(1).getFramework());
-        assertEquals("APISIX", items.get(1).getServiceName());
-        assertEquals("versions/3.11.0", items.get(1).getVersionPath());
+        assertEquals("DDP-1.2.1", items.get(2).getFramework());
+        assertEquals("APISIX", items.get(2).getServiceName());
+        assertEquals("versions/3.11.0", items.get(2).getVersionPath());
     }
 
     @Test
@@ -118,10 +124,14 @@ class NexusMetaStorageTest {
     }
 
     @Test
-    void removeVersionedPhysicalMetaDeletesOnlyTargetVersionFolder() {
-        storage.removeVersionedPhysicalMeta("DDP-1.2.1", "APISIX", "3.11.0");
-        verify(rawRepoClient).removeFolderFromRawRepo("/meta/DDP-1.2.1/APISIX/versions/3.11.0");
+    void removesOnlyTheRecordedMetadataPath() {
+        storage.removeMetaByPath("DDP-1.2.1", "APISIX", "3.11.0");
+        storage.removeMetaByPath("DDP-1.2.1", "APISIX", "versions/3.8.0");
+        storage.removeFlatPhysicalDdl("DDP-1.2.1", "APISIX");
+        verify(rawRepoClient).removeFolderFromRawRepo("/meta/DDP-1.2.1/APISIX/3.11.0/");
+        verify(rawRepoClient).removeFolderFromRawRepo("/meta/DDP-1.2.1/APISIX/versions/3.8.0/");
+        verify(rawRepoClient).removeFileFromRawRepo("/meta/DDP-1.2.1/APISIX/service_ddl.json");
         assertThrows(IllegalArgumentException.class,
-                () -> storage.removeVersionedPhysicalMeta("DDP-1.2.1", "APISIX", "../3.11.0"));
+                () -> storage.removeMetaByPath("DDP-1.2.1", "APISIX", "../3.11.0"));
     }
 }

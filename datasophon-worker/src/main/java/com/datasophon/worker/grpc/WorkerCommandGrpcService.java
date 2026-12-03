@@ -241,6 +241,7 @@ public class WorkerCommandGrpcService extends WorkerCommandServiceGrpc.WorkerCom
             Map<String, String> hookVars = new HashMap<>(
                     cmd.getVariables() == null ? Collections.emptyMap() : cmd.getVariables());
             hookVars.put("${__frameCode__}", cmd.getFrameCode());
+            hookVars.put("${__metaPath__}", Objects.toString(cmd.getMetaPath(), ""));
 
             result = ServiceNodeDeployment.withUpgradeOwnership(cmd,
                     cancellableUpgradeAction(cmd.getUpgradeId(), cmd.getServiceName(), cmd.getClusterId(), cmd.getDsCommandIdentity(), () -> invokeFunctions(
