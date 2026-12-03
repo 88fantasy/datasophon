@@ -80,6 +80,7 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.SynchronousQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -456,13 +457,17 @@ public class WorkerCommandGrpcService extends WorkerCommandServiceGrpc.WorkerCom
                         .setDetail(exited ? "Command revoked; admitted RPC chains exited" : "Command revoked; RPC-chain exit is unproven")
                         .build();
             } else if (!request.getCommandId().isBlank() && isDsMutation(request.getOperation())) {
-                reply = commandJournal.execute(commandIdentity(request), () -> executeDsOperation(request, context),
+                AtomicBoolean failedMigrationExited = new AtomicBoolean();
+                reply = commandJournal.execute(commandIdentity(request),
+                        () -> executeDsOperation(request, context, () -> failedMigrationExited.set(true)),
                         result -> result != null && switch (result.getResult()) {
                             case SCHEMA_INITIALIZED, SCHEMA_MIGRATED, NODE_PREPARED, NODE_RESTORED -> true;
+                            case INDETERMINATE -> failedMigrationExited.get();
                             default -> false;
                         });
             } else {
-                reply = executeDsOperation(request, context);
+                reply = executeDsOperation(request, context, () -> {
+                });
             }
         } catch (ServiceNodeDeployment.RejectedException | DsCommandExecutionJournal.RejectedException e) {
             reply = DsUpgradeReply.newBuilder().setUpgradeId(request.getUpgradeId())
@@ -490,10 +495,13 @@ public class WorkerCommandGrpcService extends WorkerCommandServiceGrpc.WorkerCom
                 || operation == DsUpgradeOperation.PREPARE_NODE || operation == DsUpgradeOperation.RESTORE_NODE;
     }
 
-    private DsUpgradeReply executeDsOperation(DsUpgradeRequest request, Context context) throws Exception {
+    private DsUpgradeReply executeDsOperation(DsUpgradeRequest request, Context context,
+                                              Runnable onFailedMigrationExit) throws Exception {
         return switch (request.getOperation()) {
             case PREPARE_NODE, RESTORE_NODE, INSPECT_NODE -> serviceNodeDeployment.execute(request, log, context::isCancelled);
-            case INSPECT_SCHEMA, VERIFY_MIGRATION_QUIESCENCE, MIGRATE_SCHEMA -> serviceNodeDeployment.withInspectionSource(request,
+            case MIGRATE_SCHEMA -> serviceNodeDeployment.withInspectionSource(request,
+                    resolved -> dsSchemaMigration.execute(resolved, log, context::isCancelled, onFailedMigrationExit));
+            case INSPECT_SCHEMA, VERIFY_MIGRATION_QUIESCENCE -> serviceNodeDeployment.withInspectionSource(request,
                     resolved -> dsSchemaMigration.execute(resolved, log, context::isCancelled));
             default -> dsSchemaMigration.execute(request, log, context::isCancelled);
         };

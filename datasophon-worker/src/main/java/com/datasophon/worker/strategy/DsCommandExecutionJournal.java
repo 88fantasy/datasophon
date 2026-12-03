@@ -73,7 +73,7 @@ public final class DsCommandExecutionJournal {
         });
     }
 
-    public <T> T execute(DsCommandIdentity identity, Callable<T> action, Predicate<T> successful) throws Exception {
+    public <T> T execute(DsCommandIdentity identity, Callable<T> action, Predicate<T> exitConfirmed) throws Exception {
         Path directory = directory(identity);
         try (FileChannel channel = lockChannel(directory.resolve("execution.lock")); FileLock lock = tryLock(channel)) {
             if (lock == null) {
@@ -92,8 +92,8 @@ public final class DsCommandExecutionJournal {
                 return null;
             });
             T result = action.call();
-            // A failed/throwing chain might have left an external child alive. Never erase that evidence.
-            if (successful.test(result)) {
+            // Retain evidence when an external child may still be alive.
+            if (exitConfirmed.test(result)) {
                 withControlLock(directory, () -> {
                     bind(directory, identity);
                     Files.delete(directory.resolve("active"));
@@ -104,7 +104,7 @@ public final class DsCommandExecutionJournal {
         }
     }
 
-    /** Revoke first, then test whether every admitted chain has returned successfully. No waiting or replay. */
+    /** Revoke first, then test whether every admitted chain has a confirmed exit. */
     public boolean revokeAndVerify(DsCommandIdentity identity) throws Exception {
         Path directory = directory(identity);
         return withControlLock(directory, () -> {

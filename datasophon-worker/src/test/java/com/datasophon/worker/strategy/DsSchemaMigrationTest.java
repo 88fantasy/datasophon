@@ -34,6 +34,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.datasophon.common.Constants;
+import com.datasophon.common.model.DsCommandIdentity;
 import com.datasophon.grpc.api.DsSourceVersionRange;
 import com.datasophon.grpc.api.DsUpgradeOperation;
 import com.datasophon.grpc.api.DsUpgradeReply;
@@ -62,6 +63,8 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.slf4j.LoggerFactory;
 
 class DsSchemaMigrationTest {
@@ -727,6 +730,41 @@ class DsSchemaMigrationTest {
         assertThat(repeated.getResult()).isEqualTo(DsUpgradeResult.INDETERMINATE);
         assertThat(packageStages).hasValue(1);
         assertThat(scriptRuns).hasValue(1);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void failedMigrationAllowsRevocationOnlyAfterConfirmedProcessExit(boolean exited, @TempDir Path receiptRoot) throws Exception {
+        Path sourceDir = installedProgram("3.4.1");
+        Connection connection = mutableSchemaConnection(new AtomicReference<>("3.4.1"), new AtomicBoolean());
+        DsUpgradeRequest request = migrationRequest("3.4.1", "3.4.1").toBuilder()
+                .setCurrentInstallDir(sourceDir.getFileName().toString())
+                .setCommandId("migration-command")
+                .build();
+        DsCommandIdentity identity = new DsCommandIdentity(request.getClusterId(), request.getServiceInstanceId(),
+                request.getUpgradeId(), request.getCommandId());
+        DsCommandExecutionJournal journal = new DsCommandExecutionJournal(receiptRoot.resolve("commands"));
+        journal.open(identity);
+        DsSchemaMigration migration = new DsSchemaMigration(
+                installDir -> settings(),
+                (settings, expected, operation) -> operation.execute(connection, "b".repeat(64)),
+                (packageName, sha256, installDir, targetVersion, upgradeId, logger) -> stagedPackage(receiptRoot, installDir, targetVersion),
+                (target, configDir, settings, cancelled, observer) -> {
+                    observer.started(new DsSchemaMigration.ProcessIdentity(98766L, 1000L));
+                    return new DsSchemaMigration.ScriptOutcome(true, exited, -1);
+                },
+                new DsSchemaMigration.ReceiptStore(receiptRoot));
+
+        AtomicBoolean exitRecorded = new AtomicBoolean();
+        DsUpgradeReply result = journal.execute(identity,
+                () -> migration.execute(request, LoggerFactory.getLogger(getClass()), () -> false,
+                        () -> exitRecorded.set(true)),
+                reply -> exitRecorded.get());
+
+        assertThat(result.getResult()).isEqualTo(DsUpgradeResult.INDETERMINATE);
+        assertThat(journal.revokeAndVerify(identity)).isEqualTo(exited);
+        assertThatThrownBy(() -> journal.execute(identity, () -> "replayed", ignored -> true))
+                .hasMessageContaining("revoked");
     }
 
     @Test

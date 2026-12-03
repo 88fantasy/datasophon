@@ -132,6 +132,12 @@ public final class DsSchemaMigration {
     }
 
     public DsUpgradeReply execute(DsUpgradeRequest request, Logger logger, BooleanSupplier cancelled) {
+        return execute(request, logger, cancelled, () -> {});
+    }
+
+    /** Reports process exit for this failed migration invocation after persisting its receipt. */
+    public DsUpgradeReply execute(DsUpgradeRequest request, Logger logger, BooleanSupplier cancelled,
+                                  Runnable onFailedMigrationExit) {
         RequestSpec spec;
         try {
             spec = validateRequest(request);
@@ -150,7 +156,7 @@ public final class DsSchemaMigration {
                 case INSPECT_SCHEMA -> inspectSchema(spec, cancelled);
                 case VERIFY_MIGRATION_QUIESCENCE -> verifyMigrationQuiescence(spec, cancelled);
                 case INITIALIZE_SCHEMA -> initializeSchema(spec, logger, cancelled);
-                case MIGRATE_SCHEMA -> migrateSchema(spec, logger, cancelled);
+                case MIGRATE_SCHEMA -> migrateSchema(spec, logger, cancelled, onFailedMigrationExit);
                 case VERIFY_SCHEMA -> verifySchema(spec, logger, cancelled);
                 default -> reply(spec.upgradeId(), DsUpgradeResult.REJECTED, null, null, null,
                         "operation is not implemented by the Worker schema executor");
@@ -354,11 +360,12 @@ public final class DsSchemaMigration {
                         "schema initialization was cancelled after package staging");
             }
             return runSchemaScript(spec, targetDir, settings, target, null, DsUpgradeResult.SCHEMA_INITIALIZED,
-                    logger, cancelled);
+                    logger, cancelled, () -> {});
         }
     }
 
-    private DsUpgradeReply migrateSchema(RequestSpec spec, Logger logger, BooleanSupplier cancelled) throws Exception {
+    private DsUpgradeReply migrateSchema(RequestSpec spec, Logger logger, BooleanSupplier cancelled,
+                                        Runnable onFailedMigrationExit) throws Exception {
         requireSupportedTargetVersion(spec.targetVersion());
         DsUpgradeReply priorResult = existingMutationAttempt(spec, logger, cancelled);
         if (priorResult != null) {
@@ -376,7 +383,7 @@ public final class DsSchemaMigration {
                         "schema migration was cancelled after package staging");
             }
             return runSchemaScript(spec, currentDir, settings, target, spec.sourceSchemaVersion(),
-                    DsUpgradeResult.SCHEMA_MIGRATED, logger, cancelled);
+                    DsUpgradeResult.SCHEMA_MIGRATED, logger, cancelled, onFailedMigrationExit);
         }
     }
 
@@ -410,7 +417,7 @@ public final class DsSchemaMigration {
 
     private DsUpgradeReply runSchemaScript(RequestSpec spec, Path configDir, DataSourceSettings settings,
             DsSchemaPackage.StagedPackage target, Version expectedSourceVersion, DsUpgradeResult successResult,
-            Logger logger, BooleanSupplier cancelled) throws Exception {
+            Logger logger, BooleanSupplier cancelled, Runnable onFailedMigrationExit) throws Exception {
         DsUpgradeReply result = withReadySchema(settings, spec.expectedFingerprint(), spec.upgradeId(), spec.packageSha256(),
                 (connection, fingerprint) -> {
                     if (cancelled.getAsBoolean()) {
@@ -508,6 +515,7 @@ public final class DsSchemaMigration {
                     }
                     if (outcome.exitCode() != 0) {
                         receiptStore.write(current.withState("INDETERMINATE", true));
+                        onFailedMigrationExit.run();
                         return reply(spec.upgradeId(), DsUpgradeResult.INDETERMINATE, null, fingerprint,
                                 spec.packageSha256(), "schema script failed after execution began; do not retry automatically");
                     }
