@@ -544,7 +544,13 @@ public class ServiceUpgradeRecoveryServiceImpl implements ServiceUpgradeRecovery
                 continue;
             }
             try {
-                ExecResult status = new ServiceStatusHandler().handlerRequest(role);
+                DsCommandIdentity identity = StringUtils.isNotBlank(attempt.getCommandId())
+                        ? new DsCommandIdentity(attempt.getClusterId(), attempt.getServiceInstanceId(),
+                                attempt.getUpgradeId(), attempt.getCommandId())
+                        : null;
+                ExecResult status = identity != null
+                        ? new ServiceStatusHandler().handlerRequest(role, identity)
+                        : new ServiceStatusHandler().handlerRequest(role);
                 if (expectStopped) {
                     boolean stopped = status != null && !status.isSuccess()
                             && (!strictDs || ServiceRoleStopHelper.DS_STOP_VERIFIED.equals(status.getExecOut()));

@@ -551,6 +551,33 @@ class WorkerCommandGrpcServiceTest {
         assertThat(stub.executeDsUpgrade(unknown).getResult()).isEqualTo(DsUpgradeResult.REJECTED);
     }
 
+    @Test
+    void upgradeScopedStatusUsesVersionedDirectoryWhileNormalStatusUsesStableLink() {
+        ServiceRoleOperateCommand normal = new ServiceRoleOperateCommand();
+        normal.setServiceName("OTELCOLLECTOR");
+        normal.setServiceRoleName("OtelCollector");
+        normal.setDecompressPackageName("otelcol-contrib_0.156.0");
+
+        ServiceRoleOperateCommand sourceCheck = new ServiceRoleOperateCommand();
+        sourceCheck.setServiceName("OTELCOLLECTOR");
+        sourceCheck.setServiceRoleName("OtelCollector");
+        sourceCheck.setDecompressPackageName("otelcol-contrib_0.156.0");
+        sourceCheck.setDsCommandIdentity(new com.datasophon.common.model.DsCommandIdentity(1, 30, "u1", "c1"));
+
+        ServiceRoleOperateCommand targetCheck = new ServiceRoleOperateCommand();
+        targetCheck.setServiceName("OTELCOLLECTOR");
+        targetCheck.setServiceRoleName("OtelCollector");
+        targetCheck.setDecompressPackageName("otelcol-contrib_0.157.0");
+        targetCheck.setUpgradeId("u1");
+
+        assertThat(com.datasophon.worker.handler.ServiceHandler.resolveStatusWorkDir(normal))
+                .isEqualTo("otelcollector");
+        assertThat(com.datasophon.worker.handler.ServiceHandler.resolveStatusWorkDir(sourceCheck))
+                .isEqualTo("otelcol-contrib_0.156.0");
+        assertThat(com.datasophon.worker.handler.ServiceHandler.resolveStatusWorkDir(targetCheck))
+                .isEqualTo("otelcol-contrib_0.157.0");
+    }
+
     private static DsUpgradeRequest commandRequest(DsUpgradeOperation operation) {
         return DsUpgradeRequest.newBuilder().setOperation(operation).setClusterId(5).setServiceInstanceId(17)
                 .setUpgradeId("upgrade").setCommandId("command").setTargetPackageSha256("a".repeat(64)).build();
