@@ -1369,6 +1369,7 @@ public class ServiceUpgradeAdmissionServiceImpl implements ServiceUpgradeAdmissi
                                           FrameServiceRoleEntity definition,
                                           Integer clusterId, Integer serviceInstanceId,
                                           String hostname) {
+        ServiceInfo serviceInfo = parseServiceInfo(service);
         ServiceRoleInfo roleInfo = UpgradeJson.fromJson(definition.getServiceRoleJson(), ServiceRoleInfo.class);
         roleInfo.setName(definition.getServiceRoleName());
         roleInfo.setParentName(service.getServiceName());
@@ -1379,6 +1380,7 @@ public class ServiceUpgradeAdmissionServiceImpl implements ServiceUpgradeAdmissi
         roleInfo.setServiceInstanceId(serviceInstanceId);
         roleInfo.setHostname(hostname);
         roleInfo.setArchInfoMap(ServicePkgNameUtils.getArchInfo(service));
+        roleInfo.setCreateDecompressDir(serviceInfo.getCreateDecompressDir());
         return roleInfo;
     }
 
