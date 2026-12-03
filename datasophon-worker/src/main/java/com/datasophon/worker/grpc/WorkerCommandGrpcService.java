@@ -243,6 +243,7 @@ public class WorkerCommandGrpcService extends WorkerCommandServiceGrpc.WorkerCom
             hookVars.put("${__frameCode__}", cmd.getFrameCode());
             hookVars.put("${__metaPath__}", Objects.toString(cmd.getMetaPath(), ""));
 
+            cmd.setNormalPkgDir(PkgInstallPathUtils.getInstallHomeName(cmd));
             result = ServiceNodeDeployment.withUpgradeOwnership(cmd,
                     cancellableUpgradeAction(cmd.getUpgradeId(), cmd.getServiceName(), cmd.getClusterId(), cmd.getDsCommandIdentity(), () -> invokeFunctions(
                             () -> invokeHook(cmd.getHooks(), HookType.PRE_INSTALL, cmd, hookVars),
@@ -614,8 +615,6 @@ public class WorkerCommandGrpcService extends WorkerCommandServiceGrpc.WorkerCom
 
     private static ExecResult doInstall(InstallServiceRoleCommand command, Logger taskLog) {
         taskLog.info("开始安装软件包{}", command.getPackageName());
-        String normalPkgDir = PkgInstallPathUtils.getInstallHomeName(command);
-        command.setNormalPkgDir(normalPkgDir);
         InstallServiceHandler serviceHandler = getInstallHandler(command);
         ExecResult installResult = serviceHandler.install(command);
         if (installResult.getExecResult()) {

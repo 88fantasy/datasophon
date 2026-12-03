@@ -28,12 +28,15 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 import com.datasophon.common.Constants;
+import com.datasophon.common.command.InstallServiceRoleCommand;
 import com.datasophon.common.command.ServiceRoleOperateCommand;
 import com.datasophon.common.enums.CommandType;
 import com.datasophon.common.utils.ExecResult;
@@ -48,6 +51,7 @@ import com.datasophon.grpc.api.GetLogRequest;
 import com.datasophon.grpc.api.PingRequest;
 import com.datasophon.grpc.api.ServiceRoleRequest;
 import com.datasophon.grpc.api.WorkerCommandServiceGrpc;
+import com.datasophon.worker.handler.InstallServiceHandler;
 import com.datasophon.worker.strategy.AbstractDolphinSchedulerRoleStrategy;
 import com.datasophon.worker.strategy.DSAlertHandlerStrategy;
 import com.datasophon.worker.strategy.DSApiHandlerStrategy;
@@ -62,6 +66,7 @@ import java.io.IOException;
 import java.net.URL;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
@@ -76,6 +81,7 @@ import org.mockito.MockedStatic;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 
+import cn.hutool.core.util.ServiceLoaderUtil;
 import io.grpc.ManagedChannel;
 import io.grpc.Server;
 import io.grpc.inprocess.InProcessChannelBuilder;
@@ -430,6 +436,41 @@ class WorkerCommandGrpcServiceTest {
             assertThat(reply.getResult()).as(operation.name()).isEqualTo(DsUpgradeResult.REJECTED);
             assertThat(reply.getUpgradeId()).isEqualTo("known-attempt");
             assertThat(reply.getDetail()).contains("cluster_id", "service_instance_id");
+        }
+    }
+
+    @Test
+    void pinnedFirstInstallUsesWorkerResolvedDirectoryUnderCommandFence() throws Exception {
+        assertThat(stub.executeDsUpgrade(commandRequest(DsUpgradeOperation.OPEN_COMMAND)).getResult())
+                .isEqualTo(DsUpgradeResult.COMMAND_FENCE_READY);
+        String directory = "apache-dolphinscheduler-3.4.3-bin";
+        InstallServiceRoleCommand command = new InstallServiceRoleCommand();
+        command.setClusterId(5);
+        command.setServiceName("DS");
+        command.setServiceRoleName("MasterServer");
+        command.setDecompressPackageName(directory);
+        command.setExpectedPackageSha256("a".repeat(64));
+        command.setDsCommandIdentity(new com.datasophon.common.model.DsCommandIdentity(5, 17, "upgrade", "command"));
+        ServiceRoleRequest request = ServiceRoleRequest.newBuilder()
+                .setJsonPayload(new ObjectMapper().writeValueAsString(command))
+                .build();
+
+        InstallServiceHandler handler = mock(InstallServiceHandler.class);
+        when(handler.match(any())).thenReturn(true);
+        when(handler.install(any())).thenAnswer(call -> {
+            InstallServiceRoleCommand actual = call.getArgument(0);
+            assertThat(actual.getNormalPkgDir()).isEqualTo(directory);
+            assertThat(actual.getExpectedPackageSha256()).isEqualTo(command.getExpectedPackageSha256());
+            return ExecResult.success();
+        });
+        when(handler.createLink(any())).thenReturn(ExecResult.success("link created"));
+        try (MockedStatic<ServiceLoaderUtil> loaders = mockStatic(ServiceLoaderUtil.class)) {
+            loaders.when(() -> ServiceLoaderUtil.loadList(InstallServiceHandler.class))
+                    .thenReturn(new ArrayList<>(List.of(handler)));
+            ExecResultPb result = stub.installServiceRole(request);
+            assertThat(result.getExecResult()).withFailMessage(result.getExecOut()).isTrue();
+            verify(handler).install(any());
+            verify(handler).createLink(any());
         }
     }
 

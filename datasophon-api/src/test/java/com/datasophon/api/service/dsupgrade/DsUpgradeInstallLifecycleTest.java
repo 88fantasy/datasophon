@@ -113,11 +113,14 @@ class DsUpgradeInstallLifecycleTest {
         assertThat(initialize.getCurrentInstallDir()).isEmpty();
         assertThat(initialize.getSourceProgramVersion()).isEmpty();
         assertThat(initialize.getTargetInstallDir()).isEqualTo("dolphinscheduler-3.4.3");
+        assertThat(initialize.getTargetPackage()).isEqualTo("ds-3.4.3.tar.gz");
         assertThat(initialize.getTargetPackageSha256()).isEqualTo(PACKAGE_SHA);
 
         attempt.setSchemaFingerprint(FINGERPRINT);
         DsUpgradeRequest verify = fixture.service.nodeRequest(attempt, DsUpgradeOperation.VERIFY_SCHEMA, role);
         assertThat(verify.getExpectedSchemaFingerprint()).isEqualTo(FINGERPRINT);
+        assertThat(verify.getTargetPackage()).isEqualTo("ds-3.4.3.tar.gz");
+        assertThat(verify.getTargetPackageSha256()).isEqualTo(PACKAGE_SHA);
     }
 
     @Test

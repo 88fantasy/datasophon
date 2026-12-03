@@ -1087,7 +1087,21 @@ public class ServiceUpgradeAdmissionServiceImpl implements ServiceUpgradeAdmissi
         if (StringUtils.isNotBlank(attempt.getCommandId())) {
             builder.setCommandId(attempt.getCommandId());
         }
-        ServiceUpgradePolicy policy = resolveTargetPolicy(attempt);
+        FrameServiceEntity target = attempt.getTargetFrameServiceId() == null
+                ? null
+                : frameServices.getById(attempt.getTargetFrameServiceId());
+        if (operation == DsUpgradeOperation.INITIALIZE_SCHEMA || operation == DsUpgradeOperation.MIGRATE_SCHEMA
+                || operation == DsUpgradeOperation.VERIFY_SCHEMA) {
+            if (target == null || !Objects.equals(target.getServiceJsonMd5(), attempt.getTargetDdlMd5())) {
+                throw new BusinessException("目标服务 DDL 已变化或不可读");
+            }
+            PackageRef targetPackage = packageFor(target, role, role.getHostname());
+            if (!Objects.equals(entry.targetInstallDir(), targetPackage.decompressPackageName())) {
+                throw new BusinessException("目标软件包的解压目录与固定节点计划不一致：" + role.getHostname());
+            }
+            builder.setTargetPackage(targetPackage.packageName());
+        }
+        ServiceUpgradePolicy policy = resolvePolicy(target);
         if (policy != null) {
             if (StringUtils.isNotBlank(policy.getMinSourceVersion())) {
                 builder.setMinimumSourceVersion(policy.getMinSourceVersion());
