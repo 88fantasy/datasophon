@@ -25,9 +25,15 @@ package com.datasophon.api.service.upgrade;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockConstruction;
+import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
@@ -35,6 +41,7 @@ import com.datasophon.api.dto.upgrade.ServiceUpgradePrepareRequest;
 import com.datasophon.api.dto.upgrade.ServiceUpgradeReconcileResponse;
 import com.datasophon.api.exceptions.BusinessException;
 import com.datasophon.api.master.DAGExecutor;
+import com.datasophon.api.master.handler.service.ServiceStatusHandler;
 import com.datasophon.api.master.strategy.ServiceRoleExecutor;
 import com.datasophon.api.master.transport.WorkerCallAdapter;
 import com.datasophon.api.service.ClusterInfoService;
@@ -50,13 +57,20 @@ import com.datasophon.api.service.cmd.ClusterServiceCommandHostService;
 import com.datasophon.api.service.cmd.ClusterServiceCommandService;
 import com.datasophon.api.service.dag.DAGService;
 import com.datasophon.api.service.host.ClusterHostService;
+import com.datasophon.api.service.upgrade.impl.DsMigrationAdapter;
 import com.datasophon.api.service.upgrade.impl.ServiceUpgradeAdmissionServiceImpl;
 import com.datasophon.api.service.upgrade.impl.ServiceUpgradeAttemptStoreImpl;
 import com.datasophon.api.service.upgrade.impl.ServiceUpgradeRecoveryServiceImpl;
+import com.datasophon.api.utils.ServiceCommandUtils;
+import com.datasophon.api.utils.ServiceLifecycleUtils;
 import com.datasophon.common.enums.CommandType;
+import com.datasophon.common.enums.ServiceRoleType;
+import com.datasophon.common.model.DsCommandIdentity;
 import com.datasophon.common.model.Generators;
 import com.datasophon.common.model.ServiceConfig;
 import com.datasophon.common.model.ServiceNode;
+import com.datasophon.common.model.ServiceRoleInfo;
+import com.datasophon.common.utils.ExecResult;
 import com.datasophon.dao.entity.ClusterInfoEntity;
 import com.datasophon.dao.entity.ClusterServiceInstanceEntity;
 import com.datasophon.dao.entity.ClusterServiceInstanceRoleGroup;
@@ -81,7 +95,9 @@ import com.datasophon.dao.mapper.cmd.ClusterServiceCommandHostCommandMapper;
 import com.datasophon.dao.mapper.cmd.ClusterServiceCommandHostMapper;
 import com.datasophon.dao.mapper.cmd.ClusterServiceCommandMapper;
 import com.datasophon.grpc.api.DsNodeKind;
+import com.datasophon.grpc.api.DsUpgradeOperation;
 import com.datasophon.grpc.api.DsUpgradeReply;
+import com.datasophon.grpc.api.DsUpgradeRequest;
 import com.datasophon.grpc.api.DsUpgradeResult;
 
 import org.apache.ibatis.mapping.Environment;
@@ -110,6 +126,7 @@ import javax.sql.DataSource;
 
 import org.h2.jdbcx.JdbcDataSource;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.mybatis.spring.SqlSessionTemplate;
 import org.mybatis.spring.transaction.SpringManagedTransactionFactory;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
@@ -147,6 +164,265 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
             assertThat(cancelled.getCancelledTime()).isNotNull();
             assertThat(f.store.findActive(INSTANCE_ID)).isNull();
         }
+    }
+
+    @Test
+    void statefulRollbackAfterMigrationFailureRequiresUntouchedTargetProof() throws Exception {
+        try (Fixture f = new Fixture(); var lifecycle = mockStatic(ServiceLifecycleUtils.class)) {
+            String upgradeId = "upg-migration-failed";
+            ServiceUpgradeAttemptEntity attempt = f.attempt(upgradeId, "UPGRADE",
+                    ServiceUpgradePhase.INDETERMINATE, "cmd-timeout",
+                    "{\"node-1\":{\"nodeKind\":\"EXISTING\",\"currentInstallDir\":\"ds-3.4.1\","
+                            + "\"targetInstallDir\":\"ds-3.4.3\",\"stableLink\":\"ds\"}}");
+            attempt.setServiceName("DS");
+            f.mapper.insert(attempt);
+            ServiceRoleInfo target = new ServiceRoleInfo();
+            target.setName("AlertServer");
+            target.setHostname("node-1");
+            target.setRoleType(ServiceRoleType.MASTER);
+            lifecycle.when(() -> ServiceLifecycleUtils.stopService(target))
+                    .thenReturn(ExecResult.error("目标目录不属于当前升级尝试"));
+            when(f.admission.targetRoles(any())).thenReturn(List.of(target));
+            DsUpgradeRequest inspect = DsUpgradeRequest.newBuilder()
+                    .setOperation(DsUpgradeOperation.INSPECT_NODE)
+                    .setUpgradeId(upgradeId)
+                    .setCommandId("cmd-timeout")
+                    .setTargetPackageSha256(SHA256)
+                    .build();
+            when(f.admission.nodeRequest(any(), eq(DsUpgradeOperation.INSPECT_NODE), eq(target)))
+                    .thenReturn(inspect);
+            when(f.workers.executeDsUpgrade(eq("node-1"), eq(inspect), anyLong()))
+                    .thenReturn(DsUpgradeReply.newBuilder()
+                            .setUpgradeId(upgradeId)
+                            .setCommandId("cmd-timeout")
+                            .setTargetPackageSha256(SHA256)
+                            .setResult(DsUpgradeResult.INDETERMINATE)
+                            .build());
+
+            assertThatThrownBy(() -> f.recovery.confirmRollbackStop(CLUSTER_ID, upgradeId, true, "operator"))
+                    .isInstanceOf(BusinessException.class)
+                    .hasMessageContaining("未获得新版节点未变更的明确回执");
+
+            when(f.workers.executeDsUpgrade(eq("node-1"), eq(inspect), anyLong()))
+                    .thenReturn(DsUpgradeReply.newBuilder()
+                            .setUpgradeId(upgradeId)
+                            .setCommandId("cmd-timeout")
+                            .setTargetPackageSha256(SHA256)
+                            .setResult(DsUpgradeResult.NODE_UNTOUCHED)
+                            .build());
+            var confirmed = f.recovery.confirmRollbackStop(CLUSTER_ID, upgradeId, true, "operator");
+            assertThat(confirmed.getPhase()).isEqualTo("ROLLBACK_WAIT_BACKUP_RESTORE");
+            verify(f.workers, times(2)).executeDsUpgrade("node-1", inspect, 30);
+            lifecycle.verifyNoInteractions();
+        }
+    }
+
+    @Test
+    void statefulRollbackInspectRejectsIdentityMismatchAndStopsSourceWithSourceIdentity() throws Exception {
+        try (
+                Fixture f = new Fixture();
+                var lifecycle = mockStatic(ServiceLifecycleUtils.class);
+                var commandUtils = mockStatic(ServiceCommandUtils.class)) {
+            String upgradeId = "upg-source-identity";
+            ServiceUpgradeAttemptEntity attempt = f.attempt(upgradeId, "UPGRADE",
+                    ServiceUpgradePhase.INDETERMINATE, "cmd-timeout",
+                    "{\"node-1\":{\"nodeKind\":\"EXISTING\",\"currentInstallDir\":\"ds-3.4.1\","
+                            + "\"targetInstallDir\":\"ds-3.4.3\",\"stableLink\":\"ds\"}}");
+            attempt.setServiceName("DS");
+            f.mapper.insert(attempt);
+
+            ServiceRoleInfo target = new ServiceRoleInfo();
+            target.setName("AlertServer");
+            target.setHostname("node-1");
+            target.setRoleType(ServiceRoleType.MASTER);
+            target.setSortNum(2);
+            ServiceRoleInfo source = new ServiceRoleInfo();
+            source.setName("AlertServer");
+            source.setHostname("node-1");
+            source.setRoleType(ServiceRoleType.MASTER);
+            source.setSortNum(2);
+            source.setUpgradeId(upgradeId);
+            source.setExpectedPackageSha256(SHA256);
+
+            when(f.admission.targetRoles(any())).thenReturn(List.of(target));
+            when(f.admission.sourceRoles(any())).thenReturn(List.of(source));
+
+            DsUpgradeRequest inspect = DsUpgradeRequest.newBuilder()
+                    .setOperation(DsUpgradeOperation.INSPECT_NODE)
+                    .setUpgradeId(upgradeId)
+                    .setCommandId("cmd-timeout")
+                    .setTargetPackageSha256(SHA256)
+                    .build();
+            when(f.admission.nodeRequest(any(), eq(DsUpgradeOperation.INSPECT_NODE), eq(target)))
+                    .thenReturn(inspect);
+
+            // Wrong commandId must be rejected even if Worker claims NODE_UNTOUCHED.
+            when(f.workers.executeDsUpgrade(eq("node-1"), eq(inspect), anyLong()))
+                    .thenReturn(DsUpgradeReply.newBuilder()
+                            .setUpgradeId(upgradeId)
+                            .setCommandId("cmd-other")
+                            .setTargetPackageSha256(SHA256)
+                            .setResult(DsUpgradeResult.NODE_UNTOUCHED)
+                            .build());
+            assertThatThrownBy(() -> f.recovery.confirmRollbackStop(CLUSTER_ID, upgradeId, true, "operator"))
+                    .isInstanceOf(BusinessException.class)
+                    .hasMessageContaining("未获得新版节点未变更的明确回执");
+            assertThat(f.store.findActive(INSTANCE_ID)).isNotNull();
+            lifecycle.verifyNoInteractions();
+
+            // Valid NODE_UNTOUCHED skips target stop but still stops source role with cleared upgrade identity.
+            when(f.workers.executeDsUpgrade(eq("node-1"), eq(inspect), anyLong()))
+                    .thenReturn(DsUpgradeReply.newBuilder()
+                            .setUpgradeId(upgradeId)
+                            .setCommandId("cmd-timeout")
+                            .setTargetPackageSha256(SHA256)
+                            .setResult(DsUpgradeResult.NODE_UNTOUCHED)
+                            .build());
+            List<ServiceRoleInfo> stoppedRoles = new ArrayList<>();
+            lifecycle.when(() -> ServiceLifecycleUtils.stopService(any())).thenAnswer(inv -> {
+                ServiceRoleInfo role = inv.getArgument(0);
+                stoppedRoles.add(role);
+                assertThat(role.getUpgradeId()).isNull();
+                assertThat(role.getExpectedPackageSha256()).isNull();
+                return ExecResult.success(ServiceRoleStopHelper.DS_STOP_VERIFIED);
+            });
+
+            var confirmed = f.recovery.confirmRollbackStop(CLUSTER_ID, upgradeId, true, "operator");
+            assertThat(confirmed.getPhase()).isEqualTo("ROLLBACK_WAIT_BACKUP_RESTORE");
+            assertThat(stoppedRoles).containsExactly(source);
+            lifecycle.verify(() -> ServiceLifecycleUtils.stopService(target), never());
+        }
+    }
+
+    @Test
+    void statefulRollbackStopsPreparedTargetRolesAndInspectsPreparedSourceRolesReadOnly() throws Exception {
+        try (
+                Fixture f = new Fixture();
+                var lifecycle = mockStatic(ServiceLifecycleUtils.class);
+                var commandUtils = mockStatic(ServiceCommandUtils.class)) {
+            String upgradeId = "upg-mixed-nodes";
+            ServiceUpgradeAttemptEntity attempt = f.attempt(upgradeId, "UPGRADE",
+                    ServiceUpgradePhase.INDETERMINATE, "cmd-mixed",
+                    "{\"node-a\":{\"nodeKind\":\"EXISTING\",\"currentInstallDir\":\"ds-3.4.1\","
+                            + "\"targetInstallDir\":\"ds-3.4.3\",\"stableLink\":\"ds\"},"
+                            + "\"node-b\":{\"nodeKind\":\"EXISTING\",\"currentInstallDir\":\"ds-3.4.1\","
+                            + "\"targetInstallDir\":\"ds-3.4.3\",\"stableLink\":\"ds\"}}");
+            attempt.setServiceName("DS");
+            attempt.setNodeStateJson("{\"node-a\":{\"_service\":{\"PREPARE_NODE\":\"NODE_PREPARED\"}}}");
+            f.mapper.insert(attempt);
+
+            ServiceRoleInfo targetA = new ServiceRoleInfo();
+            targetA.setName("MasterServer");
+            targetA.setHostname("node-a");
+            targetA.setRoleType(ServiceRoleType.MASTER);
+            targetA.setSortNum(1);
+            ServiceRoleInfo targetB = new ServiceRoleInfo();
+            targetB.setName("WorkerServer");
+            targetB.setHostname("node-b");
+            targetB.setRoleType(ServiceRoleType.WORKER);
+            targetB.setSortNum(2);
+
+            ServiceRoleInfo sourceA = new ServiceRoleInfo();
+            sourceA.setName("MasterServer");
+            sourceA.setHostname("node-a");
+            sourceA.setRoleType(ServiceRoleType.MASTER);
+            sourceA.setSortNum(1);
+            ServiceRoleInfo sourceB = new ServiceRoleInfo();
+            sourceB.setName("WorkerServer");
+            sourceB.setHostname("node-b");
+            sourceB.setRoleType(ServiceRoleType.WORKER);
+            sourceB.setSortNum(2);
+
+            when(f.admission.targetRoles(any())).thenReturn(List.of(targetA, targetB));
+            when(f.admission.sourceRoles(any())).thenReturn(List.of(sourceA, sourceB));
+
+            DsUpgradeRequest inspectB = DsUpgradeRequest.newBuilder()
+                    .setOperation(DsUpgradeOperation.INSPECT_NODE)
+                    .setUpgradeId(upgradeId)
+                    .setCommandId("cmd-mixed")
+                    .setTargetPackageSha256(SHA256)
+                    .build();
+            when(f.admission.nodeRequest(any(), eq(DsUpgradeOperation.INSPECT_NODE), eq(targetB)))
+                    .thenReturn(inspectB);
+            when(f.workers.executeDsUpgrade(eq("node-b"), eq(inspectB), anyLong()))
+                    .thenReturn(DsUpgradeReply.newBuilder()
+                            .setUpgradeId(upgradeId)
+                            .setCommandId("cmd-mixed")
+                            .setTargetPackageSha256(SHA256)
+                            .setResult(DsUpgradeResult.NODE_UNTOUCHED)
+                            .build());
+
+            List<ServiceRoleInfo> stopped = new ArrayList<>();
+            lifecycle.when(() -> ServiceLifecycleUtils.stopService(any())).thenAnswer(inv -> {
+                ServiceRoleInfo role = inv.getArgument(0);
+                stopped.add(role);
+                return ExecResult.success(ServiceRoleStopHelper.DS_STOP_VERIFIED);
+            });
+
+            List<DsCommandIdentity> inspectedIdentities = new ArrayList<>();
+            try (
+                    var statuses = mockConstruction(ServiceStatusHandler.class,
+                            (handler, ctx) -> when(handler.handlerRequest(eq(sourceA), any(DsCommandIdentity.class)))
+                                    .thenAnswer(inv -> {
+                                        ServiceRoleInfo role = inv.getArgument(0);
+                                        assertThat(role.getUpgradeId()).isNull();
+                                        assertThat(role.getExpectedPackageSha256()).isNull();
+                                        inspectedIdentities.add(inv.getArgument(1));
+                                        return ExecResult.error(ServiceRoleStopHelper.DS_STOP_VERIFIED);
+                                    }))) {
+                var confirmed = f.recovery.confirmRollbackStop(CLUSTER_ID, upgradeId, true, "operator");
+                assertThat(confirmed.getPhase()).isEqualTo("ROLLBACK_WAIT_BACKUP_RESTORE");
+                assertThat(statuses.constructed()).hasSize(1);
+            }
+
+            // node-a target stopped with upgrade ownership; node-b target skipped; node-b source stopped with source identity.
+            assertThat(stopped).containsExactly(targetA, sourceB);
+            assertThat(targetA.getUpgradeId()).isEqualTo(upgradeId);
+            assertThat(targetA.getExpectedPackageSha256()).isEqualTo(SHA256);
+            assertThat(sourceB.getUpgradeId()).isNull();
+            assertThat(sourceB.getExpectedPackageSha256()).isNull();
+            assertThat(inspectedIdentities).singleElement().satisfies(id -> {
+                assertThat(id.upgradeId()).isEqualTo(upgradeId);
+                assertThat(id.commandId()).isEqualTo("cmd-mixed");
+            });
+            verify(f.workers, times(1)).executeDsUpgrade("node-b", inspectB, 30);
+        }
+    }
+
+    @Test
+    void dsMigrationAdapterVerifyQuiescenceSetsMutationDispatchedAndCommandId() {
+        WorkerCallAdapter workers = mock(WorkerCallAdapter.class);
+        DsMigrationAdapter adapter = new DsMigrationAdapter(workers);
+
+        ServiceUpgradeAttemptEntity attempt = new ServiceUpgradeAttemptEntity();
+        attempt.setUpgradeId("upg-q");
+        attempt.setClusterId(CLUSTER_ID);
+        attempt.setServiceInstanceId(INSTANCE_ID);
+        attempt.setCommandId("cmd-q");
+        attempt.setCurrentInstallDir("apache-dolphinscheduler-3.4.1-bin");
+        attempt.setSourceProgramVersion("3.4.1");
+        attempt.setSchemaFingerprint("b".repeat(64));
+        attempt.setTargetPackageSha256(SHA256);
+        attempt.setNodeStateJson("{\"host-1\":{\"_service\":{\"MIGRATE_SCHEMA\":\"INDETERMINATE\"}}}");
+
+        ServiceRoleInfo anchor = new ServiceRoleInfo();
+        anchor.setHostname("host-1");
+
+        adapter.verifyQuiescence(attempt, anchor, null);
+
+        ArgumentCaptor<DsUpgradeRequest> captor = ArgumentCaptor.forClass(DsUpgradeRequest.class);
+        verify(workers).executeDsUpgrade(eq("host-1"), captor.capture(), eq(60L));
+        DsUpgradeRequest req = captor.getValue();
+        assertThat(req.getOperation()).isEqualTo(DsUpgradeOperation.VERIFY_MIGRATION_QUIESCENCE);
+        assertThat(req.getCommandId()).isEqualTo("cmd-q");
+        assertThat(req.hasSchemaMutationDispatched()).isTrue();
+        assertThat(req.getSchemaMutationDispatched()).isTrue();
+
+        attempt.setNodeStateJson("{\"host-1\":{\"_service\":{\"MIGRATE_SCHEMA\":\"REJECTED_UNTOUCHED\"}}}");
+        adapter.verifyQuiescence(attempt, anchor, null);
+        verify(workers, times(2)).executeDsUpgrade(eq("host-1"), captor.capture(), eq(60L));
+        assertThat(captor.getValue().hasSchemaMutationDispatched()).isTrue();
+        assertThat(captor.getValue().getSchemaMutationDispatched()).isFalse();
     }
 
     @Test

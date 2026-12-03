@@ -25,6 +25,7 @@ package com.datasophon.api.service.upgrade.impl;
 import com.datasophon.api.exceptions.BusinessException;
 import com.datasophon.api.master.transport.WorkerCallAdapter;
 import com.datasophon.api.service.upgrade.ServiceMigrationAdapter;
+import com.datasophon.api.service.upgrade.UpgradeJson;
 import com.datasophon.common.command.GenerateServiceConfigCommand;
 import com.datasophon.common.model.ServiceRoleInfo;
 import com.datasophon.common.model.ServiceUpgradePolicy;
@@ -39,6 +40,7 @@ import com.datasophon.grpc.api.DsUpgradeResult;
 import org.apache.commons.lang3.StringUtils;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 
 import org.springframework.stereotype.Component;
@@ -191,7 +193,7 @@ public class DsMigrationAdapter implements ServiceMigrationAdapter {
     @Override
     public DsUpgradeReply verifyQuiescence(ServiceUpgradeAttemptEntity attempt, ServiceRoleInfo anchorRole,
                                            ServiceUpgradePolicy policy) {
-        DsUpgradeRequest request = DsUpgradeRequest.newBuilder()
+        DsUpgradeRequest.Builder request = DsUpgradeRequest.newBuilder()
                 .setOperation(DsUpgradeOperation.VERIFY_MIGRATION_QUIESCENCE)
                 .setServiceName("DS")
                 .setUpgradeId(attempt.getUpgradeId())
@@ -201,8 +203,45 @@ public class DsMigrationAdapter implements ServiceMigrationAdapter {
                 .setSourceProgramVersion(attempt.getSourceProgramVersion())
                 .setExpectedSchemaFingerprint(attempt.getSchemaFingerprint())
                 .setTargetPackageSha256(attempt.getTargetPackageSha256())
-                .build();
-        return workerCalls.executeDsUpgrade(anchorRole.getHostname(), request, 60);
+                .setSchemaMutationDispatched(migrationMayHaveRun(attempt, anchorRole.getHostname()));
+        if (StringUtils.isNotBlank(attempt.getCommandId())) {
+            request.setCommandId(attempt.getCommandId());
+        }
+        return workerCalls.executeDsUpgrade(anchorRole.getHostname(), request.build(), 60);
+    }
+
+    static boolean migrationMayHaveRun(ServiceUpgradeAttemptEntity attempt, String sourceMasterHostname) {
+        Map<String, Object> nodes = UpgradeJson.parseObjectOrEmpty(attempt.getNodeStateJson());
+        if (nodes.get(sourceMasterHostname) instanceof Map<?, ?> hostMap
+                && hostMap.get("_service") instanceof Map<?, ?> serviceMap) {
+            Object migrationState = serviceMap.get("MIGRATE_SCHEMA");
+            if (migrationState != null && StringUtils.isNotBlank(migrationState.toString())
+                    && !"REJECTED_UNTOUCHED".equals(migrationState.toString())) {
+                return true;
+            }
+        }
+        for (Object hostObj : nodes.values()) {
+            if (!(hostObj instanceof Map<?, ?> hostMap)) {
+                continue;
+            }
+            for (Object roleObj : hostMap.values()) {
+                if (!(roleObj instanceof Map<?, ?> roleMap)) {
+                    continue;
+                }
+                if (hasNonBlankKey(roleMap, "PREPARE_NODE")
+                        || hasNonBlankKey(roleMap, "INSTALL_TARGET_ROLE")
+                        || hasNonBlankKey(roleMap, "CONFIGURE_TARGET_ROLE")
+                        || hasNonBlankKey(roleMap, "START_TARGET_ROLE")) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static boolean hasNonBlankKey(Map<?, ?> map, String key) {
+        Object val = map.get(key);
+        return val != null && StringUtils.isNotBlank(val.toString());
     }
 
     @Override
