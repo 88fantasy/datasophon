@@ -331,6 +331,29 @@ describe('service upgrade controls', () => {
     expect(refresh).toHaveBeenCalledTimes(2);
   });
 
+  it.each([
+    'ROLLBACK_RESTORING_NODES',
+    'ROLLBACK_STARTING_OLD',
+  ])('keeps stateful backup confirmation available while %s is in progress', async (phase) => {
+    api.current.mockResolvedValue({ ...restored, phase });
+    render(view());
+    expect(await progress('确认已恢复同一备份并启动旧版')).toBeInTheDocument();
+  });
+
+  it.each([
+    'ROLLBACK_STOPPING_TARGET',
+    'ROLLBACK_RESTORING_NODES',
+    'ROLLBACK_STARTING_OLD',
+  ])('keeps stateless rollback available during %s', async (phase) => {
+    api.current.mockResolvedValue({
+      ...waiting,
+      upgradeMode: 'STATELESS_DIRECT',
+      phase,
+    });
+    render(view());
+    expect(await progress('恢复旧版并启动')).toBeInTheDocument();
+  });
+
   it('shows incomplete reconciliation evidence for the bound command', async () => {
     const failed = { ...waiting, phase: 'INDETERMINATE' };
     api.current.mockResolvedValue(failed);

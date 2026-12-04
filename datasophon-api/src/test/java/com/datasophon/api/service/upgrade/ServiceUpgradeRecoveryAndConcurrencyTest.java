@@ -27,6 +27,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockConstruction;
@@ -41,6 +42,7 @@ import com.datasophon.api.dto.upgrade.ServiceUpgradePrepareRequest;
 import com.datasophon.api.dto.upgrade.ServiceUpgradeReconcileResponse;
 import com.datasophon.api.exceptions.BusinessException;
 import com.datasophon.api.master.DAGExecutor;
+import com.datasophon.api.master.handler.service.ServiceStartHandler;
 import com.datasophon.api.master.handler.service.ServiceStatusHandler;
 import com.datasophon.api.master.strategy.ServiceRoleExecutor;
 import com.datasophon.api.master.transport.WorkerCallAdapter;
@@ -62,6 +64,7 @@ import com.datasophon.api.service.upgrade.impl.ServiceUpgradeAdmissionServiceImp
 import com.datasophon.api.service.upgrade.impl.ServiceUpgradeAttemptStoreImpl;
 import com.datasophon.api.service.upgrade.impl.ServiceUpgradeRecoveryServiceImpl;
 import com.datasophon.api.utils.ServiceCommandUtils;
+import com.datasophon.api.utils.ServiceConfigUtils;
 import com.datasophon.api.utils.ServiceLifecycleUtils;
 import com.datasophon.common.enums.CommandType;
 import com.datasophon.common.enums.ServiceRoleType;
@@ -633,6 +636,269 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
             assertThat(newest.getConfigJson()).contains("live-tick").contains("custom-enabled");
             assertThat(newest.getConfigFileJson()).contains("custom-enabled");
         }
+    }
+
+    @Test
+    void wrongBackupReferenceDoesNotMutateAttemptAndMatchingReferenceRollsBack() throws Exception {
+        String upgradeId = "upg-backup-ref";
+        try (
+                Fixture f = new Fixture();
+                var configs = mockStatic(ServiceConfigUtils.class);
+                var commands = mockStatic(ServiceCommandUtils.class);
+                var statuses = mockConstruction(ServiceStatusHandler.class,
+                        (mock, context) -> when(mock.handlerRequest(any(ServiceRoleInfo.class))).thenReturn(ExecResult.success()));
+                var starts = mockConstruction(ServiceStartHandler.class,
+                        (mock, context) -> when(mock.handlerRequest(any(ServiceRoleInfo.class))).thenReturn(ExecResult.success()))) {
+            ServiceUpgradeAttemptEntity attempt = rollbackAttempt(f, upgradeId,
+                    ServiceUpgradePhase.ROLLBACK_WAIT_BACKUP_RESTORE, "STATEFUL_FULL_STOP");
+            f.mapper.insert(attempt);
+            ServiceRoleInfo source = rollbackRole("QuorumPeerMain", "node-1", 1);
+            stubUntouchedRestore(f, upgradeId, List.of(source));
+
+            f.insertCommand("cmd-busy", CommandType.START_SERVICE, CommandState.RUNNING);
+            assertThatThrownBy(() -> f.recovery.confirmBackupRestored(CLUSTER_ID, upgradeId, true, "backup-17", "operator"))
+                    .isInstanceOf(BusinessException.class)
+                    .hasMessageContaining("仍有等待或执行中的命令");
+            assertRollbackUnchanged(f, upgradeId, ServiceUpgradePhase.ROLLBACK_WAIT_BACKUP_RESTORE, 0);
+            f.commandMapper.deleteById("cmd-busy");
+
+            assertThatThrownBy(() -> f.recovery.confirmBackupRestored(CLUSTER_ID, upgradeId, true, "wrong-backup", "operator"))
+                    .isInstanceOf(BusinessException.class)
+                    .hasMessageContaining("回滚备份标识与升级前记录不匹配");
+            assertRollbackUnchanged(f, upgradeId, ServiceUpgradePhase.ROLLBACK_WAIT_BACKUP_RESTORE, 0);
+            verifyNoInteractions(f.workers);
+
+            var rolled = f.recovery.confirmBackupRestored(CLUSTER_ID, upgradeId, true, "backup-17", "operator");
+            assertThat(rolled.getPhase()).isEqualTo("ROLLED_BACK");
+            assertThat(starts.constructed()).isEmpty();
+            assertThat(statuses.constructed()).isNotEmpty();
+            ServiceUpgradeAttemptEntity stored = f.store.findByUpgradeId(upgradeId);
+            assertThat(stored.getBackupRestoreConfirmedBy()).isEqualTo("operator");
+            int lockVersion = stored.getLockVersion();
+
+            var repeated = f.recovery.confirmBackupRestored(CLUSTER_ID, upgradeId, true, "backup-17", "operator");
+            assertThat(repeated.getPhase()).isEqualTo("ROLLED_BACK");
+            assertThat(f.store.findByUpgradeId(upgradeId).getLockVersion()).isEqualTo(lockVersion);
+            assertThat(statuses.constructed()).hasSize(1);
+            configs.verify(() -> ServiceConfigUtils.generateClusterVariable(any(), any(), any(), any()), atLeastOnce());
+            commands.verify(() -> ServiceCommandUtils.updateServiceRoleState(
+                    any(), any(), any(), any(), any()), atLeastOnce());
+        }
+    }
+
+    @Test
+    void statelessAttemptCannotAdvanceThroughStatefulBackupConfirmation() throws Exception {
+        String upgradeId = "upg-stateless-guard";
+        try (Fixture f = new Fixture()) {
+            ServiceUpgradeAttemptEntity attempt = rollbackAttempt(f, upgradeId,
+                    ServiceUpgradePhase.ROLLBACK_RESTORING_NODES, "STATELESS_DIRECT");
+            attempt.setBackupRestoreConfirmedBy("first-operator");
+            f.mapper.insert(attempt);
+
+            assertThatThrownBy(() -> f.recovery.confirmBackupRestored(CLUSTER_ID, upgradeId, true, "backup-17", "operator"))
+                    .isInstanceOf(BusinessException.class)
+                    .hasMessageContaining("无状态直接更新模式请调用一键回滚接口");
+            ServiceUpgradeAttemptEntity stored = f.store.findByUpgradeId(upgradeId);
+            assertThat(stored.getPhase()).isEqualTo(ServiceUpgradePhase.ROLLBACK_RESTORING_NODES.name());
+            assertThat(stored.getLockVersion()).isZero();
+            assertThat(stored.getBackupRestoreConfirmedBy()).isEqualTo("first-operator");
+            verifyNoInteractions(f.workers);
+        }
+    }
+
+    @Test
+    void verifyRollbackSourceFailureClosesToIndeterminateAndRetrySucceeds() throws Exception {
+        String upgradeId = "upg-verify-fail";
+        ServiceMigrationAdapter adapter = mock(ServiceMigrationAdapter.class);
+        AtomicBoolean rejectSource = new AtomicBoolean(true);
+        when(adapter.verifyRollbackSource(any(), any(), any())).thenAnswer(inv -> {
+            if (rejectSource.get()) {
+                throw new BusinessException("源库身份读回失败");
+            }
+            return DsUpgradeReply.newBuilder()
+                    .setUpgradeId(upgradeId)
+                    .setResult(DsUpgradeResult.SCHEMA_VERSION_READ)
+                    .setSchemaFingerprint("fp-17")
+                    .setSchemaVersion("3.4.1")
+                    .build();
+        });
+        when(adapter.verifyQuiescence(any(), any(), any())).thenReturn(DsUpgradeReply.newBuilder()
+                .setUpgradeId(upgradeId)
+                .setResult(DsUpgradeResult.MIGRATION_QUIESCENT)
+                .setSchemaFingerprint("fp-17")
+                .setTargetPackageSha256(SHA256)
+                .build());
+        try (
+                Fixture f = new Fixture();
+                var lifecycle = mockStatic(ServiceLifecycleUtils.class);
+                var configs = mockStatic(ServiceConfigUtils.class);
+                var commands = mockStatic(ServiceCommandUtils.class);
+                var statuses = mockConstruction(ServiceStatusHandler.class,
+                        (mock, context) -> when(mock.handlerRequest(any(ServiceRoleInfo.class))).thenReturn(ExecResult.success()));
+                var starts = mockConstruction(ServiceStartHandler.class)) {
+            ServiceUpgradeAttemptEntity attempt = rollbackAttempt(f, upgradeId,
+                    ServiceUpgradePhase.ROLLBACK_WAIT_BACKUP_RESTORE, "STATEFUL_FULL_STOP");
+            attempt.setSchemaFingerprint("fp-17");
+            attempt.setSourceSchemaVersion("3.4.1");
+            f.mapper.insert(attempt);
+            ServiceRoleInfo source = rollbackRole("QuorumPeerMain", "node-1", 1);
+            stubUntouchedRestore(f, upgradeId, List.of(source));
+            when(f.admission.resolveMigrationAdapter(any(), any())).thenReturn(adapter);
+            when(f.admission.sourceMaster(any())).thenReturn(source);
+            lifecycle.when(() -> ServiceLifecycleUtils.stopService(any())).thenReturn(ExecResult.success());
+
+            assertThatThrownBy(() -> f.recovery.confirmBackupRestored(CLUSTER_ID, upgradeId, true, "backup-17", "operator"))
+                    .isInstanceOf(BusinessException.class)
+                    .hasMessageContaining("源库身份读回失败");
+            assertThat(f.store.findByUpgradeId(upgradeId).getPhase()).isEqualTo("INDETERMINATE");
+            verifyNoInteractions(f.workers);
+
+            rejectSource.set(false);
+            var waiting = f.recovery.confirmRollbackStop(CLUSTER_ID, upgradeId, true, "operator");
+            assertThat(waiting.getPhase()).isEqualTo("ROLLBACK_WAIT_BACKUP_RESTORE");
+            var rolled = f.recovery.confirmBackupRestored(CLUSTER_ID, upgradeId, true, "backup-17", "operator");
+            assertThat(rolled.getPhase()).isEqualTo("ROLLED_BACK");
+            assertThat(starts.constructed()).isEmpty();
+            assertThat(statuses.constructed()).hasSize(1);
+            configs.verify(() -> ServiceConfigUtils.generateClusterVariable(any(), any(), any(), any()), atLeastOnce());
+            commands.verify(() -> ServiceCommandUtils.updateServiceRoleState(any(), any(), any(), any(), any()),
+                    atLeastOnce());
+        }
+    }
+
+    @Test
+    void crashedRollbackPhasesResumeWithoutRestartingRunningRoles() throws Exception {
+        resumeStatefulBackupRestore(ServiceUpgradePhase.ROLLBACK_RESTORING_NODES);
+        resumeStatefulBackupRestore(ServiceUpgradePhase.ROLLBACK_STARTING_OLD);
+        resumeStatelessRollback(ServiceUpgradePhase.ROLLBACK_RESTORING_NODES);
+        resumeStatelessRollback(ServiceUpgradePhase.ROLLBACK_STARTING_OLD);
+    }
+
+    private static void resumeStatefulBackupRestore(ServiceUpgradePhase phase) throws Exception {
+        String upgradeId = "upg-stateful-" + phase.name();
+        List<String> seen = new ArrayList<>();
+        try (
+                Fixture f = new Fixture();
+                var configs = mockStatic(ServiceConfigUtils.class);
+                var commands = mockStatic(ServiceCommandUtils.class);
+                var statuses = mockConstruction(ServiceStatusHandler.class, (mock, context) -> when(mock.handlerRequest(any(ServiceRoleInfo.class)))
+                        .thenAnswer(inv -> {
+                            seen.add(((ServiceRoleInfo) inv.getArgument(0)).getHostname());
+                            return ExecResult.success();
+                        }));
+                var starts = mockConstruction(ServiceStartHandler.class)) {
+            ServiceUpgradeAttemptEntity attempt = rollbackAttempt(f, upgradeId, phase, "STATEFUL_FULL_STOP");
+            attempt.setBackupRestoreConfirmedBy("first-operator");
+            attempt.setBackupRestoreConfirmedTime(new Date(1_700_000_000_000L));
+            attempt.setNodePlanJson(nodePlan("node-a", "node-b"));
+            f.mapper.insert(attempt);
+            stubUntouchedRestore(f, upgradeId, List.of(
+                    rollbackRole("Late", "node-b", 2),
+                    rollbackRole("Early", "node-a", 1)));
+
+            var rolled = f.recovery.confirmBackupRestored(CLUSTER_ID, upgradeId, true, "backup-17", "second-operator");
+            assertThat(rolled.getPhase()).isEqualTo("ROLLED_BACK");
+            assertThat(seen).containsExactly("node-a", "node-b");
+            assertThat(statuses.constructed()).hasSize(2);
+            assertThat(starts.constructed()).isEmpty();
+            ServiceUpgradeAttemptEntity stored = f.store.findByUpgradeId(upgradeId);
+            assertThat(stored.getBackupRestoreConfirmedBy()).isEqualTo("first-operator");
+            assertThat(stored.getOperationHistoryJson()).contains("ROLLBACK_RESUME");
+            int lockVersion = stored.getLockVersion();
+
+            var repeated = f.recovery.confirmBackupRestored(CLUSTER_ID, upgradeId, true, "backup-17", "second-operator");
+            assertThat(repeated.getPhase()).isEqualTo("ROLLED_BACK");
+            assertThat(f.store.findByUpgradeId(upgradeId).getLockVersion()).isEqualTo(lockVersion);
+            configs.verify(() -> ServiceConfigUtils.generateClusterVariable(any(), any(), any(), any()), atLeastOnce());
+            commands.verify(() -> ServiceCommandUtils.updateServiceRoleState(any(), any(), any(), any(), any()),
+                    atLeastOnce());
+        }
+    }
+
+    private static void resumeStatelessRollback(ServiceUpgradePhase phase) throws Exception {
+        String upgradeId = "upg-stateless-" + phase.name();
+        try (
+                Fixture f = new Fixture();
+                var lifecycle = mockStatic(ServiceLifecycleUtils.class);
+                var configs = mockStatic(ServiceConfigUtils.class);
+                var commands = mockStatic(ServiceCommandUtils.class);
+                var statuses = mockConstruction(ServiceStatusHandler.class,
+                        (mock, context) -> when(mock.handlerRequest(any(ServiceRoleInfo.class))).thenReturn(ExecResult.success()));
+                var starts = mockConstruction(ServiceStartHandler.class)) {
+            ServiceUpgradeAttemptEntity attempt = rollbackAttempt(f, upgradeId, phase, "STATELESS_DIRECT");
+            f.mapper.insert(attempt);
+            ServiceRoleInfo source = rollbackRole("Collector", "node-1", 1);
+            stubUntouchedRestore(f, upgradeId, List.of(source));
+            lifecycle.when(() -> ServiceLifecycleUtils.stopService(any())).thenReturn(ExecResult.success());
+
+            var rolled = f.recovery.rollbackStateless(CLUSTER_ID, upgradeId, true, "operator");
+            assertThat(rolled.getPhase()).isEqualTo("ROLLED_BACK");
+            assertThat(statuses.constructed()).hasSize(1);
+            assertThat(starts.constructed()).isEmpty();
+            assertThat(f.store.findByUpgradeId(upgradeId).getOperationHistoryJson()).contains("ROLLBACK_RESUME");
+            int lockVersion = f.store.findByUpgradeId(upgradeId).getLockVersion();
+
+            var repeated = f.recovery.rollbackStateless(CLUSTER_ID, upgradeId, true, "operator");
+            assertThat(repeated.getPhase()).isEqualTo("ROLLED_BACK");
+            assertThat(f.store.findByUpgradeId(upgradeId).getLockVersion()).isEqualTo(lockVersion);
+            lifecycle.verify(() -> ServiceLifecycleUtils.stopService(any()));
+            configs.verify(() -> ServiceConfigUtils.generateClusterVariable(any(), any(), any(), any()), atLeastOnce());
+            commands.verify(() -> ServiceCommandUtils.updateServiceRoleState(any(), any(), any(), any(), any()),
+                    atLeastOnce());
+        }
+    }
+
+    private static ServiceUpgradeAttemptEntity rollbackAttempt(Fixture f, String upgradeId, ServiceUpgradePhase phase,
+                                                               String mode) {
+        ServiceUpgradeAttemptEntity attempt = f.attempt(upgradeId, "UPGRADE", phase, null, nodePlan("node-1"));
+        attempt.setUpgradeMode(mode);
+        attempt.setBackupReference("backup-17");
+        return attempt;
+    }
+
+    private static String nodePlan(String... hosts) {
+        StringBuilder json = new StringBuilder("{");
+        for (int i = 0; i < hosts.length; i++) {
+            if (i > 0) {
+                json.append(',');
+            }
+            json.append('"').append(hosts[i]).append("\":{\"nodeKind\":\"EXISTING\",\"currentInstallDir\":\"zk-3.6.3\",")
+                    .append("\"targetInstallDir\":\"zk-3.8.4\",\"stableLink\":\"zookeeper\"}");
+        }
+        json.append('}');
+        return json.toString();
+    }
+
+    private static ServiceRoleInfo rollbackRole(String name, String hostname, int sortNum) {
+        ServiceRoleInfo role = new ServiceRoleInfo();
+        role.setName(name);
+        role.setHostname(hostname);
+        role.setRoleType(ServiceRoleType.MASTER);
+        role.setSortNum(sortNum);
+        role.setClusterId(CLUSTER_ID);
+        return role;
+    }
+
+    private static void stubUntouchedRestore(Fixture f, String upgradeId, List<ServiceRoleInfo> sources) {
+        when(f.admission.sourceRoles(any())).thenReturn(sources);
+        when(f.admission.targetRoles(any())).thenReturn(List.of());
+        when(f.admission.nodeRequest(any(), any(), any())).thenAnswer(inv -> DsUpgradeRequest.newBuilder()
+                .setOperation(inv.getArgument(1))
+                .setUpgradeId(upgradeId)
+                .setTargetPackageSha256(SHA256)
+                .build());
+        when(f.workers.executeDsUpgrade(any(), any(), anyLong())).thenReturn(DsUpgradeReply.newBuilder()
+                .setUpgradeId(upgradeId)
+                .setTargetPackageSha256(SHA256)
+                .setResult(DsUpgradeResult.NODE_UNTOUCHED)
+                .build());
+    }
+
+    private static void assertRollbackUnchanged(Fixture f, String upgradeId, ServiceUpgradePhase phase, int lockVersion) {
+        ServiceUpgradeAttemptEntity stored = f.store.findByUpgradeId(upgradeId);
+        assertThat(stored.getPhase()).isEqualTo(phase.name());
+        assertThat(stored.getLockVersion()).isEqualTo(lockVersion);
+        assertThat(stored.getBackupRestoreConfirmedBy()).isNull();
     }
 
     private static class StatelessFixture {

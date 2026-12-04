@@ -32,6 +32,7 @@ import com.datasophon.grpc.api.DsUpgradeReply;
 import java.util.Date;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Supplier;
 
 import com.baomidou.mybatisplus.extension.service.IService;
@@ -129,7 +130,7 @@ public interface ServiceUpgradeAttemptStore extends IService<ServiceUpgradeAttem
 
     ServiceUpgradeAttemptEntity requireCommandFenceEnrollment(String upgradeId, String commandId);
 
-    void beginRollbackAfterAdmission(String upgradeId);
+    void beginRollbackAfterAdmission(String upgradeId, Set<ServiceUpgradePhase> resumablePhases);
 
     void reserveOperatorStop(String upgradeId, Integer serviceInstanceId, String commandId);
 

@@ -47,6 +47,12 @@ function attachedCommand(status: UpgradeStatus) {
     : status.commandId;
 }
 
+const ROLLBACK_RESUME_PHASES = [
+  'ROLLBACK_STOPPING_TARGET',
+  'ROLLBACK_RESTORING_NODES',
+  'ROLLBACK_STARTING_OLD',
+];
+
 function availableActions(status: UpgradeStatus): Action[] {
   const { phase, operationKind, upgradeMode } = status;
   const actions: Action[] = [];
@@ -58,8 +64,10 @@ function availableActions(status: UpgradeStatus): Action[] {
     if (phase === 'AWAITING_ACCEPTANCE')
       actions.push('acceptance-confirmation');
     if (
-      phase === 'ROLLBACK_WAIT_BACKUP_RESTORE' &&
-      upgradeMode === 'STATEFUL_FULL_STOP'
+      upgradeMode === 'STATEFUL_FULL_STOP' &&
+      (phase === 'ROLLBACK_WAIT_BACKUP_RESTORE' ||
+        phase === 'ROLLBACK_RESTORING_NODES' ||
+        phase === 'ROLLBACK_STARTING_OLD')
     ) {
       actions.push('rollback/restore-confirmation');
     }
@@ -71,11 +79,15 @@ function availableActions(status: UpgradeStatus): Action[] {
     ) {
       if (upgradeMode === 'STATEFUL_FULL_STOP')
         actions.push('rollback/stop-confirmation');
-      if (
-        upgradeMode === 'STATELESS_DIRECT' &&
-        phase !== 'ROLLBACK_STOPPING_TARGET'
-      )
-        actions.push('rollback/execute');
+    }
+    if (
+      upgradeMode === 'STATELESS_DIRECT' &&
+      (failed(phase) ||
+        phase === 'AWAITING_ACCEPTANCE' ||
+        phase === 'STOPPED_OPERATOR' ||
+        ROLLBACK_RESUME_PHASES.includes(phase))
+    ) {
+      actions.push('rollback/execute');
     }
   }
   const updated = status.updateTime

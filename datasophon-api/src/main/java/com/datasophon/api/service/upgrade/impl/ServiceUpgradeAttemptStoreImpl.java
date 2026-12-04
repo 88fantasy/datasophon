@@ -918,7 +918,7 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
 
     @Override
     @Transactional
-    public void beginRollbackAfterAdmission(String upgradeId) {
+    public void beginRollbackAfterAdmission(String upgradeId, Set<ServiceUpgradePhase> resumablePhases) {
         ServiceUpgradeAttemptEntity attempt = findByUpgradeId(upgradeId);
         if (attempt == null) {
             throw new BusinessException("回滚尝试不存在");
@@ -933,7 +933,8 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
             throw new BusinessException("只有已有版本的升级尝试可以回滚");
         }
         ServiceUpgradePhase phase = ServiceUpgradePhase.valueOf(attempt.getPhase());
-        if (phase == ServiceUpgradePhase.ROLLBACK_STOPPING_TARGET) {
+        if (resumablePhases != null && resumablePhases.contains(phase)) {
+            resumeRollbackInPlace(attempt);
             return;
         }
         if (phase == ServiceUpgradePhase.PREPARED || phase.isTerminal() || phase.name().startsWith("ROLLBACK_")) {
@@ -1016,9 +1017,24 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
     }
 
     @Override
+    @Transactional
     public void beginBackupRestore(String upgradeId, String user, Date confirmedAt) {
         assertExecutionLockConnectionHealthy();
         ServiceUpgradeAttemptEntity current = requireExisting(upgradeId);
+        requireExecutionLock(current.getServiceInstanceId());
+        lockServiceInstance(current.getServiceInstanceId());
+        if (hasPendingCommand(current.getServiceInstanceId())) {
+            throw new BusinessException("仍有等待或执行中的命令，暂不能开始回滚确认");
+        }
+        ServiceUpgradePhase phase = ServiceUpgradePhase.valueOf(current.getPhase());
+        if (phase == ServiceUpgradePhase.ROLLBACK_RESTORING_NODES
+                || phase == ServiceUpgradePhase.ROLLBACK_STARTING_OLD) {
+            resumeRollbackInPlace(current);
+            return;
+        }
+        if (phase != ServiceUpgradePhase.ROLLBACK_WAIT_BACKUP_RESTORE) {
+            throw new BusinessException("第二次回滚确认阶段不正确或已被认领");
+        }
         int version = lockVersionOf(current);
         LambdaUpdateWrapper<ServiceUpgradeAttemptEntity> update = new LambdaUpdateWrapper<ServiceUpgradeAttemptEntity>()
                 .eq(ServiceUpgradeAttemptEntity::getUpgradeId, upgradeId)
@@ -1031,6 +1047,31 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
                 .set(ServiceUpgradeAttemptEntity::getUpdateTime, confirmedAt);
         if (!update(update)) {
             throw new BusinessException("第二次回滚确认阶段不正确或已被认领");
+        }
+    }
+
+    private void resumeRollbackInPlace(ServiceUpgradeAttemptEntity current) {
+        int version = lockVersionOf(current);
+        List<Map<String, Object>> history = UpgradeJson.fromJson(current.getOperationHistoryJson(), new TypeReference<>() {
+        });
+        if (history == null) {
+            history = new java.util.ArrayList<>();
+        }
+        Map<String, Object> event = new LinkedHashMap<>();
+        event.put("operation", "ROLLBACK_RESUME");
+        event.put("result", "RESUMED");
+        event.put("recordedAt", new Date());
+        history.add(event);
+        if (!update(new LambdaUpdateWrapper<ServiceUpgradeAttemptEntity>()
+                .eq(ServiceUpgradeAttemptEntity::getUpgradeId, current.getUpgradeId())
+                .eq(ServiceUpgradeAttemptEntity::getPhase, current.getPhase())
+                .eq(ServiceUpgradeAttemptEntity::getLockVersion, version)
+                .set(ServiceUpgradeAttemptEntity::getOperationHistoryJson, UpgradeJson.toJson(history))
+                .set(ServiceUpgradeAttemptEntity::getLastOperation, "ROLLBACK_RESUME")
+                .set(ServiceUpgradeAttemptEntity::getLastResult, "RESUMED")
+                .set(ServiceUpgradeAttemptEntity::getLockVersion, version + 1)
+                .set(ServiceUpgradeAttemptEntity::getUpdateTime, new Date()))) {
+            throw new BusinessException("回滚尝试已被另一个操作认领或版本冲突");
         }
     }
 
