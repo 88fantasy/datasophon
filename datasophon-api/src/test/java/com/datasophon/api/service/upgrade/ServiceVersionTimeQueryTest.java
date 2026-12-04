@@ -20,7 +20,7 @@
  * SOFTWARE.
  */
 
-package com.datasophon.api.service.dsupgrade;
+package com.datasophon.api.service.upgrade;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
@@ -29,7 +29,6 @@ import static org.mockito.Mockito.when;
 import com.datasophon.api.dto.v2.ServiceInstanceResponse;
 import com.datasophon.api.service.FrameServiceService;
 import com.datasophon.api.service.impl.ClusterServiceInstanceServiceImpl;
-import com.datasophon.api.service.upgrade.ServiceUpgradeAttemptStore;
 import com.datasophon.dao.entity.FrameServiceEntity;
 import com.datasophon.dao.entity.ServiceUpgradeAttemptEntity;
 import com.datasophon.dao.entity.cmd.ClusterServiceCommandEntity;

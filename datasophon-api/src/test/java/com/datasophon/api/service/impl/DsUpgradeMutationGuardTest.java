@@ -274,20 +274,32 @@ class DsUpgradeMutationGuardTest {
         String key = CLUSTER_CODE + Constants.UNDERLINE + Constants.SERVICE_ROLE_HOST_MAPPING;
         CacheUtils.removeKey(key);
         List<ServiceRoleHostMapping> batch = List.of(mapping("DsGuardRole"));
+        FrameServiceEntity mismatched = new FrameServiceEntity();
+        mismatched.setId(99);
+        mismatched.setServiceName("DS");
+        mismatched.setServiceVersion("3.4.4");
+        mismatched.setFrameCode("physical");
+        mismatched.setServiceJsonMd5("other");
+        FrameServiceEntity pinned = new FrameServiceEntity();
+        pinned.setId(21);
+        pinned.setServiceName("DS");
+        pinned.setServiceVersion("3.4.3");
+        pinned.setFrameCode("physical");
+        pinned.setServiceJsonMd5("pinned");
         try {
-            assertThatThrownBy(() -> service.saveDsDeploymentRoleHostMapping(CLUSTER_ID, batch, "3.4.4"))
+            assertThatThrownBy(() -> service.saveDeploymentRoleHostMapping(CLUSTER_ID, batch, Map.of("DS", mismatched)))
                     .isInstanceOf(BusinessException.class);
             active.setTargetDdlMd5("different");
-            assertThatThrownBy(() -> service.saveDsDeploymentRoleHostMapping(CLUSTER_ID, batch, "3.4.3"))
+            assertThatThrownBy(() -> service.saveDeploymentRoleHostMapping(CLUSTER_ID, batch, Map.of("DS", pinned)))
                     .isInstanceOf(BusinessException.class).hasMessageContaining("拒绝更改部署主机映射");
             assertThat(CacheUtils.get(key)).isNull();
 
             active.setTargetDdlMd5("pinned");
-            service.saveDsDeploymentRoleHostMapping(CLUSTER_ID, batch, "3.4.3");
+            service.saveDeploymentRoleHostMapping(CLUSTER_ID, batch, Map.of("DS", pinned));
             assertThat(CacheUtils.get(key)).isEqualTo(Map.of("DsGuardRole", List.of()));
 
             active.setCommandId("bound-command");
-            assertThatThrownBy(() -> service.saveDsDeploymentRoleHostMapping(CLUSTER_ID, batch, "3.4.3"))
+            assertThatThrownBy(() -> service.saveDeploymentRoleHostMapping(CLUSTER_ID, batch, Map.of("DS", pinned)))
                     .isInstanceOf(BusinessException.class).hasMessageContaining("拒绝更改部署主机映射");
         } finally {
             CacheUtils.removeKey(key);

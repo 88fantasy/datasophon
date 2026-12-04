@@ -153,7 +153,7 @@ class ServiceInstallServiceImplVersionedDsConfigTest {
     void deploymentSavesConfigThroughPinnedTargetGuardBeforeWritingTheSourceGroup() {
         Fixture fixture = new Fixture("DS");
 
-        fixture.service.saveDsDeploymentServiceConfig(1, "3.4.3");
+        fixture.service.saveDeploymentServiceConfig(1, "DS", 8);
 
         verify(fixture.mutationGuard).lockDeploymentWrite(1, 29, fixture.target, "修改部署配置");
         assertThat(fixture.savedConfig().getConfigFileJson()).contains("source.conf", "source-default");
@@ -174,7 +174,7 @@ class ServiceInstallServiceImplVersionedDsConfigTest {
             return true;
         }).when(fixture.roleGroups).save(any());
 
-        fixture.service.saveDsDeploymentServiceConfig(1, "3.4.1");
+        fixture.service.saveDeploymentServiceConfig(1, "DS", 4);
 
         ArgumentCaptor<ClusterServiceInstanceEntity> inserted = ArgumentCaptor.forClass(ClusterServiceInstanceEntity.class);
         verify(fixture.instances).save(inserted.capture());

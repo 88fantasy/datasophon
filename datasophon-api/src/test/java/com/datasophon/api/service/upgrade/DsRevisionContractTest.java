@@ -20,18 +20,14 @@
  * SOFTWARE.
  */
 
-package com.datasophon.api.service.dsupgrade;
+package com.datasophon.api.service.upgrade;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.datasophon.api.dto.dsupgrade.DsUpgradePrepareRequest;
-import com.datasophon.api.dto.dsupgrade.DsUpgradeStatusResponse;
-import com.datasophon.dao.entity.DsUpgradeAttemptEntity;
 import com.datasophon.grpc.api.DsNodeKind;
 import com.datasophon.grpc.api.DsUpgradeReply;
 import com.datasophon.grpc.api.DsUpgradeRequest;
-
-import java.util.Date;
 
 import org.junit.jupiter.api.Test;
 
@@ -40,23 +36,12 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 class DsRevisionContractTest {
 
     @Test
-    void missingConfirmationRemainsUnconfirmedAcrossJsonAndStatusReadback() throws Exception {
+    void missingConfirmationRemainsUnconfirmedInJson() throws Exception {
         ObjectMapper mapper = new ObjectMapper();
         DsUpgradePrepareRequest absent = mapper.readValue("{\"backupReference\":\"proof\"}", DsUpgradePrepareRequest.class);
         assertThat(absent.getBackupRecoverabilityConfirmed()).isNull();
         DsUpgradePrepareRequest denied = mapper.readValue("{\"backupRecoverabilityConfirmed\":false}", DsUpgradePrepareRequest.class);
         assertThat(denied.getBackupRecoverabilityConfirmed()).isFalse();
-        DsUpgradeAttemptEntity legacy = new DsUpgradeAttemptEntity();
-        legacy.setBackupReference("legacy-proof");
-        assertThat(DsUpgradeStatusResponse.from(legacy).getBackupRecoverabilityConfirmed()).isNull();
-        Date confirmedAt = new Date(123456789L);
-        legacy.setBackupRecoverabilityConfirmed(true);
-        legacy.setBackupConfirmedBy("authenticated-operator");
-        legacy.setBackupConfirmedTime(confirmedAt);
-        DsUpgradeStatusResponse response = DsUpgradeStatusResponse.from(legacy);
-        assertThat(response.getBackupRecoverabilityConfirmed()).isTrue();
-        assertThat(response.getBackupConfirmedBy()).isEqualTo("authenticated-operator");
-        assertThat(response.getBackupConfirmedTime()).isEqualTo(confirmedAt);
     }
 
     @Test

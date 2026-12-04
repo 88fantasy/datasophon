@@ -36,7 +36,6 @@ import com.datasophon.api.master.handler.service.ServiceStatusHandler;
 import com.datasophon.api.service.ClusterServiceRoleGroupConfigService;
 import com.datasophon.api.service.ClusterServiceRoleInstanceService;
 import com.datasophon.api.service.cmd.ClusterServiceCommandHostCommandService;
-import com.datasophon.api.service.dsupgrade.DsUpgradeAttemptStore.ExecutionLockException;
 import com.datasophon.api.utils.CommonUtils;
 import com.datasophon.api.utils.ServiceCommandUtils;
 import com.datasophon.api.utils.ServiceConfigUtils;
@@ -352,8 +351,7 @@ public class ServiceRoleExecutor {
                 getCommandPostAction(srvInfo).run();
             }
             return execResult;
-        } catch (com.datasophon.api.service.upgrade.ServiceUpgradeAttemptStore.ExecutionLockException
-                | ExecutionLockException e) {
+        } catch (com.datasophon.api.service.upgrade.ServiceUpgradeAttemptStore.ExecutionLockException e) {
             throw e;
         } catch (Exception e) {
             log.error(e.getMessage(), e);

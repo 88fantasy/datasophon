@@ -20,7 +20,7 @@
  * SOFTWARE.
  */
 
-package com.datasophon.api.service.dsupgrade;
+package com.datasophon.api.service.upgrade;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -58,10 +58,6 @@ import com.datasophon.api.service.cmd.ClusterServiceCommandHostService;
 import com.datasophon.api.service.cmd.ClusterServiceCommandService;
 import com.datasophon.api.service.dag.DAGService;
 import com.datasophon.api.service.host.ClusterHostService;
-import com.datasophon.api.service.upgrade.ServiceUpgradeAdmissionService;
-import com.datasophon.api.service.upgrade.ServiceUpgradeAttemptStore;
-import com.datasophon.api.service.upgrade.ServiceUpgradePhase;
-import com.datasophon.api.service.upgrade.ServiceUpgradeRecoveryService;
 import com.datasophon.api.service.upgrade.impl.ServiceUpgradeAdmissionServiceImpl;
 import com.datasophon.api.service.upgrade.impl.ServiceUpgradeServiceImpl;
 import com.datasophon.api.utils.ServiceCommandUtils;

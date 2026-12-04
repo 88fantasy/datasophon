@@ -47,16 +47,10 @@ public interface ServiceInstallService {
 
     void saveDeploymentServiceConfig(Integer clusterId, String serviceName, Integer frameServiceId);
 
-    /** Saves the default DS role configuration used by the current deployment transaction. */
-    void saveDsDeploymentServiceConfig(Integer clusterId, String targetVersion);
-
     void saveServiceRoleHostMapping(Integer clusterId, List<ServiceRoleHostMapping> list);
 
     void saveDeploymentRoleHostMapping(Integer clusterId, List<ServiceRoleHostMapping> list,
                                        java.util.Map<String, com.datasophon.dao.entity.FrameServiceEntity> targets);
-
-    /** Saves the DS mapping used by the current deployment transaction. */
-    void saveDsDeploymentRoleHostMapping(Integer clusterId, List<ServiceRoleHostMapping> list, String targetVersion);
 
     Result getServiceRoleDeployOverview(Integer clusterId);
 

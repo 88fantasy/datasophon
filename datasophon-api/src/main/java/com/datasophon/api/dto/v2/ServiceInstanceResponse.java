@@ -23,7 +23,6 @@
 package com.datasophon.api.dto.v2;
 
 import com.datasophon.dao.entity.ClusterServiceInstanceEntity;
-import com.datasophon.dao.entity.DsUpgradeAttemptEntity;
 import com.datasophon.dao.entity.ServiceUpgradeAttemptEntity;
 import com.datasophon.dao.enums.NeedRestart;
 import com.datasophon.dao.enums.ServiceState;
@@ -121,23 +120,6 @@ public class ServiceInstanceResponse {
         private boolean configRestricted;
         /** 升级记录更新时间，不是角色健康采样时间。 */
         private Date updateTime;
-
-        public static DsUpgradeSummary from(DsUpgradeAttemptEntity attempt) {
-            if (attempt == null) {
-                return null;
-            }
-            DsUpgradeSummary summary = new DsUpgradeSummary();
-            summary.setOperationKind(attempt.getOperationKind());
-            summary.setPhase(attempt.getPhase());
-            summary.setSourceProgramVersion(attempt.getSourceProgramVersion());
-            summary.setTargetProgramVersion(attempt.getTargetProgramVersion());
-            summary.setObservedSchemaVersion(attempt.getObservedSchemaVersion());
-            summary.setConfigRestricted(attempt.getActiveServiceInstanceId() != null
-                    && !("UPGRADE".equals(attempt.getOperationKind()) && "PREPARED".equals(attempt.getPhase())
-                            && attempt.getCommandId() == null));
-            summary.setUpdateTime(attempt.getUpdateTime());
-            return summary;
-        }
 
         public static DsUpgradeSummary from(ServiceUpgradeAttemptEntity attempt) {
             if (attempt == null) {

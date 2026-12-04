@@ -61,7 +61,6 @@ import com.datasophon.dao.entity.ClusterInfoEntity;
 import com.datasophon.dao.entity.ClusterServiceInstanceEntity;
 import com.datasophon.dao.entity.ClusterServiceInstanceRoleGroup;
 import com.datasophon.dao.entity.ClusterServiceRoleGroupConfig;
-import com.datasophon.dao.entity.FrameInfoEntity;
 import com.datasophon.dao.entity.FrameServiceEntity;
 import com.datasophon.dao.enums.NeedRestart;
 import com.datasophon.dao.enums.ServiceState;
@@ -273,15 +272,6 @@ public class ServiceInstallServiceImpl implements ServiceInstallService {
                 requireSelectedDefinition(cluster, serviceName, Objects.requireNonNull(frameServiceId)), true);
     }
 
-    @Override
-    public void saveDsDeploymentServiceConfig(Integer clusterId, String targetVersion) {
-        if (StringUtils.isBlank(targetVersion)) {
-            throw new BusinessException("DS 部署缺少目标版本");
-        }
-        ClusterInfoEntity cluster = clusterInfoService.getById(clusterId);
-        applyServiceConfig(cluster, "DS", null, -1, requireDsDeploymentTarget(cluster, targetVersion), true);
-    }
-
     private void applyServiceConfig(ClusterInfoEntity clusterInfo, String serviceName, List<ServiceConfig> list,
                                     Integer roleGroupId, FrameServiceEntity selected, boolean deployment) {
         Integer clusterId = clusterInfo.getId();
@@ -426,15 +416,6 @@ public class ServiceInstallServiceImpl implements ServiceInstallService {
         applyServiceRoleHostMapping(clusterInfoService.getById(clusterId), list, targets);
     }
 
-    @Override
-    public void saveDsDeploymentRoleHostMapping(Integer clusterId, List<ServiceRoleHostMapping> list, String targetVersion) {
-        if (StringUtils.isBlank(targetVersion)) {
-            throw new BusinessException("DS 部署缺少目标版本");
-        }
-        ClusterInfoEntity cluster = clusterInfoService.getById(clusterId);
-        applyServiceRoleHostMapping(cluster, list, Map.of("DS", requireDsDeploymentTarget(cluster, targetVersion)));
-    }
-
     @SuppressWarnings("unchecked")
     private void applyServiceRoleHostMapping(ClusterInfoEntity clusterInfo, List<ServiceRoleHostMapping> list,
                                              Map<String, FrameServiceEntity> targets) {
@@ -490,18 +471,6 @@ public class ServiceInstallServiceImpl implements ServiceInstallService {
                         + Constants.UNDERLINE
                         + Constants.SERVICE_ROLE_HOST_MAPPING,
                 map);
-    }
-
-    private FrameServiceEntity requireDsDeploymentTarget(ClusterInfoEntity cluster, String targetVersion) {
-        FrameInfoEntity frame = frameInfoService.getByFrameCode(cluster.getClusterFrame());
-        FrameServiceEntity target = frame == null ? null
-                : frameService.getServiceByFrameIdAndServiceNameAndVersion(frame.getId(), "DS", targetVersion);
-        if (target == null || !"DS".equalsIgnoreCase(target.getServiceName())
-                || !Objects.equals(cluster.getClusterFrame(), target.getFrameCode())
-                || !Objects.equals(targetVersion, target.getServiceVersion())) {
-            throw new BusinessException("DS 部署目标版本不属于当前集群框架或不存在");
-        }
-        return target;
     }
 
     @Override

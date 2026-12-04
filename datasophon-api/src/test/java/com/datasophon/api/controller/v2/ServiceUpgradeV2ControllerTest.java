@@ -36,7 +36,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.datasophon.api.dto.upgrade.ServiceUpgradeExecuteResponse;
 import com.datasophon.api.dto.upgrade.ServiceUpgradeStatusResponse;
-import com.datasophon.api.exceptions.ApiExceptionHandler;
 import com.datasophon.api.exceptions.BusinessException;
 import com.datasophon.api.interceptor.ImportedClusterGuardInterceptor;
 import com.datasophon.api.security.ImportedClusterWriteGuard;
@@ -139,9 +138,10 @@ class ServiceUpgradeV2ControllerTest {
         postAs("/u/reconcile-interrupted", "{\"confirmed\":true,\"commandId\":\" \"}", user(1))
                 .andExpect(status().isBadRequest());
         when(managers.isClusterManager(7, "6")).thenReturn(true);
-        var withAdvice = MockMvcBuilders.standaloneSetup(controller).setControllerAdvice(new ApiExceptionHandler()).build();
+        var withAdvice = MockMvcBuilders.standaloneSetup(controller).setControllerAdvice(new V2ApiExceptionHandler()).build();
         withAdvice.perform(post(BASE + "/u/execute").requestAttr(Constants.SESSION_USER, user(7)))
-                .andExpect(jsonPath("$.msg").value("只有系统管理员或该集群管理员可以操作服务升级状态"));
+                .andExpect(jsonPath("$.errorMessage").value("只有系统管理员或该集群管理员可以操作服务升级状态"))
+                .andExpect(jsonPath("$.errorCode").value(500));
         verifyNoInteractions(service);
     }
 
@@ -151,18 +151,20 @@ class ServiceUpgradeV2ControllerTest {
         doThrow(new BusinessException("接管集群只读")).when(guard).requireWritable(5, "执行服务升级");
         MockMvcBuilders.standaloneSetup(controller)
                 .addInterceptors(new ImportedClusterGuardInterceptor(guard))
-                .setControllerAdvice(new ApiExceptionHandler()).build()
+                .setControllerAdvice(new V2ApiExceptionHandler()).build()
                 .perform(post(BASE + "/u/execute").requestAttr(Constants.SESSION_USER, user(1)))
-                .andExpect(jsonPath("$.msg").value("接管集群只读"));
+                .andExpect(jsonPath("$.errorMessage").value("接管集群只读"))
+                .andExpect(jsonPath("$.errorCode").value(500));
         verifyNoInteractions(service);
     }
 
     @Test
     void executePreservesBusinessErrorFromTheUpgradeEngine() throws Exception {
         when(service.executeUpgrade(5, "u", "operator")).thenThrow(new BusinessException("升级尝试不属于指定集群"));
-        MockMvcBuilders.standaloneSetup(controller).setControllerAdvice(new ApiExceptionHandler()).build()
+        MockMvcBuilders.standaloneSetup(controller).setControllerAdvice(new V2ApiExceptionHandler()).build()
                 .perform(post(BASE + "/u/execute").requestAttr(Constants.SESSION_USER, user(1)))
-                .andExpect(jsonPath("$.msg").value("升级尝试不属于指定集群"));
+                .andExpect(jsonPath("$.errorMessage").value("升级尝试不属于指定集群"))
+                .andExpect(jsonPath("$.errorCode").value(500));
     }
 
     private ResultActions postAs(String route, String body, UserInfoEntity user) throws Exception {

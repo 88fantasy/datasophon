@@ -34,7 +34,6 @@ import com.datasophon.api.service.cmd.ClusterServiceCommandHostCommandService;
 import com.datasophon.api.service.cmd.ClusterServiceCommandHostService;
 import com.datasophon.api.service.cmd.ClusterServiceCommandService;
 import com.datasophon.api.service.dag.DAGService;
-import com.datasophon.api.service.dsupgrade.DsUpgradeAttemptStore.ExecutionLockException;
 import com.datasophon.api.service.upgrade.ServiceUpgradeAttemptStore;
 import com.datasophon.common.Constants;
 import com.datasophon.common.command.dag.DAGExecCommand;
@@ -154,8 +153,7 @@ public class DAGExecutor {
 
     private static boolean isExecutionLockFailure(Throwable throwable) {
         return ExceptionUtils.indexOfType(throwable,
-                com.datasophon.api.service.upgrade.ServiceUpgradeAttemptStore.ExecutionLockException.class) >= 0
-                || ExceptionUtils.indexOfType(throwable, ExecutionLockException.class) >= 0;
+                ServiceUpgradeAttemptStore.ExecutionLockException.class) >= 0;
     }
 
     private void updateCmdState(ServiceNode serviceNode, CommandState commandState) {
