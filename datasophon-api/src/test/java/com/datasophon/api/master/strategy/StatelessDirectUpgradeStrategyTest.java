@@ -71,6 +71,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
 
 import org.junit.jupiter.api.Test;
@@ -213,6 +214,7 @@ class StatelessDirectUpgradeStrategyTest {
                 .thenReturn(true);
 
         List<String> startedOrder = new ArrayList<>();
+        AtomicInteger statusCalls = new AtomicInteger();
         try (
                 MockedStatic<ServiceLifecycleUtils> lifecycle = mockStatic(ServiceLifecycleUtils.class);
                 MockedStatic<ServiceCommandUtils> commandUtils = mockStatic(ServiceCommandUtils.class);
@@ -223,7 +225,9 @@ class StatelessDirectUpgradeStrategyTest {
                             return ExecResult.success("started");
                         }));
                 MockedConstruction<ServiceStatusHandler> statuses = mockConstruction(
-                        ServiceStatusHandler.class, (h, c) -> when(h.handlerRequest(any())).thenReturn(ExecResult.success("ok")))) {
+                        ServiceStatusHandler.class, (h, c) -> when(h.handlerRequest(any())).thenAnswer(inv -> statusCalls.incrementAndGet() % 2 == 1
+                                ? ExecResult.error("stopped")
+                                : ExecResult.success("ok")))) {
             lifecycle.when(() -> ServiceLifecycleUtils.stopService(any())).thenReturn(ExecResult.success("stopped"));
 
             recovery.rollbackStateless(1, UPGRADE_ID, true, "admin");

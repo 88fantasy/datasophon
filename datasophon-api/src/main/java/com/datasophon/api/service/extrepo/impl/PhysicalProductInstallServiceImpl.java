@@ -571,7 +571,7 @@ public class PhysicalProductInstallServiceImpl extends ProductDeployHandlerSuppo
         for (NodeDefinition node : nodes) {
             if (dto.isRestart() && !NodeStatus.SUCCESS.equals(node.getStatus())) {
                 ServiceNode serviceNode = JSONObject.parseObject((String) node.getNodeConfig(), ServiceNode.class);
-                if (!"DS".equalsIgnoreCase(serviceNode.getServiceName())) {
+                if (upgradeService.findByCommandId(serviceNode.getCommandId()) == null) {
                     updateNode(node);
                 }
             }
@@ -600,12 +600,23 @@ public class PhysicalProductInstallServiceImpl extends ProductDeployHandlerSuppo
         if (!roleInfoList.isEmpty()) {
             String frameCode = roleInfoList.get(0).getFrameCode();
             Integer clusterId = roleInfoList.get(0).getClusterId();
-
-            FrameServiceEntity serviceEntity = frameService.getNewestDefByName(frameCode, serviceNode.getServiceName());
+            ClusterServiceInstanceEntity srvInstance = serviceInstanceService.getServiceInstanceByClusterIdAndServiceName(clusterId, serviceNode.getServiceName());
+            Integer pinnedFrameServiceId = roleInfoList.get(0).getFrameServiceId();
+            if (pinnedFrameServiceId == null && srvInstance != null) {
+                pinnedFrameServiceId = srvInstance.getFrameServiceId();
+            }
+            FrameServiceEntity serviceEntity = pinnedFrameServiceId != null
+                    ? frameService.getById(pinnedFrameServiceId)
+                    : frameService.getNewestDefByName(frameCode, serviceNode.getServiceName());
+            if (serviceEntity == null
+                    || !Objects.equals(frameCode, serviceEntity.getFrameCode())
+                    || serviceEntity.getServiceName() == null
+                    || !serviceEntity.getServiceName().equalsIgnoreCase(serviceNode.getServiceName())) {
+                throw new BusinessException("重试节点绑定的服务定义与框架或服务名称不一致");
+            }
             List<FrameServiceRoleEntity> srvRoles = frameServiceRoleService.getAllServiceRoleList(serviceEntity.getId());
             Map<String, FrameServiceRoleEntity> srvRoleMap = CollectionUtil.toMap(srvRoles, new HashMap<>(), FrameServiceRoleEntity::getServiceRoleName);
             Map<String, ClusterServiceRoleInstanceEntity> roleInstanceMap = new HashMap<>();
-            ClusterServiceInstanceEntity srvInstance = serviceInstanceService.getServiceInstanceByClusterIdAndServiceName(clusterId, serviceNode.getServiceName());
             if (srvInstance != null) {
                 List<ClusterServiceRoleInstanceEntity> instances = roleInstanceService.getServiceRoleInstanceListByServiceId(srvInstance.getId());
                 instances.forEach(instance -> {

@@ -76,6 +76,8 @@ public interface ServiceUpgradeAttemptStore extends IService<ServiceUpgradeAttem
 
     ServiceUpgradeAttemptEntity findByUpgradeId(String upgradeId);
 
+    ServiceUpgradeAttemptEntity findByCommandId(String commandId);
+
     ServiceUpgradeAttemptEntity findCurrentByInstance(Integer clusterId, Integer serviceInstanceId);
 
     Map<Integer, ServiceUpgradeAttemptEntity> findCurrentSummaries(Integer clusterId, List<Integer> instanceIds);

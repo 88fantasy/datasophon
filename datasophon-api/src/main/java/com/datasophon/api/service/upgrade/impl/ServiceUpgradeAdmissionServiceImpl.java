@@ -75,6 +75,7 @@ import com.datasophon.common.model.upgrade.RoleSnapshotPayload.RoleSnapshotItem;
 import com.datasophon.common.utils.PkgInstallPathUtils;
 import com.datasophon.common.utils.PlaceholderUtils;
 import com.datasophon.common.utils.SemanticVersionUtils;
+import com.datasophon.common.utils.Sha256Utils;
 import com.datasophon.dao.entity.ClusterHostDO;
 import com.datasophon.dao.entity.ClusterInfoEntity;
 import com.datasophon.dao.entity.ClusterServiceInstanceEntity;
@@ -126,7 +127,6 @@ import cn.hutool.core.collection.CollectionUtil;
 import cn.hutool.core.date.DatePattern;
 import cn.hutool.core.date.DateUtil;
 import cn.hutool.core.util.IdUtil;
-import cn.hutool.crypto.SecureUtil;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
@@ -308,7 +308,7 @@ public class ServiceUpgradeAdmissionServiceImpl implements ServiceUpgradeAdmissi
         String currentInstallDir = currentInstallDirs.first();
         String targetInstallDir = targetInstallDirs.first();
         String stableLink = stableLinks.first();
-        String targetPackageSha256 = resolveTargetPackageSha256(mode, target, targetInstallDir, policy);
+        String targetPackageSha256 = resolveTargetPackageSha256(policy);
 
         String upgradeId = IdUtil.fastSimpleUUID();
         Date preparedAt = new Date();
@@ -667,7 +667,7 @@ public class ServiceUpgradeAdmissionServiceImpl implements ServiceUpgradeAdmissi
         String targetInstallDir = resolveSingleInstallDir(target, instance.getClusterId(), instance.getId());
         String stableLink = PkgInstallPathUtils.getLinkDirName(
                 new PackageRef(instance.getServiceName(), instance.getServiceName(), targetInstallDir, targetInstallDir));
-        String targetSha = resolveTargetPackageSha256(mode, target, targetInstallDir, policy);
+        String targetSha = resolveTargetPackageSha256(policy);
 
         ServiceUpgradeAttemptEntity attempt = new ServiceUpgradeAttemptEntity();
         attempt.setUpgradeId(IdUtil.fastSimpleUUID());
@@ -825,10 +825,7 @@ public class ServiceUpgradeAdmissionServiceImpl implements ServiceUpgradeAdmissi
 
     @Override
     public ServiceUpgradeAttemptEntity findByCommandId(String commandId) {
-        return attempts.lambdaQuery()
-                .eq(ServiceUpgradeAttemptEntity::getCommandId, commandId)
-                .last("LIMIT 1")
-                .one();
+        return attempts.findByCommandId(commandId);
     }
 
     @Override
@@ -1265,8 +1262,22 @@ public class ServiceUpgradeAdmissionServiceImpl implements ServiceUpgradeAdmissi
         if (compareVersionsSafe(currentVersion, targetVersion) >= 0) {
             return "目标版本必须高于当前版本 (" + currentVersion + " -> " + targetVersion + ")";
         }
-        if (policy == null) {
-            return null;
+        if (policy == null && !"DS".equalsIgnoreCase(target.getServiceName())) {
+            return "目标版本 DDL 未声明 upgradePolicy，暂不支持平台自动升级";
+        }
+        if (policy != null && policy.getMode() == null && !"DS".equalsIgnoreCase(target.getServiceName())) {
+            return "目标版本 upgradePolicy 缺少有效的 mode 配置";
+        }
+        if (policy == null || !Sha256Utils.isValidHex(policy.getPackageSha256())) {
+            return "目标版本 DDL 缺少有效的 upgradePolicy.packageSha256";
+        }
+        ServiceUpgradePolicy.UpgradeMode mode = policy.getMode();
+        if (mode == ServiceUpgradePolicy.UpgradeMode.ROLLING_STATEFUL) {
+            return "当前平台尚未实现 ROLLING_STATEFUL 滚动升级策略";
+        }
+        if (mode == ServiceUpgradePolicy.UpgradeMode.STATEFUL_FULL_STOP
+                && resolveMigrationAdapter(target.getServiceName(), policy) == null) {
+            return "目标有状态服务尚未注册对应的迁移适配器，暂不支持自动升级";
         }
         if (StringUtils.isNotBlank(policy.getMinSourceVersion())
                 && compareVersionsSafe(currentVersion, policy.getMinSourceVersion()) < 0) {
@@ -1313,21 +1324,11 @@ public class ServiceUpgradeAdmissionServiceImpl implements ServiceUpgradeAdmissi
         return 0;
     }
 
-    private String resolveTargetPackageSha256(ServiceUpgradePolicy.UpgradeMode mode,
-                                              FrameServiceEntity target,
-                                              String targetInstallDir,
-                                              ServiceUpgradePolicy policy) {
-        if (policy != null && StringUtils.isNotBlank(policy.getPackageSha256())) {
-            if (!policy.getPackageSha256().matches("(?i)[0-9a-f]{64}")) {
-                throw new BusinessException("目标 DDL 制品 SHA-256 格式无效");
-            }
-            return policy.getPackageSha256();
+    private static String resolveTargetPackageSha256(ServiceUpgradePolicy policy) {
+        if (policy == null || !Sha256Utils.isValidHex(policy.getPackageSha256())) {
+            throw new BusinessException("目标版本 DDL 缺少有效的 upgradePolicy.packageSha256");
         }
-        if (mode == ServiceUpgradePolicy.UpgradeMode.STATEFUL_FULL_STOP) {
-            throw new BusinessException("有状态服务升级 DDL 缺少有效制品 SHA-256");
-        }
-        return SecureUtil.sha256(target.getServiceName() + ":" + target.getServiceVersion()
-                + ":" + targetInstallDir + ":" + target.getServiceJsonMd5());
+        return policy.getPackageSha256();
     }
 
     private String resolveSingleInstallDir(FrameServiceEntity service, Integer clusterId, Integer serviceInstanceId) {

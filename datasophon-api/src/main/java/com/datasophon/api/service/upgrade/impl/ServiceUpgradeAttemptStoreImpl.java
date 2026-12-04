@@ -200,6 +200,14 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
     }
 
     @Override
+    public ServiceUpgradeAttemptEntity findByCommandId(String commandId) {
+        if (StringUtils.isBlank(commandId)) {
+            return null;
+        }
+        return lambdaQuery().eq(ServiceUpgradeAttemptEntity::getCommandId, commandId).last("LIMIT 1").one();
+    }
+
+    @Override
     public ServiceUpgradeAttemptEntity findCurrentByInstance(Integer clusterId, Integer serviceInstanceId) {
         ServiceUpgradeAttemptEntity active = lambdaQuery()
                 .eq(ServiceUpgradeAttemptEntity::getClusterId, clusterId)

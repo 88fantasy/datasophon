@@ -35,6 +35,7 @@ import com.datasophon.api.service.cmd.ClusterServiceCommandHostService;
 import com.datasophon.api.service.cmd.ClusterServiceCommandService;
 import com.datasophon.api.service.dag.DAGService;
 import com.datasophon.api.service.dsupgrade.DsUpgradeAttemptStore.ExecutionLockException;
+import com.datasophon.api.service.upgrade.ServiceUpgradeAttemptStore;
 import com.datasophon.common.Constants;
 import com.datasophon.common.command.dag.DAGExecCommand;
 import com.datasophon.common.enums.HookType;
@@ -75,6 +76,7 @@ public class DAGExecutor {
     private final ServiceHookDispatcher serviceHookDispatcher;
     private final List<ServiceLifecycleStrategy> serviceLifecycleStrategies;
     private final ServiceRoleExecutor serviceRoleExecutor;
+    private final ServiceUpgradeAttemptStore serviceUpgradeAttemptStore;
 
     /** 异步执行物理集群 DAG 任务（替代原 {@code DAGExecActor.tell(cmd)}）。 */
     @Async("masterExecutor")
@@ -89,6 +91,10 @@ public class DAGExecutor {
                     throw new BusinessException("多个服务级执行策略同时匹配该 DAG 节点");
                 }
                 if (matchingStrategies.isEmpty()) {
+                    if (com.datasophon.common.enums.CommandType.UPGRADE_SERVICE.equals(serviceNode.getCommandType())
+                            && serviceUpgradeAttemptStore.findByCommandId(serviceNode.getCommandId()) != null) {
+                        throw new BusinessException("未找到匹配的升级执行策略，拒绝绕过升级状态机");
+                    }
                     serviceRoleExecutor.execute(serviceNode);
                 } else {
                     matchingStrategies.getFirst().execute(serviceNode);

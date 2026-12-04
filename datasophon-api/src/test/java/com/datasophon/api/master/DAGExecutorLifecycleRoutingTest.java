@@ -44,9 +44,11 @@ import com.datasophon.api.service.cmd.ClusterServiceCommandService;
 import com.datasophon.api.service.dag.DAGService;
 import com.datasophon.api.service.dsupgrade.DsUpgradeAttemptStore.ExecutionLockBusyException;
 import com.datasophon.api.service.dsupgrade.DsUpgradeAttemptStore.ExecutionLockException;
+import com.datasophon.api.service.upgrade.ServiceUpgradeAttemptStore;
 import com.datasophon.common.command.dag.DAGExecCommand;
 import com.datasophon.common.enums.CommandType;
 import com.datasophon.common.model.ServiceNode;
+import com.datasophon.dao.entity.ServiceUpgradeAttemptEntity;
 import com.datasophon.dao.entity.cmd.ClusterServiceCommandEntity;
 import com.datasophon.dao.entity.cmd.ClusterServiceCommandHostCommandEntity;
 import com.datasophon.dao.entity.cmd.ClusterServiceCommandHostEntity;
@@ -144,7 +146,8 @@ class DAGExecutorLifecycleRoutingTest {
             ClusterServiceCommandHostService commandHosts = mock(ClusterServiceCommandHostService.class);
             ClusterServiceCommandService commands = mock(ClusterServiceCommandService.class);
             DAGExecutor executor = new DAGExecutor(dagService(repository), hostCommands, commandHosts, commands,
-                    mock(ServiceHookDispatcher.class), List.of(strategy), roleExecutor);
+                    mock(ServiceHookDispatcher.class), List.of(strategy), roleExecutor,
+                    mock(ServiceUpgradeAttemptStore.class));
 
             executor.execDAG(command());
 
@@ -153,15 +156,53 @@ class DAGExecutorLifecycleRoutingTest {
         }
     }
 
+    @Test
+    void boundUpgradeWithoutMatchingStrategyFailsInsteadOfRoleExecutor() throws Exception {
+        ServiceNode upgrading = node("HIVE", "cmd-upgrade", CommandType.UPGRADE_SERVICE);
+        SimpleDAGRepository repository = repository(List.of(upgrading), List.of());
+        ServiceRoleExecutor roleExecutor = mock(ServiceRoleExecutor.class);
+        ServiceUpgradeAttemptStore attempts = mock(ServiceUpgradeAttemptStore.class);
+        when(attempts.findByCommandId("cmd-upgrade")).thenReturn(new ServiceUpgradeAttemptEntity());
+        DAGExecutor executor = executor(repository, roleExecutor, List.of(strategy("DS")), attempts);
+
+        executor.execDAG(command());
+
+        verify(roleExecutor, never()).execute(any(ServiceNode.class));
+        verify(attempts, never()).findActive(any());
+        org.assertj.core.api.Assertions.assertThat(repository.getNodeById("0").getStatus())
+                .isEqualTo(NodeStatus.FAILED);
+    }
+
+    @Test
+    void unboundUpgradeStillUsesRoleExecutor() throws Exception {
+        ServiceNode upgrading = node("HIVE", "legacy-cmd", CommandType.UPGRADE_SERVICE);
+        SimpleDAGRepository repository = repository(List.of(upgrading), List.of());
+        ServiceRoleExecutor roleExecutor = mock(ServiceRoleExecutor.class);
+        ServiceUpgradeAttemptStore attempts = mock(ServiceUpgradeAttemptStore.class);
+        when(attempts.findByCommandId("legacy-cmd")).thenReturn(null);
+        DAGExecutor executor = executor(repository, roleExecutor, List.of(strategy("DS")), attempts);
+
+        executor.execDAG(command());
+
+        verify(roleExecutor).execute(any(ServiceNode.class));
+        verify(attempts, never()).findActive(any());
+    }
+
     private static DAGExecutor executor(SimpleDAGRepository repository, ServiceRoleExecutor roleExecutor,
                                         List<ServiceLifecycleStrategy> strategies) {
+        return executor(repository, roleExecutor, strategies, mock(ServiceUpgradeAttemptStore.class));
+    }
+
+    private static DAGExecutor executor(SimpleDAGRepository repository, ServiceRoleExecutor roleExecutor,
+                                        List<ServiceLifecycleStrategy> strategies,
+                                        ServiceUpgradeAttemptStore attempts) {
         DAGService dagService = dagService(repository);
         ClusterServiceCommandHostCommandService hostCommands = mock(ClusterServiceCommandHostCommandService.class);
         ClusterServiceCommandHostService commandHosts = mock(ClusterServiceCommandHostService.class);
         ClusterServiceCommandService commands = mock(ClusterServiceCommandService.class);
         allowCommandStateUpdates(hostCommands, commandHosts, commands);
         return new DAGExecutor(dagService, hostCommands, commandHosts, commands,
-                mock(ServiceHookDispatcher.class), strategies, roleExecutor);
+                mock(ServiceHookDispatcher.class), strategies, roleExecutor, attempts);
     }
 
     private static DAGService dagService(SimpleDAGRepository repository) {

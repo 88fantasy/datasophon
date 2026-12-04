@@ -29,12 +29,17 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.datasophon.api.dag.model.NodeDefinition;
+import com.datasophon.api.dto.extrepo.RunDagDto;
 import com.datasophon.api.load.ServiceConfigFileMap;
 import com.datasophon.api.master.DAGExecutor;
 import com.datasophon.api.service.ClusterInfoService;
@@ -57,9 +62,12 @@ import com.datasophon.api.service.upgrade.ServiceUpgradeService;
 import com.datasophon.common.Constants;
 import com.datasophon.common.cache.CacheUtils;
 import com.datasophon.common.cache.Namespace;
+import com.datasophon.common.enums.CommandType;
+import com.datasophon.common.enums.ServiceRoleType;
 import com.datasophon.common.model.Generators;
 import com.datasophon.common.model.ServiceConfig;
 import com.datasophon.common.model.ServiceNode;
+import com.datasophon.common.model.ServiceRoleInfo;
 import com.datasophon.dao.entity.ClusterInfoEntity;
 import com.datasophon.dao.entity.ClusterServiceInstanceEntity;
 import com.datasophon.dao.entity.ClusterServiceInstanceRoleGroup;
@@ -67,9 +75,12 @@ import com.datasophon.dao.entity.ClusterServiceRoleGroupConfig;
 import com.datasophon.dao.entity.FrameInfoEntity;
 import com.datasophon.dao.entity.FrameServiceEntity;
 import com.datasophon.dao.entity.FrameServiceRoleEntity;
+import com.datasophon.dao.entity.ServiceUpgradeAttemptEntity;
 import com.datasophon.dao.entity.cmd.ClusterServiceCommandEntity;
 import com.datasophon.dao.entity.cmd.ClusterServiceCommandHostCommandEntity;
 import com.datasophon.dao.entity.dag.NodeDefinitionEntity;
+import com.datasophon.dao.enums.CommandState;
+import com.datasophon.dao.enums.dag.NodeStatus;
 
 import java.util.List;
 import java.util.Map;
@@ -325,6 +336,51 @@ class ServiceInstallServiceImplVersionedDsConfigTest {
         }
     }
 
+    @Test
+    void retryKeepsTheRolePinnedProductVersionInsteadOfTheNewestDefinition() {
+        RedeployFixture fixture = new RedeployFixture();
+        when(fixture.upgrade.findByCommandId("cmd-otel")).thenReturn(null);
+        fixture.failedNode(156);
+        clearInvocations(fixture.definitions, fixture.dag);
+        CacheUtils.put("UseRoleGroup_29", 40);
+        try {
+            fixture.install.redeploy(fixture.request());
+        } finally {
+            CacheUtils.removeKey("UseRoleGroup_29");
+        }
+
+        ArgumentCaptor<NodeDefinition> saved = ArgumentCaptor.forClass(NodeDefinition.class);
+        verify(fixture.dag).updateNode(saved.capture());
+        ServiceRoleInfo role = JSON.parseObject((String) saved.getValue().getNodeConfig(), ServiceNode.class)
+                .getMasterRoles().get(0);
+        assertThat(role.getFrameServiceId()).isEqualTo(156);
+        assertThat(role.getMetaPath()).isEqualTo("0.156.0");
+        assertThat(role.getArchInfoMap().get("common").getPackageName()).isEqualTo("otel-0.156.0.tar.gz");
+        verify(fixture.definitions, never()).getNewestDefByName(any(), any());
+        verify(fixture.definitions, never()).getById(157);
+    }
+
+    @Test
+    void retrySkipsNodeRewriteWhenTheCommandIsBoundToAnUpgradeAttempt() {
+        RedeployFixture fixture = new RedeployFixture();
+        when(fixture.upgrade.findByCommandId("cmd-otel")).thenReturn(new ServiceUpgradeAttemptEntity());
+        NodeDefinition node = fixture.failedNode(156);
+        clearInvocations(fixture.definitions, fixture.dag);
+        CacheUtils.put("UseRoleGroup_29", 40);
+        try {
+            fixture.install.redeploy(fixture.request());
+        } finally {
+            CacheUtils.removeKey("UseRoleGroup_29");
+        }
+
+        verify(fixture.dag, never()).updateNode(any());
+        verify(fixture.definitions, never()).getById(any());
+        verify(fixture.definitions, never()).getNewestDefByName(any(), any());
+        ServiceRoleInfo role = JSON.parseObject((String) node.getNodeConfig(), ServiceNode.class).getMasterRoles().get(0);
+        assertThat(role.getFrameServiceId()).isEqualTo(156);
+        assertThat(node.getStatus()).isEqualTo(NodeStatus.FAILED);
+    }
+
     private static ServiceConfig config(String value) {
         ServiceConfig config = new ServiceConfig();
         config.setName("database");
@@ -405,6 +461,82 @@ class ServiceInstallServiceImplVersionedDsConfigTest {
                     .setLabel(serviceName + " " + version).setFrameCode(FRAME)
                     .setServiceConfig(JSON.toJSONString(List.of(config(marker + "-default"))))
                     .setConfigFileJson(JSON.toJSONString(Map.of(generator(marker + ".conf"), List.of(config(marker + "-default")))));
+        }
+    }
+
+    private static final class RedeployFixture {
+
+        private final FrameServiceService definitions = mock(FrameServiceService.class);
+        private final FrameServiceRoleService roles = mock(FrameServiceRoleService.class);
+        private final ClusterServiceInstanceService instances = mock(ClusterServiceInstanceService.class);
+        private final ClusterServiceRoleInstanceService roleInstances = mock(ClusterServiceRoleInstanceService.class);
+        private final ClusterServiceCommandService commands = mock(ClusterServiceCommandService.class);
+        private final ServiceUpgradeService upgrade = mock(ServiceUpgradeService.class);
+        private final DAGService dag = mock(DAGService.class);
+        private final PhysicalProductInstallServiceImpl install;
+
+        private RedeployFixture() {
+            install = new PhysicalProductInstallServiceImpl(mock(com.datasophon.api.service.ServiceInstallService.class),
+                    instances, roles, mock(ClusterServiceCommandHostService.class),
+                    mock(ClusterServiceCommandHostCommandService.class), commands, instances, roleInstances,
+                    mock(ClusterHostService.class), definitions, upgrade, mock(DAGExecutor.class));
+            ReflectionTestUtils.setField(install, "dagService", dag);
+            FrameServiceEntity selected = product(156, "0.156.0");
+            FrameServiceEntity newer = product(157, "0.157.0");
+            lenient().when(definitions.getById(156)).thenReturn(selected);
+            lenient().when(definitions.getById(157)).thenReturn(newer);
+            lenient().when(definitions.getNewestDefByName("DDH", "OTELCOLLECTOR")).thenReturn(newer);
+            FrameServiceRoleEntity role = new FrameServiceRoleEntity().setServiceRoleName("OtelCollector")
+                    .setServiceRoleJson("{\"name\":\"OtelCollector\",\"roleType\":\"MASTER\"}");
+            lenient().when(roles.getAllServiceRoleList(156)).thenReturn(List.of(role));
+            lenient().when(roles.getAllServiceRoleList(157)).thenReturn(List.of(role));
+            ClusterServiceInstanceEntity instance = new ClusterServiceInstanceEntity();
+            instance.setId(29);
+            instance.setFrameServiceId(157);
+            lenient().when(instances.getServiceInstanceByClusterIdAndServiceName(1, "OTELCOLLECTOR")).thenReturn(instance);
+            lenient().when(roleInstances.getServiceRoleInstanceListByServiceId(29)).thenReturn(List.of());
+            ClusterServiceCommandEntity command = new ClusterServiceCommandEntity();
+            command.setCommandId("cmd-otel");
+            command.setCommandState(CommandState.SUCCESS);
+            lenient().when(commands.getCommandById("cmd-otel")).thenReturn(command);
+        }
+
+        private RunDagDto request() {
+            RunDagDto dto = new RunDagDto();
+            dto.setDagId("dag-otel");
+            dto.setRestart(true);
+            return dto;
+        }
+
+        private NodeDefinition failedNode(int frameServiceId) {
+            ServiceRoleInfo role = new ServiceRoleInfo();
+            role.setName("OtelCollector");
+            role.setRoleType(ServiceRoleType.MASTER);
+            role.setCommandType(CommandType.INSTALL_SERVICE);
+            role.setHostname("host-1");
+            role.setClusterId(1);
+            role.setServiceInstanceId(29);
+            role.setFrameCode("DDH");
+            role.setFrameServiceId(frameServiceId);
+            ServiceNode serviceNode = new ServiceNode();
+            serviceNode.setServiceName("OTELCOLLECTOR");
+            serviceNode.setCommandId("cmd-otel");
+            serviceNode.setCommandType(CommandType.INSTALL_SERVICE);
+            serviceNode.setMasterRoles(List.of(role));
+            NodeDefinition node = new NodeDefinition();
+            node.setId("node-otel");
+            node.setStatus(NodeStatus.FAILED);
+            node.setNodeConfig(JSON.toJSONString(serviceNode));
+            when(dag.getNodesByDagId("dag-otel", true)).thenReturn(List.of(node));
+            return node;
+        }
+
+        private static FrameServiceEntity product(int id, String version) {
+            return new FrameServiceEntity().setId(id).setFrameCode("DDH").setServiceName("OTELCOLLECTOR")
+                    .setServiceVersion(version).setMetaPath(version)
+                    .setServiceJson("{\"name\":\"OTELCOLLECTOR\",\"version\":\"" + version + "\",\"createDecompressDir\":true}")
+                    .setArch("{\"common\":{\"packageName\":\"otel-" + version + ".tar.gz\",\"decompressPackageName\":\"otel-"
+                            + version + "\"}}");
         }
     }
 }
