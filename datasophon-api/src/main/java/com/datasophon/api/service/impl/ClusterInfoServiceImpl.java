@@ -37,6 +37,7 @@ import com.datasophon.api.service.ClusterServiceInstanceService;
 import com.datasophon.api.service.ClusterYarnSchedulerService;
 import com.datasophon.api.service.FrameInfoService;
 import com.datasophon.api.service.instance.K8sServiceInstanceService;
+import com.datasophon.api.service.upgrade.ServiceUpgradeMutationGuard;
 import com.datasophon.api.utils.PackageUtils;
 import com.datasophon.api.utils.SecurityUtils;
 import com.datasophon.common.Constants;
@@ -53,6 +54,7 @@ import com.datasophon.dao.enums.ManageMode;
 import com.datasophon.dao.mapper.ClusterInfoMapper;
 
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.Date;
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
@@ -101,6 +103,9 @@ public class ClusterInfoServiceImpl extends ServiceImpl<ClusterInfoMapper, Clust
 
     @Autowired
     private ClusterServiceInstanceService clusterServiceInstanceService;
+
+    @Autowired
+    private ServiceUpgradeMutationGuard serviceUpgradeMutationGuard;
 
     @Autowired
     private K8sServiceInstanceService k8sServiceInstanceService;
@@ -243,13 +248,18 @@ public class ClusterInfoServiceImpl extends ServiceImpl<ClusterInfoMapper, Clust
 
         if (ClusterArchType.physical.equals(clusterInfo.getArchType())) {
             boolean canDelete = false;
+            List<ClusterServiceInstanceEntity> serviceInstanceList = List.of();
             if (ClusterState.STOP.equals(clusterInfo.getClusterState())) {
-                List<ClusterServiceInstanceEntity> serviceInstanceList = clusterServiceInstanceService.listAll(clusterId);
-                canDelete = serviceInstanceList.stream().noneMatch(instance -> clusterServiceInstanceService.hasRunningRoleInstance(instance.getId()));
+                serviceInstanceList = clusterServiceInstanceService.listAll(clusterId);
+                canDelete = serviceInstanceList.stream()
+                        .noneMatch(instance -> clusterServiceInstanceService.hasRunningRoleInstance(instance.getId()));
             }
             if (!canDelete) {
                 throw new BusinessHintException(String.format("集群%s存在正在运行的实例，不能删除。请先停止所有的实例", clusterInfo.getClusterName()));
             }
+            serviceInstanceList.stream()
+                    .sorted(Comparator.comparing(ClusterServiceInstanceEntity::getId, Comparator.nullsLast(Integer::compareTo)))
+                    .forEach(instance -> serviceUpgradeMutationGuard.lockMutableInstance(instance.getId(), "删除集群"));
         } else {
             // 接管（IMPORTED）集群的服务实例按定义就是在运行的，且平台刻意不允许停它们
             // （只读接管承诺，见 ClusterDeleteService#deleteCluster 对应分支的注释）；

@@ -11,14 +11,16 @@ import java.util.List;
  * @author zhanghuangbin
  */
 public interface DdlMetaService {
-    
+
     FrameInfoEntity initFramework(String frameCode);
-    
+
     FrameServiceEntity loadServicePhysicalDdl(List<ClusterInfoEntity> clusters, FrameInfoEntity frameInfo, String serviceName, String serviceDdl);
-    
+
+    FrameServiceEntity loadServicePhysicalDdl(List<ClusterInfoEntity> clusters, FrameInfoEntity frameInfo, String serviceName, String serviceDdl, String metaPath);
+
     FrameK8sServiceEntity loadServiceK8sDdl(FrameInfoEntity frameInfo, String serviceName, String serviceDdl);
-    
+
     void updateServicePhysicalDdl(Integer serviceId, String serviceDdl);
-    
+
     String getServicePhysicalDdl(Integer serviceId);
 }

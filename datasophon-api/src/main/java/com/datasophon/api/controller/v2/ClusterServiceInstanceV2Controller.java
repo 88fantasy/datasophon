@@ -59,24 +59,21 @@ public class ClusterServiceInstanceV2Controller extends ApiController {
      * 获取集群服务实例列表（含 catalog / 告警数 / dashboardUrl 等运行时信息）。
      */
     @GetMapping("/list")
-    public ApiResponse<List<ServiceInstanceResponse>> list(
-                                                           @PathVariable Integer clusterId) {
-        List<ClusterServiceInstanceEntity> list = clusterServiceInstanceService.listAll(clusterId);
-        return ApiResponse.ok(ServiceInstanceResponse.fromList(list));
+    public ApiResponse<List<ServiceInstanceResponse>> list(@PathVariable Integer clusterId) {
+        return ApiResponse.ok(clusterServiceInstanceService.listResponses(clusterId));
     }
 
     /**
      * 获取单个服务实例详情。
      */
     @GetMapping("/{instanceId}")
-    public ApiResponse<ServiceInstanceResponse> info(
-                                                     @PathVariable Integer clusterId,
+    public ApiResponse<ServiceInstanceResponse> info(@PathVariable Integer clusterId,
                                                      @PathVariable Integer instanceId) {
-        ClusterServiceInstanceEntity entity = clusterServiceInstanceService.getById(instanceId);
-        if (entity == null || !Objects.equals(clusterId, entity.getClusterId())) {
+        ServiceInstanceResponse response = clusterServiceInstanceService.infoResponse(clusterId, instanceId);
+        if (response == null) {
             return ApiResponse.fail(404, "服务实例不存在");
         }
-        return ApiResponse.ok(ServiceInstanceResponse.from(entity));
+        return ApiResponse.ok(response);
     }
 
     /**

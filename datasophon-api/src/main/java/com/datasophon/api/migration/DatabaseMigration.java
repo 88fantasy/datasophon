@@ -170,7 +170,7 @@ public class DatabaseMigration {
     }
 
     private void prepareMigrationTable() {
-        List<String> tables = jdbcTemplate.queryForList("SHOW TABLES", String.class);
+        List<String> tables = jdbcTemplate.query("SHOW TABLES", (rs, rowNum) -> rs.getString(1));
         if (!tables.contains(MIGRATION_TABLE_NAME)) {
             jdbcTemplate.execute(TABLE_CREATE_SQL);
         }

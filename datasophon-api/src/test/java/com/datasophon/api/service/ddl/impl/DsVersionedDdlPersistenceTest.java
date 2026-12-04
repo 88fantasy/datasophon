@@ -1,0 +1,452 @@
+/*
+ * MIT License
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
+
+package com.datasophon.api.service.ddl.impl;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+
+import com.datasophon.api.exceptions.BusinessHintException;
+import com.datasophon.api.service.*;
+import com.datasophon.api.service.impl.FrameServiceServiceImpl;
+import com.datasophon.common.storage.MetaStorage;
+import com.datasophon.common.storage.PackageStorage;
+import com.datasophon.common.storage.StorageUtils;
+import com.datasophon.dao.entity.*;
+import com.datasophon.dao.mapper.DsUpgradeAttemptMapper;
+import com.datasophon.dao.mapper.FrameServiceMapper;
+
+import org.apache.ibatis.builder.MapperBuilderAssistant;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.*;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.core.env.PropertyResolver;
+import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+
+import com.alibaba.fastjson2.JSON;
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.conditions.Wrapper;
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import com.baomidou.mybatisplus.core.toolkit.support.SFunction;
+import com.baomidou.mybatisplus.extension.conditions.query.LambdaQueryChainWrapper;
+import com.baomidou.mybatisplus.extension.conditions.update.LambdaUpdateChainWrapper;
+
+import jakarta.validation.Validator;
+
+class DsVersionedDdlPersistenceTest {
+    static {
+        System.setProperty("commonPropertiesLocation", Path.of("..", "conf", "api.properties").toAbsolutePath().toString());
+    }
+    private final Map<Integer, FrameServiceEntity> services = new LinkedHashMap<>();
+    private final Map<String, FrameServiceRoleEntity> roles = new LinkedHashMap<>();
+    private final FrameServiceMapper mapper = mock(FrameServiceMapper.class, CALLS_REAL_METHODS);
+    private final DsUpgradeAttemptMapper attempts = mock(DsUpgradeAttemptMapper.class);
+    private final FrameServiceRoleService roleService = mock(FrameServiceRoleService.class);
+    private final ClusterServiceInstanceService instances = mock(ClusterServiceInstanceService.class);
+    private final ClusterInfoService clusters = mock(ClusterInfoService.class);
+    private final DdlMetaServiceImpl loader = new DdlMetaServiceImpl();
+    private FrameServiceServiceImpl service;
+    private FrameInfoEntity frame;
+    private String targetDdl;
+
+    @Test
+    void physicalDefinitionReadReturnsTheSelectedDsVersion() {
+        FrameServiceEntity oldVersion = new FrameServiceEntity().setId(81).setServiceName("DS")
+                .setServiceVersion("3.4.1").setServiceJson("{\"name\":\"DS\",\"version\":\"3.4.1\"}");
+        when(mapper.selectById(81)).thenReturn(oldVersion);
+        org.junit.jupiter.api.Assertions.assertEquals(oldVersion.getServiceJson(), loader.getServicePhysicalDdl(81));
+    }
+
+    @BeforeEach
+    @SuppressWarnings("unchecked")
+    void setup() throws Exception {
+        TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new MybatisConfiguration(), "test"), FrameServiceEntity.class);
+        TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new MybatisConfiguration(), "test"), DsUpgradeAttemptEntity.class);
+        service = new FrameServiceServiceImpl() {
+            @Override
+            public Class<FrameServiceEntity> getEntityClass() {
+                return FrameServiceEntity.class;
+            }
+        };
+        ReflectionTestUtils.setField(service, "baseMapper", mapper);
+        ReflectionTestUtils.setField(service, "upgradeAttemptMapper", attempts);
+        ReflectionTestUtils.setField(service, "clusterServiceInstanceService", instances);
+        ReflectionTestUtils.setField(service, "frameServiceRoleService", roleService);
+        when(mapper.selectList(any(Wrapper.class))).thenAnswer(inv -> {
+            Wrapper<FrameServiceEntity> query = inv.getArgument(0);
+            String sql = query.getSqlSegment();
+            Map<String, Object> params = ((com.baomidou.mybatisplus.core.conditions.AbstractWrapper<?, ?, ?>) query).getParamNameValuePairs();
+            return services.values().stream()
+                    .filter(e -> !sql.contains("service_name")
+                            || params.values().stream().anyMatch(v -> v != null && e.getServiceName().equalsIgnoreCase(String.valueOf(v))))
+                    .filter(e -> !sql.contains("service_version") || params.containsValue(e.getServiceVersion()))
+                    .toList();
+        });
+        when(mapper.selectById(any(java.io.Serializable.class))).thenAnswer(inv -> services.get(inv.getArgument(0)));
+        doAnswer(inv -> services.get(inv.getArgument(0))).when(mapper).selectByIdForUpdate(any(java.io.Serializable.class));
+        when(mapper.insert(any(FrameServiceEntity.class))).thenAnswer(inv -> {
+            FrameServiceEntity e = inv.getArgument(0);
+            e.setId(100 + services.size());
+            services.put(e.getId(), e);
+            return 1;
+        });
+        when(mapper.updateById(any(FrameServiceEntity.class))).thenAnswer(inv -> {
+            FrameServiceEntity e = inv.getArgument(0);
+            services.put(e.getId(), e);
+            return 1;
+        });
+        when(roleService.getServiceRoleByServiceIdAndServiceRoleName(anyInt(), anyString()))
+                .thenAnswer(inv -> roles.get(inv.getArgument(0) + ":" + inv.getArgument(1)));
+        when(roleService.saveOrUpdate(any(FrameServiceRoleEntity.class))).thenAnswer(inv -> {
+            FrameServiceRoleEntity e = inv.getArgument(0);
+            roles.put(e.getServiceId() + ":" + e.getServiceRoleName(), e);
+            return true;
+        });
+        Validator validator = mock(Validator.class);
+        when(validator.validate(any())).thenReturn(Set.of());
+        PropertyResolver properties = mock(PropertyResolver.class);
+        when(properties.getProperty(anyString(), eq(boolean.class), eq(false))).thenReturn(false);
+        ReflectionTestUtils.setField(loader, "frameServiceService", service);
+        ReflectionTestUtils.setField(loader, "roleService", roleService);
+        ReflectionTestUtils.setField(loader, "validator", validator);
+        ReflectionTestUtils.setField(loader, "propertyResolver", properties);
+        ReflectionTestUtils.setField(loader, "clusterInfoService", clusters);
+        ReflectionTestUtils.setField(loader, "serviceInstanceService", instances);
+        when(clusters.getClusterByFrameCode(anyString())).thenReturn(List.of());
+        frame = new FrameInfoEntity();
+        frame.setId(1);
+        frame.setFrameCode("datacluster-physical");
+        Path root = Path.of("..").toAbsolutePath().normalize();
+        targetDdl = Files.readString(root.resolve("package/raw/meta/datacluster-physical/DS/3.4.3/service_ddl.json"));
+    }
+
+    @Test
+    void newVersionPreservesEverySourceFieldAndRoleAndReloadsIdempotently() {
+        String sourceDdl = targetDdl.replace("3.4.3", "3.4.1");
+        FrameServiceEntity source = loader.loadServicePhysicalDdl(List.of(), frame, "DS", sourceDdl);
+        String sourceSnapshot = JSON.toJSONString(source);
+        Map<String, String> roleSnapshots = new LinkedHashMap<>();
+        roles.forEach((k, v) -> roleSnapshots.put(k, JSON.toJSONString(v)));
+        FrameServiceEntity target = loader.loadServicePhysicalDdl(List.of(), frame, "DS", targetDdl);
+        assertNotEquals(source.getId(), target.getId());
+        assertEquals(sourceSnapshot, JSON.toJSONString(services.get(source.getId())));
+        roleSnapshots.forEach((k, snapshot) -> assertEquals(snapshot, JSON.toJSONString(roles.get(k))));
+        assertEquals("3.4.3", target.getServiceVersion());
+        int count = roles.size();
+        assertEquals(target.getId(), loader.loadServicePhysicalDdl(List.of(), frame, "DS", targetDdl).getId());
+        assertEquals(2, services.size());
+        assertEquals(count, roles.size());
+        verifyNoInteractions(instances);
+    }
+
+    @Test
+    void sameTargetVersionConfigChangeDoesNotRewriteOlderInstanceConfig() {
+        FrameServiceEntity source = loader.loadServicePhysicalDdl(List.of(), frame, "DS", targetDdl.replace("3.4.3", "3.4.1"));
+        FrameServiceEntity target = loader.loadServicePhysicalDdl(List.of(), frame, "DS", targetDdl);
+        ClusterInfoEntity cluster = new ClusterInfoEntity();
+        cluster.setId(1);
+        cluster.setClusterFrame(frame.getFrameCode());
+        ClusterServiceInstanceEntity instance = new ClusterServiceInstanceEntity();
+        instance.setId(29);
+        instance.setServiceName("DS");
+        instance.setFrameServiceId(source.getId());
+        when(clusters.getClusterByFrameCode(frame.getFrameCode())).thenReturn(List.of(cluster));
+        when(instances.getServiceInstanceByClusterIdAndServiceName(1, "DS")).thenReturn(instance);
+        String changed = targetDdl.replace("${ROOT.Rustfs.access_key}", "changed-default");
+        assertEquals(target.getId(), loader.loadServicePhysicalDdl(List.of(), frame, "DS", changed).getId());
+        assertEquals(source.getId(), instance.getFrameServiceId());
+        assertEquals("3.4.1", source.getServiceVersion());
+    }
+
+    @Test
+    void loadingTargetKeepsExistingInstanceHomeBoundToItsSourceDefinition() {
+        FrameServiceEntity source = loader.loadServicePhysicalDdl(List.of(), frame, "DS", targetDdl.replace("3.4.3", "3.4.1"));
+        ClusterInfoEntity cluster = new ClusterInfoEntity();
+        cluster.setId(1);
+        cluster.setClusterFrame(frame.getFrameCode());
+        ClusterServiceInstanceEntity instance = new ClusterServiceInstanceEntity();
+        instance.setId(29);
+        instance.setServiceName("DS");
+        instance.setFrameServiceId(source.getId());
+        when(instances.getServiceInstanceByClusterIdAndServiceName(1, "DS")).thenReturn(instance);
+        loader.loadServicePhysicalDdl(List.of(cluster), frame, "DS", targetDdl);
+        assertTrue(com.datasophon.api.load.GlobalVariables.getValue(1, "ROOT.DS.INSTALL_PATH").endsWith("apache-dolphinscheduler-3.4.1-bin"));
+        assertEquals(source.getId(), instance.getFrameServiceId());
+    }
+
+    @Test
+    void anyPhysicalServiceLoadsMultipleVersionsWithoutOverwritingAndPreservesBoundInstance() {
+        String apisixV1Ddl = targetDdl.replace("\"DS\"", "\"APISIX\"")
+                .replace("apache-dolphinscheduler-3.4.3-bin", "apisix-3.8.0")
+                .replace("3.4.3", "3.8.0");
+        String apisixV2Ddl = targetDdl.replace("\"DS\"", "\"APISIX\"")
+                .replace("apache-dolphinscheduler-3.4.3-bin", "apisix-3.11.0")
+                .replace("3.4.3", "3.11.0");
+        FrameServiceEntity dsV1 = loader.loadServicePhysicalDdl(List.of(), frame, "DS", targetDdl.replace("3.4.3", "3.4.1"));
+        FrameServiceEntity apisixV1 = loader.loadServicePhysicalDdl(List.of(), frame, "APISIX", apisixV1Ddl);
+
+        ClusterInfoEntity cluster = new ClusterInfoEntity();
+        cluster.setId(1);
+        cluster.setClusterFrame(frame.getFrameCode());
+        ClusterServiceInstanceEntity apisixInstance = new ClusterServiceInstanceEntity();
+        apisixInstance.setId(35);
+        apisixInstance.setServiceName("APISIX");
+        apisixInstance.setFrameServiceId(apisixV1.getId());
+        when(clusters.getClusterByFrameCode(frame.getFrameCode())).thenReturn(List.of(cluster));
+        when(instances.getServiceInstanceByClusterIdAndServiceName(1, "APISIX")).thenReturn(apisixInstance);
+
+        FrameServiceEntity apisixV2 = loader.loadServicePhysicalDdl(List.of(cluster), frame, "APISIX", apisixV2Ddl);
+        FrameServiceEntity dsV2 = loader.loadServicePhysicalDdl(List.of(cluster), frame, "DS", targetDdl);
+
+        assertNotEquals(apisixV1.getId(), apisixV2.getId());
+        assertNotEquals(dsV1.getId(), dsV2.getId());
+        assertEquals(4, services.size());
+        assertEquals("3.8.0", services.get(apisixV1.getId()).getServiceVersion());
+        assertEquals("3.11.0", services.get(apisixV2.getId()).getServiceVersion());
+        assertEquals(apisixV1.getId(), apisixInstance.getFrameServiceId());
+        assertTrue(com.datasophon.api.load.GlobalVariables.getValue(1, "ROOT.APISIX.INSTALL_PATH").endsWith("apisix-3.8.0"));
+    }
+
+    @Test
+    void deletingVersionedDefinitionProtectsSharedPackagesAndSiblingMeta() {
+        String ddlV1 = targetDdl.replace("\"DS\"", "\"APISIX\"").replace("3.4.3", "3.8.0");
+        String ddlV2 = targetDdl.replace("\"DS\"", "\"APISIX\"").replace("3.4.3", "3.11.0")
+                .replace("apache-dolphinscheduler-3.4.3-bin.tar.gz", "apisix-3.11.0.tar.gz")
+                .replace("apache-dolphinscheduler-3.4.3-bin", "apisix-3.11.0");
+        FrameServiceEntity v1 = loader.loadServicePhysicalDdl(List.of(), frame, "APISIX", ddlV1);
+        FrameServiceEntity v2 = loader.loadServicePhysicalDdl(List.of(), frame, "APISIX", ddlV2, "3.11.0");
+        // 让另外一个服务也引用 v2 的主包，验证跨定义共享包保护
+        FrameServiceEntity sibling = new FrameServiceEntity()
+                .setId(999)
+                .setFrameCode(frame.getFrameCode())
+                .setServiceName("GATEWAY_MIRROR")
+                .setServiceVersion("1.0.0")
+                .setArch("{\"common\":{\"packageName\":\"apisix-3.11.0.tar.gz\",\"decompressPackageName\":\"apisix-3.11.0\"}}");
+        services.put(sibling.getId(), sibling);
+
+        stubDefinitionDeletion(v2.getId());
+        doAnswer(inv -> {
+            services.remove(inv.getArgument(0));
+            return 1;
+        }).when(mapper).deleteById(eq(v2.getId()));
+
+        MetaStorage metaStorage = mock(MetaStorage.class);
+        PackageStorage packageStorage = mock(PackageStorage.class);
+        try (var storageUtils = mockStatic(StorageUtils.class)) {
+            storageUtils.when(StorageUtils::getMetaStorage).thenReturn(metaStorage);
+            storageUtils.when(StorageUtils::getPackageStorage).thenReturn(packageStorage);
+
+            assertTrue(service.removeById(v2.getId()));
+
+            // 同服务还有 v1，仅删版本路径，不删整个 APISIX 目录
+            verify(metaStorage).removeMetaByPath(frame.getFrameCode(), "APISIX", "3.11.0");
+            verify(metaStorage, never()).removePhysicalMeta(frame.getFrameCode(), "APISIX");
+            // apisix-3.11.0.tar.gz 仍被 sibling 引用，不得删除
+            verify(packageStorage, never()).deletePackage("apisix-3.11.0.tar.gz");
+        }
+        assertNotNull(services.get(v1.getId()));
+    }
+
+    @Test
+    void editingAndReadingDefinitionsUsePersistedFlatAndVersionPaths() throws Exception {
+        var frameInfo = mock(com.datasophon.api.service.FrameInfoService.class);
+        when(frameInfo.getById(frame.getId())).thenReturn(frame);
+        ReflectionTestUtils.setField(loader, "frameInfoService", frameInfo);
+        when(clusters.list()).thenReturn(List.of());
+        String oldDdl = targetDdl.replace("3.4.3", "3.4.1");
+        FrameServiceEntity older = loader.loadServicePhysicalDdl(List.of(), frame, "DS", oldDdl);
+        FrameServiceEntity newer = loader.loadServicePhysicalDdl(List.of(), frame, "DS", targetDdl, "3.4.3");
+        MetaStorage storage = mock(MetaStorage.class);
+        var oldItem = new com.datasophon.common.storage.vo.ServiceMetaItem();
+        oldItem.setType(MetaStorage.PHYSICAL);
+        oldItem.setFramework(frame.getFrameCode());
+        oldItem.setServiceName("DS");
+        oldItem.setVersionPath("");
+        var newItem = new com.datasophon.common.storage.vo.ServiceMetaItem();
+        newItem.setType(MetaStorage.PHYSICAL);
+        newItem.setFramework(frame.getFrameCode());
+        newItem.setServiceName("DS");
+        newItem.setVersionPath("3.4.3");
+        try (var storageUtils = mockStatic(StorageUtils.class)) {
+            storageUtils.when(StorageUtils::getMetaStorage).thenReturn(storage);
+            loader.updateServicePhysicalDdl(older.getId(), oldDdl);
+            loader.updateServicePhysicalDdl(newer.getId(), targetDdl);
+            verify(storage).saveServiceDdl(oldItem, oldDdl);
+            verify(storage).saveServiceDdl(newItem, targetDdl);
+            older.setServiceJson(null);
+            newer.setServiceJson(null);
+            when(storage.getServiceDdL(oldItem)).thenReturn(oldDdl);
+            when(storage.getServiceDdL(newItem)).thenReturn(targetDdl);
+            assertEquals(oldDdl, loader.getServicePhysicalDdl(older.getId()));
+            assertEquals(targetDdl, loader.getServicePhysicalDdl(newer.getId()));
+
+            stubDefinitionDeletion(older.getId());
+            doAnswer(inv -> 1).when(mapper).deleteById(eq(older.getId()));
+            assertTrue(service.removeById(older.getId()));
+            verify(storage).removeFlatPhysicalDdl(frame.getFrameCode(), "DS");
+            verify(storage, never()).removeMetaByPath(frame.getFrameCode(), "DS", "3.4.3");
+        }
+    }
+
+    @Test
+    void deletingStaleFlatDefinitionKeepsFlatDdlOwnedByNewerVersion() throws Exception {
+        // 历史上平铺 DDL 被原地改版本号：两行都是空 metaPath，平铺文件里存的是新版本
+        String oldDdl = targetDdl.replace("3.4.3", "3.4.1");
+        FrameServiceEntity older = loader.loadServicePhysicalDdl(List.of(), frame, "DS", oldDdl);
+        loader.loadServicePhysicalDdl(List.of(), frame, "DS", targetDdl);
+        stubDefinitionDeletion(older.getId());
+        doAnswer(inv -> {
+            services.remove(inv.getArgument(0));
+            return 1;
+        }).when(mapper).deleteById(eq(older.getId()));
+
+        MetaStorage metaStorage = mock(MetaStorage.class);
+        when(metaStorage.getServiceDdL(any())).thenReturn(targetDdl);
+        try (var storageUtils = mockStatic(StorageUtils.class)) {
+            storageUtils.when(StorageUtils::getMetaStorage).thenReturn(metaStorage);
+            storageUtils.when(StorageUtils::getPackageStorage).thenReturn(mock(PackageStorage.class));
+
+            assertTrue(service.removeById(older.getId()));
+
+            verify(metaStorage, never()).removeFlatPhysicalDdl(anyString(), anyString());
+            verify(metaStorage, never()).removeMetaByPath(anyString(), anyString(), any());
+        }
+    }
+
+    @Test
+    void activeAttemptKeepsSourceAndTargetDefinitionsAndTheirRolesUnchanged() {
+        String sourceDdl = targetDdl.replace("3.4.3", "3.4.1");
+        FrameServiceEntity source = loader.loadServicePhysicalDdl(List.of(), frame, "DS", sourceDdl);
+        FrameServiceEntity target = loader.loadServicePhysicalDdl(List.of(), frame, "DS", targetDdl);
+        pinActiveUpgrade(source, target);
+        Map<Integer, String> digests = Map.of(source.getId(), source.getServiceJsonMd5(), target.getId(), target.getServiceJsonMd5());
+        clearInvocations(mapper, roleService, attempts);
+
+        assertThrows(BusinessHintException.class,
+                () -> loader.loadServicePhysicalDdl(List.of(), frame, "DS", sourceDdl + "\n "));
+        assertThrows(BusinessHintException.class,
+                () -> loader.loadServicePhysicalDdl(List.of(), frame, "DS", targetDdl + "\n "));
+        assertEquals(target.getId(), loader.loadServicePhysicalDdl(List.of(), frame, "DS", targetDdl).getId());
+        assertThrows(BusinessHintException.class,
+                () -> loader.loadServicePhysicalDdl(List.of(), frame, "ds", sourceDdl.replace("\"DS\"", "\"ds\"")));
+
+        var lockOrder = inOrder(mapper, attempts);
+        lockOrder.verify(mapper).selectByIdForUpdate(source.getId());
+        lockOrder.verify(attempts).selectList(any());
+        lockOrder.verify(mapper, times(2)).selectByIdForUpdate(target.getId());
+        assertEquals(digests.get(source.getId()), source.getServiceJsonMd5());
+        assertEquals(digests.get(target.getId()), target.getServiceJsonMd5());
+        verify(mapper, never()).updateById(any(FrameServiceEntity.class));
+        verifyNoInteractions(roleService);
+    }
+
+    @Test
+    void activeTargetCannotBeDeletedOrEditedDirectly() {
+        FrameServiceEntity source = loader.loadServicePhysicalDdl(List.of(), frame, "DS", targetDdl.replace("3.4.3", "3.4.1"));
+        FrameServiceEntity target = loader.loadServicePhysicalDdl(List.of(), frame, "DS", targetDdl);
+        pinActiveUpgrade(source, target);
+        stubDefinitionDeletion(target.getId());
+        clearInvocations(mapper, roleService);
+
+        assertThrows(BusinessHintException.class, () -> service.removeById(target.getId()));
+        assertThrows(BusinessHintException.class, () -> loader.updateServicePhysicalDdl(target.getId(), targetDdl));
+
+        verify(mapper, never()).deleteById(any(java.io.Serializable.class));
+        verifyNoInteractions(roleService);
+    }
+
+    @Test
+    void directEditCannotWriteAnotherDsVersionThroughTheSelectedDefinitionId() {
+        FrameServiceEntity source = loader.loadServicePhysicalDdl(List.of(), frame, "DS", targetDdl.replace("3.4.3", "3.4.1"));
+        clearInvocations(mapper, roleService);
+
+        BusinessHintException error = assertThrows(BusinessHintException.class,
+                () -> loader.updateServicePhysicalDdl(source.getId(), targetDdl));
+
+        assertTrue(error.getMessage().contains("保持版本一致"));
+        assertEquals(1, services.size());
+        verify(mapper, never()).insert(any(FrameServiceEntity.class));
+        verify(mapper, never()).updateById(any(FrameServiceEntity.class));
+        verifyNoInteractions(roleService);
+    }
+
+    @Test
+    void deletingDefinitionDefersNexusCleanupUntilCommit() {
+        FrameServiceEntity target = loader.loadServicePhysicalDdl(List.of(), frame, "DS", targetDdl);
+        var roleRemoval = stubDefinitionDeletion(target.getId());
+        MetaStorage metaStorage = mock(MetaStorage.class);
+        PackageStorage packageStorage = mock(PackageStorage.class);
+
+        TransactionSynchronizationManager.initSynchronization();
+        try (var storageUtils = mockStatic(StorageUtils.class)) {
+            storageUtils.when(StorageUtils::getMetaStorage).thenReturn(metaStorage);
+            storageUtils.when(StorageUtils::getPackageStorage).thenReturn(packageStorage);
+
+            assertTrue(service.removeById(target.getId()));
+            verify(roleRemoval).remove();
+            // 事务未提交前不得触碰不可回滚的外部存储
+            verifyNoInteractions(metaStorage, packageStorage);
+
+            TransactionSynchronizationManager.getSynchronizations().forEach(TransactionSynchronization::afterCommit);
+            verify(metaStorage).removeMetaByPath(frame.getFrameCode(), "DS", "");
+            verify(packageStorage).deletePackage("apache-dolphinscheduler-3.4.3-bin.tar.gz");
+        } finally {
+            TransactionSynchronizationManager.clearSynchronization();
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private LambdaUpdateChainWrapper<FrameServiceRoleEntity> stubDefinitionDeletion(Integer id) {
+        LambdaQueryChainWrapper<ClusterServiceInstanceEntity> instanceReferences = mock(LambdaQueryChainWrapper.class);
+        when(instances.lambdaQuery()).thenReturn(instanceReferences);
+        when(instanceReferences.eq(any(SFunction.class), eq(id))).thenReturn(instanceReferences);
+        LambdaUpdateChainWrapper<FrameServiceRoleEntity> roleRemoval = mock(LambdaUpdateChainWrapper.class);
+        when(roleService.lambdaUpdate()).thenReturn(roleRemoval);
+        when(roleRemoval.eq(any(SFunction.class), eq(id))).thenReturn(roleRemoval);
+        doReturn(1).when(mapper).deleteById(eq(id));
+        return roleRemoval;
+    }
+
+    @SuppressWarnings("unchecked")
+    private void pinActiveUpgrade(FrameServiceEntity source, FrameServiceEntity target) {
+        var attempt = new DsUpgradeAttemptEntity();
+        attempt.setSourceFrameServiceId(source.getId());
+        attempt.setTargetFrameServiceId(target.getId());
+        when(attempts.selectList(any(Wrapper.class))).thenAnswer(inv -> {
+            var query = (com.baomidou.mybatisplus.core.conditions.AbstractWrapper<?, ?, ?>) inv.getArgument(0);
+            String where = query.getSqlSegment();
+            assertTrue(where.contains("active_service_instance_id IS NOT NULL"));
+            assertTrue(where.contains("source_frame_service_id"));
+            assertTrue(where.contains("target_frame_service_id"));
+            assertTrue(where.endsWith("LIMIT 1 FOR UPDATE"));
+            Collection<Object> values = query.getParamNameValuePairs().values();
+            return values.contains(source.getId()) || values.contains(target.getId()) ? List.of(attempt) : List.of();
+        });
+    }
+}

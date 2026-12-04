@@ -2,7 +2,7 @@ import { request } from '@umijs/max';
 
 /** 集群服务实例列表 */
 export async function listClusterServices(clusterId: number) {
-  return request<{ data: DATASOPHON.ServiceInstanceInfo[] }>(
+  return request<DATASOPHON.ApiResponse<DATASOPHON.ServiceInstanceInfo[]>>(
     `/cluster/${clusterId}/service/instance/list`,
     { method: 'GET' },
   );
@@ -10,7 +10,7 @@ export async function listClusterServices(clusterId: number) {
 
 /** 服务实例详情 */
 export async function getServiceInstance(clusterId: number, instanceId: number) {
-  return request<{ data: DATASOPHON.ServiceInstanceInfo }>(
+  return request<DATASOPHON.ApiResponse<DATASOPHON.ServiceInstanceInfo>>(
     `/cluster/${clusterId}/service/instance/${instanceId}`,
     { method: 'GET' },
   );

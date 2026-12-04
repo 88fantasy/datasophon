@@ -32,6 +32,8 @@ import com.datasophon.common.command.remote.CreateUnixUserCommand;
 import com.datasophon.common.command.remote.DelUnixGroupCommand;
 import com.datasophon.common.command.remote.DelUnixUserCommand;
 import com.datasophon.common.utils.ExecResult;
+import com.datasophon.grpc.api.DsUpgradeReply;
+import com.datasophon.grpc.api.DsUpgradeRequest;
 
 /**
  * Master → Worker 调用适配接口。
@@ -39,32 +41,36 @@ import com.datasophon.common.utils.ExecResult;
  * <p>Handler 注入此接口，唯一实现为 {@link GrpcWorkerCallAdapter}（{@code @Primary}）。</p>
  */
 public interface WorkerCallAdapter {
-    
+
     ExecResult executeCmd(String hostname, ExecuteCmdCommand cmd);
-    
+
     // ─── Service Role ─────────────────────────────────────────────────────────
-    
+
     ExecResult installServiceRole(String hostname, InstallServiceRoleCommand cmd);
-    
+
     ExecResult configureServiceRole(String hostname, GenerateServiceConfigCommand cmd);
-    
+
     ExecResult startServiceRole(String hostname, ServiceRoleOperateCommand cmd);
-    
+
     ExecResult stopServiceRole(String hostname, ServiceRoleOperateCommand cmd);
-    
+
     ExecResult restartServiceRole(String hostname, ServiceRoleOperateCommand cmd);
-    
+
     ExecResult serviceRoleStatus(String hostname, ServiceRoleOperateCommand cmd);
-    
+
+    DsUpgradeReply executeDsUpgrade(String hostname, DsUpgradeRequest request, long deadlineSeconds);
+
+    DsUpgradeReply inspectDsInstall(String hostname, GenerateServiceConfigCommand command);
+
     // ─── Auxiliary ───────────────────────────────────────────────────────────
-    
+
     ExecResult createUnixGroup(String hostname, CreateUnixGroupCommand cmd);
-    
+
     ExecResult deleteUnixGroup(String hostname, DelUnixGroupCommand cmd);
-    
+
     ExecResult createUnixUser(String hostname, CreateUnixUserCommand cmd);
-    
+
     ExecResult deleteUnixUser(String hostname, DelUnixUserCommand cmd);
-    
+
     ExecResult operateFile(String hostname, FileOperateCommand cmd);
 }

@@ -30,12 +30,17 @@ import com.datasophon.common.command.ServiceRoleResource;
 import com.datasophon.common.enums.HookType;
 import com.datasophon.common.function.ThrowableSupplier;
 import com.datasophon.common.model.ConfigFileEntry;
+import com.datasophon.common.model.DsCommandIdentity;
 import com.datasophon.common.model.HookConfig;
 import com.datasophon.common.utils.ExecResult;
 import com.datasophon.common.utils.PkgInstallPathUtils;
 import com.datasophon.common.utils.PlaceholderUtils;
 import com.datasophon.common.utils.PropertyUtils;
 import com.datasophon.common.utils.ShellUtils;
+import com.datasophon.grpc.api.DsUpgradeOperation;
+import com.datasophon.grpc.api.DsUpgradeReply;
+import com.datasophon.grpc.api.DsUpgradeRequest;
+import com.datasophon.grpc.api.DsUpgradeResult;
 import com.datasophon.grpc.api.ExecResultPb;
 import com.datasophon.grpc.api.ExecuteCmdRequest;
 import com.datasophon.grpc.api.FileOperateRequest;
@@ -47,9 +52,11 @@ import com.datasophon.grpc.api.UnixUserRequest;
 import com.datasophon.grpc.api.WorkerCommandServiceGrpc;
 import com.datasophon.worker.handler.ConfigureServiceHandler;
 import com.datasophon.worker.handler.InstallServiceHandler;
-import com.datasophon.worker.handler.ServiceHandler;
 import com.datasophon.worker.hook.HookContext;
 import com.datasophon.worker.hook.HookUtils;
+import com.datasophon.worker.strategy.DsCommandExecutionJournal;
+import com.datasophon.worker.strategy.DsSchemaMigration;
+import com.datasophon.worker.strategy.ServiceNodeDeployment;
 import com.datasophon.worker.strategy.ServiceRoleStrategy;
 import com.datasophon.worker.strategy.ServiceRoleStrategyContext;
 import com.datasophon.worker.utils.FileUtils;
@@ -60,6 +67,7 @@ import java.io.File;
 import java.net.InetAddress;
 import java.net.UnknownHostException;
 import java.nio.charset.Charset;
+import java.nio.file.Path;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -67,6 +75,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.TreeSet;
+import java.util.concurrent.Callable;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.SynchronousQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -79,6 +93,7 @@ import com.fasterxml.jackson.databind.SerializationFeature;
 import cn.hutool.core.io.FileUtil;
 import cn.hutool.core.util.ServiceLoaderUtil;
 import cn.hutool.core.util.StrUtil;
+import io.grpc.Context;
 import io.grpc.stub.StreamObserver;
 
 /**
@@ -108,10 +123,31 @@ public class WorkerCommandGrpcService extends WorkerCommandServiceGrpc.WorkerCom
 
     private static final Logger log = LoggerFactory.getLogger(WorkerCommandGrpcService.class);
 
+    private final DsSchemaMigration dsSchemaMigration;
+    private final DsCommandExecutionJournal commandJournal;
+    private final ServiceNodeDeployment serviceNodeDeployment = new ServiceNodeDeployment();
+    private static final ServiceRoleStrategy DEFAULT_ROLE_STRATEGY = new ServiceRoleStrategy() {
+    };
+    private final ThreadPoolExecutor dsMutationExecutor = new ThreadPoolExecutor(0, 1, 30, TimeUnit.SECONDS,
+            new SynchronousQueue<>(), Thread.ofPlatform().daemon().name("ds-schema-mutation-", 0).factory());
+
     /** 用于反序列化 ServiceRoleRequest.json_payload 的 ObjectMapper（Worker 无 Spring 容器）。 */
     private static final ObjectMapper MAPPER = new ObjectMapper()
             .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false)
             .configure(SerializationFeature.FAIL_ON_EMPTY_BEANS, false);
+
+    public WorkerCommandGrpcService() {
+        this(new DsSchemaMigration());
+    }
+
+    WorkerCommandGrpcService(DsSchemaMigration dsSchemaMigration) {
+        this(dsSchemaMigration, new DsCommandExecutionJournal(Path.of(Constants.INSTALL_PATH, ".ds-command-executions")));
+    }
+
+    WorkerCommandGrpcService(DsSchemaMigration dsSchemaMigration, DsCommandExecutionJournal commandJournal) {
+        this.dsSchemaMigration = dsSchemaMigration;
+        this.commandJournal = commandJournal;
+    }
 
     // ─── Phase 1: Ping ────────────────────────────────────────────────────────
 
@@ -206,11 +242,14 @@ public class WorkerCommandGrpcService extends WorkerCommandServiceGrpc.WorkerCom
             Map<String, String> hookVars = new HashMap<>(
                     cmd.getVariables() == null ? Collections.emptyMap() : cmd.getVariables());
             hookVars.put("${__frameCode__}", cmd.getFrameCode());
+            hookVars.put("${__metaPath__}", Objects.toString(cmd.getMetaPath(), ""));
 
-            result = invokeFunctions(
-                    () -> invokeHook(cmd.getHooks(), HookType.PRE_INSTALL, cmd, hookVars),
-                    () -> doInstall(cmd, taskLog),
-                    () -> invokeHook(cmd.getHooks(), HookType.POST_INSTALL, cmd, hookVars));
+            cmd.setNormalPkgDir(PkgInstallPathUtils.getInstallHomeName(cmd));
+            result = ServiceNodeDeployment.withUpgradeOwnership(cmd,
+                    cancellableUpgradeAction(cmd.getUpgradeId(), cmd.getServiceName(), cmd.getClusterId(), cmd.getDsCommandIdentity(), () -> invokeFunctions(
+                            () -> invokeHook(cmd.getHooks(), HookType.PRE_INSTALL, cmd, hookVars),
+                            () -> doInstall(cmd, taskLog),
+                            () -> invokeHook(cmd.getHooks(), HookType.POST_INSTALL, cmd, hookVars))));
             taskLog.info("安装 {} {}, 信息: {}", cmd.getPackageName(),
                     result.getExecResult() ? "成功" : "失败", result.getExecOut());
             log.info("gRPC installServiceRole {} {} {}", cmd.getServiceName(), cmd.getServiceRoleName(),
@@ -238,7 +277,8 @@ public class WorkerCommandGrpcService extends WorkerCommandServiceGrpc.WorkerCom
             }
             log.info("gRPC configureServiceRole: {} {}", cmd.getServiceName(), cmd.getServiceRoleName());
             ConfigureServiceHandler handler = new ConfigureServiceHandler(cmd.getServiceName(), cmd.getServiceRoleName());
-            result = handler.configure(cmd, cmd);
+            result = ServiceNodeDeployment.withUpgradeOwnership(cmd,
+                    cancellableUpgradeAction(cmd.getUpgradeId(), cmd.getServiceName(), cmd.getClusterId(), cmd.getDsCommandIdentity(), () -> handler.configure(cmd, cmd)));
         } catch (Exception e) {
             log.error("gRPC configureServiceRole failed: {}", e.getMessage(), e);
             result = ExecResult.error("配置服务失败: " + e.getMessage());
@@ -257,18 +297,11 @@ public class WorkerCommandGrpcService extends WorkerCommandServiceGrpc.WorkerCom
             log.info("gRPC startServiceRole: {} {}", cmd.getServiceName(), cmd.getServiceRoleName());
             Map<String, String> startHookVars = new HashMap<>(
                     cmd.getVariables() == null ? Collections.emptyMap() : cmd.getVariables());
-            result = invokeFunctions(
-                    () -> invokeHook(cmd.getHooks(), HookType.PRE_START, cmd, startHookVars),
-                    () -> {
-                        ServiceRoleStrategy strategy = ServiceRoleStrategyContext.getServiceRoleHandler(cmd.getServiceRoleName());
-                        if (Objects.nonNull(strategy)) {
-                            return strategy.handler(cmd);
-                        }
-                        ServiceHandler sh = new ServiceHandler(cmd.getServiceName(), cmd.getServiceRoleName());
-                        return sh.start(cmd.getStartRunner(), cmd.getStatusRunner(), cmd,
-                                cmd.getRunAs(), cmd.isCheckStatus());
-                    },
-                    () -> invokeHook(cmd.getHooks(), HookType.POST_START, cmd, startHookVars));
+            result = ServiceNodeDeployment.withUpgradeOwnership(cmd,
+                    cancellableUpgradeAction(cmd.getUpgradeId(), cmd.getServiceName(), cmd.getClusterId(), cmd.getDsCommandIdentity(), () -> invokeFunctions(
+                            () -> invokeHook(cmd.getHooks(), HookType.PRE_START, cmd, startHookVars),
+                            () -> roleStrategy(cmd).handler(cmd),
+                            () -> invokeHook(cmd.getHooks(), HookType.POST_START, cmd, startHookVars))));
             log.info("gRPC startServiceRole {} {} {}", cmd.getServiceName(), cmd.getServiceRoleName(),
                     result.getExecResult() ? "success" : "failed");
         } catch (Exception e) {
@@ -289,13 +322,21 @@ public class WorkerCommandGrpcService extends WorkerCommandServiceGrpc.WorkerCom
             log.info("gRPC stopServiceRole: {} {}", cmd.getServiceName(), cmd.getServiceRoleName());
             Map<String, String> stopHookVars = new HashMap<>(
                     cmd.getVariables() == null ? Collections.emptyMap() : cmd.getVariables());
-            result = invokeFunctions(
-                    () -> invokeHook(cmd.getHooks(), HookType.PRE_STOP, cmd, stopHookVars),
-                    () -> {
-                        ServiceHandler sh = new ServiceHandler(cmd.getServiceName(), cmd.getServiceRoleName());
-                        return sh.stop(cmd.getStopRunner(), cmd.getStatusRunner(), cmd, cmd.getRunAs());
-                    },
-                    () -> invokeHook(cmd.getHooks(), HookType.POST_STOP, cmd, stopHookVars));
+            ExecResult[] stopOutcome = new ExecResult[1];
+            result = ServiceNodeDeployment.withUpgradeOwnership(cmd,
+                    cancellableUpgradeAction(cmd.getUpgradeId(), cmd.getServiceName(), cmd.getClusterId(), cmd.getDsCommandIdentity(), () -> invokeFunctions(
+                            () -> invokeHook(cmd.getHooks(), HookType.PRE_STOP, cmd, stopHookVars),
+                            () -> {
+                                ExecResult outcome = roleStrategy(cmd).stop(cmd);
+                                stopOutcome[0] = outcome;
+                                return outcome;
+                            },
+                            () -> invokeHook(cmd.getHooks(), HookType.POST_STOP, cmd, stopHookVars))));
+            if (result.getExecResult() && stopOutcome[0] != null
+                    && (result.getExecOut() == null || result.getExecOut().isBlank())
+                    && stopOutcome[0].getExecOut() != null && !stopOutcome[0].getExecOut().isBlank()) {
+                result.setExecOut(stopOutcome[0].getExecOut());
+            }
             log.info("gRPC stopServiceRole {} {} {}", cmd.getServiceName(), cmd.getServiceRoleName(),
                     result.getExecResult() ? "success" : "failed");
         } catch (Exception e) {
@@ -314,8 +355,8 @@ public class WorkerCommandGrpcService extends WorkerCommandServiceGrpc.WorkerCom
         try {
             ServiceRoleOperateCommand cmd = MAPPER.readValue(req.getJsonPayload(), ServiceRoleOperateCommand.class);
             log.info("gRPC restartServiceRole: {} {}", cmd.getServiceName(), cmd.getServiceRoleName());
-            ServiceHandler sh = new ServiceHandler(cmd.getServiceName(), cmd.getServiceRoleName());
-            result = sh.restart(cmd.getRestartRunner(), cmd);
+            result = ServiceNodeDeployment.withUpgradeOwnership(cmd, cancellableUpgradeAction(cmd.getUpgradeId(), cmd.getServiceName(), cmd.getClusterId(), cmd.getDsCommandIdentity(),
+                    () -> roleStrategy(cmd).restart(cmd)));
             log.info("gRPC restartServiceRole {} {} {}", cmd.getServiceName(), cmd.getServiceRoleName(),
                     result.getExecResult() ? "success" : "failed");
         } catch (Exception e) {
@@ -326,35 +367,25 @@ public class WorkerCommandGrpcService extends WorkerCommandServiceGrpc.WorkerCom
         obs.onCompleted();
     }
 
+    private static ServiceRoleStrategy roleStrategy(ServiceRoleOperateCommand cmd) {
+        ServiceRoleStrategy strategy = ServiceRoleStrategyContext.getServiceRoleHandler(cmd.getServiceRoleName());
+        return Objects.nonNull(strategy) ? strategy : DEFAULT_ROLE_STRATEGY;
+    }
+
     // ─── Phase 2: ServiceRoleStatus ──────────────────────────────────────────
 
     @Override
     public void serviceRoleStatus(ServiceRoleRequest req, StreamObserver<ExecResultPb> obs) {
-        ExecResult result = new ExecResult();
+        ExecResult result;
         try {
             ServiceRoleOperateCommand cmd = MAPPER.readValue(req.getJsonPayload(), ServiceRoleOperateCommand.class);
             log.info("gRPC serviceRoleStatus: {} {}", cmd.getServiceName(), cmd.getServiceRoleName());
-            ServiceHandler sh = new ServiceHandler(cmd.getServiceName(), cmd.getServiceRoleName());
-            int times = cmd.getTimes() == null ? PropertyUtils.getInt("times") : Math.max(cmd.getTimes(), 1);
-            int count = 0;
-            while (count < times) {
-                count++;
-                result = sh.status(cmd.getStatusRunner(), cmd);
-                if (result.getExecResult()) {
-                    break;
+            result = serviceNodeDeployment.withSourceRoleInspection(cmd, () -> {
+                if (Context.current().isCancelled()) {
+                    return ExecResult.error("Role status inspection was cancelled");
                 }
-                try {
-                    Thread.sleep(5_000);
-                } catch (InterruptedException ie) {
-                    Thread.currentThread().interrupt();
-                    break;
-                }
-            }
-            if (count == times && !result.getExecResult()) {
-                result.setExecResult(false);
-                result.setExecOut(String.format("检查%s状态失败，已经达到重试次数%s",
-                        cmd.getServiceRoleName(), times));
-            }
+                return roleStrategy(cmd).status(cmd);
+            });
             log.info("gRPC serviceRoleStatus {} {} {}", cmd.getServiceName(), cmd.getServiceRoleName(),
                     result.getExecResult() ? "running" : "stopped");
         } catch (Exception e) {
@@ -363,6 +394,117 @@ public class WorkerCommandGrpcService extends WorkerCommandServiceGrpc.WorkerCom
         }
         obs.onNext(toProto(result));
         obs.onCompleted();
+    }
+
+    @Override
+    public void inspectDsInstall(ServiceRoleRequest request, StreamObserver<DsUpgradeReply> observer) {
+        DsUpgradeReply result;
+        String upgradeId = "";
+        String commandId = "";
+        try {
+            GenerateServiceConfigCommand command = MAPPER.readValue(request.getJsonPayload(), GenerateServiceConfigCommand.class);
+            var identity = command.getDsCommandIdentity();
+            if (identity == null || !"DS".equalsIgnoreCase(command.getServiceName()) || !Objects.equals(command.getClusterId(), identity.clusterId())) {
+                throw new IllegalArgumentException("Invalid DS admission identity");
+            }
+            upgradeId = identity.upgradeId();
+            commandId = identity.commandId();
+            List<ConfigFileEntry> entries = MAPPER.readValue(request.getConfigMapJson(), new TypeReference<List<ConfigFileEntry>>() {
+            });
+            command.setCofigFileMap(ConfigFileEntry.toMap(entries));
+            Context context = Context.current();
+            result = commandJournal.execute(identity,
+                    () -> dsSchemaMigration.inspectEmptyInstall(command, log, context::isCancelled), value -> value != null);
+        } catch (Exception e) {
+            result = DsUpgradeReply.newBuilder().setResult(DsUpgradeResult.INDETERMINATE)
+                    .setDetail("DS install admission is unconfirmed; no install action was performed").build();
+        }
+        observer.onNext(result.toBuilder().setUpgradeId(upgradeId).setCommandId(commandId).build());
+        observer.onCompleted();
+    }
+
+    @Override
+    public void executeDsUpgrade(DsUpgradeRequest request, StreamObserver<DsUpgradeReply> obs) {
+        Context context = Context.current();
+        if (request.getOperation() == DsUpgradeOperation.MIGRATE_SCHEMA
+                || request.getOperation() == DsUpgradeOperation.INITIALIZE_SCHEMA) {
+            try {
+                dsMutationExecutor.execute(context.wrap(() -> replyToDsUpgrade(request, obs, context)));
+            } catch (RejectedExecutionException e) {
+                obs.onNext(DsUpgradeReply.newBuilder().setUpgradeId(request.getUpgradeId()).setCommandId(request.getCommandId())
+                        .setTargetPackageSha256(request.getTargetPackageSha256())
+                        .setResult(DsUpgradeResult.REJECTED).setDetail("Worker schema mutation executor is busy").build());
+                obs.onCompleted();
+            }
+            return;
+        }
+        replyToDsUpgrade(request, obs, context);
+    }
+
+    private void replyToDsUpgrade(DsUpgradeRequest request, StreamObserver<DsUpgradeReply> obs, Context context) {
+        DsUpgradeReply reply;
+        try {
+            if (request.getOperation() == DsUpgradeOperation.OPEN_COMMAND) {
+                commandJournal.open(commandIdentity(request));
+                reply = DsUpgradeReply.newBuilder().setUpgradeId(request.getUpgradeId())
+                        .setTargetPackageSha256(request.getTargetPackageSha256())
+                        .setResult(DsUpgradeResult.COMMAND_FENCE_READY).setDetail("Durable command fence protocol v1 is ready").build();
+            } else if (request.getOperation() == DsUpgradeOperation.REVOKE_COMMAND) {
+                boolean exited = commandJournal.revokeAndVerify(commandIdentity(request));
+                reply = DsUpgradeReply.newBuilder().setUpgradeId(request.getUpgradeId())
+                        .setTargetPackageSha256(request.getTargetPackageSha256())
+                        .setResult(exited ? DsUpgradeResult.COMMAND_REVOKED_QUIESCENT : DsUpgradeResult.INDETERMINATE)
+                        .setDetail(exited ? "Command revoked; admitted RPC chains exited" : "Command revoked; RPC-chain exit is unproven")
+                        .build();
+            } else if (!request.getCommandId().isBlank() && isDsMutation(request.getOperation())) {
+                AtomicBoolean failedMigrationExited = new AtomicBoolean();
+                reply = commandJournal.execute(commandIdentity(request),
+                        () -> executeDsOperation(request, context, () -> failedMigrationExited.set(true)),
+                        result -> result != null && switch (result.getResult()) {
+                            case SCHEMA_INITIALIZED, SCHEMA_MIGRATED, NODE_PREPARED, NODE_RESTORED -> true;
+                            case INDETERMINATE -> failedMigrationExited.get();
+                            default -> false;
+                        });
+            } else {
+                reply = executeDsOperation(request, context, () -> {
+                });
+            }
+        } catch (ServiceNodeDeployment.RejectedException | DsCommandExecutionJournal.RejectedException e) {
+            reply = DsUpgradeReply.newBuilder().setUpgradeId(request.getUpgradeId())
+                    .setTargetPackageSha256(request.getTargetPackageSha256())
+                    .setResult(DsUpgradeResult.REJECTED).setDetail(e.getMessage()).build();
+        } catch (Exception e) {
+            log.error("DolphinScheduler upgrade RPC failed ({})", e.getClass().getSimpleName());
+            reply = DsUpgradeReply.newBuilder()
+                    .setUpgradeId(request == null ? "" : request.getUpgradeId())
+                    .setResult(DsUpgradeResult.INDETERMINATE)
+                    .setDetail("DolphinScheduler upgrade operation result is uncertain")
+                    .build();
+        }
+        obs.onNext(reply.toBuilder().setCommandId(request.getCommandId()).build());
+        obs.onCompleted();
+    }
+
+    private static DsCommandIdentity commandIdentity(DsUpgradeRequest request) {
+        return new DsCommandIdentity(request.getClusterId(), request.getServiceInstanceId(),
+                request.getUpgradeId(), request.getCommandId());
+    }
+
+    private static boolean isDsMutation(DsUpgradeOperation operation) {
+        return operation == DsUpgradeOperation.MIGRATE_SCHEMA || operation == DsUpgradeOperation.INITIALIZE_SCHEMA
+                || operation == DsUpgradeOperation.PREPARE_NODE || operation == DsUpgradeOperation.RESTORE_NODE;
+    }
+
+    private DsUpgradeReply executeDsOperation(DsUpgradeRequest request, Context context,
+                                              Runnable onFailedMigrationExit) throws Exception {
+        return switch (request.getOperation()) {
+            case PREPARE_NODE, RESTORE_NODE, INSPECT_NODE -> serviceNodeDeployment.execute(request, log, context::isCancelled);
+            case INITIALIZE_SCHEMA, MIGRATE_SCHEMA -> serviceNodeDeployment.withInspectionSource(request,
+                    resolved -> dsSchemaMigration.execute(resolved, log, context::isCancelled, onFailedMigrationExit));
+            case INSPECT_SCHEMA, VERIFY_MIGRATION_QUIESCENCE -> serviceNodeDeployment.withInspectionSource(request,
+                    resolved -> dsSchemaMigration.execute(resolved, log, context::isCancelled));
+            default -> dsSchemaMigration.execute(request, log, context::isCancelled);
+        };
     }
 
     // ─── Phase 3: UnixGroup ───────────────────────────────────────────────────
@@ -459,10 +601,28 @@ public class WorkerCommandGrpcService extends WorkerCommandServiceGrpc.WorkerCom
 
     // ─── private helpers ──────────────────────────────────────────────────────
 
+    private Callable<ExecResult> cancellableUpgradeAction(String upgradeId, String serviceName, Integer clusterId,
+                                                          DsCommandIdentity identity, Callable<ExecResult> action) {
+        if (StrUtil.isBlank(upgradeId) && !"DS".equalsIgnoreCase(serviceName) && identity == null) {
+            return action;
+        }
+        Context context = Context.current();
+        return () -> {
+            if (context.isCancelled()) {
+                return ExecResult.error("升级角色请求在获取节点锁后已取消");
+            }
+            if (identity == null) {
+                return action.call();
+            }
+            if (StrUtil.isBlank(serviceName) || !Objects.equals(clusterId, identity.clusterId())) {
+                throw new IllegalArgumentException("Command fence identity does not match the role request");
+            }
+            return commandJournal.execute(identity, action, result -> result != null && result.isSuccess());
+        };
+    }
+
     private static ExecResult doInstall(InstallServiceRoleCommand command, Logger taskLog) {
         taskLog.info("开始安装软件包{}", command.getPackageName());
-        String normalPkgDir = PkgInstallPathUtils.getInstallHomeName(command);
-        command.setNormalPkgDir(normalPkgDir);
         InstallServiceHandler serviceHandler = getInstallHandler(command);
         ExecResult installResult = serviceHandler.install(command);
         if (installResult.getExecResult()) {

@@ -22,13 +22,12 @@
 
 package com.datasophon.api.master;
 
-import com.datasophon.api.load.Application;
 import com.datasophon.api.master.service.ClusterStatusService;
 import com.datasophon.api.master.service.HostCheckService;
+import com.datasophon.api.master.service.ServiceRoleStatusCheckService;
 import com.datasophon.api.service.ClusterServiceRoleInstanceService;
 import com.datasophon.api.strategy.ServiceRoleStrategy;
 import com.datasophon.api.strategy.ServiceRoleStrategyContext;
-import com.datasophon.api.utils.CheckUtils;
 import com.datasophon.common.model.HostInfo;
 import com.datasophon.dao.entity.ClusterServiceRoleInstanceEntity;
 
@@ -42,6 +41,7 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.stream.Collectors;
 
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
@@ -67,13 +67,19 @@ public class MasterScheduledService {
 
     private final HostCheckService hostCheckService;
     private final ClusterStatusService clusterStatusService;
+    private final ClusterServiceRoleInstanceService roleInstanceService;
+    private final ServiceRoleStatusCheckService serviceRoleStatusCheckService;
     private final Executor masterExecutor;
 
     public MasterScheduledService(HostCheckService hostCheckService,
                                   ClusterStatusService clusterStatusService,
+                                  @Lazy ClusterServiceRoleInstanceService roleInstanceService,
+                                  ServiceRoleStatusCheckService serviceRoleStatusCheckService,
                                   @Qualifier("masterExecutor") Executor masterExecutor) {
         this.hostCheckService = hostCheckService;
         this.clusterStatusService = clusterStatusService;
+        this.roleInstanceService = roleInstanceService;
+        this.serviceRoleStatusCheckService = serviceRoleStatusCheckService;
         this.masterExecutor = masterExecutor;
     }
 
@@ -102,8 +108,6 @@ public class MasterScheduledService {
     public void checkServiceRoles() {
         log.debug("Scheduled: start service role check");
         try {
-            ClusterServiceRoleInstanceService roleInstanceService =
-                    Application.getBean(ClusterServiceRoleInstanceService.class);
             List<ClusterServiceRoleInstanceEntity> list =
                     roleInstanceService.list(new QueryWrapper<>());
             Map<String, ClusterServiceRoleInstanceEntity> map = list.stream()
@@ -119,10 +123,10 @@ public class MasterScheduledService {
                     try {
                         ServiceRoleStrategy handler = ServiceRoleStrategyContext.getServiceRoleHandler(
                                 roleInstanceEntity.getServiceRoleName());
-                        if (Objects.nonNull(handler)) {
+                        if (Objects.nonNull(handler) && handler.hasCustomRoleCheck()) {
                             handler.handlerServiceRoleCheck(roleInstanceEntity, map);
                         } else {
-                            CheckUtils.handlerServiceRoleStatusRunnerCheck(roleInstanceEntity, map);
+                            serviceRoleStatusCheckService.checkStatusRunner(roleInstanceEntity);
                         }
                     } catch (Throwable t) {
                         log.error("Service role check failed for {} on {}: {}",

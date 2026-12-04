@@ -13,35 +13,41 @@ import com.datasophon.worker.hook.HookContext;
 import com.datasophon.worker.utils.TaskConstants;
 
 import java.io.File;
+import java.io.FileNotFoundException;
 import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
-
-import lombok.Data;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import cn.hutool.core.bean.BeanUtil;
 import cn.hutool.core.bean.copier.CopyOptions;
+import lombok.Data;
 
 @Data
 public class DownloadStrategy implements HookAction {
-    
+
     public static final String DOWNLOAD_TYPE = "download";
-    
+
     private String from;
-    
+
     private String to;
-    
+
     private String md5;
-    
+
+    private void download(MetaStorage storage, ServiceMetaItem item, Path target) throws java.io.IOException {
+        try (OutputStream out = Files.newOutputStream(target)) {
+            storage.downResource(item, from, () -> out);
+        }
+    }
+
     @Override
     public String getType() {
         return DOWNLOAD_TYPE;
     }
-    
+
     @Override
     public ExecResult invoke(HookContext context) {
         BeanUtil.fillBeanWithMap(context.getParams(), this, CopyOptions.create().ignoreError());
@@ -49,30 +55,43 @@ public class DownloadStrategy implements HookAction {
                 TaskConstants.createLoggerName(context.getServiceName(), context.getServiceRoleName(), getClass()));
         String basePath = PkgInstallPathUtils.getInstallHome(context);
         String frameCode = context.getGlobalVariables().get("${__frameCode__}");
-        
+
         logger.info("开始执行资源策略:{}...", DOWNLOAD_TYPE);
         File file = new File(basePath + Constants.SLASH + to);
         if (file.exists() && FileUtils.md5(file).equals(md5)) {
             logger.info("资源 {} 已经存在, 无需下载", to);
             return ExecResult.success();
         }
-        
+
         logger.info("start to download resource : {}", from);
         Path target = file.toPath();
         Path tempFile = null;
         try {
             Files.createDirectories(target.getParent());
             tempFile = Files.createTempFile(target.getParent(), target.getFileName() + ".", ".tmp");
-            
+
             ServiceMetaItem item = new ServiceMetaItem();
             item.setFramework(frameCode);
             item.setServiceName(context.getServiceName());
             item.setType(MetaStorage.PHYSICAL);
-            MetaStorage metaStorage = StorageUtils.getMetaStorage();
-            try (OutputStream out = Files.newOutputStream(tempFile)) {
-                metaStorage.downResource(item, from, () -> out);
+            String metaPath = ServiceMetaItem.normalizeVersionPath(context.getMetaPath());
+            if (!metaPath.isEmpty() && md5 == null) {
+                return ExecResult.error("版本化资源缺少 MD5: " + from);
             }
-            
+            MetaStorage metaStorage = StorageUtils.getMetaStorage();
+            if (!metaPath.isEmpty()) {
+                item.setVersionPath(metaPath);
+            }
+            try {
+                download(metaStorage, item, tempFile);
+            } catch (FileNotFoundException missingVersionResource) {
+                if (metaPath.isEmpty()) {
+                    throw missingVersionResource;
+                }
+                item.setVersionPath(null);
+                download(metaStorage, item, tempFile);
+            }
+
             String actualMd5 = FileUtils.md5(tempFile.toFile());
             if (md5 == null) {
                 logger.warn("资源 {} 未配置 md5，跳过完整性校验", to);

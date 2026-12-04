@@ -36,7 +36,6 @@ import com.datasophon.api.service.instance.K8sServiceInstanceService;
 import com.datasophon.api.service.instance.K8sServiceInstanceValuesService;
 import com.datasophon.api.service.k8s.K8sService;
 import com.datasophon.api.utils.ServiceConfigUtils;
-import com.datasophon.api.utils.ServiceLifecycleUtils;
 import com.datasophon.api.vo.k8s.K8sConnectionResult;
 import com.datasophon.common.Constants;
 import com.datasophon.common.model.Generators;
@@ -58,6 +57,7 @@ import java.util.concurrent.ConcurrentHashMap;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 
@@ -86,6 +86,7 @@ public class ClusterDeleteService {
     private final K8sService k8sService;
     private final ClusterVariableService clusterVariableService;
     private final OtelDorisReaderFactory otelDorisReaderFactory;
+    private final ServiceRoleConfigDispatcher serviceRoleConfigDispatcher;
 
     public ClusterDeleteService(ClusterInfoService clusterInfoService,
                                 ClusterServiceRoleInstanceService roleInstanceService,
@@ -99,6 +100,26 @@ public class ClusterDeleteService {
                                 K8sService k8sService,
                                 ClusterVariableService clusterVariableService,
                                 OtelDorisReaderFactory otelDorisReaderFactory) {
+        this(clusterInfoService, roleInstanceService, roleGroupConfigService, serviceInstanceService,
+                hostService, k8sClusterConfigService, k8sServiceInstanceService,
+                k8sServiceInstanceValuesService, k8sClusterNamespaceService, k8sService,
+                clusterVariableService, otelDorisReaderFactory, null);
+    }
+
+    @Autowired
+    public ClusterDeleteService(ClusterInfoService clusterInfoService,
+                                ClusterServiceRoleInstanceService roleInstanceService,
+                                ClusterServiceRoleGroupConfigService roleGroupConfigService,
+                                ClusterServiceInstanceService serviceInstanceService,
+                                ClusterHostService hostService,
+                                K8sClusterConfigService k8sClusterConfigService,
+                                K8sServiceInstanceService k8sServiceInstanceService,
+                                K8sServiceInstanceValuesService k8sServiceInstanceValuesService,
+                                K8sClusterNamespaceService k8sClusterNamespaceService,
+                                K8sService k8sService,
+                                ClusterVariableService clusterVariableService,
+                                OtelDorisReaderFactory otelDorisReaderFactory,
+                                ServiceRoleConfigDispatcher serviceRoleConfigDispatcher) {
         this.clusterInfoService = clusterInfoService;
         this.roleInstanceService = roleInstanceService;
         this.roleGroupConfigService = roleGroupConfigService;
@@ -111,6 +132,7 @@ public class ClusterDeleteService {
         this.k8sService = k8sService;
         this.clusterVariableService = clusterVariableService;
         this.otelDorisReaderFactory = otelDorisReaderFactory;
+        this.serviceRoleConfigDispatcher = serviceRoleConfigDispatcher;
     }
 
     /**
@@ -226,7 +248,7 @@ public class ClusterDeleteService {
         String hostname = roleInstance.getHostname();
         try {
             logger.info("start to uninstall {} in host {}", roleName, hostname);
-            ExecResult execResult = ServiceLifecycleUtils.configServiceRoleInstance(clusterInfo, configFileMap, roleInstance);
+            ExecResult execResult = serviceRoleConfigDispatcher.configServiceRoleInstance(clusterInfo, configFileMap, roleInstance);
             boolean success = Objects.nonNull(execResult) && execResult.getExecResult();
             if (success) {
                 logger.info("{} uninstall success in {}", roleName, hostname);

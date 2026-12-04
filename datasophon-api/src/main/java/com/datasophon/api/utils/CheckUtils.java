@@ -23,33 +23,16 @@
 package com.datasophon.api.utils;
 
 import com.datasophon.api.enums.Status;
-import com.datasophon.api.grpc.WorkerCommandClient;
-import com.datasophon.api.load.Application;
-import com.datasophon.api.load.ServiceInfoMap;
-import com.datasophon.api.load.ServiceRoleMap;
 import com.datasophon.common.Constants;
-import com.datasophon.common.model.ServiceInfo;
-import com.datasophon.common.model.ServiceRoleInfo;
-import com.datasophon.common.utils.ExecResult;
-import com.datasophon.common.utils.PkgInstallPathUtils;
-import com.datasophon.dao.entity.ClusterInfoEntity;
-import com.datasophon.dao.entity.ClusterServiceRoleInstanceEntity;
-import com.datasophon.dao.enums.AlertLevel;
 
 import org.apache.commons.lang3.StringUtils;
 
 import java.text.MessageFormat;
-import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.regex.Pattern;
 
-import cn.hutool.core.util.StrUtil;
-
 public class CheckUtils {
-
-    /** 巡检 statusRunner 的 gRPC deadline（秒）：周期性检测无需默认 90s，收紧避免慢 Worker 长时间占用线程。 */
-    private static final long STATUS_CHECK_DEADLINE_SECONDS = 30;
 
     private CheckUtils() {
         throw new IllegalStateException("CheckUtils class");
@@ -147,49 +130,5 @@ public class CheckUtils {
         }
 
         return pattern.matcher(str).matches();
-    }
-
-    /**
-     * statusRunner检测状态
-     */
-    public static void handlerServiceRoleStatusRunnerCheck(ClusterServiceRoleInstanceEntity roleInstanceEntity,
-                                                           Map<String, ClusterServiceRoleInstanceEntity> map) {
-        Integer clusterId = roleInstanceEntity.getClusterId();
-
-        ClusterInfoEntity cluster = ServiceConfigUtils.getClusterInfo(clusterId);
-        String frameCode = cluster.getClusterFrame();
-
-        String key = frameCode + Constants.UNDERLINE + roleInstanceEntity.getServiceName() + Constants.UNDERLINE
-                + roleInstanceEntity.getServiceRoleName();
-        ServiceRoleInfo serviceRoleInfo = ServiceRoleMap.get(key);
-        ServiceInfo serviceInfo =
-                ServiceInfoMap.get(frameCode + Constants.UNDERLINE + roleInstanceEntity.getServiceName());
-
-        if (serviceRoleInfo.getStatusRunner() == null
-                || StrUtil.isBlank(serviceRoleInfo.getStatusRunner().getProgram())) {
-            // 不写则不执行检测命令
-            return;
-        }
-
-        String linkDirName = PkgInstallPathUtils.getLinkDirName(serviceRoleInfo);
-        ArrayList<String> commandList = new ArrayList<>();
-        commandList.add(linkDirName + Constants.SLASH + serviceRoleInfo.getStatusRunner().getProgram());
-        commandList.addAll(serviceRoleInfo.getStatusRunner().getArgs());
-        try {
-            WorkerCommandClient workerCommandClient =
-                    Application.getBean(WorkerCommandClient.class);
-            ExecResult execResult = workerCommandClient.executeCmd(
-                    roleInstanceEntity.getHostname(), commandList, STATUS_CHECK_DEADLINE_SECONDS);
-            if (execResult.getExecResult()) {
-                ServiceAlertUtils.recoverAlert(roleInstanceEntity);
-            } else {
-                String alertTargetName = roleInstanceEntity.getServiceRoleName() + " Survive";
-                ServiceAlertUtils.saveAlert(roleInstanceEntity, alertTargetName, AlertLevel.EXCEPTION, "restart");
-            }
-        } catch (Exception e) {
-            // save alert
-            String alertTargetName = roleInstanceEntity.getServiceRoleName() + " Survive";
-            ServiceAlertUtils.saveAlert(roleInstanceEntity, alertTargetName, AlertLevel.EXCEPTION, "restart");
-        }
     }
 }

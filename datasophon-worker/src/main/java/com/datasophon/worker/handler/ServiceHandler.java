@@ -23,6 +23,7 @@
 package com.datasophon.worker.handler;
 
 import com.datasophon.common.Constants;
+import com.datasophon.common.command.BaseCommand;
 import com.datasophon.common.command.ServiceRoleResource;
 import com.datasophon.common.model.RunAs;
 import com.datasophon.common.model.ServiceRoleRunner;
@@ -40,27 +41,27 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 
-import lombok.Data;
-
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import lombok.Data;
+
 @Data
 public class ServiceHandler {
-    
+
     private String serviceName;
-    
+
     private String serviceRoleName;
-    
+
     private Logger logger;
-    
+
     public ServiceHandler(String serviceName, String serviceRoleName) {
         this.serviceName = serviceName;
         this.serviceRoleName = serviceRoleName;
         String loggerName = TaskConstants.createLoggerName(serviceName, serviceRoleName, ServiceHandler.class);
         logger = LoggerFactory.getLogger(loggerName);
     }
-    
+
     public ExecResult start(ServiceRoleRunner startRunner, ServiceRoleRunner statusRunner, ServiceRoleResource resource,
                             RunAs runAs, boolean checkStatus) {
         logger.info("开始执行服务{} {}的启动命令", resource.getServiceName(), resource.getServiceRoleName());
@@ -72,10 +73,10 @@ public class ServiceHandler {
             execResult.setExecResult(true);
             return execResult;
         }
-        
+
         // start service
         ExecResult startResult = execRunner(startRunner, linkName, runAs);
-        
+
         // check start result
         if (startResult.getExecResult() && checkStatus) {
             int times = PropertyUtils.getInt("times");
@@ -90,7 +91,7 @@ public class ServiceHandler {
                     try {
                         Thread.sleep(5 * 1000);
                     } catch (InterruptedException ignored) {
-                        
+
                     }
                 }
                 count++;
@@ -100,14 +101,14 @@ public class ServiceHandler {
                 startResult.setExecResult(false);
             }
         }
-        
+
         return startResult;
     }
-    
+
     public ExecResult start(ServiceRoleRunner startRunner, ServiceRoleRunner statusRunner, ServiceRoleResource resource, RunAs runAs) {
         return start(startRunner, statusRunner, resource, runAs, true);
     }
-    
+
     public ExecResult stop(ServiceRoleRunner runner, ServiceRoleRunner statusRunner, ServiceRoleResource resource,
                            RunAs runAs) {
         String linkName = PkgInstallPathUtils.getLinkDirName(resource);
@@ -144,17 +145,25 @@ public class ServiceHandler {
         }
         return execResult;
     }
-    
+
     public ExecResult restart(ServiceRoleRunner runner, ServiceRoleResource resource) {
         ExecResult result = execRunner(runner, PkgInstallPathUtils.getLinkDirName(resource), null);
         return result;
     }
-    
+
     public ExecResult status(ServiceRoleRunner runner, ServiceRoleResource resource) {
-        ExecResult result = execRunner(runner, PkgInstallPathUtils.getLinkDirName(resource), null);
-        return result;
+        return execRunner(runner, resolveStatusWorkDir(resource), null);
     }
-    
+
+    public static String resolveStatusWorkDir(ServiceRoleResource resource) {
+        if (resource instanceof BaseCommand cmd
+                && (cmd.getDsCommandIdentity() != null || StringUtils.isNotBlank(cmd.getUpgradeId()))
+                && StringUtils.isNotBlank(resource.getDecompressPackageName())) {
+            return resource.getDecompressPackageName();
+        }
+        return PkgInstallPathUtils.getLinkDirName(resource);
+    }
+
     public ExecResult execRunner(ServiceRoleRunner runner, String installHome, RunAs runAs) {
         String shell = runner.getProgram();
         List<String> args = runner.getArgs();
@@ -196,5 +205,5 @@ public class ServiceHandler {
         return ShellUtils.execWithStatus(Constants.INSTALL_PATH + Constants.SLASH + installHome, command,
                 timeout, logger);
     }
-    
+
 }

@@ -32,6 +32,8 @@ import com.datasophon.common.command.remote.DelUnixGroupCommand;
 import com.datasophon.common.command.remote.DelUnixUserCommand;
 import com.datasophon.common.model.ConfigFileEntry;
 import com.datasophon.common.utils.ExecResult;
+import com.datasophon.grpc.api.DsUpgradeReply;
+import com.datasophon.grpc.api.DsUpgradeRequest;
 import com.datasophon.grpc.api.ExecResultPb;
 import com.datasophon.grpc.api.ExecuteCmdRequest;
 import com.datasophon.grpc.api.FileOperateRequest;
@@ -141,7 +143,11 @@ public class WorkerCommandClient {
                     .setConfigMapJson(configMapJson)
                     .build();
             return getStub(hostname)
-                    .withDeadlineAfter(180, TimeUnit.SECONDS)
+                    .withDeadlineAfter("DS".equalsIgnoreCase(cmd.getServiceName())
+                            && org.apache.commons.lang3.StringUtils.isNotBlank(cmd.getExpectedPackageSha256())
+                                    ? 900
+                                    : 180,
+                            TimeUnit.SECONDS)
                     .installServiceRole(req);
         });
     }
@@ -196,6 +202,24 @@ public class WorkerCommandClient {
         return callWorker(hostname, "serviceRoleStatus", () -> getStub(hostname)
                 .withDeadlineAfter(180, TimeUnit.SECONDS)
                 .serviceRoleStatus(buildServiceRoleRequest(cmd)));
+    }
+
+    /** 执行 DS schema/节点升级操作；RPC 失败必须由调用方作为结果不确定处理。 */
+    public DsUpgradeReply executeDsUpgrade(String hostname, DsUpgradeRequest request, long deadlineSeconds) {
+        return getStub(hostname)
+                .withDeadlineAfter(deadlineSeconds, TimeUnit.SECONDS)
+                .executeDsUpgrade(request);
+    }
+
+    public DsUpgradeReply inspectDsInstall(String hostname, GenerateServiceConfigCommand command) {
+        try {
+            ServiceRoleRequest request = ServiceRoleRequest.newBuilder().setServiceName(nullToEmpty(command.getServiceName()))
+                    .setServiceRoleName(nullToEmpty(command.getServiceRoleName())).setJsonPayload(objectMapper.writeValueAsString(command))
+                    .setConfigMapJson(objectMapper.writeValueAsString(ConfigFileEntry.fromMap(command.getCofigFileMap()))).build();
+            return getStub(hostname).withDeadlineAfter(30, TimeUnit.SECONDS).inspectDsInstall(request);
+        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+            throw new IllegalArgumentException("DS install admission configuration could not be serialized");
+        }
     }
 
     // ─── Phase 3 API ─────────────────────────────────────────────────────────

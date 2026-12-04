@@ -1,7 +1,14 @@
 import { history, useAccess, useIntl, useParams } from '@umijs/max';
 import type { TabsProps } from 'antd';
 import { Button, Dropdown, message, Popconfirm, Space, Spin, Tabs } from 'antd';
-import React, { useContext, useEffect, useMemo, useState } from 'react';
+import React, {
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { RESOURCE_TYPE_LABELS } from '@/constants/resourceType';
 import ClusterContext from '@/context/ClusterContext';
 import MonitorTab from '@/pages/Cluster/ObservabilityCollector/MonitorTab';
@@ -27,11 +34,13 @@ import {
 } from '@/services/service';
 import ApisixGatewayPanel from './ApisixGateway';
 import DorisActiveTask from './DorisActiveTask';
+import ServiceUpgradePanel from './ServiceUpgradePanel';
 import DsWorkflowPanel from './DsWorkflow';
 import InstanceTab from './Instance';
 import K8sResource from './K8sResource';
 import QueueTab from './Queue';
 import SeaTunnelJobs from './SeaTunnelJobs';
+import ServiceInfoHeader from './ServiceInfoHeader';
 import SettingTab from './Setting';
 import ImportedValuesViewer from './Setting/ImportedValuesViewer';
 
@@ -90,6 +99,22 @@ const ServiceInstance: React.FC = () => {
 
   const [loading, setLoading] = useState(true);
   const [deleting, setDeleting] = useState(false);
+  const serviceScope = useRef('');
+  serviceScope.current = `${numericClusterId}/${numericInstanceId}`;
+  const refreshServiceInfo = useCallback(async () => {
+    const scope = `${numericClusterId}/${numericInstanceId}`;
+    const results = await Promise.allSettled([
+      getServiceInstance(numericClusterId, numericInstanceId),
+      clusterCtx?.refreshServices?.(),
+    ]);
+    const detail = results[0];
+    if (detail.status === 'fulfilled' && detail.value.success) {
+      if (serviceScope.current === scope) setServiceInfo(detail.value.data);
+    } else {
+      throw new Error('服务详情刷新失败');
+    }
+    if (results[1].status === 'rejected') throw new Error('侧栏刷新失败');
+  }, [numericClusterId, numericInstanceId, clusterCtx?.refreshServices]);
 
   useEffect(() => {
     let cancelled = false;
@@ -160,6 +185,22 @@ const ServiceInstance: React.FC = () => {
     }
   };
 
+  const verifiedService =
+    serviceInfo?.id === numericInstanceId &&
+    serviceInfo.clusterId === numericClusterId
+      ? serviceInfo
+      : null;
+  const currentService =
+    verifiedService &&
+    ((clusterCtx?.clusterId === numericClusterId
+      ? clusterCtx.serviceList?.find(
+          (service) =>
+            service.id === numericInstanceId &&
+            service.clusterId === numericClusterId,
+        )
+      : undefined) ??
+      verifiedService);
+
   const tabBarExtraContent = useMemo(() => {
     const webUiButton = webUis?.length ? (
       <Dropdown
@@ -179,6 +220,12 @@ const ServiceInstance: React.FC = () => {
     return {
       right: (
         <Space>
+          {!isK8s && currentService && (
+            <ServiceUpgradePanel
+              service={currentService}
+              onRefresh={refreshServiceInfo}
+            />
+          )}
           {webUiButton}
           <Popconfirm
             title={`确认删除服务「${serviceInfo?.serviceName ?? ''}」？`}
@@ -192,7 +239,14 @@ const ServiceInstance: React.FC = () => {
         </Space>
       ),
     };
-  }, [webUis, serviceInfo, deleting, numericClusterId, numericInstanceId]);
+  }, [
+    webUis,
+    serviceInfo,
+    deleting,
+    isK8s,
+    currentService,
+    refreshServiceInfo,
+  ]);
 
   if (loading) {
     return (
@@ -436,12 +490,15 @@ const ServiceInstance: React.FC = () => {
     });
   }
   return (
-    <Tabs
-      key={`${numericInstanceId}-${serviceInfo?.serviceName ?? ''}`}
-      tabBarExtraContent={tabBarExtraContent}
-      defaultActiveKey={hasPrimaryMonitor ? 'monitor' : 'instance'}
-      items={items}
-    />
+    <>
+      {currentService && <ServiceInfoHeader service={currentService} />}
+      <Tabs
+        key={`${numericInstanceId}-${serviceInfo?.serviceName ?? ''}`}
+        tabBarExtraContent={tabBarExtraContent}
+        defaultActiveKey={hasPrimaryMonitor ? 'monitor' : 'instance'}
+        items={items}
+      />
+    </>
   );
 };
 

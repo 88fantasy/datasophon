@@ -18,6 +18,7 @@ interface ResponseStructure {
   data: unknown;
   errorCode?: number;
   errorMessage?: string;
+  msg?: string;
   showType?: ErrorShowType;
 }
 
@@ -31,12 +32,17 @@ export const errorConfig: RequestConfig = {
   errorConfig: {
     // 错误抛出
     errorThrower: (res) => {
-      const { success, data, errorCode, errorMessage, showType } =
+      const { success, data, errorCode, errorMessage, msg, showType } =
         res as unknown as ResponseStructure;
       if (!success) {
-        const error: any = new Error(errorMessage);
+        const error: any = new Error(errorMessage || msg);
         error.name = 'BizError';
-        error.info = { errorCode, errorMessage, showType, data };
+        error.info = {
+          errorCode,
+          errorMessage: errorMessage || msg,
+          showType,
+          data,
+        };
         throw error; // 抛出自制的错误
       }
     },

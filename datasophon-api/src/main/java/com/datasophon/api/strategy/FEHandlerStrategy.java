@@ -73,6 +73,11 @@ public class FEHandlerStrategy implements ServiceRoleStrategy {
     }
 
     @Override
+    public boolean hasCustomRoleCheck() {
+        return true;
+    }
+
+    @Override
     public void handlerServiceRoleCheck(ClusterServiceRoleInstanceEntity roleInstanceEntity,
                                         Map<String, ClusterServiceRoleInstanceEntity> map) {
         String feMaster = GlobalVariables.getValueByService(roleInstanceEntity.getClusterId(), roleInstanceEntity.getServiceName(), "feMaster");

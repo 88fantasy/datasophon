@@ -1,6 +1,6 @@
 import type { ProColumns } from '@ant-design/pro-components';
 import { PageContainer, ProTable } from '@ant-design/pro-components';
-import { useRequest } from '@umijs/max';
+import { useIntl, useRequest } from '@umijs/max';
 import { Empty, Modal, message, Popconfirm, Space, Spin, Tabs } from 'antd';
 import hljs from 'highlight.js/lib/core';
 import json from 'highlight.js/lib/languages/json';
@@ -36,6 +36,7 @@ const INITIAL_DDL_MODAL: DdlModalState = {
 };
 
 const FrameManage: React.FC = () => {
+  const intl = useIntl();
   const {
     data: frames = [],
     refresh,
@@ -52,7 +53,9 @@ const FrameManage: React.FC = () => {
     setDdlModal({
       open: true,
       serviceId: record.id,
-      serviceName: record.serviceName,
+      serviceName: [record.serviceName, record.serviceVersion]
+        .filter(Boolean)
+        .join(' '),
       content: '',
       loading: true,
       saving: false,
@@ -93,6 +96,13 @@ const FrameManage: React.FC = () => {
     { dataIndex: 'index', title: '序号', valueType: 'indexBorder', width: 48 },
     { title: '服务', dataIndex: 'serviceName', ellipsis: true },
     { title: '版本', dataIndex: 'serviceVersion', ellipsis: true, width: 120 },
+    {
+      title: intl.formatMessage({ id: 'pages.frame.metaPath' }),
+      dataIndex: 'metaPath',
+      ellipsis: true,
+      render: (_, row) =>
+        row.metaPath || intl.formatMessage({ id: 'pages.frame.flatMetaPath' }),
+    },
     { title: '描述', dataIndex: 'serviceDesc', ellipsis: true },
     {
       title: '操作',
@@ -101,7 +111,13 @@ const FrameManage: React.FC = () => {
       render: (_, record) => (
         <Space>
           <Popconfirm
-            title={`确认删除服务「${record.serviceName}」?`}
+            title={intl.formatMessage(
+              { id: 'pages.frame.deletePhysicalVersion' },
+              {
+                service: record.serviceName,
+                version: record.serviceVersion ?? '',
+              },
+            )}
             onConfirm={async () => {
               await deleteFrameService(record.id);
               message.success('删除成功');

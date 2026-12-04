@@ -24,9 +24,9 @@ public class OtelcolTemplateTest {
 
     private Configuration buildCfg() throws Exception {
         Configuration cfg = new Configuration(Configuration.VERSION_2_3_30);
-        // 模板已随迁移搬到 package/raw/meta/datacluster-physical/OTELCOLLECTOR/templates/
+        // 模板已随迁移搬到 package/raw/meta/datacluster-physical/OTELCOLLECTOR/0.156.0/templates/
         cfg.setTemplateLoader(new FileTemplateLoader(
-                Path.of("..", "package", "raw", "meta", "datacluster-physical", "OTELCOLLECTOR", "templates").toFile()));
+                Path.of("..", "package", "raw", "meta", "datacluster-physical", "OTELCOLLECTOR", "0.156.0", "templates").toFile()));
         cfg.setDefaultEncoding("UTF-8");
         cfg.setTemplateExceptionHandler(TemplateExceptionHandler.RETHROW_HANDLER);
         return cfg;
@@ -261,7 +261,7 @@ public class OtelcolTemplateTest {
     public void carbonReceiverPortDefaultMatchesSparkGraphiteSinkPortDefault() throws Exception {
         ObjectMapper mapper = new ObjectMapper();
         File otelcolDdl = Path.of("..", "package", "raw", "meta", "datacluster-physical",
-                "OTELCOLLECTOR", "service_ddl.json").toFile();
+                "OTELCOLLECTOR", "0.156.0", "service_ddl.json").toFile();
         File sparkDdl = Path.of("..", "package", "raw", "meta", "datacluster-physical",
                 "SPARK3", "service_ddl.json").toFile();
 

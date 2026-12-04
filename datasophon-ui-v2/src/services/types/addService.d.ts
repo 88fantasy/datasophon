@@ -5,6 +5,13 @@ declare namespace DATASOPHON {
     contentDecodePasswd: string;
   }
 
+  interface FrameServiceVersionOption {
+    frameServiceId: number;
+    serviceVersion: string;
+    serviceDesc?: string;
+    isLatest: boolean;
+  }
+
   /** 框架服务（FrameServiceEntity），list-newest 返回 */
   interface FrameService {
     id: number;
@@ -12,6 +19,7 @@ declare namespace DATASOPHON {
     label?: string;
     serviceVersion?: string;
     serviceDesc?: string;
+    availableVersions?: FrameServiceVersionOption[];
     frameCode?: string;
     /** 是否已安装到集群 */
     installed?: boolean;

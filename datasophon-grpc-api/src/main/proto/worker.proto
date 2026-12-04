@@ -43,6 +43,10 @@ service WorkerCommandService {
     rpc StopServiceRole      (ServiceRoleRequest) returns (ExecResultPb);
     rpc RestartServiceRole   (ServiceRoleRequest) returns (ExecResultPb);
     rpc ServiceRoleStatus    (ServiceRoleRequest) returns (ExecResultPb);
+    // 物理 DS 服务级生命周期，由 Master API 编排。
+    rpc ExecuteDsUpgrade (DsUpgradeRequest) returns (DsUpgradeReply);
+    // Read-only admission using the same resolved configuration payload as ConfigureServiceRole.
+    rpc InspectDsInstall (ServiceRoleRequest) returns (DsUpgradeReply);
     // Phase 3
     rpc CreateUnixGroup     (UnixGroupRequest)    returns (ExecResultPb);
     rpc DeleteUnixGroup     (UnixGroupRequest)    returns (ExecResultPb);
@@ -86,6 +90,93 @@ message ServiceRoleRequest {
     string service_role_name = 2;
     string json_payload      = 3;
     string config_map_json   = 4;
+}
+
+enum DsUpgradeOperation {
+    DS_UPGRADE_OPERATION_UNSPECIFIED = 0;
+    INSPECT_SCHEMA = 1;
+    INITIALIZE_SCHEMA = 2;
+    MIGRATE_SCHEMA = 3;
+    VERIFY_SCHEMA = 4;
+    PREPARE_NODE = 5;
+    RESTORE_NODE = 6;
+    VERIFY_MIGRATION_QUIESCENCE = 7;
+    // Persists revocation before checking RPC-chain exit. Process/schema quiescence is separate.
+    REVOKE_COMMAND = 8;
+    // Durable enrollment must precede tagged mutations and any reconciliation proof.
+    OPEN_COMMAND = 9;
+    INSPECT_NODE = 10;
+}
+
+// Node kind is explicit for new API callers; unspecified only supports legacy existing nodes.
+enum DsNodeKind {
+    DS_NODE_KIND_UNSPECIFIED = 0;
+    EXISTING = 1;
+    ADDED = 2;
+}
+
+message DsSourceVersionRange {
+    string minimum_inclusive = 1;
+    string maximum_exclusive = 2;
+    string reason = 3;
+}
+
+// All directory and link names are single components below the Worker install root.
+// Database credentials are resolved locally from the effective DS environment.
+message DsUpgradeRequest {
+    DsUpgradeOperation operation = 1;
+    string upgrade_id = 2;
+    int32 cluster_id = 3;
+    int32 service_instance_id = 4;
+    string current_install_dir = 5;
+    string target_install_dir = 6;
+    string stable_link = 7;
+    string source_program_version = 8;
+    string source_schema_version = 9;
+    string target_version = 10;
+    string target_package = 11;
+    string target_package_sha256 = 12;
+    string expected_schema_fingerprint = 13;
+    string minimum_source_version = 14;
+    repeated DsSourceVersionRange blocked_source_ranges = 15;
+    // ADDED requires no original directory and an absent target directory and stable link.
+    DsNodeKind node_kind = 16;
+    // Required for quiescence checks: absent mutation receipts are safe only before dispatch.
+    optional bool schema_mutation_dispatched = 17;
+    // Required for the v1 durable command fence; absent means legacy, with no reconciliation proof.
+    string command_id = 18;
+    // Generic physical service name; empty defaults to "DS" for backward compatibility.
+    string service_name = 19;
+}
+
+enum DsUpgradeResult {
+    DS_UPGRADE_RESULT_UNSPECIFIED = 0;
+    SCHEMA_EMPTY = 1;
+    SCHEMA_VERSION_READ = 2;
+    SCHEMA_INITIALIZED = 3;
+    SCHEMA_MIGRATED = 4;
+    SCHEMA_VERIFIED = 5;
+    NODE_PREPARED = 6;
+    NODE_RESTORED = 7;
+    REJECTED = 8;
+    INDETERMINATE = 9;
+    MIGRATION_QUIESCENT = 10;
+    COMMAND_REVOKED_QUIESCENT = 11;
+    COMMAND_FENCE_READY = 12;
+    NODE_UNTOUCHED = 13;
+}
+
+message DsUpgradeReply {
+    DsUpgradeResult result = 1;
+    string upgrade_id = 2;
+    string schema_version = 3;
+    string schema_fingerprint = 4;
+    string target_package_sha256 = 5;
+    string detail = 6;
+    DsNodeKind node_kind = 7;
+    // Original directory/link state read back from the durable Worker node journal.
+    string node_state_json = 8;
+    string command_id = 9;
 }
 
 // Phase 3: Unix 用户/组管理

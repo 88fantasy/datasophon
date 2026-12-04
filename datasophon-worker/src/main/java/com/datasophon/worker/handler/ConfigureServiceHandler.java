@@ -172,10 +172,10 @@ public class ConfigureServiceHandler {
                         // 3rd app, load ext templates
                         logger.info("Add ext app template path: {} to loader path.", extTemplateDir.getAbsolutePath());
                         FreemakerUtils.generateConfigFile(generators, configs, pkgInstallHome, extTemplateDir.getAbsolutePath(),
-                                command.getFrameCode(), srvRoleResource.getServiceName());
+                                command.getFrameCode(), srvRoleResource.getServiceName(), command.getMetaPath());
                     } else {
                         FreemakerUtils.generateConfigFile(generators, configs, pkgInstallHome, null,
-                                command.getFrameCode(), srvRoleResource.getServiceName());
+                                command.getFrameCode(), srvRoleResource.getServiceName(), command.getMetaPath());
                     }
                 } else if (!generators.getFilename().endsWith(SH)) {
                     String packagePath = Constants.INSTALL_PATH + Constants.SLASH + pkgInstallHome + Constants.SLASH;

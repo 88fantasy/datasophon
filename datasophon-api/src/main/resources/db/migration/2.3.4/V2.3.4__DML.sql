@@ -1,0 +1,1 @@
+-- Existing attempts retain unconfirmed backup status; no inferred confirmation.

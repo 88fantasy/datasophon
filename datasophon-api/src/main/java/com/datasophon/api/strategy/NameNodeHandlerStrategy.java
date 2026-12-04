@@ -107,6 +107,11 @@ public class NameNodeHandlerStrategy extends ServiceHandlerAbstract implements S
     }
 
     @Override
+    public boolean hasCustomRoleCheck() {
+        return true;
+    }
+
+    @Override
     public void handlerServiceRoleCheck(
                                         ClusterServiceRoleInstanceEntity roleInstanceEntity,
                                         Map<String, ClusterServiceRoleInstanceEntity> map) {

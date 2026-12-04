@@ -46,11 +46,15 @@ public class ServiceUpgradeHandler extends ServiceHandler {
                 serviceRoleInfo.getName(), packageName);
 
         InstallServiceRoleCommand installServiceRoleCommand = new InstallServiceRoleCommand();
+        installServiceRoleCommand.setClusterId(serviceRoleInfo.getClusterId());
         installServiceRoleCommand.setFrameCode(serviceRoleInfo.getFrameCode());
+        installServiceRoleCommand.setMetaPath(serviceRoleInfo.getMetaPath());
         installServiceRoleCommand.setServiceName(serviceRoleInfo.getParentName());
         installServiceRoleCommand.setServiceRoleName(serviceRoleInfo.getName());
         installServiceRoleCommand.setServiceRoleType(serviceRoleInfo.getRoleType());
         installServiceRoleCommand.setPackageName(packageName);
+        installServiceRoleCommand.setUpgradeId(serviceRoleInfo.getUpgradeId());
+        installServiceRoleCommand.setExpectedPackageSha256(serviceRoleInfo.getExpectedPackageSha256());
         installServiceRoleCommand.setDecompressPackageName(resolveDecompressPackageName(serviceRoleInfo, hostEntity.getCpuArchitecture()));
         installServiceRoleCommand.setCreateDecompressDir(serviceRoleInfo.getCreateDecompressDir());
         installServiceRoleCommand.setRunAs(serviceRoleInfo.getRunAs());
@@ -82,6 +86,7 @@ public class ServiceUpgradeHandler extends ServiceHandler {
                 }
             });
         }
+        variables.put("${__metaPath__}", java.util.Objects.toString(roleInfo.getMetaPath(), ""));
         return variables;
     }
 }

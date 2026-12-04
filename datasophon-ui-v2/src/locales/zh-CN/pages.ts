@@ -1,4 +1,11 @@
 export default {
+  'pages.addService.version': '版本',
+  'pages.addService.selectVersion': '选择 {service} 的版本',
+  'pages.addService.configUnavailable': '服务配置尚未加载，请留在当前步骤重试',
+  'pages.frame.metaPath': '元数据路径',
+  'pages.frame.flatMetaPath': '服务根目录',
+  'pages.frame.deletePhysicalVersion': '确认删除服务「{service} {version}」？',
+
   'pages.layouts.userLayout.title': '大数据集群自动化部署与运维管理平台',
   'pages.login.accountLogin.tab': '账户密码登录',
   'pages.login.accountLogin.errorMessage': '用户名或密码错误',

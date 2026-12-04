@@ -46,6 +46,7 @@ import com.datasophon.dao.entity.FrameServiceEntity;
 import com.datasophon.dao.entity.FrameServiceRoleEntity;
 import com.datasophon.dao.entity.frame.FrameK8sServiceEntity;
 import com.datasophon.dao.enums.NeedRestart;
+import com.datasophon.dao.mapper.FrameServiceMapper;
 
 import org.apache.commons.lang3.StringUtils;
 
@@ -163,7 +164,16 @@ public class DdlMetaServiceImpl implements DdlMetaService {
     }
 
     @Override
+    @Transactional
     public FrameServiceEntity loadServicePhysicalDdl(List<ClusterInfoEntity> clusters, FrameInfoEntity frameInfo, String serviceName, String serviceDdl) {
+        return loadServicePhysicalDdl(clusters, frameInfo, serviceName, serviceDdl, "");
+    }
+
+    @Override
+    @Transactional
+    public FrameServiceEntity loadServicePhysicalDdl(List<ClusterInfoEntity> clusters, FrameInfoEntity frameInfo,
+                                                     String serviceName, String serviceDdl, String metaPath) {
+        String normalizedPath = ServiceMetaItem.normalizeVersionPath(metaPath);
         ServiceInfo serviceInfo = JSONObject.parseObject(serviceDdl, new TypeReference<ServiceInfo>() {
         });
 
@@ -193,6 +203,19 @@ public class DdlMetaServiceImpl implements DdlMetaService {
         }
         log.info("arch:{}", serviceInfo.getArch());
 
+        String serviceInfoMd5 = SecureUtil.md5(serviceDdl);
+        FrameServiceEntity existing = frameServiceService.getServiceByFrameIdAndServiceNameAndVersion(
+                frameInfo.getId(), serviceName, serviceInfo.getVersion());
+        boolean pinned = false;
+        if (existing != null) {
+            existing = frameServiceService.lockDefinition(existing.getId());
+            pinned = frameServiceService.isReferencedByActiveUpgrade(existing.getId());
+            if (pinned && (!Objects.equals(existing.getServiceJsonMd5(), serviceInfoMd5)
+                    || (StringUtils.isNotEmpty(existing.getMetaPath()) && !existing.getMetaPath().equals(normalizedPath)))) {
+                throw new BusinessHintException("服务定义已被活动升级固定，拒绝覆盖。");
+            }
+        }
+
         // save service config
         List<ServiceConfig> allParameters = serviceInfo.getParameters();
         Map<String, ServiceConfig> map = allParameters.stream().collect(
@@ -201,26 +224,55 @@ public class DdlMetaServiceImpl implements DdlMetaService {
                         serviceConfig -> serviceConfig,
                         (v1, v2) -> v1));
         Map<Generators, List<ServiceConfig>> configFileMap = buildConfigFileMap(serviceInfo, map);
+        boolean latestVersion = isLatestVersionForFrame(frameInfo.getFrameCode(), serviceName, serviceInfo.getVersion());
         String representativeDcp = representativeDecompressPackageName(serviceInfo);
-        PackageUtils.putServicePackageName(frameInfo.getFrameCode(), serviceName, representativeDcp);
-        putServiceHomeToVariable(frameInfo.getFrameCode(), clusters, serviceName, representativeDcp);
+        if (latestVersion) {
+            PackageUtils.putServicePackageName(frameInfo.getFrameCode(), serviceName, representativeDcp);
+        }
+        putServiceHomeToVariable(frameInfo.getFrameCode(), clusters, serviceName, representativeDcp, latestVersion);
 
         // save service and service config
-        FrameServiceEntity serviceEntity = saveFrameService(frameInfo, serviceName, serviceDdl, serviceInfo, configFileMap);
+        FrameServiceEntity serviceEntity = saveFrameService(frameInfo, serviceName, serviceDdl, serviceInfo,
+                serviceInfoMd5, configFileMap, existing, pinned, latestVersion, normalizedPath);
         // save frame service role
-        saveFrameServiceRole(frameInfo.getFrameCode(), serviceName, serviceInfo, serviceEntity);
+        saveFrameServiceRole(frameInfo.getFrameCode(), serviceName, serviceInfo, serviceEntity, pinned, latestVersion);
         return serviceEntity;
+    }
+
+    private boolean isLatestVersionForFrame(String frameCode, String serviceName, String version) {
+        FrameServiceEntity newest = frameServiceService.getNewestDefByName(frameCode, serviceName);
+        if (newest == null || StringUtils.isBlank(newest.getServiceVersion())) {
+            return true;
+        }
+        return FrameServiceMapper.compareVersions(version, newest.getServiceVersion()) >= 0;
     }
 
     /**
      * @deprecated HDFS 的 {@code ${HADOOP_HOME}} 分支解决完后，可以去掉该分支的调用
      */
     @Deprecated
-    private void putServiceHomeToVariable(String frameCode, List<ClusterInfoEntity> clusters, String serviceName, String decompressPackageName) {
+    private void putServiceHomeToVariable(String frameCode, List<ClusterInfoEntity> clusters,
+                                          String serviceName, String decompressPackageName, boolean latestVersion) {
         for (ClusterInfoEntity cluster : clusters) {
             Integer clusterId = cluster.getId();
             if (cluster.getClusterFrame().equals(frameCode)) {
-                String installPath = Constants.INSTALL_PATH + Constants.SLASH + decompressPackageName;
+                ClusterServiceInstanceEntity instance = serviceInstanceService
+                        .getServiceInstanceByClusterIdAndServiceName(clusterId, serviceName);
+                String installedPackage = null;
+                if (instance != null && instance.getFrameServiceId() != null) {
+                    FrameServiceEntity installed = frameServiceService.getById(instance.getFrameServiceId());
+                    if (installed == null || !serviceName.equalsIgnoreCase(installed.getServiceName())
+                            || !frameCode.equals(installed.getFrameCode())) {
+                        throw new BusinessException(serviceName + " 实例的源版本定义缺失或不匹配，拒绝更新安装目录变量");
+                    }
+                    installedPackage = installed.getDecompressPackageName();
+                } else if (latestVersion || StringUtils.isBlank(GlobalVariables.getValue(clusterId, "ROOT." + serviceName + ".INSTALL_PATH"))) {
+                    installedPackage = decompressPackageName;
+                }
+                if (StringUtils.isBlank(installedPackage)) {
+                    continue;
+                }
+                String installPath = Constants.INSTALL_PATH + Constants.SLASH + installedPackage;
                 GlobalVariables.putValue(clusterId, "ROOT." + serviceName + ".INSTALL_PATH", installPath);
                 if (HDFS.equals(serviceName)) {
                     GlobalVariables.putValue(clusterId, HADOOP + "_HOME", installPath);
@@ -247,16 +299,22 @@ public class DdlMetaServiceImpl implements DdlMetaService {
                 .orElse(null);
     }
 
-    private void saveFrameServiceRole(String frameCode, String serviceName, ServiceInfo serviceInfo, FrameServiceEntity serviceEntity) {
+    private void saveFrameServiceRole(String frameCode, String serviceName, ServiceInfo serviceInfo,
+                                      FrameServiceEntity serviceEntity, boolean pinned, boolean latestVersion) {
         List<ServiceRoleInfo> serviceRoles = serviceInfo.getRoles();
 
         for (int i = 0; i < serviceRoles.size(); i++) {
             ServiceRoleInfo serviceRole = serviceRoles.get(i);
             serviceRole.setParentName(serviceName);
             String key = String.format("%s_%s_%s", frameCode, serviceName, serviceRole.getName());
-            log.info("put {} {} {} service role info into cache", frameCode, serviceName, serviceRole.getName());
-            ServiceRoleMap.put(key, serviceRole);
+            if (latestVersion) {
+                log.info("put {} {} {} service role info into cache", frameCode, serviceName, serviceRole.getName());
+                ServiceRoleMap.put(key, serviceRole);
+            }
             serviceRole.setFrameCode(frameCode);
+            if (pinned) {
+                continue;
+            }
             String serviceRoleJson = JSONObject.toJSONString(serviceRole, JSONWriter.Feature.IgnoreErrorGetter);
             String serviceRoleJsonMd5 = SecureUtil.md5(serviceRoleJson);
             // 持久化服务角色元信息至数据库
@@ -275,36 +333,46 @@ public class DdlMetaServiceImpl implements DdlMetaService {
             role.setSortNum(serviceRole.getSortNum());
             roleService.saveOrUpdate(role);
         }
-        log.info("put {} {} service info into cache", frameCode, serviceName);
-        ServiceInfoMap.put(frameCode + Constants.UNDERLINE + serviceName, serviceInfo);
+        if (latestVersion) {
+            log.info("put {} {} service info into cache", frameCode, serviceName);
+            ServiceInfoMap.put(frameCode + Constants.UNDERLINE + serviceName, serviceInfo);
+        }
     }
 
     private FrameServiceEntity saveFrameService(FrameInfoEntity frameInfo, String serviceName, String serviceDdl,
-                                                ServiceInfo serviceInfo, Map<Generators, List<ServiceConfig>> configFileMap) {
+                                                ServiceInfo serviceInfo, String serviceInfoMd5,
+                                                Map<Generators, List<ServiceConfig>> configFileMap,
+                                                FrameServiceEntity serviceEntity, boolean pinned, boolean latestVersion,
+                                                String metaPath) {
         List<ServiceConfig> allParameters = serviceInfo.getParameters();
-        String serviceInfoMd5 = SecureUtil.md5(serviceDdl);
-        FrameServiceEntity serviceEntity = frameServiceService.getServiceByFrameIdAndServiceName(frameInfo.getId(), serviceName);
         if (Objects.isNull(serviceEntity)) {
-            serviceEntity = new FrameServiceEntity();
+            serviceEntity = new FrameServiceEntity().setMetaPath(metaPath);
             buildServiceEntity(frameInfo, serviceName, serviceDdl, serviceInfo, serviceInfoMd5, serviceEntity, configFileMap);
             frameServiceService.save(serviceEntity);
-        } else {
+        } else if (!pinned) {
             String configMapStr = JSONObject.toJSONString(configFileMap);
             String configFileMapStrMd5 = SecureUtil.md5(configMapStr);
             boolean configChange = !configFileMapStrMd5.equals(serviceEntity.getConfigFileJsonMd5());
-            boolean needUpdate = configChange || !serviceEntity.getServiceJsonMd5().equals(serviceInfoMd5);
+            boolean needUpdate = configChange || !Objects.equals(serviceEntity.getServiceJsonMd5(), serviceInfoMd5)
+                    || !Objects.equals(serviceEntity.getMetaPath(), metaPath);
             if (needUpdate) {
                 if (configChange) {
                     // update config
-                    updateServiceInstanceConfig(frameInfo.getFrameCode(), serviceInfo.getName(), serviceInfo.getParameters());
+                    updateServiceInstanceConfig(frameInfo.getFrameCode(), serviceInfo.getName(), serviceEntity.getId(), serviceInfo.getParameters());
                 }
                 buildServiceEntity(frameInfo, serviceName, serviceDdl, serviceInfo, serviceInfoMd5, serviceEntity, configFileMap);
+                serviceEntity.setMetaPath(metaPath);
                 frameServiceService.updateById(serviceEntity);
             }
+        } else if (!Objects.equals(serviceEntity.getMetaPath(), metaPath)) {
+            serviceEntity.setMetaPath(metaPath);
+            frameServiceService.updateById(serviceEntity);
         }
 
-        ServiceConfigMap.put(frameInfo.getFrameCode() + Constants.UNDERLINE + serviceInfo.getName() + Constants.CONFIG, allParameters);
-        ServiceConfigFileMap.put(frameInfo.getFrameCode() + Constants.UNDERLINE + serviceInfo.getName() + Constants.CONFIG_FILE, configFileMap);
+        if (latestVersion) {
+            ServiceConfigMap.put(frameInfo.getFrameCode() + Constants.UNDERLINE + serviceInfo.getName() + Constants.CONFIG, allParameters);
+            ServiceConfigFileMap.put(frameInfo.getFrameCode() + Constants.UNDERLINE + serviceInfo.getName() + Constants.CONFIG_FILE, configFileMap);
+        }
 
         return serviceEntity;
     }
@@ -340,13 +408,15 @@ public class DdlMetaServiceImpl implements DdlMetaService {
         return configFileMap;
     }
 
-    private void updateServiceInstanceConfig(String frameCode, String serviceName, List<ServiceConfig> parameters) {
+    private void updateServiceInstanceConfig(String frameCode, String serviceName, Integer frameServiceId, List<ServiceConfig> parameters) {
         // 查询frameCode相同的集群
         List<ClusterInfoEntity> clusters = clusterInfoService.getClusterByFrameCode(frameCode);
         // 查询集群的服务实例
         for (ClusterInfoEntity cluster : clusters) {
             ClusterServiceInstanceEntity serviceInstance = serviceInstanceService.getServiceInstanceByClusterIdAndServiceName(cluster.getId(), serviceName);
-            if (serviceInstance == null) {
+            if (serviceInstance == null
+                    || (serviceInstance.getFrameServiceId() != null
+                            && !Objects.equals(frameServiceId, serviceInstance.getFrameServiceId()))) {
                 continue;
             }
 
@@ -494,17 +564,25 @@ public class DdlMetaServiceImpl implements DdlMetaService {
     }
 
     @Override
+    @Transactional
     public void updateServicePhysicalDdl(Integer serviceId, String serviceDdl) {
-        FrameServiceEntity service = frameServiceService.getById(serviceId);
-        Objects.requireNonNull(service);
+        FrameServiceEntity service = frameServiceService.lockDefinition(serviceId);
+        if (frameServiceService.isReferencedByActiveUpgrade(service.getId())) {
+            throw new BusinessHintException("服务定义已被活动升级固定，拒绝覆盖。");
+        }
+        ServiceInfo requestedDefinition = JSONObject.parseObject(serviceDdl, ServiceInfo.class);
+        if (requestedDefinition == null || !Objects.equals(service.getServiceVersion(), requestedDefinition.getVersion())) {
+            throw new BusinessHintException("编辑服务定义时必须保持版本一致，新版本请通过元数据刷新加载。");
+        }
         FrameInfoEntity frameInfo = frameInfoService.getById(service.getFrameId());
         List<ClusterInfoEntity> clusters = clusterInfoService.list();
-        loadServicePhysicalDdl(clusters, frameInfo, service.getServiceName(), serviceDdl);
+        loadServicePhysicalDdl(clusters, frameInfo, service.getServiceName(), serviceDdl, service.getMetaPath());
 
         ServiceMetaItem item = new ServiceMetaItem();
         item.setServiceName(service.getServiceName());
         item.setType(MetaStorage.PHYSICAL);
         item.setFramework(frameInfo.getFrameCode());
+        item.setVersionPath(service.getMetaPath());
         MetaStorage metaStorage = StorageUtils.getMetaStorage();
         try {
             metaStorage.saveServiceDdl(item, serviceDdl);
@@ -517,12 +595,16 @@ public class DdlMetaServiceImpl implements DdlMetaService {
     public String getServicePhysicalDdl(Integer serviceId) {
         FrameServiceEntity service = frameServiceService.getById(serviceId);
         Objects.requireNonNull(service);
+        if (StringUtils.isNotBlank(service.getServiceJson())) {
+            return service.getServiceJson();
+        }
         FrameInfoEntity frameInfo = frameInfoService.getById(service.getFrameId());
 
         ServiceMetaItem item = new ServiceMetaItem();
         item.setServiceName(service.getServiceName());
         item.setType(MetaStorage.PHYSICAL);
         item.setFramework(frameInfo.getFrameCode());
+        item.setVersionPath(service.getMetaPath());
         MetaStorage metaStorage = StorageUtils.getMetaStorage();
         try {
             return metaStorage.getServiceDdL(item);

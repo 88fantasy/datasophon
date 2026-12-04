@@ -54,6 +54,11 @@ public class BEHandlerStrategy implements ServiceRoleStrategy {
     }
 
     @Override
+    public boolean hasCustomRoleCheck() {
+        return true;
+    }
+
+    @Override
     public void handlerServiceRoleCheck(ClusterServiceRoleInstanceEntity roleInstanceEntity,
                                         Map<String, ClusterServiceRoleInstanceEntity> map) {
         Map<String, String> globalVariables = GlobalVariables.getVariables(roleInstanceEntity.getClusterId());
