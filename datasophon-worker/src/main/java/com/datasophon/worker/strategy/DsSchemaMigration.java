@@ -155,7 +155,7 @@ public final class DsSchemaMigration {
             return switch (spec.operation()) {
                 case INSPECT_SCHEMA -> inspectSchema(spec, cancelled);
                 case VERIFY_MIGRATION_QUIESCENCE -> verifyMigrationQuiescence(spec, cancelled);
-                case INITIALIZE_SCHEMA -> initializeSchema(spec, logger, cancelled);
+                case INITIALIZE_SCHEMA -> initializeSchema(spec, logger, cancelled, onFailedMigrationExit);
                 case MIGRATE_SCHEMA -> migrateSchema(spec, logger, cancelled, onFailedMigrationExit);
                 case VERIFY_SCHEMA -> verifySchema(spec, logger, cancelled);
                 default -> reply(spec.upgradeId(), DsUpgradeResult.REJECTED, null, null, null,
@@ -341,7 +341,8 @@ public final class DsSchemaMigration {
         return receipt.processExited();
     }
 
-    private DsUpgradeReply initializeSchema(RequestSpec spec, Logger logger, BooleanSupplier cancelled) throws Exception {
+    private DsUpgradeReply initializeSchema(RequestSpec spec, Logger logger, BooleanSupplier cancelled,
+                                           Runnable onFailedMigrationExit) throws Exception {
         requireSupportedTargetVersion(spec.targetVersion());
         DsUpgradeReply priorResult = existingMutationAttempt(spec, logger, cancelled);
         if (priorResult != null) {
@@ -360,7 +361,7 @@ public final class DsSchemaMigration {
                         "schema initialization was cancelled after package staging");
             }
             return runSchemaScript(spec, targetDir, settings, target, null, DsUpgradeResult.SCHEMA_INITIALIZED,
-                    logger, cancelled, () -> {});
+                    logger, cancelled, onFailedMigrationExit);
         }
     }
 

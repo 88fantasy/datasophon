@@ -327,8 +327,12 @@ final class DsProcessTreeRunner {
                 } catch (NoSuchFileException e) {
                     // Process exited while /proc was being enumerated.
                 } catch (AccessDeniedException e) {
-                    if (Files.exists(self) && Files.getOwner(processDirectory).equals(Files.getOwner(self))) {
-                        throw e;
+                    try {
+                        if (Files.exists(self) && Files.getOwner(processDirectory).equals(Files.getOwner(self))) {
+                            throw e;
+                        }
+                    } catch (NoSuchFileException ignored) {
+                        // The process exited between the access check and the owner lookup.
                     }
                     // Unrelated restricted processes owned by another user do not block enumeration.
                 } catch (NumberFormatException e) {

@@ -50,12 +50,15 @@ import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.LinkedHashMap;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Properties;
 import java.util.concurrent.Callable;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.locks.ReentrantLock;
+import java.util.concurrent.locks.Lock;
+import java.util.concurrent.locks.ReentrantReadWriteLock;
 import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 import java.util.regex.Matcher;
@@ -76,7 +79,9 @@ public final class ServiceNodeDeployment {
 
     private static final String DEFAULT_SERVICE_NAME = "DS";
     private static final ObjectMapper NODE_STATE_MAPPER = new ObjectMapper();
-    private static final ReentrantLock NODE_OPERATION_LOCK = new ReentrantLock();
+    private static final ConcurrentHashMap<Path, ReentrantReadWriteLock> GLOBAL_GATES = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<String, ReentrantReadWriteLock> SERVICE_GATES = new ConcurrentHashMap<>();
+    private static final ThreadLocal<Boolean> HELD_NODE_LOCK = new ThreadLocal<>();
     private static final String STATE_KEY = "state";
     private static final String RESERVED = "RESERVED";
     private static final String INSTALLED = "INSTALLED";
@@ -113,7 +118,8 @@ public final class ServiceNodeDeployment {
             if (!Files.isDirectory(installRoot)) {
                 throw new RejectedException("Worker 安装根目录不存在");
             }
-            return withNodeOperationLock(installRoot, () -> {
+            boolean exclusive = data.operation != DsUpgradeOperation.INSPECT_NODE;
+            return withNodeOperationLock(installRoot, data.serviceName, exclusive, () -> {
                 if (cancelled.getAsBoolean()) {
                     return reply(DsUpgradeResult.REJECTED, upgradeId, sha256,
                             "请求在获取节点锁后已取消，未更改程序目录或软链");
@@ -176,7 +182,7 @@ public final class ServiceNodeDeployment {
                 || !Objects.equals(command.getClusterId(), identity.clusterId())) {
             throw new RejectedException("源角色状态请求与执行身份不匹配");
         }
-        return withNodeOperationLock(installRoot, () -> {
+        return withNodeOperationLock(installRoot, command.getServiceName(), false, () -> {
             Path state = existingStateFile(identity.upgradeId());
             String original = command.getDecompressPackageName();
             if (state == null) {
@@ -204,15 +210,21 @@ public final class ServiceNodeDeployment {
 
     /** Resolves and uses the original program directory under the same lock as prepare and restore. */
     public <T> T withInspectionSource(DsUpgradeRequest request, Function<DsUpgradeRequest, T> action) throws Exception {
-        if (request.getOperation() != DsUpgradeOperation.INSPECT_SCHEMA
-                && request.getOperation() != DsUpgradeOperation.VERIFY_MIGRATION_QUIESCENCE
-                && request.getOperation() != DsUpgradeOperation.MIGRATE_SCHEMA) {
+        DsUpgradeOperation operation = request.getOperation();
+        if (operation != DsUpgradeOperation.INSPECT_SCHEMA
+                && operation != DsUpgradeOperation.VERIFY_MIGRATION_QUIESCENCE
+                && operation != DsUpgradeOperation.MIGRATE_SCHEMA
+                && operation != DsUpgradeOperation.INITIALIZE_SCHEMA) {
             return action.apply(request);
         }
         if (!COMPONENT.matcher(request.getUpgradeId()).matches()) {
             throw new RejectedException("升级 ID 不是有效的单段标识");
         }
-        return withNodeOperationLock(installRoot, () -> action.apply(resolveInspectionSource(request)));
+        boolean exclusive = operation == DsUpgradeOperation.MIGRATE_SCHEMA
+                || operation == DsUpgradeOperation.INITIALIZE_SCHEMA;
+        String serviceName = normalizeServiceName(request.getServiceName());
+        return withNodeOperationLock(installRoot, serviceName, exclusive, () -> action.apply(
+                operation == DsUpgradeOperation.INITIALIZE_SCHEMA ? request : resolveInspectionSource(request)));
     }
 
     private DsUpgradeRequest resolveInspectionSource(DsUpgradeRequest request) throws IOException, RejectedException {
@@ -293,20 +305,6 @@ public final class ServiceNodeDeployment {
                 command.getExpectedPackageSha256(), command.getDecompressPackageName(), false, action);
     }
 
-    /**
-     * Acquires the same lock as PREPARE_NODE/RESTORE_NODE. Callers should place the full Worker RPC action here,
-     * including hooks and link creation, so a timed-out command cannot race restoration.
-     */
-    public static <T> T withUpgradeOwnership(String upgradeId, String sha256, String targetInstallDir, Callable<T> action) throws Exception {
-        return withUpgradeOwnership(upgradeId, sha256, targetInstallDir, false, action);
-    }
-
-    private static <T> T withUpgradeOwnership(String upgradeId, String sha256, String targetInstallDir, boolean allowReserved,
-                                              Callable<T> action) throws Exception {
-        Path root = Paths.get(Constants.INSTALL_PATH).toAbsolutePath().normalize();
-        return withUpgradeOwnership(root, upgradeId, sha256, targetInstallDir, allowReserved, action);
-    }
-
     private static <T> T withCommandOwnership(Path root, String serviceName, String upgradeId, String sha256,
                                               String targetInstallDir, boolean allowReserved, Callable<T> action) throws Exception {
         root = root.toAbsolutePath().normalize();
@@ -320,55 +318,97 @@ public final class ServiceNodeDeployment {
                 return action.call();
             }
             Path operationRoot = root;
-            return withNodeOperationLock(operationRoot, () -> {
+            return withNodeOperationLock(operationRoot, serviceName, false, () -> {
                 rejectMissingUpgradeIdForAttempt(operationRoot, serviceName, upgradeId, sha256, targetInstallDir);
                 return action.call();
             });
         }
-        return withUpgradeOwnership(root, upgradeId, sha256, targetInstallDir, allowReserved, action);
+        return withUpgradeOwnership(root, serviceName, upgradeId, sha256, targetInstallDir, allowReserved, action);
     }
 
-    static <T> T withNodeOperationLock(Path root, Callable<T> action) throws Exception {
+    static <T> T withNodeOperationLock(Path root, String serviceName, boolean exclusive, Callable<T> action) throws Exception {
         if (action == null) {
             throw new IllegalArgumentException("节点操作不能为空");
         }
-        root = root.toAbsolutePath().normalize();
-        if (!Files.isDirectory(root)) {
-            throw new RejectedException("Worker 安装根目录不存在，拒绝执行节点操作");
+        if (HELD_NODE_LOCK.get() != null) {
+            throw new RejectedException("当前线程已持有节点锁，拒绝嵌套获取");
         }
-        Path stateDirectory = root.resolve(STATE_DIRECTORY);
-        Files.createDirectories(stateDirectory);
-        if (Files.isSymbolicLink(stateDirectory)) {
-            throw new RejectedException("Worker 节点部署日志目录不能是软链");
-        }
-        Path lockPath = stateDirectory.resolve("operation.lock");
-        if (!NODE_OPERATION_LOCK.tryLock(5, TimeUnit.SECONDS)) {
-            throw new RejectedException("节点有操作正在执行，请稍后重试");
-        }
+        HELD_NODE_LOCK.set(Boolean.TRUE);
+        Lock globalLock = null;
+        Lock serviceLock = null;
+        boolean globalHeld = false;
+        boolean serviceHeld = false;
         try {
-            try (
-                    FileChannel lockChannel = FileChannel.open(lockPath, StandardOpenOption.CREATE, StandardOpenOption.WRITE,
-                            LinkOption.NOFOLLOW_LINKS)) {
-                FileLock fileLock;
-                try {
-                    fileLock = lockChannel.tryLock();
-                } catch (OverlappingFileLockException e) {
+            root = root.toAbsolutePath().normalize();
+            if (!Files.isDirectory(root)) {
+                throw new RejectedException("Worker 安装根目录不存在，拒绝执行节点操作");
+            }
+            Path stateDirectory = root.resolve(STATE_DIRECTORY);
+            Files.createDirectories(stateDirectory);
+            if (Files.isSymbolicLink(stateDirectory)) {
+                throw new RejectedException("Worker 节点部署日志目录不能是软链");
+            }
+            String serviceKey = serviceGateKey(serviceName);
+            ReentrantReadWriteLock globalGate = GLOBAL_GATES.computeIfAbsent(root, ignored -> new ReentrantReadWriteLock());
+            globalLock = serviceKey == null ? globalGate.writeLock() : globalGate.readLock();
+            if (!globalLock.tryLock(5, TimeUnit.SECONDS)) {
+                throw new RejectedException("节点有操作正在执行，请稍后重试");
+            }
+            globalHeld = true;
+            if (serviceKey != null) {
+                ReentrantReadWriteLock serviceGate = SERVICE_GATES.computeIfAbsent(root + "::" + serviceKey,
+                        ignored -> new ReentrantReadWriteLock());
+                serviceLock = exclusive ? serviceGate.writeLock() : serviceGate.readLock();
+                if (!serviceLock.tryLock(5, TimeUnit.SECONDS)) {
                     throw new RejectedException("节点有操作正在执行，请稍后重试");
                 }
-                if (fileLock == null) {
-                    throw new RejectedException("节点有操作正在执行，请稍后重试");
-                }
-                try (fileLock) {
-                    return action.call();
+                serviceHeld = true;
+            }
+            if (serviceKey == null || exclusive) {
+                String lockName = serviceKey == null ? "operation-GLOBAL.lock" : "operation-" + serviceKey + ".lock";
+                Path lockPath = stateDirectory.resolve(lockName);
+                try (
+                        FileChannel lockChannel = FileChannel.open(lockPath, StandardOpenOption.CREATE, StandardOpenOption.WRITE,
+                                LinkOption.NOFOLLOW_LINKS)) {
+                    FileLock fileLock;
+                    try {
+                        fileLock = lockChannel.tryLock();
+                    } catch (OverlappingFileLockException e) {
+                        throw new RejectedException("节点有操作正在执行，请稍后重试");
+                    }
+                    if (fileLock == null) {
+                        throw new RejectedException("节点有操作正在执行，请稍后重试");
+                    }
+                    try (fileLock) {
+                        return action.call();
+                    }
                 }
             }
+            return action.call();
         } finally {
-            NODE_OPERATION_LOCK.unlock();
+            if (serviceHeld) {
+                serviceLock.unlock();
+            }
+            if (globalHeld) {
+                globalLock.unlock();
+            }
+            HELD_NODE_LOCK.remove();
         }
     }
 
-    static <T> T withUpgradeOwnership(Path root, String upgradeId, String sha256, String targetInstallDir, boolean allowReserved,
-                                      Callable<T> action) throws Exception {
+    private static String serviceGateKey(String serviceName) throws RejectedException {
+        if (serviceName == null || serviceName.isBlank()) {
+            return null;
+        }
+        String trimmed = serviceName.trim();
+        if (!COMPONENT.matcher(trimmed).matches()) {
+            throw new RejectedException("service_name 必须是合法组件名");
+        }
+        return trimmed.toUpperCase(Locale.ROOT);
+    }
+
+    static <T> T withUpgradeOwnership(Path root, String serviceName, String upgradeId, String sha256, String targetInstallDir,
+                                      boolean allowReserved, Callable<T> action) throws Exception {
         if (action == null) {
             throw new IllegalArgumentException("升级操作不能为空");
         }
@@ -388,7 +428,7 @@ public final class ServiceNodeDeployment {
             throw new IllegalArgumentException("目标程序目录超出 Worker 安装根目录");
         }
         Path operationRoot = root;
-        return withNodeOperationLock(operationRoot, () -> {
+        return withNodeOperationLock(operationRoot, serviceName, true, () -> {
             ServiceNodeDeployment deployment = new ServiceNodeDeployment(operationRoot);
             if (!deployment.matchesOwner(target, upgradeId, sha256)) {
                 throw new IllegalStateException("目标目录不属于当前升级尝试，拒绝迟到的角色操作");

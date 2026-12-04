@@ -499,7 +499,7 @@ public class WorkerCommandGrpcService extends WorkerCommandServiceGrpc.WorkerCom
                                               Runnable onFailedMigrationExit) throws Exception {
         return switch (request.getOperation()) {
             case PREPARE_NODE, RESTORE_NODE, INSPECT_NODE -> serviceNodeDeployment.execute(request, log, context::isCancelled);
-            case MIGRATE_SCHEMA -> serviceNodeDeployment.withInspectionSource(request,
+            case INITIALIZE_SCHEMA, MIGRATE_SCHEMA -> serviceNodeDeployment.withInspectionSource(request,
                     resolved -> dsSchemaMigration.execute(resolved, log, context::isCancelled, onFailedMigrationExit));
             case INSPECT_SCHEMA, VERIFY_MIGRATION_QUIESCENCE -> serviceNodeDeployment.withInspectionSource(request,
                     resolved -> dsSchemaMigration.execute(resolved, log, context::isCancelled));

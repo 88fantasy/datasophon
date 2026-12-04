@@ -30,6 +30,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -44,6 +45,7 @@ import com.datasophon.grpc.api.DsUpgradeResult;
 import java.io.IOException;
 import java.net.URL;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
@@ -65,6 +67,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.MockedStatic;
 import org.slf4j.LoggerFactory;
 
 class DsSchemaMigrationTest {
@@ -768,6 +771,48 @@ class DsSchemaMigrationTest {
     }
 
     @Test
+    void initializeSchemaNonZeroExitRecordsFailedMigrationExit(@TempDir Path receiptRoot) throws Exception {
+        Path targetDir = installedProgram("3.4.3");
+        Connection connection = schemaConnection(List.of(), List.of());
+        DsUpgradeRequest request = DsUpgradeRequest.newBuilder()
+                .setOperation(DsUpgradeOperation.INITIALIZE_SCHEMA)
+                .setUpgradeId("initialize-343")
+                .setClusterId(1)
+                .setServiceInstanceId(2)
+                .setTargetInstallDir(targetDir.getFileName().toString())
+                .setTargetVersion("3.4.3")
+                .setTargetPackage("apache-dolphinscheduler-3.4.3-bin.tar.gz")
+                .setTargetPackageSha256("a".repeat(64))
+                .setExpectedSchemaFingerprint("b".repeat(64))
+                .setCommandId("initialize-command")
+                .build();
+        DsCommandIdentity identity = new DsCommandIdentity(request.getClusterId(), request.getServiceInstanceId(),
+                request.getUpgradeId(), request.getCommandId());
+        DsCommandExecutionJournal journal = new DsCommandExecutionJournal(receiptRoot.resolve("commands"));
+        journal.open(identity);
+        DsSchemaMigration migration = new DsSchemaMigration(
+                installDir -> settings(),
+                (settings, expected, operation) -> operation.execute(connection, "b".repeat(64)),
+                (packageName, sha256, installDir, targetVersion, upgradeId, logger) -> stagedPackage(receiptRoot, installDir, targetVersion),
+                (target, configDir, settings, cancelled, observer) -> {
+                    observer.started(new DsSchemaMigration.ProcessIdentity(98766L, 1000L));
+                    return new DsSchemaMigration.ScriptOutcome(true, true, 1);
+                },
+                new DsSchemaMigration.ReceiptStore(receiptRoot));
+
+        AtomicBoolean exitRecorded = new AtomicBoolean();
+        DsUpgradeReply result = journal.execute(identity,
+                () -> migration.execute(request, LoggerFactory.getLogger(getClass()), () -> false, () -> exitRecorded.set(true)),
+                reply -> exitRecorded.get());
+
+        assertThat(result.getResult()).isEqualTo(DsUpgradeResult.INDETERMINATE);
+        assertThat(exitRecorded).isTrue();
+        assertThat(journal.revokeAndVerify(identity)).isTrue();
+        assertThatThrownBy(() -> journal.execute(identity, () -> "replayed", ignored -> true))
+                .hasMessageContaining("revoked");
+    }
+
+    @Test
     void startupGateUsesTheDedicated343StructureRule(@TempDir Path receiptRoot) throws Exception {
         Path installDir = installedProgram("3.4.3");
         AtomicReference<String> version = new AtomicReference<>("3.4.3");
@@ -1023,6 +1068,30 @@ class DsSchemaMigrationTest {
                     java.util.EnumSet.of(java.nio.file.attribute.PosixFilePermission.OWNER_READ,
                             java.nio.file.attribute.PosixFilePermission.OWNER_WRITE));
         }
+    }
+
+    @Test
+    void processGroupMembersSkipsAccessDeniedDirectoryThatDisappears(@TempDir Path procRoot) throws Exception {
+        Path self = Files.createDirectories(procRoot.resolve("self"));
+        Path pidDir = Files.createDirectories(procRoot.resolve("4242"));
+        Path stat = Files.writeString(pidDir.resolve("stat"), "4242 (sleep) S 1 100 100");
+        Files.setPosixFilePermissions(stat, java.util.EnumSet.noneOf(java.nio.file.attribute.PosixFilePermission.class));
+        AtomicBoolean ownerLookup = new AtomicBoolean();
+        try (MockedStatic<Files> files = mockStatic(Files.class, org.mockito.Mockito.CALLS_REAL_METHODS)) {
+            files.when(() -> Files.getOwner(pidDir)).thenAnswer(invocation -> {
+                ownerLookup.set(true);
+                throw new NoSuchFileException(pidDir.toString());
+            });
+            try {
+                assertThat(DsProcessTreeRunner.processGroupMembers(procRoot, 100L)).isEmpty();
+            } finally {
+                Files.setPosixFilePermissions(stat,
+                        java.util.EnumSet.of(java.nio.file.attribute.PosixFilePermission.OWNER_READ,
+                                java.nio.file.attribute.PosixFilePermission.OWNER_WRITE));
+            }
+        }
+        assertThat(ownerLookup).isTrue();
+        assertThat(self).isDirectory();
     }
 
     @Test

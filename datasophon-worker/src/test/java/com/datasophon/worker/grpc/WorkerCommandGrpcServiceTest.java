@@ -121,6 +121,8 @@ class WorkerCommandGrpcServiceTest {
     private final Path nodeLockDirectory = Path.of(Constants.INSTALL_PATH, ".datasophon-node-deployments");
     private boolean nodeLockDirectoryExisted;
     private boolean nodeLockFileExisted;
+    private boolean nodeDsLockExisted;
+    private boolean nodeGlobalLockExisted;
     private boolean installRootExisted;
 
     @Test
@@ -166,6 +168,8 @@ class WorkerCommandGrpcServiceTest {
         Files.createDirectories(Path.of(Constants.INSTALL_PATH));
         nodeLockDirectoryExisted = Files.exists(nodeLockDirectory);
         nodeLockFileExisted = Files.exists(nodeLockDirectory.resolve("operation.lock"));
+        nodeDsLockExisted = Files.exists(nodeLockDirectory.resolve("operation-DS.lock"));
+        nodeGlobalLockExisted = Files.exists(nodeLockDirectory.resolve("operation-GLOBAL.lock"));
         schemaMigration = spy(new DsSchemaMigration());
         server = InProcessServerBuilder.forName(SERVER_NAME)
                 .directExecutor()
@@ -184,6 +188,12 @@ class WorkerCommandGrpcServiceTest {
         server.shutdownNow().awaitTermination(5, TimeUnit.SECONDS);
         if (!nodeLockFileExisted) {
             Files.deleteIfExists(nodeLockDirectory.resolve("operation.lock"));
+        }
+        if (!nodeDsLockExisted) {
+            Files.deleteIfExists(nodeLockDirectory.resolve("operation-DS.lock"));
+        }
+        if (!nodeGlobalLockExisted) {
+            Files.deleteIfExists(nodeLockDirectory.resolve("operation-GLOBAL.lock"));
         }
         if (!nodeLockDirectoryExisted && Files.isDirectory(nodeLockDirectory)) {
             boolean empty;
@@ -394,7 +404,7 @@ class WorkerCommandGrpcServiceTest {
                 throw new AssertionError("schema writer was not released");
             }
             return firstReply;
-        }).when(schemaMigration).execute(eq(request), any(), any());
+        }).when(schemaMigration).execute(eq(request), any(), any(), any());
 
         var first = WorkerCommandServiceGrpc.newFutureStub(channel).withDeadlineAfter(8, TimeUnit.SECONDS)
                 .executeDsUpgrade(request);
@@ -564,7 +574,7 @@ class WorkerCommandGrpcServiceTest {
                 throw new AssertionError("writer not released");
             }
             return DsUpgradeReply.newBuilder().setUpgradeId("upgrade").setResult(DsUpgradeResult.SCHEMA_INITIALIZED).build();
-        }).when(schemaMigration).execute(eq(request), any(), any());
+        }).when(schemaMigration).execute(eq(request), any(), any(), any());
         var first = WorkerCommandServiceGrpc.newFutureStub(channel).executeDsUpgrade(request);
         try {
             assertThat(started.await(3, TimeUnit.SECONDS)).isTrue();
@@ -579,7 +589,25 @@ class WorkerCommandGrpcServiceTest {
         DsUpgradeReply replay = stub.executeDsUpgrade(request);
         assertThat(replay.getResult()).isEqualTo(DsUpgradeResult.REJECTED);
         assertThat(replay.getCommandId()).isEqualTo("command");
-        verify(schemaMigration, times(1)).execute(eq(request), any(), any());
+        verify(schemaMigration, times(1)).execute(eq(request), any(), any(), any());
+    }
+
+    @Test
+    void initializeSchemaFailureExitLetsRevokeProveQuiescence() {
+        DsUpgradeRequest request = commandRequest(DsUpgradeOperation.INITIALIZE_SCHEMA);
+        assertThat(stub.executeDsUpgrade(commandRequest(DsUpgradeOperation.OPEN_COMMAND)).getResult())
+                .isEqualTo(DsUpgradeResult.COMMAND_FENCE_READY);
+        doAnswer(call -> {
+            Runnable onFailedMigrationExit = call.getArgument(3);
+            onFailedMigrationExit.run();
+            return DsUpgradeReply.newBuilder().setUpgradeId("upgrade").setResult(DsUpgradeResult.INDETERMINATE).build();
+        }).when(schemaMigration).execute(eq(request), any(), any(), any());
+
+        DsUpgradeReply failed = stub.executeDsUpgrade(request);
+
+        assertThat(failed.getResult()).isEqualTo(DsUpgradeResult.INDETERMINATE);
+        assertThat(stub.executeDsUpgrade(commandRequest(DsUpgradeOperation.REVOKE_COMMAND)).getResult())
+                .isEqualTo(DsUpgradeResult.COMMAND_REVOKED_QUIESCENT);
     }
 
     @Test

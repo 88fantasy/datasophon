@@ -39,6 +39,8 @@ import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Properties;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
@@ -290,7 +292,7 @@ class ServiceNodeDeploymentTest {
     void nodeOperationRejectsBusyFileLockBeforeCreatingTarget() throws Exception {
         Path lockDirectory = Files.createDirectory(installRoot.resolve(".datasophon-node-deployments"));
         try (
-                var channel = FileChannel.open(lockDirectory.resolve("operation.lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+                var channel = FileChannel.open(lockDirectory.resolve("operation-DS.lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE);
                 var ignored = channel.lock()) {
             DsUpgradeReply reply = deployment.execute(addedRequest(DsUpgradeOperation.PREPARE_NODE));
 
@@ -481,7 +483,7 @@ class ServiceNodeDeploymentTest {
         DsUpgradeRequest restoreRequest = addedRequest(DsUpgradeOperation.RESTORE_NODE);
         try {
             Future<Void> roleAction = executor.submit(() -> ServiceNodeDeployment.withUpgradeOwnership(
-                    installRoot, "upgrade-123", SHA256, "apache-dolphinscheduler-3.4.3-bin", false, () -> {
+                    installRoot, "DS", "upgrade-123", SHA256, "apache-dolphinscheduler-3.4.3-bin", false, () -> {
                         actionStarted.countDown();
                         assertThat(releaseAction.await(5, TimeUnit.SECONDS)).isTrue();
                         return null;
@@ -502,7 +504,7 @@ class ServiceNodeDeploymentTest {
 
             assertThat(deployment.execute(restoreRequest).getResult()).isEqualTo(DsUpgradeResult.NODE_RESTORED);
             assertThatThrownBy(() -> ServiceNodeDeployment.withUpgradeOwnership(
-                    installRoot, "upgrade-123", SHA256, "apache-dolphinscheduler-3.4.3-bin", false, () -> true))
+                    installRoot, "DS", "upgrade-123", SHA256, "apache-dolphinscheduler-3.4.3-bin", false, () -> true))
                     .isInstanceOf(IllegalStateException.class)
                     .hasMessageContaining("不属于当前升级尝试");
         } finally {
@@ -512,7 +514,7 @@ class ServiceNodeDeploymentTest {
     }
 
     @Test
-    void legacyDsStartWithoutUpgradeIdHoldsLockUntilStatusCanObserveItsResult() throws Exception {
+    void ordinaryDsStartAndStatusShareTheServiceReadLock() throws Exception {
         AtomicReference<String> roleState = new AtomicReference<>("STOP");
         ServiceRoleOperateCommand startCommand = dsRoleCommand(CommandType.START_SERVICE);
         ServiceRoleOperateCommand statusCommand = dsRoleCommand(CommandType.CHECK_STATUS);
@@ -536,12 +538,10 @@ class ServiceNodeDeploymentTest {
                         return roleState.get();
                     }));
 
-            assertThat(statusRead.await(250, TimeUnit.MILLISECONDS)).isFalse();
-            assertThat(status.isDone()).isFalse();
+            assertThat(statusRead.await(500, TimeUnit.MILLISECONDS)).isTrue();
+            assertThat(status.get(1, TimeUnit.SECONDS)).isEqualTo("STOP");
             releaseStart.countDown();
             start.get(5, TimeUnit.SECONDS);
-            assertThat(statusRead.await(5, TimeUnit.SECONDS)).isTrue();
-            assertThat(status.get(5, TimeUnit.SECONDS)).isEqualTo("RUNNING");
         } finally {
             releaseStart.countDown();
             executor.shutdownNow();
@@ -662,7 +662,7 @@ class ServiceNodeDeploymentTest {
         CountDownLatch restoreStarted = new CountDownLatch(1);
         try {
             Future<Void> roleAction = executor.submit(() -> ServiceNodeDeployment.withUpgradeOwnership(
-                    installRoot, "upgrade-123", SHA256, "apache-dolphinscheduler-3.4.3-bin", false, () -> {
+                    installRoot, "DS", "upgrade-123", SHA256, "apache-dolphinscheduler-3.4.3-bin", false, () -> {
                         actionStarted.countDown();
                         assertThat(releaseAction.await(5, TimeUnit.SECONDS)).isTrue();
                         return null;
@@ -687,7 +687,7 @@ class ServiceNodeDeploymentTest {
                     .isEqualTo(DsUpgradeResult.NODE_RESTORED);
 
             assertThatThrownBy(() -> ServiceNodeDeployment.withUpgradeOwnership(
-                    installRoot, "upgrade-123", SHA256, "apache-dolphinscheduler-3.4.3-bin", false, () -> true))
+                    installRoot, "DS", "upgrade-123", SHA256, "apache-dolphinscheduler-3.4.3-bin", false, () -> true))
                     .isInstanceOf(IllegalStateException.class)
                     .hasMessageContaining("不属于当前升级尝试");
         } finally {
@@ -822,6 +822,148 @@ class ServiceNodeDeploymentTest {
         assertThat(reply.getDetail()).contains("不同单段名称");
     }
 
+    @Test
+    void otherServiceRoleCommandsDoNotWaitForDsWriteLock() throws Exception {
+        assertThat(deployment.execute(addedRequest(DsUpgradeOperation.PREPARE_NODE)).getResult())
+                .isEqualTo(DsUpgradeResult.NODE_PREPARED);
+        ServiceNodeDeployment.markTargetInstalled(installRoot.resolve("apache-dolphinscheduler-3.4.3-bin"), "upgrade-123", SHA256);
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        CountDownLatch held = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        try {
+            Future<Void> writer = executor.submit(() -> ServiceNodeDeployment.withUpgradeOwnership(
+                    installRoot, "DS", "upgrade-123", SHA256, "apache-dolphinscheduler-3.4.3-bin", false, () -> {
+                        held.countDown();
+                        assertThat(release.await(5, TimeUnit.SECONDS)).isTrue();
+                        return null;
+                    }));
+            assertThat(held.await(5, TimeUnit.SECONDS)).isTrue();
+            ServiceRoleOperateCommand install = otelCommand(CommandType.INSTALL_SERVICE);
+            ServiceRoleOperateCommand status = otelCommand(CommandType.CHECK_STATUS);
+            long started = System.nanoTime();
+            assertThat(ServiceNodeDeployment.withUpgradeOwnership(installRoot, install, () -> "installed")).isEqualTo("installed");
+            assertThat(ServiceNodeDeployment.withUpgradeOwnership(installRoot, status, () -> "running")).isEqualTo("running");
+            assertThat(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)).isLessThan(500L);
+            release.countDown();
+            writer.get(5, TimeUnit.SECONDS);
+        } finally {
+            release.countDown();
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    void sameServiceStatusChecksRunInParallel() throws Exception {
+        ExecutorService executor = Executors.newFixedThreadPool(3);
+        CountDownLatch entered = new CountDownLatch(3);
+        CountDownLatch release = new CountDownLatch(1);
+        try {
+            List<Future<String>> checks = new ArrayList<>();
+            for (String role : List.of("MasterServer", "WorkerServer", "ApiServer")) {
+                ServiceRoleOperateCommand status = dsRoleCommand(CommandType.CHECK_STATUS);
+                status.setServiceRoleName(role);
+                checks.add(executor.submit(() -> ServiceNodeDeployment.withUpgradeOwnership(installRoot, status, () -> {
+                    entered.countDown();
+                    assertThat(entered.await(500, TimeUnit.MILLISECONDS)).isTrue();
+                    assertThat(release.await(5, TimeUnit.SECONDS)).isTrue();
+                    return role;
+                })));
+            }
+            assertThat(entered.await(500, TimeUnit.MILLISECONDS)).isTrue();
+            release.countDown();
+            for (Future<String> check : checks) {
+                assertThat(check.get(5, TimeUnit.SECONDS)).isNotBlank();
+            }
+        } finally {
+            release.countDown();
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    void sameServiceWriteLockStillRejectsStartAndRestore() throws Exception {
+        Path source = createOldInstall("apache-dolphinscheduler");
+        Files.createSymbolicLink(installRoot.resolve("ds"), source.getFileName());
+        assertThat(deployment.execute(request(DsUpgradeOperation.PREPARE_NODE)).getResult())
+                .isEqualTo(DsUpgradeResult.NODE_PREPARED);
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        CountDownLatch held = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        ServiceRoleOperateCommand start = dsRoleCommand(CommandType.START_SERVICE);
+        try {
+            Future<DsUpgradeRequest> migrate = executor.submit(() -> deployment.withInspectionSource(
+                    request(DsUpgradeOperation.MIGRATE_SCHEMA), resolved -> {
+                        held.countDown();
+                        try {
+                            if (!release.await(20, TimeUnit.SECONDS)) {
+                                throw new IllegalStateException("write lock holder was not released");
+                            }
+                        } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                            throw new IllegalStateException(e);
+                        }
+                        return resolved;
+                    }));
+            assertThat(held.await(5, TimeUnit.SECONDS)).isTrue();
+            long started = System.nanoTime();
+            assertThatThrownBy(() -> ServiceNodeDeployment.withUpgradeOwnership(installRoot, start, () -> "started"))
+                    .isInstanceOf(ServiceNodeDeployment.RejectedException.class)
+                    .hasMessageContaining("正在执行");
+            long elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
+            assertThat(elapsed).isGreaterThan(4_000L).isLessThan(7_000L);
+
+            Future<DsUpgradeReply> restore = executor.submit(() -> deployment.execute(request(DsUpgradeOperation.RESTORE_NODE)));
+            assertThat(restore.isDone()).isFalse();
+            Thread.sleep(250L);
+            assertThat(restore.isDone()).isFalse();
+            release.countDown();
+            assertThat(migrate.get(5, TimeUnit.SECONDS).getOperation()).isEqualTo(DsUpgradeOperation.MIGRATE_SCHEMA);
+            assertThat(restore.get(5, TimeUnit.SECONDS).getResult()).isEqualTo(DsUpgradeResult.NODE_RESTORED);
+        } finally {
+            release.countDown();
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    void blankServiceNameStillExcludesEveryNamedService() throws Exception {
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        CountDownLatch held = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        ServiceRoleOperateCommand unnamed = new ServiceRoleOperateCommand();
+        unnamed.setDecompressPackageName("global-target");
+        try {
+            Future<Void> holder = executor.submit(() -> ServiceNodeDeployment.withUpgradeOwnership(installRoot, unnamed, () -> {
+                held.countDown();
+                assertThat(release.await(5, TimeUnit.SECONDS)).isTrue();
+                return null;
+            }));
+            assertThat(held.await(5, TimeUnit.SECONDS)).isTrue();
+            Future<String> blocked = executor.submit(() -> ServiceNodeDeployment.withUpgradeOwnership(
+                    installRoot, otelCommand(CommandType.CHECK_STATUS), () -> "seen"));
+            Thread.sleep(250L);
+            assertThat(blocked.isDone()).isFalse();
+            release.countDown();
+            holder.get(5, TimeUnit.SECONDS);
+            assertThat(blocked.get(5, TimeUnit.SECONDS)).isEqualTo("seen");
+        } finally {
+            release.countDown();
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    void nestedReadToWriteLockFailsBeforeTheFiveSecondWait() {
+        ServiceRoleOperateCommand status = dsRoleCommand(CommandType.CHECK_STATUS);
+        long started = System.nanoTime();
+        assertThatThrownBy(() -> ServiceNodeDeployment.withUpgradeOwnership(installRoot, status,
+                () -> ServiceNodeDeployment.withUpgradeOwnership(installRoot, "DS", "upgrade-123", SHA256,
+                        "apache-dolphinscheduler-3.4.3-bin", false, () -> true)))
+                .isInstanceOf(ServiceNodeDeployment.RejectedException.class)
+                .hasMessageContaining("嵌套");
+        assertThat(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)).isLessThan(100L);
+    }
+
     private Path createOldInstall(String name) throws Exception {
         Path source = Files.createDirectories(installRoot.resolve(name).resolve("conf"));
         Files.writeString(source.resolve("dolphinscheduler_env.sh"), "old-config");
@@ -859,6 +1001,15 @@ class ServiceNodeDeploymentTest {
         ServiceRoleOperateCommand command = new ServiceRoleOperateCommand();
         command.setServiceName("DS");
         command.setCommandType(commandType);
+        return command;
+    }
+
+    private static ServiceRoleOperateCommand otelCommand(CommandType commandType) {
+        ServiceRoleOperateCommand command = new ServiceRoleOperateCommand();
+        command.setServiceName("OTELCOLLECTOR");
+        command.setServiceRoleName("OtelCollector");
+        command.setCommandType(commandType);
+        command.setDecompressPackageName("otelcol-contrib_0.157.0");
         return command;
     }
 }
