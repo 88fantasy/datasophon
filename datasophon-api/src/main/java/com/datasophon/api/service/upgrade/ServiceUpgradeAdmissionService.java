@@ -112,6 +112,9 @@ public interface ServiceUpgradeAdmissionService {
 
     void openCommandFence(ServiceUpgradeAttemptEntity attempt, String commandId);
 
+    /** 进程内 UseRoleGroup 缓存在 Master 重启或逐出后会丢失；缺失时按创建 DAG 时的同一规则从库回填。 */
+    void restoreTargetRoleGroupCache(ServiceUpgradeAttemptEntity attempt);
+
     Map<Generators, List<ServiceConfig>> targetConfigFileMap(ServiceUpgradeAttemptEntity attempt,
                                                              ClusterServiceRoleGroupConfig savedConfig);
 

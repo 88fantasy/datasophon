@@ -46,6 +46,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.env.PropertyResolver;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import com.alibaba.fastjson2.JSON;
@@ -142,7 +143,7 @@ class DsVersionedDdlPersistenceTest {
         frame.setId(1);
         frame.setFrameCode("datacluster-physical");
         Path root = Path.of("..").toAbsolutePath().normalize();
-        targetDdl = Files.readString(root.resolve("package/raw/meta/datacluster-physical/DS/service_ddl.json"));
+        targetDdl = Files.readString(root.resolve("package/raw/meta/datacluster-physical/DS/3.4.3/service_ddl.json"));
     }
 
     @Test
@@ -314,6 +315,31 @@ class DsVersionedDdlPersistenceTest {
     }
 
     @Test
+    void deletingStaleFlatDefinitionKeepsFlatDdlOwnedByNewerVersion() throws Exception {
+        // 历史上平铺 DDL 被原地改版本号：两行都是空 metaPath，平铺文件里存的是新版本
+        String oldDdl = targetDdl.replace("3.4.3", "3.4.1");
+        FrameServiceEntity older = loader.loadServicePhysicalDdl(List.of(), frame, "DS", oldDdl);
+        loader.loadServicePhysicalDdl(List.of(), frame, "DS", targetDdl);
+        stubDefinitionDeletion(older.getId());
+        doAnswer(inv -> {
+            services.remove(inv.getArgument(0));
+            return 1;
+        }).when(mapper).deleteById(eq(older.getId()));
+
+        MetaStorage metaStorage = mock(MetaStorage.class);
+        when(metaStorage.getServiceDdL(any())).thenReturn(targetDdl);
+        try (var storageUtils = mockStatic(StorageUtils.class)) {
+            storageUtils.when(StorageUtils::getMetaStorage).thenReturn(metaStorage);
+            storageUtils.when(StorageUtils::getPackageStorage).thenReturn(mock(PackageStorage.class));
+
+            assertTrue(service.removeById(older.getId()));
+
+            verify(metaStorage, never()).removeFlatPhysicalDdl(anyString(), anyString());
+            verify(metaStorage, never()).removeMetaByPath(anyString(), anyString(), any());
+        }
+    }
+
+    @Test
     void activeAttemptKeepsSourceAndTargetDefinitionsAndTheirRolesUnchanged() {
         String sourceDdl = targetDdl.replace("3.4.3", "3.4.1");
         FrameServiceEntity source = loader.loadServicePhysicalDdl(List.of(), frame, "DS", sourceDdl);
@@ -371,15 +397,25 @@ class DsVersionedDdlPersistenceTest {
     }
 
     @Test
-    void deletingUnreferencedDefinitionDoesNotScheduleSharedNexusDeletion() {
+    void deletingDefinitionDefersNexusCleanupUntilCommit() {
         FrameServiceEntity target = loader.loadServicePhysicalDdl(List.of(), frame, "DS", targetDdl);
         var roleRemoval = stubDefinitionDeletion(target.getId());
+        MetaStorage metaStorage = mock(MetaStorage.class);
+        PackageStorage packageStorage = mock(PackageStorage.class);
 
         TransactionSynchronizationManager.initSynchronization();
-        try {
+        try (var storageUtils = mockStatic(StorageUtils.class)) {
+            storageUtils.when(StorageUtils::getMetaStorage).thenReturn(metaStorage);
+            storageUtils.when(StorageUtils::getPackageStorage).thenReturn(packageStorage);
+
             assertTrue(service.removeById(target.getId()));
-            assertTrue(TransactionSynchronizationManager.getSynchronizations().isEmpty());
             verify(roleRemoval).remove();
+            // 事务未提交前不得触碰不可回滚的外部存储
+            verifyNoInteractions(metaStorage, packageStorage);
+
+            TransactionSynchronizationManager.getSynchronizations().forEach(TransactionSynchronization::afterCommit);
+            verify(metaStorage).removeMetaByPath(frame.getFrameCode(), "DS", "");
+            verify(packageStorage).deletePackage("apache-dolphinscheduler-3.4.3-bin.tar.gz");
         } finally {
             TransactionSynchronizationManager.clearSynchronization();
         }

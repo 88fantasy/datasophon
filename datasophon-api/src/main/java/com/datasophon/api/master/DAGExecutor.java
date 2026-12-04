@@ -127,6 +127,9 @@ public class DAGExecutor {
                 boolean ignore = isExecutionLockFailure(throwable)
                         || (throwable instanceof ServiceRoleExecutor.ServiceRoleExecException
                                 && throwable.getCause() == null);
+                if (isExecutionLockFailure(throwable)) {
+                    logLockFailureRetained(node, throwable);
+                }
                 if (!ignore) {
                     ServiceNode serviceNode = JSONObject.parseObject((String) node.getNodeConfig(), ServiceNode.class);
                     log.info("更新{}{}的状态为{}",
@@ -139,6 +142,7 @@ public class DAGExecutor {
             @Override
             public void onNodeCancel(NodeDefinition node, Throwable throwable) {
                 if (isExecutionLockFailure(throwable)) {
+                    logLockFailureRetained(node, throwable);
                     return;
                 }
                 ServiceNode serviceNode = JSONObject.parseObject((String) node.getNodeConfig(), ServiceNode.class);
@@ -149,6 +153,13 @@ public class DAGExecutor {
             }
         });
         return dag;
+    }
+
+    /** 锁失败时无法证明已派发的 Worker 调用是否退出，命令状态保持在途，交由升级面板「核对中断状态」收口。 */
+    private static void logLockFailureRetained(NodeDefinition node, Throwable throwable) {
+        ServiceNode serviceNode = JSONObject.parseObject((String) node.getNodeConfig(), ServiceNode.class);
+        log.warn("命令 {}（{}）执行锁失败，命令状态保持在途，需在升级面板执行「核对中断状态」收口: {}",
+                serviceNode.getCommandId(), serviceNode.getServiceName(), throwable.getMessage());
     }
 
     private static boolean isExecutionLockFailure(Throwable throwable) {

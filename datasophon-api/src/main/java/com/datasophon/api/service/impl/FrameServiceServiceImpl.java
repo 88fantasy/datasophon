@@ -32,6 +32,7 @@ import com.datasophon.common.model.ArchInfo;
 import com.datasophon.common.storage.MetaStorage;
 import com.datasophon.common.storage.PackageStorage;
 import com.datasophon.common.storage.StorageUtils;
+import com.datasophon.common.storage.vo.ServiceMetaItem;
 import com.datasophon.common.utils.Result;
 import com.datasophon.dao.entity.ClusterInfoEntity;
 import com.datasophon.dao.entity.ClusterServiceInstanceEntity;
@@ -50,6 +51,7 @@ import com.datasophon.dao.mapper.ServiceUpgradeAttemptMapper;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.hadoop.util.VersionUtil;
 
+import java.io.FileNotFoundException;
 import java.io.Serializable;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -67,6 +69,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import com.alibaba.fastjson2.JSON;
 import com.alibaba.fastjson2.TypeReference;
@@ -288,22 +292,39 @@ public class FrameServiceServiceImpl extends ServiceImpl<FrameServiceMapper, Fra
         frameServiceRoleService.lambdaUpdate().eq(FrameServiceRoleEntity::getServiceId, id).remove();
         boolean removed = super.removeById(id);
         if (removed) {
-            cleanupUnusedStorageAssets(serviceEntity);
+            // 引用快照在定义行锁内取；Nexus 删除不可回滚，必须等库删除提交后再执行
+            List<FrameServiceEntity> remaining = remainingDefinitions(serviceEntity);
+            runAfterCommit(() -> {
+                cleanupUnusedMeta(serviceEntity, remaining);
+                cleanupUnusedPackages(serviceEntity, remaining);
+            });
         }
         return removed;
     }
 
-    private void cleanupUnusedStorageAssets(FrameServiceEntity removedEntity) {
+    private List<FrameServiceEntity> remainingDefinitions(FrameServiceEntity removedEntity) {
         List<FrameServiceEntity> rawRemaining = this.lambdaQuery()
                 .ne(FrameServiceEntity::getId, removedEntity.getId())
                 .list();
-        List<FrameServiceEntity> remaining = rawRemaining == null
+        return rawRemaining == null
                 ? Collections.emptyList()
                 : rawRemaining.stream()
                         .filter(other -> !Objects.equals(removedEntity.getId(), other.getId()))
                         .toList();
-        cleanupUnusedMeta(removedEntity, remaining);
-        cleanupUnusedPackages(removedEntity, remaining);
+    }
+
+    private void runAfterCommit(Runnable action) {
+        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+            action.run();
+            return;
+        }
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+
+            @Override
+            public void afterCommit() {
+                action.run();
+            }
+        });
     }
 
     private void cleanupUnusedMeta(FrameServiceEntity removedEntity, List<FrameServiceEntity> remaining) {
@@ -319,13 +340,34 @@ public class FrameServiceServiceImpl extends ServiceImpl<FrameServiceMapper, Fra
                         && Objects.equals(removedEntity.getServiceName(), other.getServiceName()));
         try {
             if (hasSiblingVersions && StringUtils.isEmpty(removedEntity.getMetaPath())) {
-                metaStorage.removeFlatPhysicalDdl(removedEntity.getFrameCode(), removedEntity.getServiceName());
+                // 历史上平铺 DDL 曾被原地改版本号，多行可共用空路径；只有平铺文件里存的正是被删版本时才删
+                String flatVersion = readFlatDdlVersion(metaStorage, removedEntity);
+                if (Objects.equals(flatVersion, removedEntity.getServiceVersion())) {
+                    metaStorage.removeFlatPhysicalDdl(removedEntity.getFrameCode(), removedEntity.getServiceName());
+                } else {
+                    log.info("服务 {} 平铺 DDL 当前为版本 {}，与被删版本 {} 不符，保留",
+                            removedEntity.getServiceName(), flatVersion, removedEntity.getServiceVersion());
+                }
             } else {
                 metaStorage.removeMetaByPath(removedEntity.getFrameCode(), removedEntity.getServiceName(), removedEntity.getMetaPath());
             }
         } catch (Exception e) {
             log.warn("清理服务 {} ({}) 元数据失败，保留库删除结果: {}",
                     removedEntity.getServiceName(), removedEntity.getServiceVersion(), e.getMessage());
+        }
+    }
+
+    /** @return 平铺 DDL 中声明的版本；文件不存在时返回 null */
+    private String readFlatDdlVersion(MetaStorage metaStorage, FrameServiceEntity entity) {
+        ServiceMetaItem flatItem = new ServiceMetaItem();
+        flatItem.setType(MetaStorage.PHYSICAL);
+        flatItem.setFramework(entity.getFrameCode());
+        flatItem.setServiceName(entity.getServiceName());
+        flatItem.setVersionPath("");
+        try {
+            return JSON.parseObject(metaStorage.getServiceDdL(flatItem)).getString("version");
+        } catch (FileNotFoundException e) {
+            return null;
         }
     }
 

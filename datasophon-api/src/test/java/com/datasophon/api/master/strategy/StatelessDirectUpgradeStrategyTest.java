@@ -23,6 +23,7 @@
 package com.datasophon.api.master.strategy;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -37,6 +38,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.datasophon.api.exceptions.BusinessException;
 import com.datasophon.api.master.handler.service.ServiceConfigureHandler;
 import com.datasophon.api.master.handler.service.ServiceStartHandler;
 import com.datasophon.api.master.handler.service.ServiceStatusHandler;
@@ -240,6 +242,41 @@ class StatelessDirectUpgradeStrategyTest {
         verify(store, org.mockito.Mockito.atLeastOnce()).recordOperation(
                 eq(UPGRADE_ID), ops.capture(), eq(HOST), isNull(), anyString(), any());
         assertThat(ops.getAllValues()).contains("RESTORE_NODE");
+    }
+
+    @Test
+    void targetConfigFailureIsRecordedBeforeOldRolesAreStopped() {
+        ServiceUpgradeService upgrades = mock(ServiceUpgradeService.class);
+        ServiceRoleExecutor executor = mock(ServiceRoleExecutor.class);
+        StatelessDirectUpgradeStrategy strategy = new StatelessDirectUpgradeStrategy(
+                upgrades, mock(WorkerCallAdapter.class), executor, mock(ClusterServiceRoleGroupConfigService.class));
+
+        ServiceUpgradeAttemptEntity attempt = attempt();
+        when(upgrades.findByCommandId(COMMAND_ID)).thenReturn(attempt);
+        when(upgrades.beginDeployment(COMMAND_ID)).thenReturn(attempt);
+        doAnswer(inv -> {
+            inv.getArgument(3, Runnable.class).run();
+            return null;
+        }).when(upgrades).executeWithInstanceLock(anyInt(), anyString(), any(), any(Runnable.class));
+        when(upgrades.targetConfigFileMap(eq(attempt), any()))
+                .thenThrow(new BusinessException("目标配置缺少同集群已保存的服务配置"));
+
+        ServiceNode node = new ServiceNode();
+        node.setServiceName("ZOOKEEPER");
+        node.setCommandType(CommandType.UPGRADE_SERVICE);
+        node.setCommandId(COMMAND_ID);
+        node.setMasterRoles(List.of(role("ZkServer", ServiceRoleType.MASTER, 1)));
+
+        try (MockedStatic<ServiceLifecycleUtils> lifecycle = mockStatic(ServiceLifecycleUtils.class)) {
+            assertThatThrownBy(() -> strategy.execute(node)).isInstanceOf(BusinessException.class);
+            lifecycle.verifyNoInteractions();
+        }
+
+        verify(upgrades).restoreTargetRoleGroupCache(attempt);
+        verify(upgrades).stopWithFailure(eq(UPGRADE_ID), eq(false), eq("PREFLIGHT_TARGET_ROLE"), anyString());
+        verify(upgrades, never()).advance(UPGRADE_ID, ServiceUpgradePhase.PREPARED,
+                ServiceUpgradePhase.STOPPING_OLD_ROLES, "STOP_OLD_ROLES");
+        verify(upgrades, never()).sourceRoles(any());
     }
 
     private static ServiceUpgradeAttemptEntity attempt() {

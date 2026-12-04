@@ -45,7 +45,7 @@ import com.alibaba.fastjson2.JSONObject;
 /** 验证 DS 分发插件与平台托管对象存储凭据。 */
 class DsDdlLoadTest {
 
-    private static final String DS_META_RELATIVE = "package/raw/meta/datacluster-physical/DS";
+    private static final String DS_META_RELATIVE = "package/raw/meta/datacluster-physical/DS/3.4.3";
     private static final List<String> TASK_PLUGINS = List.of("shell", "spark", "flink", "flink-stream", "sql", "seatunnel");
     private static final List<String> TASK_PLUGIN_ROLES = List.of("ApiServer", "MasterServer", "WorkerServer");
     private static final Map<String, String> TASK_PLUGIN_MD5 = Map.of(
@@ -89,7 +89,7 @@ class DsDdlLoadTest {
     void manifestAndDdlUseVerified343Package() throws Exception {
         File metaDir = locateMetaDir();
         JSONObject ddl = loadDdl(metaDir);
-        File repoRoot = metaDir.toPath().resolve("../../../../..").normalize().toFile();
+        File repoRoot = metaDir.toPath().resolve("../../../../../..").normalize().toFile();
         File manifestFile = new File(repoRoot, "package/manifest.json");
         JSONArray manifest = JSONArray.parseArray(Files.readString(manifestFile.toPath(), StandardCharsets.UTF_8));
         Map<String, JSONObject> packages = manifest.stream()

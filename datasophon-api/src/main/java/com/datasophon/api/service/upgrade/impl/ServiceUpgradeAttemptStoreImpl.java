@@ -58,6 +58,7 @@ import com.datasophon.grpc.api.DsUpgradeResult;
 import org.apache.commons.lang3.StringUtils;
 
 import java.sql.Connection;
+import java.sql.DriverManager;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -80,6 +81,7 @@ import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.alibaba.druid.pool.DruidDataSource;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
@@ -128,7 +130,7 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
     @Override
     public <T> T withExecutionLock(Integer serviceInstanceId, Supplier<T> action) {
         String name = executionLockName(serviceInstanceId);
-        try (Connection connection = dataSource.getConnection()) {
+        try (Connection connection = openLockConnection()) {
             try (PreparedStatement statement = connection.prepareStatement("SELECT GET_LOCK(?, 0)")) {
                 statement.setString(1, name);
                 try (ResultSet result = statement.executeQuery()) {
@@ -163,6 +165,19 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
         } catch (SQLException e) {
             throw new ExecutionLockException("获取服务实例执行锁失败，拒绝绕过并发控制");
         }
+    }
+
+    /**
+     * GET_LOCK 是会话级锁，需要在整个升级期间独占一条连接。若从业务连接池借用，长时间持锁会占满池
+     * （Druid 默认 maxActive=8、maxWait 无限），持锁线程再借第二条连接时整个 Master 挂死。
+     * 因此锁会话使用不入池的独立物理连接；非 Druid 数据源（测试替身等）沿用原数据源。
+     */
+    Connection openLockConnection() throws SQLException {
+        if (dataSource.isWrapperFor(DruidDataSource.class)) {
+            DruidDataSource druid = dataSource.unwrap(DruidDataSource.class);
+            return DriverManager.getConnection(druid.getUrl(), druid.getUsername(), druid.getPassword());
+        }
+        return dataSource.getConnection();
     }
 
     @Override

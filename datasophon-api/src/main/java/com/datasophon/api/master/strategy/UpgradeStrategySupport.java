@@ -32,6 +32,7 @@ import com.datasophon.api.master.handler.service.ServiceUpgradeHandler;
 import com.datasophon.api.master.transport.WorkerCallAdapter;
 import com.datasophon.api.service.ClusterServiceRoleGroupConfigService;
 import com.datasophon.api.service.upgrade.ServiceRoleStopHelper;
+import com.datasophon.api.service.upgrade.ServiceUpgradeAttemptStore;
 import com.datasophon.api.service.upgrade.ServiceUpgradeService;
 import com.datasophon.api.utils.ServiceCommandUtils;
 import com.datasophon.common.cache.CacheUtils;
@@ -145,7 +146,8 @@ final class UpgradeStrategySupport {
                                    List<ServiceRoleInfo> roles) {
         for (ServiceRoleInfo role : roles) {
             role.setCommandType(node.getCommandType());
-            prepareTargetRoleInfo(upgradeService, serviceRoleExecutor, roleGroupConfigService, attempt, role);
+            prepareTargetRoleInfoGuarded(upgradeService, serviceRoleExecutor, roleGroupConfigService, attempt, role,
+                    "INSTALL_TARGET_ROLE");
             executeRoleAction(upgradeService, attempt, role, "INSTALL_TARGET_ROLE",
                     () -> new ServiceUpgradeHandler().handlerRequest(role));
         }
@@ -159,7 +161,8 @@ final class UpgradeStrategySupport {
                                      List<ServiceRoleInfo> roles) {
         for (ServiceRoleInfo role : roles) {
             role.setCommandType(node.getCommandType());
-            prepareTargetRoleInfo(upgradeService, serviceRoleExecutor, roleGroupConfigService, attempt, role);
+            prepareTargetRoleInfoGuarded(upgradeService, serviceRoleExecutor, roleGroupConfigService, attempt, role,
+                    "CONFIGURE_TARGET_ROLE");
             executeRoleAction(upgradeService, attempt, role, "CONFIGURE_TARGET_ROLE",
                     () -> new ServiceConfigureHandler().handlerRequest(role));
         }
@@ -174,7 +177,8 @@ final class UpgradeStrategySupport {
             role.setCommandType(START_SERVICE);
             role.setUpgradeId("UPGRADE".equals(attempt.getOperationKind()) ? attempt.getUpgradeId() : null);
             role.setExpectedPackageSha256(attempt.getTargetPackageSha256());
-            prepareTargetRoleInfo(upgradeService, serviceRoleExecutor, roleGroupConfigService, attempt, role);
+            prepareTargetRoleInfoGuarded(upgradeService, serviceRoleExecutor, roleGroupConfigService, attempt, role,
+                    "START_TARGET_ROLE");
             executeRoleAction(upgradeService, attempt, role, "START_TARGET_ROLE", () -> {
                 ExecResult started = new ServiceStartHandler().handlerRequest(role);
                 return started == null || !started.isSuccess()
@@ -227,12 +231,48 @@ final class UpgradeStrategySupport {
                                       ClusterServiceRoleGroupConfigService roleGroupConfigService,
                                       ServiceUpgradeAttemptEntity attempt,
                                       ServiceRoleInfo role) {
+        upgradeService.restoreTargetRoleGroupCache(attempt);
         serviceRoleExecutor.prepareRoleInfo(role);
         Integer roleGroupId = (Integer) CacheUtils.get("UseRoleGroup_" + attempt.getServiceInstanceId());
         ClusterServiceRoleGroupConfig savedConfig = roleGroupId == null
                 ? null
                 : roleGroupConfigService.getConfigByRoleGroupId(roleGroupId);
         role.setConfigFileMap(upgradeService.targetConfigFileMap(attempt, savedConfig));
+    }
+
+    /**
+     * 停旧角色前预检每个目标角色的配置能否生成。此时尚未改动任何节点，失败即确定失败（FAILED）。
+     */
+    static void preflightTargetRoles(ServiceUpgradeService upgradeService,
+                                     ServiceRoleExecutor serviceRoleExecutor,
+                                     ClusterServiceRoleGroupConfigService roleGroupConfigService,
+                                     ServiceUpgradeAttemptEntity attempt,
+                                     ServiceNode node,
+                                     List<ServiceRoleInfo> roles) {
+        for (ServiceRoleInfo role : roles) {
+            role.setCommandType(node.getCommandType());
+            prepareTargetRoleInfoGuarded(upgradeService, serviceRoleExecutor, roleGroupConfigService, attempt, role,
+                    "PREFLIGHT_TARGET_ROLE");
+        }
+    }
+
+    /** 准备失败时把尝试落到 FAILED，而不是让异常绕过状态机、停在 IN_PROGRESS。 */
+    private static void prepareTargetRoleInfoGuarded(ServiceUpgradeService upgradeService,
+                                                     ServiceRoleExecutor serviceRoleExecutor,
+                                                     ClusterServiceRoleGroupConfigService roleGroupConfigService,
+                                                     ServiceUpgradeAttemptEntity attempt,
+                                                     ServiceRoleInfo role,
+                                                     String operation) {
+        try {
+            prepareTargetRoleInfo(upgradeService, serviceRoleExecutor, roleGroupConfigService, attempt, role);
+        } catch (ServiceUpgradeAttemptStore.ExecutionLockException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            upgradeService.recordOperation(attempt.getUpgradeId(), operation, role.getHostname(), role.getName(),
+                    "FAILED", null);
+            upgradeService.stopWithFailure(attempt.getUpgradeId(), false, operation, e.getMessage());
+            throw new BusinessException("目标角色配置准备失败，阻断后续阶段：" + role.getName() + "，" + e.getMessage());
+        }
     }
 
     static DsUpgradeReply executeNodeOperation(ServiceUpgradeService upgradeService,

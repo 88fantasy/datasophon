@@ -71,11 +71,13 @@ import java.util.Objects;
 import org.springframework.stereotype.Service;
 
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 
 /**
  * Unified service upgrade facade delegating admission/execution and recovery, while
  * exposing runtime checkpoint helpers for {@code ServiceLifecycleStrategy} implementations.
  */
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class ServiceUpgradeServiceImpl implements ServiceUpgradeService {
@@ -294,6 +296,11 @@ public class ServiceUpgradeServiceImpl implements ServiceUpgradeService {
     }
 
     @Override
+    public void restoreTargetRoleGroupCache(ServiceUpgradeAttemptEntity attempt) {
+        admission.restoreTargetRoleGroupCache(attempt);
+    }
+
+    @Override
     public ServiceUpgradePolicy resolveTargetPolicy(ServiceUpgradeAttemptEntity attempt) {
         return admission.resolveTargetPolicy(attempt);
     }
@@ -453,8 +460,10 @@ public class ServiceUpgradeServiceImpl implements ServiceUpgradeService {
         DsUpgradeReply reply = null;
         try {
             reply = adapter.inspectEmptyInstall(role.getHostname(), command);
-        } catch (Exception ignored) {
-            // Read-only admission failure is persisted below as non-empty rejection.
+        } catch (Exception e) {
+            // 只读预检失败按"未核实空库"拒绝（见下方），但根因必须留痕，否则用户只能看到笼统提示
+            log.warn("安装前空库预检调用失败 host={} upgradeId={} commandId={}: {}",
+                    role.getHostname(), attempt.getUpgradeId(), commandId, e.getMessage(), e);
         }
         attempts.recordInstallPreflight(attempt.getUpgradeId(), commandId, role.getHostname(), reply);
         if (reply == null || reply.getResult() != DsUpgradeResult.SCHEMA_EMPTY

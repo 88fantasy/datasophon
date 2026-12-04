@@ -33,6 +33,7 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -167,7 +168,8 @@ class DsServiceLifecycleStrategyTest {
                 ServiceUpgradePhase.MIGRATING_SCHEMA, "MIGRATE_SCHEMA");
         verify(workerCalls).executeDsUpgrade("old-master", migration, 900);
         verify(upgrades, never()).nodeRequest(eq(attempt), eq(DsUpgradeOperation.INITIALIZE_SCHEMA), any());
-        verify(roleExecutor, never()).prepareRoleInfo(any());
+        // 仅停旧角色前的配置预检；迁移失败后未进入安装阶段
+        verify(roleExecutor, times(1)).prepareRoleInfo(any());
         verify(workerCalls, never()).executeDsUpgrade(eq("new-master"), any(DsUpgradeRequest.class), anyLong());
     }
 

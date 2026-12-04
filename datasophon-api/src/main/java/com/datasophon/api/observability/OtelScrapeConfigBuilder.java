@@ -22,6 +22,7 @@
 
 package com.datasophon.api.observability;
 
+import com.datasophon.api.exceptions.BusinessException;
 import com.datasophon.api.load.ServiceInfoMap;
 import com.datasophon.api.load.ServiceRoleMap;
 import com.datasophon.api.service.ClusterInfoService;
@@ -115,7 +116,15 @@ public class OtelScrapeConfigBuilder {
             if (!ServiceRoleState.RUNNING.equals(role.getServiceRoleState())) {
                 continue;
             }
-            String jmxPort = port(clusterFrame, role, instanceCache, serviceInfoCache);
+            String jmxPort;
+            try {
+                jmxPort = port(clusterFrame, role, instanceCache, serviceInfoCache);
+            } catch (BusinessException e) {
+                // 单个角色的版本定义缺失或不匹配不能拖垮整台主机的采集配置
+                logger.warn("跳过主机 {} 角色 {} 的采集任务，版本定义解析失败: {}",
+                        hostname, role.getServiceRoleName(), e.getMessage());
+                continue;
+            }
             if (StringUtils.isBlank(jmxPort)) {
                 continue;
             }

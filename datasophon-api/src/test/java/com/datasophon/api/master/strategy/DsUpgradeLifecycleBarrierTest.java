@@ -301,7 +301,8 @@ class DsUpgradeLifecycleBarrierTest {
                 eq(DsUpgradeOperation.VERIFY_SCHEMA), any(ServiceRoleInfo.class));
         verify(fixture.upgrades, never()).nodeRequest(eq(fixture.attempt),
                 eq(DsUpgradeOperation.INITIALIZE_SCHEMA), any(ServiceRoleInfo.class));
-        verify(fixture.roleExecutor, never()).prepareRoleInfo(any(ServiceRoleInfo.class));
+        // 仅停旧角色前的配置预检（3 个目标角色各一次）；未进入安装阶段
+        verify(fixture.roleExecutor, times(3)).prepareRoleInfo(any(ServiceRoleInfo.class));
         verify(fixture.upgrades, never()).finish(eq(UPGRADE_ID), eq(ServiceUpgradePhase.STARTING_TARGET),
                 eq(ServiceUpgradePhase.AWAITING_ACCEPTANCE), anyString(), anyString());
     }

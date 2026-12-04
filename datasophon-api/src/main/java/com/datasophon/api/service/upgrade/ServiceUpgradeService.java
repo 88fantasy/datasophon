@@ -129,6 +129,8 @@ public interface ServiceUpgradeService {
 
     void openCommandFence(ServiceUpgradeAttemptEntity attempt, String commandId);
 
+    void restoreTargetRoleGroupCache(ServiceUpgradeAttemptEntity attempt);
+
     ServiceUpgradePolicy resolveTargetPolicy(ServiceUpgradeAttemptEntity attempt);
 
     ServiceMigrationAdapter resolveMigrationAdapter(String serviceName, ServiceUpgradePolicy policy);

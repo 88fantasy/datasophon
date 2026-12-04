@@ -66,6 +66,22 @@ class ServiceUpgradeMigration235Test {
                     'SUCCEEDED', '2026-11-29 20:00:00.000', '2026-11-29 20:39:58.000'
                 )
                 """);
+        // 迁移前仍在进行中的尝试：活动标记必须只留在新表，否则旧读路径会永久固定定义与实例
+        jdbc.update("""
+                INSERT INTO t_ddh_ds_upgrade_attempt (
+                    upgrade_id, cluster_id, service_instance_id, active_service_instance_id,
+                    service_name, operation_kind, source_frame_service_id, target_frame_service_id,
+                    target_program_version, target_ddl_md5, target_package_sha256,
+                    target_install_dir, stable_link, prepared_by, prepared_time,
+                    phase, create_time, update_time
+                ) VALUES (
+                    'active-before-235', 1, 30, 30,
+                    'DS', 'UPGRADE', 4, 21,
+                    '3.4.3', 'ddl-md5-21', '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
+                    'ds-3.4.3', 'ds', 'admin', '2026-11-30 10:00:00.000',
+                    'PREPARED', '2026-11-30 10:00:00.000', '2026-11-30 10:00:00.000'
+                )
+                """);
 
         jdbc.execute(Files.readString(migrations.resolve("2.3.5/V2.3.5__DDL.sql")));
         String dml = Files.readString(migrations.resolve("2.3.5/V2.3.5__DML.sql"));
@@ -74,7 +90,7 @@ class ServiceUpgradeMigration235Test {
         jdbc.execute(dml);
 
         Integer count = jdbc.queryForObject("SELECT COUNT(*) FROM t_ddh_service_upgrade_attempt", Integer.class);
-        assertThat(count).isEqualTo(1);
+        assertThat(count).isEqualTo(2);
 
         Map<String, Object> row = jdbc.queryForMap(
                 "SELECT service_name, upgrade_mode, phase, lock_version, target_program_version, accepted_by "
@@ -86,8 +102,15 @@ class ServiceUpgradeMigration235Test {
         assertThat(row.get("target_program_version")).isEqualTo("3.4.3");
         assertThat(row.get("accepted_by")).isEqualTo("admin");
 
-        // Legacy table remains intact.
+        // Legacy rows remain, but the active marker now lives only in the generic table.
         Integer legacyCount = jdbc.queryForObject("SELECT COUNT(*) FROM t_ddh_ds_upgrade_attempt", Integer.class);
-        assertThat(legacyCount).isEqualTo(1);
+        assertThat(legacyCount).isEqualTo(2);
+        Integer legacyActive = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM t_ddh_ds_upgrade_attempt WHERE active_service_instance_id IS NOT NULL", Integer.class);
+        assertThat(legacyActive).isZero();
+        Integer migratedActive = jdbc.queryForObject(
+                "SELECT active_service_instance_id FROM t_ddh_service_upgrade_attempt WHERE upgrade_id = 'active-before-235'",
+                Integer.class);
+        assertThat(migratedActive).isEqualTo(30);
     }
 }

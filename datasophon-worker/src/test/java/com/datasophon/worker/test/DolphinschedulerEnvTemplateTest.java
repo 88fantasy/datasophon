@@ -25,9 +25,9 @@ public class DolphinschedulerEnvTemplateTest {
 
     private Configuration buildCfg() throws Exception {
         Configuration cfg = new Configuration(Configuration.VERSION_2_3_30);
-        // 模板已随迁移搬到 package/raw/meta/datacluster-physical/DS/templates/
+        // 模板已随迁移搬到 package/raw/meta/datacluster-physical/DS/3.4.3/templates/
         cfg.setTemplateLoader(new FileTemplateLoader(
-                Path.of("..", "package", "raw", "meta", "datacluster-physical", "DS", "templates").toFile()));
+                Path.of("..", "package", "raw", "meta", "datacluster-physical", "DS", "3.4.3", "templates").toFile()));
         cfg.setDefaultEncoding("UTF-8");
         cfg.setTemplateExceptionHandler(TemplateExceptionHandler.RETHROW_HANDLER);
         return cfg;

@@ -96,3 +96,10 @@ SELECT
     `create_time`,
     `update_time`
 FROM `t_ddh_ds_upgrade_attempt`;
+
+-- 已复制到通用表的尝试，其活动标记只在新表维护；不清旧表会让旧读路径永久认为升级仍在进行。
+-- 只清成功复制（upgrade_id 已存在于新表）的行，被 INSERT IGNORE 跳过的行保留原状以便人工核对。
+UPDATE `t_ddh_ds_upgrade_attempt`
+SET `active_service_instance_id` = NULL
+WHERE `active_service_instance_id` IS NOT NULL
+  AND `upgrade_id` IN (SELECT `upgrade_id` FROM `t_ddh_service_upgrade_attempt`);

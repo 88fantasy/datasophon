@@ -278,6 +278,7 @@ public class ServiceUpgradeAdmissionServiceImpl implements ServiceUpgradeAdmissi
         TreeSet<String> currentInstallDirs = new TreeSet<>();
         TreeSet<String> targetInstallDirs = new TreeSet<>();
         TreeSet<String> stableLinks = new TreeSet<>();
+        TreeSet<String> targetPackages = new TreeSet<>();
         for (ClusterServiceRoleInstanceEntity roleInstance : installedRoles) {
             ServiceRoleInfo sourceRole = sourceRoleInfo(source, sourceDefinitions, roleInstance, clusterId, instance.getId());
             PackageRef sourcePkg = packageFor(source, sourceRole, roleInstance.getHostname());
@@ -300,14 +301,22 @@ public class ServiceUpgradeAdmissionServiceImpl implements ServiceUpgradeAdmissi
                 PackageRef targetPkg = packageFor(target, targetRole, item.hostname());
                 targetInstallDirs.add(targetPkg.decompressPackageName());
                 stableLinks.add(PkgInstallPathUtils.getLinkDirName(targetPkg));
+                targetPackages.add(targetPkg.packageName());
             }
         }
+        requireSingleTargetPackage(targetPackages);
         if (currentInstallDirs.size() != 1 || targetInstallDirs.size() != 1 || stableLinks.size() != 1) {
             throw new BusinessException("服务当前或目标程序目录在各主机不一致，拒绝升级");
         }
         String currentInstallDir = currentInstallDirs.first();
         String targetInstallDir = targetInstallDirs.first();
         String stableLink = stableLinks.first();
+        // 稳定链接由服务名推导（PkgInstallPathUtils#getLinkDirName），DDL 声明只作一致性断言，不一致即拒绝而非静默忽略
+        if (policy != null && StringUtils.isNotBlank(policy.getStableLink())
+                && !policy.getStableLink().equals(stableLink)) {
+            throw new BusinessException("upgradePolicy.stableLink=" + policy.getStableLink()
+                    + " 与平台推导的稳定链接 " + stableLink + " 不一致，拒绝升级");
+        }
         String targetPackageSha256 = resolveTargetPackageSha256(policy);
 
         String upgradeId = IdUtil.fastSimpleUUID();
@@ -946,6 +955,7 @@ public class ServiceUpgradeAdmissionServiceImpl implements ServiceUpgradeAdmissi
             }
         }
         FrameServiceEntity targetService = frameServices.getById(attempt.getTargetFrameServiceId());
+        TreeSet<String> targetPackages = new TreeSet<>();
         for (ServiceRoleInfo role : targetRoles(attempt)) {
             NodePlanBuilder builder = nodes.get(role.getHostname());
             if (builder == null) {
@@ -954,7 +964,10 @@ public class ServiceUpgradeAdmissionServiceImpl implements ServiceUpgradeAdmissi
             PackageRef packageRef = packageFor(targetService, role, role.getHostname());
             builder.targetInstallDirs.add(packageRef.decompressPackageName());
             builder.stableLinks.add(PkgInstallPathUtils.getLinkDirName(packageRef));
+            targetPackages.add(packageRef.packageName());
         }
+        // 覆盖新增节点：prepare 只看到已有主机，新增主机的架构在这里才确定
+        requireSingleTargetPackage(targetPackages);
 
         TreeMap<String, NodePlanEntry> plan = new TreeMap<>();
         for (Map.Entry<String, NodePlanBuilder> entry : nodes.entrySet()) {
@@ -1024,6 +1037,14 @@ public class ServiceUpgradeAdmissionServiceImpl implements ServiceUpgradeAdmissi
         }
         attempts.assertExecutionLockHeld(attempt.getServiceInstanceId());
         attempts.pinCommandFenceReady(attempt.getUpgradeId(), commandId, attempt.getNodePlanJson(), hosts);
+    }
+
+    @Override
+    public void restoreTargetRoleGroupCache(ServiceUpgradeAttemptEntity attempt) {
+        String key = "UseRoleGroup_" + attempt.getServiceInstanceId();
+        if (CacheUtils.get(key) == null) {
+            CacheUtils.put(key, requireDefaultRoleGroup(attempt.getServiceInstanceId()).getId());
+        }
     }
 
     @Override
@@ -1322,6 +1343,17 @@ public class ServiceUpgradeAdmissionServiceImpl implements ServiceUpgradeAdmissi
             }
         }
         return 0;
+    }
+
+    /**
+     * upgradePolicy.packageSha256 只能固定一个安装包；涉及主机按架构解析出多个安装包时，
+     * Worker 必然在 INSTALL_TARGET 校验失败并把尝试打成 INDETERMINATE，因此在改动任何节点前拒绝。
+     */
+    private static void requireSingleTargetPackage(Set<String> targetPackages) {
+        if (targetPackages.size() > 1) {
+            throw new BusinessException("目标版本在各主机对应不同架构的安装包 " + targetPackages
+                    + "，upgradePolicy.packageSha256 只能校验一个安装包，暂不支持跨架构集群升级");
+        }
     }
 
     private static String resolveTargetPackageSha256(ServiceUpgradePolicy policy) {

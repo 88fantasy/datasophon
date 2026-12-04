@@ -99,6 +99,8 @@ public class StatelessDirectUpgradeStrategy implements ServiceLifecycleStrategy 
             role.setUpgradeId(upgradeId);
         }
 
+        UpgradeStrategySupport.preflightTargetRoles(
+                upgradeService, serviceRoleExecutor, roleGroupConfigService, attempt, serviceNode, targetRoles);
         upgradeService.advance(upgradeId, ServiceUpgradePhase.PREPARED,
                 ServiceUpgradePhase.STOPPING_OLD_ROLES, "STOP_OLD_ROLES");
         UpgradeStrategySupport.stopOldRoles(upgradeService, attempt);
