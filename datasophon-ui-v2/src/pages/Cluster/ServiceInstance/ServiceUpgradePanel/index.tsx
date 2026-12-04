@@ -28,7 +28,6 @@ interface Props {
 const terminal = (phase?: string) =>
   ['SUCCEEDED', 'ROLLED_BACK', 'CANCELLED'].includes(phase ?? '');
 const failed = (phase: string) => ['FAILED', 'INDETERMINATE'].includes(phase);
-const STALLED_AFTER_MS = 5 * 60_000;
 
 type Action = UpgradeAction | 'reconcile';
 const actionLabels = {
@@ -56,7 +55,7 @@ const ROLLBACK_RESUME_PHASES = [
 function availableActions(status: UpgradeStatus): Action[] {
   const { phase, operationKind, upgradeMode } = status;
   const actions: Action[] = [];
-  if (operationKind === 'UPGRADE' && phase === 'PREPARED' && !status.commandId)
+  if (operationKind === 'UPGRADE' && phase === 'PREPARED')
     actions.push('cancel');
   if (operationKind === 'INSTALL' && failed(phase))
     actions.push('close-failed-install');
@@ -90,16 +89,10 @@ function availableActions(status: UpgradeStatus): Action[] {
       actions.push('rollback/execute');
     }
   }
-  const updated = status.updateTime
-    ? new Date(status.updateTime).getTime()
-    : Number.NaN;
-  const stalled = Date.now() - updated >= STALLED_AFTER_MS;
   if (
     attachedCommand(status) &&
     !terminal(phase) &&
-    !phase.startsWith('ROLLBACK_') &&
-    !['AWAITING_ACCEPTANCE', 'STOPPED_OPERATOR'].includes(phase) &&
-    (failed(phase) || stalled)
+    !phase.startsWith('ROLLBACK_')
   ) {
     actions.push('reconcile');
   }
@@ -141,7 +134,7 @@ function UpgradeControls({ service, onRefresh }: Props) {
   const [reading, setReading] = useState(false);
   const [working, setWorking] = useState(false);
   const [loadError, setLoadError] = useState('');
-  const [actionError, setActionError] = useState('');
+  const [actionError, setActionError] = useState<string>();
   const [confirmation, setConfirmation] = useState<{
     status: UpgradeStatus;
     action: Action;
@@ -215,7 +208,7 @@ function UpgradeControls({ service, onRefresh }: Props) {
     if (busy.current) return;
     ++epoch.current;
     setAck(false);
-    setActionError('');
+    setActionError(undefined);
     setChecks(undefined);
     setConfirmation({ status: current, action });
   }
@@ -225,7 +218,7 @@ function UpgradeControls({ service, onRefresh }: Props) {
     busy.current = true;
     ++epoch.current;
     setWorking(true);
-    setActionError('');
+    setActionError(undefined);
     const { status: snapshot, action } = confirmation;
     try {
       const latest = await readCurrent();
@@ -378,6 +371,7 @@ function UpgradeControls({ service, onRefresh }: Props) {
         onClose={() => {
           if (busy.current) return;
           setConfirmation(undefined);
+          setActionError(undefined);
           setOpen(false);
         }}
         closable={!working}
@@ -517,7 +511,9 @@ function UpgradeControls({ service, onRefresh }: Props) {
           title={action && t(actionLabels[action])}
           open
           onCancel={() => {
-            if (!busy.current) setConfirmation(undefined);
+            if (busy.current) return;
+            setConfirmation(undefined);
+            setActionError(undefined);
           }}
           onOk={() => void submit()}
           okText={t('confirm')}

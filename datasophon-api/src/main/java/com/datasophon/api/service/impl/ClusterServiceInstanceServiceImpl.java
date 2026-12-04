@@ -265,23 +265,37 @@ public class ClusterServiceInstanceServiceImpl extends ServiceImpl<ClusterServic
             instance.setRegisteredProgramVersion(frame == null ? null : frame.getServiceVersion());
         }
         enrichLatestAvailableVersions(clusterId, responses);
+        Map<Integer, ServiceUpgradeAttemptEntity> summaries = Map.of();
+        Map<Integer, ServiceUpgradeAttemptEntity> accepted = Map.of();
+        if (serviceUpgradeAttempts != null && !ids.isEmpty()) {
+            var foundSummaries = serviceUpgradeAttempts.findCurrentSummaries(clusterId, ids);
+            var foundAccepted = serviceUpgradeAttempts.findAcceptedVersionTimes(clusterId, ids);
+            if (foundSummaries != null) {
+                summaries = foundSummaries;
+            }
+            if (foundAccepted != null) {
+                accepted = foundAccepted;
+            }
+        }
         if (commandMapper != null) {
-            for (var command : commandMapper.selectVersionCompletions(clusterId, ids,
+            var completions = commandMapper.selectVersionCompletions(clusterId, ids,
                     CommandType.INSTALL_SERVICE.getValue(), CommandType.UPGRADE_SERVICE.getValue(),
-                    CommandState.SUCCESS.getValue())) {
-                var instance = byInstance.get(command.getServiceInstanceId());
-                if (instance == null) {
-                    continue;
-                }
-                boolean upgrade = command.getCommandType() == CommandType.UPGRADE_SERVICE.getValue();
-                if (!upgrade || !"DS".equalsIgnoreCase(instance.getServiceName())) {
+                    CommandState.SUCCESS.getValue());
+            if (completions != null) {
+                for (var command : completions) {
+                    var instance = byInstance.get(command.getServiceInstanceId());
+                    if (instance == null) {
+                        continue;
+                    }
+                    boolean upgrade = command.getCommandType() == CommandType.UPGRADE_SERVICE.getValue();
+                    if (upgrade && summaries.containsKey(instance.getId())) {
+                        continue;
+                    }
                     setLatestVersionTime(instance, command.getEndTime(), upgrade ? "UPGRADE" : "INSTALL");
                 }
             }
         }
         if (serviceUpgradeAttempts != null && !ids.isEmpty()) {
-            var summaries = serviceUpgradeAttempts.findCurrentSummaries(clusterId, ids);
-            var accepted = serviceUpgradeAttempts.findAcceptedVersionTimes(clusterId, ids);
             for (Integer id : ids) {
                 var instance = byInstance.get(id);
                 ServiceUpgradeAttemptEntity summary = summaries.get(id);

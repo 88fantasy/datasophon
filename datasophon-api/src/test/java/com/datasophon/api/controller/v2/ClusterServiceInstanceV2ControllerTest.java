@@ -221,6 +221,10 @@ class ClusterServiceInstanceV2ControllerTest {
         when(commands.selectVersionCompletions(5, List.of(17, 19, 20), 1, 7, 2)).thenReturn(List.of(
                 completion(17, 1, 1000), completion(17, 7, 9000),
                 completion(19, 7, 2000), completion(19, 1, 3000)));
+        var ledger = new ServiceUpgradeAttemptEntity();
+        ledger.setServiceInstanceId(17);
+        ledger.setPhase("SUCCEEDED");
+        when(attempts.findCurrentSummaries(5, List.of(17, 19, 20))).thenReturn(Map.of(17, ledger));
         var accepted = new ServiceUpgradeAttemptEntity();
         accepted.setServiceInstanceId(17);
         accepted.setAcceptedTime(new Date(5000));

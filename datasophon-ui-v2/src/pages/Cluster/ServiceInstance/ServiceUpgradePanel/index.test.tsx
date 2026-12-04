@@ -160,9 +160,12 @@ describe('service upgrade controls', () => {
     await screen.findByText('保留现网配置');
     expect(screen.getByText('custom → custom')).toBeInTheDocument();
     expect(screen.getByText('old')).toBeInTheDocument();
-    fireEvent.change(screen.getByRole('spinbutton', { name: '调整 workers' }), {
-      target: { value: '8' },
-    });
+    const workers = screen.getByRole('spinbutton', { name: '调整 workers' });
+    fireEvent.change(workers, { target: { value: '' } });
+    expect(workers).toHaveValue(null);
+    fireEvent.change(workers, { target: { value: ' ' } });
+    expect(workers).not.toHaveValue(4);
+    fireEvent.change(workers, { target: { value: '8' } });
     await waitFor(() =>
       expect(button('下一步')).not.toHaveClass('ant-btn-loading'),
     );
@@ -352,6 +355,85 @@ describe('service upgrade controls', () => {
     });
     render(view());
     expect(await progress('恢复旧版并启动')).toBeInTheDocument();
+  });
+
+  it('cancels a prepared upgrade that already has a command id', async () => {
+    const prepared = { ...pending, commandId: 'cmd-1' };
+    api.current.mockResolvedValue(prepared);
+    api.action.mockImplementation(async () => {
+      const next = { ...prepared, phase: 'CANCELLED' as const };
+      api.current.mockResolvedValue(next);
+      return next;
+    });
+    render(view());
+    fireEvent.click(await progress('取消未执行的升级'));
+    check(/我已确认并同意/);
+    click('确认');
+    await waitFor(() =>
+      expect(api.action).toHaveBeenCalledExactlyOnceWith(
+        'u',
+        'cancel',
+        undefined,
+      ),
+    );
+  });
+
+  it.each(['AWAITING_ACCEPTANCE', 'MIGRATING_SCHEMA'])(
+    'reconciles %s immediately when a command is bound',
+    async (phase) => {
+      const current = { ...waiting, phase, commandId: 'cmd-1' };
+      api.current.mockResolvedValue(current);
+      api.reconcile.mockResolvedValue({
+        attempt: current,
+        reconciled: true,
+        commandId: 'cmd-1',
+        checks: [],
+      });
+      render(view());
+      fireEvent.click(await progress('核对中断状态'));
+      check(/已确认该命令已中断/);
+      click('确认');
+      await waitFor(() =>
+        expect(api.reconcile).toHaveBeenCalledExactlyOnceWith('u', 'cmd-1'),
+      );
+    },
+  );
+
+  it('drops a dialog error when the dialog is cancelled and keeps an incomplete reconcile until the drawer closes', async () => {
+    api.current.mockResolvedValue(waiting);
+    api.action.mockRejectedValue(new Error('验收校验未通过'));
+    render(view());
+    fireEvent.click(await progress('确认验收'));
+    check(/已核验业务/);
+    click('确认');
+    expect(await screen.findByText('验收校验未通过')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /取\s*消/ }));
+    await waitFor(() =>
+      expect(screen.queryByText('验收校验未通过')).not.toBeInTheDocument(),
+    );
+
+    api.reconcile.mockResolvedValue({
+      attempt: waiting,
+      reconciled: false,
+      commandId: 'cmd',
+      checks: [],
+    });
+    fireEvent.click(await screen.findByRole('button', { name: '核对中断状态' }));
+    check(/已确认该命令已中断/);
+    click('确认');
+    expect(
+      await screen.findByText('中断核对未完成，请检查未通过项'),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    await waitFor(() =>
+      expect(
+        screen.queryByText('中断核对未完成，请检查未通过项'),
+      ).not.toBeInTheDocument(),
+    );
+    click('升级进度');
+    expect(
+      screen.queryByText('中断核对未完成，请检查未通过项'),
+    ).not.toBeInTheDocument();
   });
 
   it('shows incomplete reconciliation evidence for the bound command', async () => {

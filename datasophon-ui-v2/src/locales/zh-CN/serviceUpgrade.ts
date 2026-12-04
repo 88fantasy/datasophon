@@ -115,4 +115,8 @@ export default {
   'upgrade.labelValue': '{label}：{value}',
   'upgrade.installVersionChange': '安装版本：{source} → {target}',
   'upgrade.upgradeVersionChange': '升级版本：{source} → {target}',
+  'upgrade.alertCount': '告警数：{count}',
+  'upgrade.needsRestartSuffix': '；需要重启',
+  'upgrade.sidebarUpgradeSuffix': '；阶段：{phase}；升级记录更新于：{time}',
+  'upgrade.sidebarTooltip': '{name}；{runtime}；{alerts}{restart}{upgrade}',
 };

@@ -123,4 +123,9 @@ export default {
   'upgrade.labelValue': '{label}: {value}',
   'upgrade.installVersionChange': 'Installation version: {source} → {target}',
   'upgrade.upgradeVersionChange': 'Upgrade version: {source} → {target}',
+  'upgrade.alertCount': 'Alerts: {count}',
+  'upgrade.needsRestartSuffix': '; restart required',
+  'upgrade.sidebarUpgradeSuffix':
+    '; phase: {phase}; upgrade record updated: {time}',
+  'upgrade.sidebarTooltip': '{name}; {runtime}; {alerts}{restart}{upgrade}',
 };

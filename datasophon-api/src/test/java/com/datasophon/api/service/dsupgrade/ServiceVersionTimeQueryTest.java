@@ -23,7 +23,16 @@
 package com.datasophon.api.service.dsupgrade;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
+import com.datasophon.api.dto.v2.ServiceInstanceResponse;
+import com.datasophon.api.service.FrameServiceService;
+import com.datasophon.api.service.impl.ClusterServiceInstanceServiceImpl;
+import com.datasophon.api.service.upgrade.ServiceUpgradeAttemptStore;
+import com.datasophon.dao.entity.FrameServiceEntity;
+import com.datasophon.dao.entity.ServiceUpgradeAttemptEntity;
+import com.datasophon.dao.entity.cmd.ClusterServiceCommandEntity;
 import com.datasophon.dao.mapper.DsUpgradeAttemptMapper;
 import com.datasophon.dao.mapper.cmd.ClusterServiceCommandMapper;
 
@@ -31,11 +40,14 @@ import org.apache.ibatis.mapping.Environment;
 import org.apache.ibatis.transaction.jdbc.JdbcTransactionFactory;
 
 import java.sql.Timestamp;
+import java.util.Date;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import org.h2.jdbcx.JdbcDataSource;
 import org.junit.jupiter.api.Test;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.MybatisSqlSessionFactoryBuilder;
@@ -92,6 +104,73 @@ class ServiceVersionTimeQueryTest {
             assertThat(results.getFirst().getServiceInstanceId()).isEqualTo(17);
             assertThat(results.getFirst().getAcceptedTime()).isEqualTo(Timestamp.valueOf("2026-02-01 10:00:00"));
         }
+    }
+
+    @Test
+    void nonDsLedgerUsesAcceptedTimeAndIgnoresUpgradeCommandsWhileOpenOrRolledBack() {
+        var frames = mock(FrameServiceService.class);
+        var attempts = mock(ServiceUpgradeAttemptStore.class);
+        var commands = mock(ClusterServiceCommandMapper.class);
+        var service = new ClusterServiceInstanceServiceImpl();
+        ReflectionTestUtils.setField(service, "frameServiceService", frames);
+        ReflectionTestUtils.setField(service, "serviceUpgradeAttempts", attempts);
+        ReflectionTestUtils.setField(service, "commandMapper", commands);
+        var awaiting = response(31, "OTELCOLLECTOR", 40);
+        var rolledBack = response(32, "OTELCOLLECTOR", 40);
+        var accepted = response(33, "OTELCOLLECTOR", 40);
+        var historical = response(34, "KAFKA", 8);
+        when(frames.listByIds(List.of(40, 8))).thenReturn(List.of(
+                new FrameServiceEntity().setId(40).setServiceVersion("0.157.0"),
+                new FrameServiceEntity().setId(8).setServiceVersion("3.4.0")));
+        when(commands.selectVersionCompletions(5, List.of(31, 32, 33, 34), 1, 7, 2)).thenReturn(List.of(
+                completion(31, 1, 1000), completion(31, 7, 9000),
+                completion(32, 7, 8000),
+                completion(33, 1, 2000), completion(33, 7, 9500),
+                completion(34, 7, 4000)));
+        when(attempts.findCurrentSummaries(5, List.of(31, 32, 33, 34))).thenReturn(Map.of(
+                31, attempt(31, "AWAITING_ACCEPTANCE"),
+                32, attempt(32, "ROLLED_BACK"),
+                33, attempt(33, "SUCCEEDED")));
+        var acceptedRow = attempt(33, "SUCCEEDED");
+        acceptedRow.setAcceptedTime(new Date(5000));
+        when(attempts.findAcceptedVersionTimes(5, List.of(31, 32, 33, 34))).thenReturn(Map.of(33, acceptedRow));
+
+        ReflectionTestUtils.invokeMethod(service, "enrichVersionDetails", 5,
+                List.of(awaiting, rolledBack, accepted, historical));
+
+        assertThat(awaiting.getVersionTime()).isEqualTo(new Date(1000));
+        assertThat(awaiting.getVersionTimeType()).isEqualTo("INSTALL");
+        assertThat(rolledBack.getVersionTime()).isNull();
+        assertThat(rolledBack.getVersionTimeType()).isNull();
+        assertThat(accepted.getVersionTime()).isEqualTo(new Date(5000));
+        assertThat(accepted.getVersionTimeType()).isEqualTo("UPGRADE");
+        assertThat(historical.getVersionTime()).isEqualTo(new Date(4000));
+        assertThat(historical.getVersionTimeType()).isEqualTo("UPGRADE");
+    }
+
+    private static ServiceInstanceResponse response(int id, String serviceName, int frameServiceId) {
+        var response = new ServiceInstanceResponse();
+        response.setId(id);
+        response.setClusterId(5);
+        response.setServiceName(serviceName);
+        response.setFrameServiceId(frameServiceId);
+        return response;
+    }
+
+    private static ServiceUpgradeAttemptEntity attempt(int instanceId, String phase) {
+        var attempt = new ServiceUpgradeAttemptEntity();
+        attempt.setServiceInstanceId(instanceId);
+        attempt.setPhase(phase);
+        attempt.setOperationKind("UPGRADE");
+        return attempt;
+    }
+
+    private static ClusterServiceCommandEntity completion(int instanceId, int type, long time) {
+        var command = new ClusterServiceCommandEntity();
+        command.setServiceInstanceId(instanceId);
+        command.setCommandType(type);
+        command.setEndTime(new Date(time));
+        return command;
     }
 
     private static JdbcDataSource database() {

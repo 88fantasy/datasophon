@@ -1,5 +1,5 @@
 export function isSystemAdmin(user?: DATASOPHON.CurrentUser) {
-  return user?.access === 'admin' || (user?.userid ?? user?.id) === 1;
+  return (user?.userid ?? user?.id) === 1;
 }
 
 export function canManageCluster(

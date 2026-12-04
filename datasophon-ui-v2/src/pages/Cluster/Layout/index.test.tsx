@@ -52,8 +52,14 @@ vi.mock('@umijs/max', () => ({
     );
   },
   useIntl: () => ({
-    formatMessage: ({ defaultMessage }: { defaultMessage: string }) =>
-      defaultMessage,
+    formatMessage: (
+      { defaultMessage }: { defaultMessage: string },
+      values?: Record<string, string | number>,
+    ) =>
+      defaultMessage.replace(
+        /\{(\w+)\}/g,
+        (_, key) => String(values?.[key] ?? ''),
+      ),
   }),
   useModel: () => ({ initialState: { currentUser: auth.user } }),
   useLocation: () => history.location,

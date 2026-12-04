@@ -41,6 +41,9 @@ export default function ServiceUpgradeWizard({
   const [preview, setPreview] = useState<ConfigPreview>();
   const [step, setStep] = useState(0);
   const [overrides, setOverrides] = useState<Record<string, unknown>>({});
+  const [numericDrafts, setNumericDrafts] = useState<Record<string, string>>(
+    {},
+  );
   const [drained, setDrained] = useState(false);
   const backupInput = useId();
   const [backup, setBackup] = useState('');
@@ -85,6 +88,7 @@ export default function ServiceUpgradeWizard({
       if (!live.current) return;
       setPreview(data);
       setOverrides({});
+      setNumericDrafts({});
       setStep(1);
     } catch (cause) {
       if (live.current) setError(upgradeError(cause, loadFailed));
@@ -297,20 +301,36 @@ export default function ServiceUpgradeWizard({
                           aria-label={t('override', { name: item.name })}
                           type={typeof value === 'number' ? 'number' : 'text'}
                           disabled={working}
-                          value={String(overrides[item.name] ?? value ?? '')}
+                          value={
+                            typeof value === 'number'
+                              ? (numericDrafts[item.name] ??
+                                String(overrides[item.name] ?? value ?? ''))
+                              : String(overrides[item.name] ?? value ?? '')
+                          }
                           onChange={(event) => {
                             const input = event.target.value;
-                            setOverrides((old) => {
-                              const next = { ...old };
-                              if (typeof value === 'number' && input === '')
-                                delete next[item.name];
-                              else
-                                next[item.name] =
-                                  typeof value === 'number'
-                                    ? Number(input)
-                                    : input;
-                              return next;
-                            });
+                            if (typeof value === 'number') {
+                              setNumericDrafts((old) => ({
+                                ...old,
+                                [item.name]: input,
+                              }));
+                              setOverrides((old) => {
+                                const next = { ...old };
+                                const trimmed = input.trim();
+                                if (
+                                  trimmed !== '' &&
+                                  Number.isFinite(Number(trimmed))
+                                )
+                                  next[item.name] = Number(trimmed);
+                                else delete next[item.name];
+                                return next;
+                              });
+                              return;
+                            }
+                            setOverrides((old) => ({
+                              ...old,
+                              [item.name]: input,
+                            }));
                           }}
                         />
                       )}

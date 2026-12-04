@@ -54,7 +54,7 @@ import {
   upgradeError,
 } from '@/services/serviceUpgrade';
 import { isSystemAdmin } from '@/utils/clusterPermission';
-import { useUpgradeText } from '@/utils/upgradeText';
+import { isUpgradePhase, useUpgradeText } from '@/utils/upgradeText';
 import { serviceStatePresentation } from '@/utils/serviceState';
 import AddServiceModal from '../AddService/AddServiceModal';
 import UploadManifestModal from '../Deploy/UploadManifestModal';
@@ -132,7 +132,21 @@ const ServiceMenuItem: React.FC<ServiceMenuItemProps> = ({ service }) => {
   const badgeStatus = STATE_BADGE_COLOR[service.serviceStateCode] ?? 'default';
   const attempt = service.serviceUpgrade ?? service.dsUpgrade;
   const summary = !isAcceptedUpgrade(attempt) ? attempt : null;
-  const tooltip = `${service.label || service.serviceName}；运行状态：${serviceStatePresentation(service.serviceStateCode).text}；告警数：${service.alertNum ?? 0}${service.needRestart ? '；需要重启' : ''}${summary ? `；阶段：${summary.phase}；升级记录更新于：${summary.updateTime ?? '未知'}` : ''}`;
+  const runtime = serviceStatePresentation(service.serviceStateCode);
+  const tooltip = t('sidebarTooltip', {
+    name: service.label || service.serviceName,
+    runtime: t('runtime', { state: t(runtime.textKey) }),
+    alerts: t('alertCount', { count: service.alertNum ?? 0 }),
+    restart: service.needRestart ? t('needsRestartSuffix') : '',
+    upgrade: summary
+      ? t('sidebarUpgradeSuffix', {
+          phase: isUpgradePhase(summary.phase)
+            ? t(summary.phase)
+            : t('unknownPhase', { phase: summary.phase }),
+          time: summary.updateTime ?? t('unknown'),
+        })
+      : '',
+  });
   return (
     <div className="flex w-full items-center justify-between" title={tooltip}>
       <span className="min-w-0 flex-1 leading-5">
