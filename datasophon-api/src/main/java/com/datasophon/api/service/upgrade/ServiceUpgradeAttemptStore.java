@@ -40,8 +40,8 @@ import com.baomidou.mybatisplus.extension.service.IService;
 /**
  * Persistence and concurrency store for {@code t_ddh_service_upgrade_attempt}.
  *
- * <p>All mutating operations run under an instance-level MySQL named execution lock and
- * enforce optimistic CAS via {@code lock_version}.
+ * <p>Execution and recovery mutations use an instance-level MySQL named lock.
+ * Admission and command reservations serialize on database rows and use {@code lock_version}.
  */
 public interface ServiceUpgradeAttemptStore extends IService<ServiceUpgradeAttemptEntity> {
 
@@ -49,11 +49,39 @@ public interface ServiceUpgradeAttemptStore extends IService<ServiceUpgradeAttem
         public ExecutionLockException(String message) {
             super(message);
         }
+
+        protected ExecutionLockException(String message, Throwable cause) {
+            super(message, cause);
+        }
     }
 
-    final class ExecutionLockBusyException extends ExecutionLockException {
+    class ExecutionLockAcquireException extends ExecutionLockException {
+        public ExecutionLockAcquireException(String message) {
+            super(message);
+        }
+
+        public ExecutionLockAcquireException(String message, Throwable cause) {
+            super(message, cause);
+        }
+    }
+
+    final class ExecutionLockBusyException extends ExecutionLockAcquireException {
         public ExecutionLockBusyException() {
             super("服务实例当前已有升级或恢复操作正在执行，请稍后重试");
+        }
+
+        public ExecutionLockBusyException(String message) {
+            super(message);
+        }
+    }
+
+    final class ExecutionLockLostException extends ExecutionLockException {
+        public ExecutionLockLostException(String message) {
+            super(message);
+        }
+
+        public ExecutionLockLostException(String message, Throwable cause) {
+            super(message, cause);
         }
     }
 
@@ -109,6 +137,9 @@ public interface ServiceUpgradeAttemptStore extends IService<ServiceUpgradeAttem
     void closeRejectedPreflight(Integer clusterId, String upgradeId, String commandId, String error);
 
     ServiceUpgradeAttemptEntity closeFailedInstall(Integer clusterId, Integer instanceId, String upgradeId, String operator);
+
+    ServiceUpgradeAttemptEntity forceCloseFailedInstall(Integer clusterId, Integer instanceId, String upgradeId,
+                                                        String operator, String reason);
 
     void transition(String upgradeId, ServiceUpgradePhase expected, ServiceUpgradePhase next,
                     String operation, String result, String error);

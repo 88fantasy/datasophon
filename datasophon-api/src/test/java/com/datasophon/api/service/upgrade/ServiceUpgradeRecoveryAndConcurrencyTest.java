@@ -225,6 +225,36 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
     }
 
     @Test
+    void currentSummaryCarriesTheActiveUpgradeId() throws Exception {
+        try (Fixture f = new Fixture()) {
+            f.mapper.insert(f.attempt("upg-summary", "UPGRADE", ServiceUpgradePhase.PREPARED, null, "{}"));
+
+            assertThat(f.store.findCurrentSummaries(CLUSTER_ID, List.of(INSTANCE_ID)).get(INSTANCE_ID))
+                    .extracting(ServiceUpgradeAttemptEntity::getUpgradeId).isEqualTo("upg-summary");
+        }
+    }
+
+    @Test
+    void readyFenceRequiresRevocationEvenBeforeTheFirstNodeReceipt() throws Exception {
+        try (Fixture f = new Fixture(true)) {
+            StatelessFixture stateless = new StatelessFixture(f);
+            String upgradeId = stateless.prepare();
+            var command = stateless.admission.executeUpgrade(CLUSTER_ID, upgradeId, "admin");
+            var tx = new TransactionTemplate(new DataSourceTransactionManager(f.db));
+            var snapshot = f.store.withExecutionLock(INSTANCE_ID, () -> {
+                String plan = nodePlan("fixture-node");
+                f.store.updateNodePlan(upgradeId, plan);
+                tx.executeWithoutResult(status -> f.store.pinCommandFenceReady(upgradeId, command.commandId(), plan,
+                        List.of("fixture-node")));
+                return tx.execute(status -> f.store.reconciliationSnapshot(CLUSTER_ID, upgradeId, command.commandId()));
+            });
+
+            assertThat(snapshot.beforeDispatch()).isFalse();
+            assertThat(snapshot.hosts()).containsExactly("fixture-node");
+        }
+    }
+
+    @Test
     void statefulRollbackAfterMigrationFailureRequiresUntouchedTargetProof() throws Exception {
         try (Fixture f = new Fixture(); var lifecycle = mockStatic(ServiceLifecycleUtils.class)) {
             String upgradeId = "upg-migration-failed";
@@ -583,7 +613,7 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
         try (Fixture f = new Fixture()) {
             f.instance.setServiceState(ServiceState.WAIT_INSTALL);
             f.instanceMapper.updateById(f.instance);
-            f.mapper.insert(f.attempt("inst-fail", "INSTALL", ServiceUpgradePhase.FAILED, "cmd-inst", "{}"));
+            f.mapper.insert(f.attempt("inst-fail", "INSTALL", ServiceUpgradePhase.PREPARED, "cmd-inst", "{}"));
             f.insertCommand("cmd-inst", CommandType.INSTALL_SERVICE, CommandState.FAILED);
 
             var closed = f.recovery.closeFailedInstall(CLUSTER_ID, "inst-fail", true, "admin");
@@ -595,6 +625,49 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
             retry.setActiveServiceInstanceId(null);
             f.store.createInstallAfterAdmission(retry);
             assertThat(f.store.findActive(INSTANCE_ID).getUpgradeId()).isEqualTo("inst-retry");
+        }
+    }
+
+    @Test
+    void failedInstallNeedsVerifiedRevocationBeforeReleasingItsReservation() throws Exception {
+        try (Fixture f = new Fixture(true)) {
+            f.instance.setServiceState(ServiceState.WAIT_INSTALL);
+            f.instanceMapper.updateById(f.instance);
+            String upgradeId = "install-with-effects";
+            String commandId = "cmd-install-with-effects";
+            var attempt = f.attempt(upgradeId, "INSTALL", ServiceUpgradePhase.PREPARED, commandId, nodePlan("fixture-node"));
+            f.insertCommand(commandId, CommandType.INSTALL_SERVICE, CommandState.FAILED);
+            var tx = new TransactionTemplate(new DataSourceTransactionManager(f.db));
+            tx.executeWithoutResult(status -> f.store.createInstallAfterAdmission(attempt));
+
+            f.store.withExecutionLock(INSTANCE_ID, () -> {
+                tx.executeWithoutResult(status -> f.store.pinCommandFenceReady(upgradeId, commandId,
+                        attempt.getNodePlanJson(), List.of("fixture-node")));
+                f.store.stopWithFailure(upgradeId, false, "INSTALL_TARGET", "fixture failure");
+                assertThatThrownBy(() -> tx.execute(status -> f.store.closeFailedInstall(CLUSTER_ID, INSTANCE_ID, upgradeId, "admin")))
+                        .isInstanceOf(BusinessException.class).hasMessageContaining("撤销");
+                assertThatThrownBy(() -> tx.execute(status -> f.store.forceCloseFailedInstall(
+                        CLUSTER_ID, INSTANCE_ID, upgradeId, "admin", "fixture cleanup complete")))
+                        .isInstanceOf(BusinessException.class).hasMessageContaining("撤销凭据");
+                assertThat(f.store.findActive(INSTANCE_ID).getUpgradeId()).isEqualTo(upgradeId);
+
+                var snapshot = tx.execute(status -> f.store.reconciliationSnapshot(CLUSTER_ID, upgradeId, commandId));
+                assertThat(snapshot.beforeDispatch()).isFalse();
+                var checks = List.of(new ServiceUpgradeReconcileResponse.Check("REVOKE_COMMAND", "fixture-node", true,
+                        "RPC_CHAINS_EXITED"));
+                tx.executeWithoutResult(status -> f.store.finishReconciliation(snapshot, "admin", checks, Map.of()));
+                when(f.roleInstanceMapper.selectCount(any())).thenReturn(1L, 0L);
+                assertThatThrownBy(() -> tx.execute(status -> f.store.forceCloseFailedInstall(
+                        CLUSTER_ID, INSTANCE_ID, upgradeId, "admin", "fixture cleanup complete")))
+                        .isInstanceOf(BusinessException.class).hasMessageContaining("角色仍在运行");
+                assertThat(f.store.findActive(INSTANCE_ID).getUpgradeId()).isEqualTo(upgradeId);
+                var closed = tx.execute(status -> f.store.forceCloseFailedInstall(
+                        CLUSTER_ID, INSTANCE_ID, upgradeId, "admin", "fixture cleanup complete"));
+                assertThat(closed.getPhase()).isEqualTo("CANCELLED");
+                assertThat(closed.getOperationHistoryJson()).contains("CONFIRM_FAILED_INSTALL_CLEANUP", "fixture cleanup complete");
+                assertThat(f.store.findActive(INSTANCE_ID)).isNull();
+                return null;
+            });
         }
     }
 

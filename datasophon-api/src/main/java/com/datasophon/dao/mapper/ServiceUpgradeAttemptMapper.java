@@ -38,7 +38,7 @@ public interface ServiceUpgradeAttemptMapper extends BaseMapper<ServiceUpgradeAt
     /** Batch projection for service polling; never expose receipts, backups or node snapshots. */
     @Select("""
             <script>
-            SELECT service_instance_id, service_name, upgrade_mode, operation_kind, phase,
+            SELECT upgrade_id, service_instance_id, service_name, upgrade_mode, operation_kind, phase,
                    source_program_version, target_program_version, observed_schema_version,
                    active_service_instance_id, command_id, update_time
             FROM t_ddh_service_upgrade_attempt

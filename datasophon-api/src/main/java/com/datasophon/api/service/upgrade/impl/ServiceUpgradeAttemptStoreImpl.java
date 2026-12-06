@@ -42,6 +42,7 @@ import com.datasophon.dao.entity.cmd.ClusterServiceCommandHostCommandEntity;
 import com.datasophon.dao.entity.cmd.ClusterServiceCommandHostEntity;
 import com.datasophon.dao.enums.ClusterState;
 import com.datasophon.dao.enums.CommandState;
+import com.datasophon.dao.enums.ServiceRoleState;
 import com.datasophon.dao.enums.ServiceState;
 import com.datasophon.dao.mapper.ClusterInfoMapper;
 import com.datasophon.dao.mapper.ClusterServiceInstanceMapper;
@@ -71,8 +72,10 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Properties;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.concurrent.Semaphore;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
@@ -82,6 +85,7 @@ import javax.sql.DataSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.alibaba.druid.pool.DruidDataSource;
@@ -109,6 +113,7 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
     private static final String CANCEL_PREPARED = "CANCEL_PREPARED";
     private static final String CLOSE_FAILED_INSTALL = "CLOSE_FAILED_INSTALL";
     private static final String LOCK_PREFIX = "datasophon_upgrade_lock_";
+    private static final int MAX_EXECUTION_LOCK_CONNECTIONS = 16;
 
     private final ClusterServiceInstanceMapper serviceInstanceMapper;
     private final ClusterServiceCommandMapper commandMapper;
@@ -132,44 +137,79 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
     private ClusterServiceCommandHostCommandMapper hostCommandMapper;
 
     private final ThreadLocal<ExecutionLock> executionLock = new ThreadLocal<>();
+    private final Semaphore executionLockConnections = new Semaphore(MAX_EXECUTION_LOCK_CONNECTIONS);
 
     @Override
     public <T> T withExecutionLock(Integer serviceInstanceId, Supplier<T> action) {
+        if (executionLock.get() != null) {
+            throw new ExecutionLockAcquireException("同一线程不能嵌套获取服务实例执行锁");
+        }
         String name = executionLockName(serviceInstanceId);
+        if (!executionLockConnections.tryAcquire()) {
+            throw new ExecutionLockBusyException("服务实例执行锁会话已达并发上限，请稍后重试");
+        }
+        boolean acquired = false;
         try (Connection connection = openLockConnection()) {
-            try (PreparedStatement statement = connection.prepareStatement("SELECT GET_LOCK(?, 0)")) {
-                statement.setString(1, name);
-                try (ResultSet result = statement.executeQuery()) {
-                    if (!result.next()) {
-                        throw new ExecutionLockException("服务实例执行锁返回缺少结果");
-                    }
-                    int acquired = result.getInt(1);
-                    if (result.wasNull()) {
-                        throw new ExecutionLockException("服务实例执行锁状态未知，拒绝开始操作");
-                    }
-                    if (acquired != 1) {
-                        throw new ExecutionLockBusyException();
-                    }
-                }
-            }
+            acquireExecutionLock(connection, name);
+            acquired = true;
             executionLock.set(new ExecutionLock(connection, name));
+            Throwable primary = null;
             try {
                 return action.get();
+            } catch (Throwable failure) {
+                primary = failure;
+                throw failure;
             } finally {
                 executionLock.remove();
-                try (PreparedStatement statement = connection.prepareStatement("SELECT RELEASE_LOCK(?)")) {
-                    statement.setString(1, name);
-                    try (ResultSet result = statement.executeQuery()) {
-                        if (!result.next() || result.getInt(1) != 1) {
-                            throw new ExecutionLockException("服务实例执行锁释放未确认，请读回状态后重试");
+                if (!(primary instanceof ExecutionLockLostException)) {
+                    try {
+                        releaseExecutionLock(connection, name);
+                    } catch (RuntimeException | Error releaseFailure) {
+                        if (primary == null) {
+                            throw releaseFailure;
                         }
+                        primary.addSuppressed(releaseFailure);
                     }
-                } catch (SQLException e) {
-                    throw new ExecutionLockException("服务实例执行锁释放异常，请读回状态后重试");
                 }
             }
         } catch (SQLException e) {
-            throw new ExecutionLockException("获取服务实例执行锁失败，拒绝绕过并发控制");
+            if (acquired) {
+                throw new ExecutionLockLostException("服务实例执行锁连接关闭失败，请读回状态后重试", e);
+            }
+            throw new ExecutionLockAcquireException("获取服务实例执行锁失败，拒绝绕过并发控制", e);
+        } finally {
+            executionLockConnections.release();
+        }
+    }
+
+    private static void acquireExecutionLock(Connection connection, String name) throws SQLException {
+        try (PreparedStatement statement = connection.prepareStatement("SELECT GET_LOCK(?, 0)")) {
+            statement.setString(1, name);
+            try (ResultSet result = statement.executeQuery()) {
+                if (!result.next()) {
+                    throw new ExecutionLockAcquireException("服务实例执行锁返回缺少结果");
+                }
+                int locked = result.getInt(1);
+                if (result.wasNull()) {
+                    throw new ExecutionLockAcquireException("服务实例执行锁状态未知，拒绝开始操作");
+                }
+                if (locked != 1) {
+                    throw new ExecutionLockBusyException();
+                }
+            }
+        }
+    }
+
+    private static void releaseExecutionLock(Connection connection, String name) {
+        try (PreparedStatement statement = connection.prepareStatement("SELECT RELEASE_LOCK(?)")) {
+            statement.setString(1, name);
+            try (ResultSet result = statement.executeQuery()) {
+                if (!result.next() || result.getInt(1) != 1) {
+                    throw new ExecutionLockLostException("服务实例执行锁释放未确认，请读回状态后重试");
+                }
+            }
+        } catch (SQLException e) {
+            throw new ExecutionLockLostException("服务实例执行锁释放异常，请读回状态后重试", e);
         }
     }
 
@@ -181,7 +221,21 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
     Connection openLockConnection() throws SQLException {
         if (dataSource.isWrapperFor(DruidDataSource.class)) {
             DruidDataSource druid = dataSource.unwrap(DruidDataSource.class);
-            return DriverManager.getConnection(druid.getUrl(), druid.getUsername(), druid.getPassword());
+            String url = druid.getUrl();
+            Properties properties = new Properties();
+            properties.putAll(druid.getConnectProperties());
+            if (druid.getUsername() != null) {
+                properties.setProperty("user", druid.getUsername());
+            }
+            if (druid.getPassword() != null) {
+                properties.setProperty("password", druid.getPassword());
+            }
+            if (url.startsWith("jdbc:mysql:")) {
+                properties.putIfAbsent("connectTimeout", "5000");
+                properties.putIfAbsent("socketTimeout", "15000");
+                properties.putIfAbsent("tcpKeepAlive", "true");
+            }
+            return DriverManager.getConnection(url, properties);
         }
         return dataSource.getConnection();
     }
@@ -293,6 +347,15 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
         return count != null && count > 0;
     }
 
+    private boolean hasPendingCommandForUpdate(Integer serviceInstanceId, String excludedCommandId) {
+        return commandMapper.selectOne(new LambdaQueryWrapper<ClusterServiceCommandEntity>()
+                .select(ClusterServiceCommandEntity::getCommandId)
+                .eq(ClusterServiceCommandEntity::getServiceInstanceId, serviceInstanceId)
+                .ne(excludedCommandId != null, ClusterServiceCommandEntity::getCommandId, excludedCommandId)
+                .in(ClusterServiceCommandEntity::getCommandState, CommandState.WAIT, CommandState.RUNNING)
+                .orderByAsc(ClusterServiceCommandEntity::getCommandId).last("LIMIT 1 FOR UPDATE")) != null;
+    }
+
     @Override
     @Transactional
     public ServiceUpgradeAttemptEntity createAfterAdmission(ServiceUpgradeAttemptEntity attempt) {
@@ -311,7 +374,7 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
         if (findActive(attempt.getServiceInstanceId()) != null) {
             throw new BusinessException("该服务实例已有未收口升级尝试");
         }
-        if (hasPendingCommand(attempt.getServiceInstanceId())) {
+        if (hasPendingCommandForUpdate(attempt.getServiceInstanceId(), null)) {
             throw new BusinessException("服务已有等待或执行中的命令，拒绝创建升级尝试");
         }
         verifySourceRoleSnapshot(attempt);
@@ -334,6 +397,7 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
     }
 
     @Override
+    @Transactional(propagation = Propagation.MANDATORY)
     public void bindDeployment(String upgradeId, Integer targetFrameServiceId, String targetVersion,
                                String targetDdlMd5, String commandId) {
         ServiceUpgradeAttemptEntity attempt = findByUpgradeId(upgradeId);
@@ -369,7 +433,7 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
     @Override
     public void recordInstallPreflight(String upgradeId, String commandId, String hostname, DsUpgradeReply reply) {
         ServiceUpgradeAttemptEntity attempt = requireCommandFenceEnrollment(upgradeId, commandId);
-        requireExecutionLock(attempt.getServiceInstanceId());
+        assertExecutionLockHeld(attempt.getServiceInstanceId());
         if (!"INSTALL".equals(attempt.getOperationKind())
                 || !ServiceUpgradePhase.PREPARED.name().equals(attempt.getPhase())) {
             throw new BusinessException("安装前空库检查只能在首次派发前记录");
@@ -403,7 +467,7 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
         if (initial == null) {
             throw new BusinessException("升级尝试不存在");
         }
-        requireExecutionLock(initial.getServiceInstanceId());
+        assertExecutionLockHeld(initial.getServiceInstanceId());
         lockServiceInstance(initial.getServiceInstanceId());
         ServiceUpgradeAttemptEntity attempt = getOne(new LambdaQueryWrapper<ServiceUpgradeAttemptEntity>()
                 .eq(ServiceUpgradeAttemptEntity::getUpgradeId, upgradeId).last("FOR UPDATE"));
@@ -420,42 +484,43 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
                 : "INSTALL".equals(attempt.getOperationKind())
                         ? CommandType.INSTALL_SERVICE.getValue()
                         : CommandType.UPGRADE_SERVICE.getValue();
-        if (command == null || !Objects.equals(command.getClusterId(), clusterId)
+        if (command == null || !Objects.equals(command.getClusterId(), attempt.getClusterId())
                 || !Objects.equals(command.getServiceInstanceId(), attempt.getServiceInstanceId())
                 || !StringUtils.equalsIgnoreCase(command.getServiceName(), attempt.getServiceName())
                 || !Objects.equals(command.getCommandType(), expectedType)) {
             throw new BusinessException("绑定命令身份不匹配");
         }
         List<Map<String, Object>> history = fenceHistory(attempt);
-        boolean already = history.stream().anyMatch(event -> "RECONCILE_INTERRUPTED".equals(event.get("operation"))
-                && commandId.equals(event.get("commandId")));
+        ServiceUpgradePhase phase = ServiceUpgradePhase.valueOf(attempt.getPhase());
+        Map<String, Object> nodeState = UpgradeJson.parseObjectOrEmpty(attempt.getNodeStateJson());
+        boolean beforeDispatch = phase == ServiceUpgradePhase.PREPARED && nodeState.isEmpty()
+                && history.stream().allMatch(event -> isBeforeDispatchEvent(event, attempt, commandId) || isPreparationEvent(event));
+        boolean already = history.stream().anyMatch(event -> isCommandFenceEvent(event, attempt, commandId, "RECONCILE_INTERRUPTED")
+                && (beforeDispatch || Boolean.FALSE.equals(event.get("beforeDispatch"))));
         if (already && command.getCommandState() == CommandState.FAILED) {
             return new ReconciliationSnapshot(attempt, commandId, command.getCommandState(), false, true, List.of());
         }
-        ServiceUpgradePhase phase = ServiceUpgradePhase.valueOf(attempt.getPhase());
         if (phase.isTerminal() || phase.name().startsWith("ROLLBACK_")
                 || (command.getCommandState() != CommandState.WAIT && command.getCommandState() != CommandState.RUNNING
                         && command.getCommandState() != CommandState.FAILED)) {
             throw new BusinessException("命令或尝试已离开可核对状态");
         }
-        requireCommandFenceEnrollment(upgradeId, commandId);
-        Long otherPending = commandMapper.selectCount(new LambdaQueryWrapper<ClusterServiceCommandEntity>()
-                .eq(ClusterServiceCommandEntity::getServiceInstanceId, attempt.getServiceInstanceId())
-                .ne(ClusterServiceCommandEntity::getCommandId, commandId)
-                .in(ClusterServiceCommandEntity::getCommandState, CommandState.WAIT, CommandState.RUNNING));
-        if (otherPending != null && otherPending > 0) {
+        verifyFenceRegistration(attempt, commandId, history);
+        if (hasPendingCommandForUpdate(attempt.getServiceInstanceId(), commandId)) {
             throw new BusinessException("实例还有其他在途命令，不能只收口当前命令");
         }
-        Map<String, Object> nodeState = UpgradeJson.parseObjectOrEmpty(attempt.getNodeStateJson());
-        boolean beforeDispatch = nodeState.isEmpty() && history.stream().allMatch(event -> isCommandFenceMetadata(event, attempt, commandId)
-                || isPreparationEvent(event));
         if (beforeDispatch) {
             return new ReconciliationSnapshot(attempt, commandId, command.getCommandState(), true, false, List.of());
         }
+        return new ReconciliationSnapshot(attempt, commandId, command.getCommandState(), false, false,
+                commandFenceHosts(attempt, commandId, history));
+    }
+
+    private static List<String> commandFenceHosts(ServiceUpgradeAttemptEntity attempt, String commandId,
+                                                  List<Map<String, Object>> history) {
         Map<String, Object> ready = null;
         for (Map<String, Object> event : history) {
-            if (isCommandFenceMetadata(event, attempt, commandId)
-                    && "COMMAND_FENCE_V1_READY".equals(event.get("operation"))) {
+            if (isCommandFenceEvent(event, attempt, commandId, "COMMAND_FENCE_V1_READY")) {
                 if (ready != null) {
                     throw new BusinessException("命令协议证明重复");
                 }
@@ -463,15 +528,15 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
             }
         }
         Map<String, Object> plan = UpgradeJson.parseObjectOrEmpty(attempt.getNodePlanJson());
-        if (ready == null || plan.isEmpty() || !(ready.get("hosts") instanceof List<?> rawHosts)) {
+        if (ready == null || plan.isEmpty() || !(ready.get("hosts") instanceof List<?> rawHosts)
+                || rawHosts.stream().anyMatch(host -> !(host instanceof String))) {
             throw new BusinessException("缺少派发前全部主机协议证明");
         }
         List<String> hosts = rawHosts.stream().map(Object::toString).toList();
         if (hosts.size() != new HashSet<>(hosts).size() || !new TreeSet<>(hosts).equals(new TreeSet<>(plan.keySet()))) {
             throw new BusinessException("协议证明主机集合与节点计划不一致");
         }
-        return new ReconciliationSnapshot(attempt, commandId, command.getCommandState(), false, false,
-                hosts.stream().sorted().toList());
+        return hosts.stream().sorted().toList();
     }
 
     @Override
@@ -479,8 +544,11 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
     public void finishReconciliation(ReconciliationSnapshot snapshot, String operator, Object checks,
                                      Map<String, DsUpgradeReply> nodeReplies) {
         ServiceUpgradeAttemptEntity attempt = snapshot.attempt();
-        requireExecutionLock(attempt.getServiceInstanceId());
+        assertExecutionLockHeld(attempt.getServiceInstanceId());
         lockServiceInstance(attempt.getServiceInstanceId());
+        if (hasPendingCommandForUpdate(attempt.getServiceInstanceId(), snapshot.commandId())) {
+            throw new BusinessException("实例还有其他在途命令，不能只收口当前命令");
+        }
         if (!snapshot.beforeDispatch()) {
             var hosts = commandHostMapper.selectList(new LambdaQueryWrapper<ClusterServiceCommandHostEntity>()
                     .eq(ClusterServiceCommandHostEntity::getCommandId, snapshot.commandId()).last("FOR UPDATE"));
@@ -575,8 +643,7 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
                 || !ServiceUpgradePhase.PREPARED.name().equals(attempt.getPhase())
                 || !commandId.equals(attempt.getCommandId()) || attempt.getOperatorStopCommandId() != null
                 || history.stream().anyMatch(event -> !isPreparationEvent(event)
-                        && !(isCommandFenceMetadata(event, attempt, commandId)
-                                && "COMMAND_FENCE_V1_REQUIRED".equals(event.get("operation"))))) {
+                        && !isCommandFenceEvent(event, attempt, commandId, "COMMAND_FENCE_V1_REQUIRED"))) {
             throw new BusinessException("无法确认目标配置预检失败前未派发命令，保留升级占位");
         }
         failBoundCommand(snapshot, new Date(), "目标角色配置预检失败，命令未派发");
@@ -587,7 +654,7 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
     @Override
     @Transactional
     public ServiceUpgradeAttemptEntity cancelPrepared(Integer clusterId, Integer instanceId, String upgradeId, String operator) {
-        requireExecutionLock(instanceId);
+        assertExecutionLockHeld(instanceId);
         ClusterServiceInstanceEntity instance = lockServiceInstance(instanceId);
         ServiceUpgradeAttemptEntity attempt = requireClosureAttempt(instance, clusterId, upgradeId, "UPGRADE");
         if (wasClosed(attempt, CANCEL_PREPARED)) {
@@ -601,7 +668,7 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
         boolean original = attempt.getCommandId() == null && history.stream().allMatch(this::isPreparationEvent);
         boolean reconciled = attempt.getCommandId() != null
                 && history.stream().allMatch(event -> isPreparationEvent(event)
-                        || isCommandFenceMetadata(event, attempt, attempt.getCommandId()))
+                        || isBeforeDispatchEvent(event, attempt, attempt.getCommandId()))
                 && history.stream().anyMatch(event -> "RECONCILE_INTERRUPTED".equals(event.get("operation"))
                         && Boolean.TRUE.equals(event.get("beforeDispatch"))
                         && attempt.getCommandId().equals(event.get("commandId")))
@@ -616,31 +683,24 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
     @Override
     @Transactional
     public ServiceUpgradeAttemptEntity closeFailedInstall(Integer clusterId, Integer instanceId, String upgradeId, String operator) {
-        requireExecutionLock(instanceId);
+        assertExecutionLockHeld(instanceId);
         ClusterServiceInstanceEntity instance = lockServiceInstance(instanceId);
         ServiceUpgradeAttemptEntity attempt = requireClosureAttempt(instance, clusterId, upgradeId, "INSTALL");
         if (wasClosed(attempt, CLOSE_FAILED_INSTALL)) {
             return attempt;
         }
         ServiceUpgradePhase phase = ServiceUpgradePhase.valueOf(attempt.getPhase());
-        if (instance.getServiceState() != ServiceState.WAIT_INSTALL || StringUtils.isBlank(attempt.getCommandId())
-                || (phase != ServiceUpgradePhase.PREPARED && phase != ServiceUpgradePhase.INSTALLING_TARGET
-                        && phase != ServiceUpgradePhase.FAILED && phase != ServiceUpgradePhase.INDETERMINATE)) {
+        if (instance.getServiceState() != ServiceState.WAIT_INSTALL || StringUtils.isBlank(attempt.getCommandId())) {
             throw new BusinessException("新装尝试未处于可核对的失败阶段");
         }
-        verifyIdleAttempt(attempt);
-        ClusterServiceCommandEntity command = commandMapper.selectById(attempt.getCommandId());
-        if (command == null || !Objects.equals(command.getClusterId(), clusterId)
-                || !Objects.equals(command.getServiceInstanceId(), instanceId)
-                || !StringUtils.equalsIgnoreCase(command.getServiceName(), attempt.getServiceName())
-                || !Objects.equals(command.getCommandType(), CommandType.INSTALL_SERVICE.getValue())
-                || (command.getCommandState() != CommandState.FAILED && command.getCommandState() != CommandState.CANCEL)) {
-            throw new BusinessException("新装绑定命令未确认失败或取消，保留实例占位");
+        if (phase != ServiceUpgradePhase.PREPARED) {
+            throw new BusinessException("新装尝试已离开派发前阶段，须先核对命令撤销，保留实例占位");
         }
+        verifyFailedInstallCommand(attempt);
         List<Map<String, Object>> history = undispatchedHistory(attempt);
         Long roleCount = roleInstanceMapper.selectCount(new LambdaQueryWrapper<ClusterServiceRoleInstanceEntity>()
                 .eq(ClusterServiceRoleInstanceEntity::getServiceId, instanceId));
-        if (history.stream().anyMatch(event -> !isCommandFenceMetadata(event, attempt, attempt.getCommandId()))
+        if (history.stream().anyMatch(event -> !isBeforeDispatchEvent(event, attempt, attempt.getCommandId()))
                 || attempt.getObservedSchemaVersion() != null || attempt.getSchemaFingerprint() != null
                 || (roleCount != null && roleCount > 0)) {
             throw new BusinessException("新装存在已派发或不明确的节点、库或角色变更，保留实例占位");
@@ -649,10 +709,77 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
     }
 
     @Override
+    @Transactional
+    public ServiceUpgradeAttemptEntity forceCloseFailedInstall(Integer clusterId, Integer instanceId, String upgradeId,
+                                                               String operator, String reason) {
+        if (StringUtils.isAnyBlank(operator, reason)) {
+            throw new BusinessException("收口失败新装需要操作人和现场清理确认");
+        }
+        assertExecutionLockHeld(instanceId);
+        ClusterServiceInstanceEntity instance = lockServiceInstance(instanceId);
+        ServiceUpgradeAttemptEntity attempt = requireClosureAttempt(instance, clusterId, upgradeId, "INSTALL");
+        if (wasClosed(attempt, CLOSE_FAILED_INSTALL)) {
+            return attempt;
+        }
+        if (instance.getServiceState() != ServiceState.WAIT_INSTALL || StringUtils.isBlank(attempt.getCommandId())
+                || (!ServiceUpgradePhase.FAILED.name().equals(attempt.getPhase())
+                        && !ServiceUpgradePhase.INDETERMINATE.name().equals(attempt.getPhase()))) {
+            throw new BusinessException("新装尝试未处于可收口的失败阶段");
+        }
+        verifyFailedInstallCommand(attempt);
+        String commandId = attempt.getCommandId();
+        List<Map<String, Object>> history = fenceHistory(attempt);
+        Set<String> hosts = Set.copyOf(commandFenceHosts(attempt, commandId, history));
+        if (history.stream().noneMatch(event -> isCommandFenceEvent(event, attempt, commandId, "RECONCILE_INTERRUPTED")
+                && Boolean.FALSE.equals(event.get("beforeDispatch")) && hasRevocationChecks(event, hosts))) {
+            throw new BusinessException("未获得全部固定主机的命令撤销凭据，保留实例占位");
+        }
+        Long runningRoles = roleInstanceMapper.selectCount(new LambdaQueryWrapper<ClusterServiceRoleInstanceEntity>()
+                .eq(ClusterServiceRoleInstanceEntity::getServiceId, instanceId)
+                .eq(ClusterServiceRoleInstanceEntity::getServiceRoleState, ServiceRoleState.RUNNING));
+        if (runningRoles == null || runningRoles > 0) {
+            throw new BusinessException("新装角色仍在运行或状态未知，保留实例占位");
+        }
+        Map<String, Object> audit = fenceEvent(attempt, commandId, "CONFIRM_FAILED_INSTALL_CLEANUP");
+        audit.put("operator", operator);
+        audit.put("reason", reason);
+        history.add(audit);
+        return finishClosure(attempt, history, CLOSE_FAILED_INSTALL, "CLEANUP_CONFIRMED_AFTER_REVOCATION", operator, "");
+    }
+
+    private static boolean hasRevocationChecks(Map<String, Object> event, Set<String> hosts) {
+        if (!(event.get("checks") instanceof List<?> checks)) {
+            return false;
+        }
+        Set<String> revoked = new HashSet<>();
+        for (Object check : checks) {
+            if (check instanceof Map<?, ?> values && "REVOKE_COMMAND".equals(values.get("operation"))
+                    && (!(values.get("hostname") instanceof String hostname)
+                            || !Boolean.TRUE.equals(values.get("verified")) || !"RPC_CHAINS_EXITED".equals(values.get("result"))
+                            || !revoked.add(hostname))) {
+                return false;
+            }
+        }
+        return revoked.equals(hosts);
+    }
+
+    private void verifyFailedInstallCommand(ServiceUpgradeAttemptEntity attempt) {
+        verifyIdleAttempt(attempt);
+        ClusterServiceCommandEntity command = commandMapper.selectOne(new LambdaQueryWrapper<ClusterServiceCommandEntity>()
+                .eq(ClusterServiceCommandEntity::getCommandId, attempt.getCommandId()).last("FOR UPDATE"));
+        if (command == null || !Objects.equals(command.getClusterId(), attempt.getClusterId())
+                || !Objects.equals(command.getServiceInstanceId(), attempt.getServiceInstanceId())
+                || !StringUtils.equalsIgnoreCase(command.getServiceName(), attempt.getServiceName())
+                || !Objects.equals(command.getCommandType(), CommandType.INSTALL_SERVICE.getValue())
+                || (command.getCommandState() != CommandState.FAILED && command.getCommandState() != CommandState.CANCEL)) {
+            throw new BusinessException("新装绑定命令未确认失败或取消，保留实例占位");
+        }
+    }
+
+    @Override
     public void transition(String upgradeId, ServiceUpgradePhase expected, ServiceUpgradePhase next,
                            String operation, String result, String error) {
-        assertExecutionLockConnectionHealthy();
-        ServiceUpgradeAttemptEntity current = requireExisting(upgradeId);
+        ServiceUpgradeAttemptEntity current = requireExecutionAttempt(upgradeId);
         int version = lockVersionOf(current);
         LambdaUpdateWrapper<ServiceUpgradeAttemptEntity> update = new LambdaUpdateWrapper<ServiceUpgradeAttemptEntity>()
                 .eq(ServiceUpgradeAttemptEntity::getUpgradeId, upgradeId)
@@ -675,8 +802,7 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
     @Override
     public void updateReceipts(String upgradeId, String nodeStateJson, String operationHistoryJson,
                                String receiptJson, String operation, String result, String error) {
-        assertExecutionLockConnectionHealthy();
-        ServiceUpgradeAttemptEntity current = requireExisting(upgradeId);
+        ServiceUpgradeAttemptEntity current = requireExecutionAttempt(upgradeId);
         int version = lockVersionOf(current);
         boolean updated = update(pendingDagWrite(new LambdaUpdateWrapper<ServiceUpgradeAttemptEntity>()
                 .eq(ServiceUpgradeAttemptEntity::getUpgradeId, upgradeId)
@@ -698,9 +824,7 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
     @Override
     public void recordOperation(String upgradeId, String operation, String hostname, String roleName,
                                 String result, DsUpgradeReply reply) {
-        assertExecutionLockConnectionHealthy();
-        ServiceUpgradeAttemptEntity attempt = requireExisting(upgradeId);
-        requireExecutionLock(attempt.getServiceInstanceId());
+        ServiceUpgradeAttemptEntity attempt = requireExecutionAttempt(upgradeId);
         Map<String, Object> nodes = UpgradeJson.parseObjectOrEmpty(attempt.getNodeStateJson());
         List<Map<String, Object>> history = UpgradeJson.fromJson(attempt.getOperationHistoryJson(), new TypeReference<>() {
         });
@@ -755,9 +879,7 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
 
     @Override
     public void stopWithFailure(String upgradeId, boolean indeterminate, String operation, String error) {
-        assertExecutionLockConnectionHealthy();
-        ServiceUpgradeAttemptEntity current = requireExisting(upgradeId);
-        requireExecutionLock(current.getServiceInstanceId());
+        ServiceUpgradeAttemptEntity current = requireExecutionAttempt(upgradeId);
         ServiceUpgradePhase currentPhase = ServiceUpgradePhase.valueOf(current.getPhase());
         if (currentPhase == ServiceUpgradePhase.CANCELLED
                 || currentPhase == ServiceUpgradePhase.SUCCEEDED
@@ -889,11 +1011,10 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
 
     @Override
     public void updateNodePlan(String upgradeId, String nodePlanJson) {
-        assertExecutionLockConnectionHealthy();
         if (nodePlanJson == null || nodePlanJson.isBlank()) {
             throw new BusinessException("升级节点计划不能为空");
         }
-        ServiceUpgradeAttemptEntity current = requireExisting(upgradeId);
+        ServiceUpgradeAttemptEntity current = requireExecutionAttempt(upgradeId);
         int version = lockVersionOf(current);
         if (!update(pendingDagWrite(new LambdaUpdateWrapper<ServiceUpgradeAttemptEntity>()
                 .eq(ServiceUpgradeAttemptEntity::getUpgradeId, upgradeId)
@@ -909,10 +1030,12 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
     }
 
     @Override
+    @Transactional
     public void pinCommandFenceReady(String upgradeId, String commandId, String expectedNodePlan, List<String> hosts) {
-        ServiceUpgradeAttemptEntity attempt = requireCommandFenceEnrollment(upgradeId, commandId);
-        requireExecutionLock(attempt.getServiceInstanceId());
-        lockServiceInstance(attempt.getServiceInstanceId());
+        ServiceUpgradeAttemptEntity initial = requireExecutionAttempt(upgradeId);
+        lockServiceInstance(initial.getServiceInstanceId());
+        ServiceUpgradeAttemptEntity attempt = requireExistingForUpdate(upgradeId);
+        verifyFenceEnrollment(attempt, commandId);
         boolean beforeDeployment = Objects.equals(commandId, attempt.getCommandId())
                 && ServiceUpgradePhase.PREPARED.name().equals(attempt.getPhase());
         boolean beforeStop = Objects.equals(commandId, attempt.getOperatorStopCommandId())
@@ -927,8 +1050,7 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
             throw new BusinessException("协议确认主机与固定节点计划不一致");
         }
         List<Map<String, Object>> history = fenceHistory(attempt);
-        if (history.stream().anyMatch(event -> isCommandFenceMetadata(event, attempt, commandId)
-                && "COMMAND_FENCE_V1_READY".equals(event.get("operation")))) {
+        if (history.stream().anyMatch(event -> isCommandFenceEvent(event, attempt, commandId, "COMMAND_FENCE_V1_READY"))) {
             throw new BusinessException("命令已有派发协议证明，禁止自动重放");
         }
         Map<String, Object> event = fenceEvent(attempt, commandId, "COMMAND_FENCE_V1_READY");
@@ -951,6 +1073,11 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
     @Override
     public ServiceUpgradeAttemptEntity requireCommandFenceEnrollment(String upgradeId, String commandId) {
         ServiceUpgradeAttemptEntity attempt = findByUpgradeId(upgradeId);
+        verifyFenceEnrollment(attempt, commandId);
+        return attempt;
+    }
+
+    private static void verifyFenceEnrollment(ServiceUpgradeAttemptEntity attempt, String commandId) {
         if (attempt == null || !Objects.equals(attempt.getActiveServiceInstanceId(), attempt.getServiceInstanceId())
                 || StringUtils.isBlank(commandId)
                 || (!Objects.equals(commandId, attempt.getCommandId())
@@ -958,30 +1085,29 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
             throw new BusinessException("命令不属于当前活动升级尝试");
         }
         List<Map<String, Object>> history = fenceHistory(attempt);
-        if (history.stream().anyMatch(event -> "RECONCILE_INTERRUPTED".equals(event.get("operation"))
-                && commandId.equals(event.get("commandId")))) {
+        if (history.stream().anyMatch(event -> isCommandFenceEvent(event, attempt, commandId, "RECONCILE_INTERRUPTED"))) {
             throw new BusinessException("命令已核对收口，禁止旧执行者重新派发");
         }
+        verifyFenceRegistration(attempt, commandId, history);
+    }
+
+    private static void verifyFenceRegistration(ServiceUpgradeAttemptEntity attempt, String commandId,
+                                                List<Map<String, Object>> history) {
         long matches = history.stream()
-                .filter(event -> isCommandFenceMetadata(event, attempt, commandId)
-                        && "COMMAND_FENCE_V1_REQUIRED".equals(event.get("operation")))
+                .filter(event -> isCommandFenceEvent(event, attempt, commandId, "COMMAND_FENCE_V1_REQUIRED"))
                 .count();
         if (matches != 1) {
             throw new BusinessException("命令缺少唯一协议登记，禁止自动执行或核对收口");
         }
-        return attempt;
     }
 
     @Override
     @Transactional
     public void beginRollbackAfterAdmission(String upgradeId, Set<ServiceUpgradePhase> resumablePhases) {
-        ServiceUpgradeAttemptEntity attempt = findByUpgradeId(upgradeId);
-        if (attempt == null) {
-            throw new BusinessException("回滚尝试不存在");
-        }
-        requireExecutionLock(attempt.getServiceInstanceId());
-        lockServiceInstance(attempt.getServiceInstanceId());
-        if (hasPendingCommand(attempt.getServiceInstanceId())) {
+        ServiceUpgradeAttemptEntity initial = requireExecutionAttempt(upgradeId);
+        lockServiceInstance(initial.getServiceInstanceId());
+        ServiceUpgradeAttemptEntity attempt = requireExistingForUpdate(upgradeId);
+        if (hasPendingCommandForUpdate(attempt.getServiceInstanceId(), null)) {
             throw new BusinessException("仍有等待或执行中的命令，暂不能开始回滚确认");
         }
         assertExecutionLockConnectionHealthy();
@@ -1010,6 +1136,7 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
     }
 
     @Override
+    @Transactional(propagation = Propagation.MANDATORY)
     public void reserveOperatorStop(String upgradeId, Integer serviceInstanceId, String commandId) {
         ServiceUpgradeAttemptEntity attempt = requireExisting(upgradeId);
         int version = lockVersionOf(attempt);
@@ -1033,8 +1160,7 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
 
     @Override
     public void finishOperatorStop(String upgradeId, String commandId) {
-        assertExecutionLockConnectionHealthy();
-        ServiceUpgradeAttemptEntity current = requireExisting(upgradeId);
+        ServiceUpgradeAttemptEntity current = requireExecutionAttempt(upgradeId);
         int version = lockVersionOf(current);
         boolean updated = update(new LambdaUpdateWrapper<ServiceUpgradeAttemptEntity>()
                 .eq(ServiceUpgradeAttemptEntity::getUpgradeId, upgradeId)
@@ -1052,8 +1178,7 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
 
     @Override
     public void finishRollbackStop(String upgradeId, String user, Date confirmedAt, String operation, String result) {
-        assertExecutionLockConnectionHealthy();
-        ServiceUpgradeAttemptEntity current = requireExisting(upgradeId);
+        ServiceUpgradeAttemptEntity current = requireExecutionAttempt(upgradeId);
         int version = lockVersionOf(current);
         LambdaUpdateWrapper<ServiceUpgradeAttemptEntity> update = new LambdaUpdateWrapper<ServiceUpgradeAttemptEntity>()
                 .eq(ServiceUpgradeAttemptEntity::getUpgradeId, upgradeId)
@@ -1075,13 +1200,13 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
     @Override
     @Transactional
     public void beginBackupRestore(String upgradeId, String user, Date confirmedAt) {
-        assertExecutionLockConnectionHealthy();
-        ServiceUpgradeAttemptEntity current = requireExisting(upgradeId);
-        requireExecutionLock(current.getServiceInstanceId());
-        lockServiceInstance(current.getServiceInstanceId());
-        if (hasPendingCommand(current.getServiceInstanceId())) {
+        ServiceUpgradeAttemptEntity initial = requireExecutionAttempt(upgradeId);
+        lockServiceInstance(initial.getServiceInstanceId());
+        ServiceUpgradeAttemptEntity current = requireExistingForUpdate(upgradeId);
+        if (hasPendingCommandForUpdate(current.getServiceInstanceId(), null)) {
             throw new BusinessException("仍有等待或执行中的命令，暂不能开始回滚确认");
         }
+        assertExecutionLockConnectionHealthy();
         ServiceUpgradePhase phase = ServiceUpgradePhase.valueOf(current.getPhase());
         if (phase == ServiceUpgradePhase.ROLLBACK_RESTORING_NODES
                 || phase == ServiceUpgradePhase.ROLLBACK_STARTING_OLD) {
@@ -1133,8 +1258,7 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
 
     @Override
     public void updateSchemaIdentity(String upgradeId, String schemaVersion, String schemaFingerprint) {
-        assertExecutionLockConnectionHealthy();
-        ServiceUpgradeAttemptEntity current = requireExisting(upgradeId);
+        ServiceUpgradeAttemptEntity current = requireExecutionAttempt(upgradeId);
         int version = lockVersionOf(current);
         boolean updated = update(pendingDagWrite(new LambdaUpdateWrapper<ServiceUpgradeAttemptEntity>()
                 .eq(ServiceUpgradeAttemptEntity::getUpgradeId, upgradeId)
@@ -1151,8 +1275,8 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
     @Override
     @Transactional
     public void finalizeAcceptance(String upgradeId, String username, Date acceptedAt) {
-        ServiceUpgradeAttemptEntity attempt = findByUpgradeId(upgradeId);
-        if (attempt == null || !"UPGRADE".equals(attempt.getOperationKind())
+        ServiceUpgradeAttemptEntity attempt = lockAcceptanceAttempt(upgradeId);
+        if (!"UPGRADE".equals(attempt.getOperationKind())
                 || ServiceUpgradePhase.valueOf(attempt.getPhase()) != ServiceUpgradePhase.AWAITING_ACCEPTANCE
                 || !attempt.getServiceInstanceId().equals(attempt.getActiveServiceInstanceId())) {
             throw new BusinessException("升级尝试未处于待验收状态");
@@ -1163,13 +1287,10 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
             throw new BusinessException("有状态服务验收版本与观测到的 Schema 版本不一致");
         }
 
-        requireExecutionLock(attempt.getServiceInstanceId());
-        lockServiceInstance(attempt.getServiceInstanceId());
-        if (hasPendingCommand(attempt.getServiceInstanceId())) {
+        if (hasPendingCommandForUpdate(attempt.getServiceInstanceId(), null)) {
             throw new BusinessException("仍有等待或执行中的命令，暂不能完成验收写回");
         }
         assertExecutionLockConnectionHealthy();
-        lockPinnedDefinitions(attempt);
         persistAcceptedConfigurations(attempt, acceptedAt);
 
         int serviceUpdated = serviceInstanceMapper.update(null,
@@ -1202,23 +1323,19 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
         if (attemptUpdated != 1) {
             throw new BusinessException("验收状态或乐观锁版本已改变，拒绝重复写回");
         }
+        assertExecutionLockConnectionHealthy();
     }
 
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void finalizeAutoAcceptance(String upgradeId, String username, Date acceptedAt) {
-        requireExecutionLock(requireExisting(upgradeId).getServiceInstanceId());
-        ServiceUpgradeAttemptEntity attempt = baseMapper.selectOne(
-                new LambdaQueryWrapper<ServiceUpgradeAttemptEntity>()
-                        .eq(ServiceUpgradeAttemptEntity::getUpgradeId, upgradeId)
-                        .last("FOR UPDATE"));
-        if (attempt == null || !"UPGRADE".equals(attempt.getOperationKind())
+        ServiceUpgradeAttemptEntity attempt = lockAcceptanceAttempt(upgradeId);
+        if (!"UPGRADE".equals(attempt.getOperationKind())
                 || ServiceUpgradePhase.valueOf(attempt.getPhase()) != ServiceUpgradePhase.STARTING_TARGET
                 || !Objects.equals(attempt.getServiceInstanceId(), attempt.getActiveServiceInstanceId())
                 || StringUtils.isBlank(username)) {
             throw new BusinessException("升级尝试未处于可自动验收状态");
         }
-        lockPinnedDefinitions(attempt);
         assertExecutionLockConnectionHealthy();
         persistAcceptedConfigurations(attempt, acceptedAt);
 
@@ -1252,12 +1369,12 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
         if (attemptUpdated != 1) {
             throw new BusinessException("自动验收状态或乐观锁版本已改变");
         }
+        assertExecutionLockConnectionHealthy();
     }
 
     @Override
     public void finishRollback(String upgradeId) {
-        assertExecutionLockConnectionHealthy();
-        ServiceUpgradeAttemptEntity current = requireExisting(upgradeId);
+        ServiceUpgradeAttemptEntity current = requireExecutionAttempt(upgradeId);
         int version = lockVersionOf(current);
         LambdaUpdateWrapper<ServiceUpgradeAttemptEntity> update = new LambdaUpdateWrapper<ServiceUpgradeAttemptEntity>()
                 .eq(ServiceUpgradeAttemptEntity::getUpgradeId, upgradeId)
@@ -1278,7 +1395,9 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void rollbackMetadata(Runnable action) {
+        assertExecutionLockConnectionHealthy();
         action.run();
+        assertExecutionLockConnectionHealthy();
     }
 
     private void persistAcceptedConfigurations(ServiceUpgradeAttemptEntity attempt, Date acceptedAt) {
@@ -1371,6 +1490,17 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
         }
     }
 
+    private ServiceUpgradeAttemptEntity lockAcceptanceAttempt(String upgradeId) {
+        ServiceUpgradeAttemptEntity initial = requireExecutionAttempt(upgradeId);
+        lockServiceInstance(initial.getServiceInstanceId());
+        lockPinnedDefinitions(initial);
+        ServiceUpgradeAttemptEntity attempt = requireExistingForUpdate(upgradeId);
+        if (lockVersionOf(initial) != lockVersionOf(attempt)) {
+            throw new BusinessException("验收前升级尝试已变更，拒绝写回");
+        }
+        return attempt;
+    }
+
     private static boolean matchesPinnedDefinition(FrameServiceEntity definition, String version, String md5) {
         return StringUtils.isNotBlank(md5) && Objects.equals(version, definition.getServiceVersion())
                 && Objects.equals(md5, definition.getServiceJsonMd5());
@@ -1403,14 +1533,29 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
         return entity;
     }
 
+    private ServiceUpgradeAttemptEntity requireExecutionAttempt(String upgradeId) {
+        ServiceUpgradeAttemptEntity attempt = requireExisting(upgradeId);
+        assertExecutionLockHeld(attempt.getServiceInstanceId());
+        return attempt;
+    }
+
+    private ServiceUpgradeAttemptEntity requireExistingForUpdate(String upgradeId) {
+        ServiceUpgradeAttemptEntity attempt = baseMapper.selectOne(new LambdaQueryWrapper<ServiceUpgradeAttemptEntity>()
+                .eq(ServiceUpgradeAttemptEntity::getUpgradeId, upgradeId).last("FOR UPDATE"));
+        if (attempt == null) {
+            throw new BusinessException("升级尝试不存在: " + upgradeId);
+        }
+        return attempt;
+    }
+
     private static int lockVersionOf(ServiceUpgradeAttemptEntity attempt) {
         return attempt.getLockVersion() == null ? 0 : attempt.getLockVersion();
     }
 
     private ServiceUpgradeAttemptEntity requireClosureAttempt(ClusterServiceInstanceEntity instance, Integer clusterId,
                                                               String upgradeId, String operationKind) {
-        ServiceUpgradeAttemptEntity attempt = findByUpgradeId(upgradeId);
-        if (attempt == null || !Objects.equals(instance.getClusterId(), clusterId)
+        ServiceUpgradeAttemptEntity attempt = requireExistingForUpdate(upgradeId);
+        if (!Objects.equals(instance.getClusterId(), clusterId)
                 || !Objects.equals(attempt.getClusterId(), clusterId)
                 || !Objects.equals(attempt.getServiceInstanceId(), instance.getId())
                 || !StringUtils.equalsIgnoreCase(instance.getServiceName(), attempt.getServiceName())
@@ -1426,6 +1571,9 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
     }
 
     private boolean isPreparationEvent(Map<String, Object> event) {
+        if (event == null) {
+            return false;
+        }
         Object operation = event.get("operation");
         return "PREPARE_ADMISSION".equals(operation) || "INSPECT_SCHEMA".equals(operation)
                 || "PREPARE_SNAPSHOT".equals(operation);
@@ -1433,7 +1581,7 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
 
     private void verifyIdleAttempt(ServiceUpgradeAttemptEntity attempt) {
         if (!Objects.equals(attempt.getServiceInstanceId(), attempt.getActiveServiceInstanceId())
-                || hasPendingCommand(attempt.getServiceInstanceId())) {
+                || hasPendingCommandForUpdate(attempt.getServiceInstanceId(), null)) {
             throw new BusinessException("尝试已失去占位或仍有在途命令，不能收口");
         }
     }
@@ -1531,16 +1679,16 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
         return history;
     }
 
-    private static boolean isCommandFenceMetadata(Map<String, Object> event, ServiceUpgradeAttemptEntity attempt, String commandId) {
-        if (event == null) {
-            return false;
-        }
-        Object operation = event.get("operation");
-        boolean matchingOp = "COMMAND_FENCE_V1_REQUIRED".equals(operation)
-                || "COMMAND_FENCE_V1_READY".equals(operation)
-                || "INSTALL_SCHEMA_PREFLIGHT".equals(operation)
-                || ("RECONCILE_INTERRUPTED".equals(operation) && Boolean.TRUE.equals(event.get("beforeDispatch")));
-        return matchingOp
+    private static boolean isBeforeDispatchEvent(Map<String, Object> event, ServiceUpgradeAttemptEntity attempt, String commandId) {
+        return isCommandFenceEvent(event, attempt, commandId, "COMMAND_FENCE_V1_REQUIRED")
+                || isCommandFenceEvent(event, attempt, commandId, "INSTALL_SCHEMA_PREFLIGHT")
+                || (isCommandFenceEvent(event, attempt, commandId, "RECONCILE_INTERRUPTED")
+                        && Boolean.TRUE.equals(event.get("beforeDispatch")));
+    }
+
+    private static boolean isCommandFenceEvent(Map<String, Object> event, ServiceUpgradeAttemptEntity attempt, String commandId,
+                                               String operation) {
+        return event != null && operation.equals(event.get("operation"))
                 && Objects.equals(event.get("protocolVersion"), 1)
                 && Objects.equals(event.get("upgradeId"), attempt.getUpgradeId())
                 && Objects.equals(event.get("commandId"), commandId)
@@ -1551,24 +1699,24 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
     private void requireExecutionLock(Integer serviceInstanceId) {
         ExecutionLock lock = executionLock.get();
         if (lock == null || !Objects.equals(lock.name(), executionLockName(serviceInstanceId))) {
-            throw new ExecutionLockException("当前线程未持有服务实例执行锁");
+            throw new ExecutionLockAcquireException("当前线程未持有服务实例执行锁");
         }
     }
 
     private void assertExecutionLockConnectionHealthy() {
         ExecutionLock lock = executionLock.get();
         if (lock == null) {
-            return;
+            throw new ExecutionLockAcquireException("当前线程未持有服务实例执行锁");
         }
         try (PreparedStatement statement = lock.connection().prepareStatement("SELECT IS_USED_LOCK(?) = CONNECTION_ID()")) {
             statement.setString(1, lock.name());
             try (ResultSet result = statement.executeQuery()) {
                 if (!result.next() || result.getInt(1) != 1 || result.wasNull()) {
-                    throw new ExecutionLockException("服务实例执行锁连接已失效");
+                    throw new ExecutionLockLostException("服务实例执行锁连接已失效");
                 }
             }
         } catch (SQLException e) {
-            throw new ExecutionLockException("无法校验服务实例执行锁会话");
+            throw new ExecutionLockLostException("无法校验服务实例执行锁会话", e);
         }
     }
 
