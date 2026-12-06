@@ -89,10 +89,17 @@ class ServiceNodeDeploymentTest {
         Path journal = installRoot.resolve(".datasophon-node-deployments/upgrade-123.properties");
         String evidence = Files.readString(journal);
         Path target = installRoot.resolve("apache-dolphinscheduler-3.4.3-bin");
+        DsUpgradeReply reserved = deployment.execute(request(DsUpgradeOperation.INSPECT_NODE));
+        assertThat(reserved.getResult()).isEqualTo(DsUpgradeResult.NODE_PREPARED);
+        assertThat(reserved.getTargetInstallReserved()).isTrue();
+        assertThat(reserved.getNodeStateJson()).isEqualTo(prepared.getNodeStateJson());
+        Files.writeString(target.resolve("partial-install.file"), "partial");
+        assertThat(deployment.execute(request(DsUpgradeOperation.INSPECT_NODE)).getTargetInstallReserved()).isFalse();
         ServiceNodeDeployment.markTargetInstalled(target, "upgrade-123", SHA256);
         Files.createSymbolicLink(link, target.getFileName());
         DsUpgradeReply readback = deployment.execute(request(DsUpgradeOperation.INSPECT_NODE));
         assertThat(readback.getResult()).isEqualTo(DsUpgradeResult.NODE_PREPARED);
+        assertThat(readback.getTargetInstallReserved()).isFalse();
         assertThat(readback.getNodeStateJson()).isEqualTo(prepared.getNodeStateJson());
         assertThat(Files.readString(journal)).isEqualTo(evidence);
         assertThat(Files.readSymbolicLink(link)).isEqualTo(target.getFileName());

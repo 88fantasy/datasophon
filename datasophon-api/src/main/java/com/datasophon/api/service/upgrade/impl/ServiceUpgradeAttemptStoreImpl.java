@@ -30,6 +30,7 @@ import com.datasophon.api.service.upgrade.ServiceUpgradePhase;
 import com.datasophon.api.service.upgrade.UpgradeJson;
 import com.datasophon.common.enums.CommandType;
 import com.datasophon.common.model.upgrade.RoleSnapshotPayload;
+import com.datasophon.dao.entity.ClusterInfoEntity;
 import com.datasophon.dao.entity.ClusterServiceInstanceEntity;
 import com.datasophon.dao.entity.ClusterServiceInstanceRoleGroup;
 import com.datasophon.dao.entity.ClusterServiceRoleGroupConfig;
@@ -39,8 +40,10 @@ import com.datasophon.dao.entity.ServiceUpgradeAttemptEntity;
 import com.datasophon.dao.entity.cmd.ClusterServiceCommandEntity;
 import com.datasophon.dao.entity.cmd.ClusterServiceCommandHostCommandEntity;
 import com.datasophon.dao.entity.cmd.ClusterServiceCommandHostEntity;
+import com.datasophon.dao.enums.ClusterState;
 import com.datasophon.dao.enums.CommandState;
 import com.datasophon.dao.enums.ServiceState;
+import com.datasophon.dao.mapper.ClusterInfoMapper;
 import com.datasophon.dao.mapper.ClusterServiceInstanceMapper;
 import com.datasophon.dao.mapper.ClusterServiceInstanceRoleGroupMapper;
 import com.datasophon.dao.mapper.ClusterServiceRoleGroupConfigMapper;
@@ -112,6 +115,9 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
     private final ClusterServiceRoleInstanceMapper roleInstanceMapper;
     private final FrameServiceMapper frameServiceMapper;
     private final DataSource dataSource;
+
+    @Autowired
+    private ClusterInfoMapper clusterMapper;
 
     @Autowired
     private ClusterServiceInstanceRoleGroupMapper roleGroupMapper;
@@ -290,6 +296,10 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
     @Override
     @Transactional
     public ServiceUpgradeAttemptEntity createAfterAdmission(ServiceUpgradeAttemptEntity attempt) {
+        ClusterInfoEntity cluster = clusterMapper.selectByIdForUpdate(attempt.getClusterId());
+        if (cluster == null || ClusterState.DELETING.equals(cluster.getClusterState())) {
+            throw new BusinessException("集群不存在或正在删除，拒绝创建升级尝试");
+        }
         ClusterServiceInstanceEntity instance = lockServiceInstance(attempt.getServiceInstanceId());
         if (!Objects.equals(instance.getClusterId(), attempt.getClusterId())
                 || !StringUtils.equalsIgnoreCase(instance.getServiceName(), attempt.getServiceName())) {
@@ -530,9 +540,14 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
         if (attemptUpdated != 1) {
             throw new BusinessException("核对期间尝试状态或版本号已改变，拒绝收口");
         }
+        failBoundCommand(snapshot, now, "中断命令已核对收口，升级尝试仍保留");
+        assertExecutionLockConnectionHealthy();
+    }
+
+    private void failBoundCommand(ReconciliationSnapshot snapshot, Date now, String resultMessage) {
         int commandUpdated = commandMapper.update(null, new LambdaUpdateWrapper<ClusterServiceCommandEntity>()
                 .eq(ClusterServiceCommandEntity::getCommandId, snapshot.commandId())
-                .eq(ClusterServiceCommandEntity::getServiceInstanceId, attempt.getServiceInstanceId())
+                .eq(ClusterServiceCommandEntity::getServiceInstanceId, snapshot.attempt().getServiceInstanceId())
                 .eq(ClusterServiceCommandEntity::getCommandState, snapshot.commandState())
                 .set(ClusterServiceCommandEntity::getCommandState, CommandState.FAILED)
                 .set(ClusterServiceCommandEntity::getEndTime, now));
@@ -547,7 +562,25 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
                 .eq(ClusterServiceCommandHostCommandEntity::getCommandId, snapshot.commandId())
                 .in(ClusterServiceCommandHostCommandEntity::getCommandState, CommandState.WAIT, CommandState.RUNNING)
                 .set(ClusterServiceCommandHostCommandEntity::getCommandState, CommandState.FAILED)
-                .set(ClusterServiceCommandHostCommandEntity::getResultMsg, "中断命令已核对收口，升级尝试仍保留"));
+                .set(ClusterServiceCommandHostCommandEntity::getResultMsg, resultMessage));
+    }
+
+    @Override
+    @Transactional
+    public void closeRejectedPreflight(Integer clusterId, String upgradeId, String commandId, String error) {
+        ReconciliationSnapshot snapshot = reconciliationSnapshot(clusterId, upgradeId, commandId);
+        ServiceUpgradeAttemptEntity attempt = snapshot.attempt();
+        List<Map<String, Object>> history = undispatchedHistory(attempt);
+        if (!snapshot.beforeDispatch() || !"UPGRADE".equals(attempt.getOperationKind())
+                || !ServiceUpgradePhase.PREPARED.name().equals(attempt.getPhase())
+                || !commandId.equals(attempt.getCommandId()) || attempt.getOperatorStopCommandId() != null
+                || history.stream().anyMatch(event -> !isPreparationEvent(event)
+                        && !(isCommandFenceMetadata(event, attempt, commandId)
+                                && "COMMAND_FENCE_V1_REQUIRED".equals(event.get("operation"))))) {
+            throw new BusinessException("无法确认目标配置预检失败前未派发命令，保留升级占位");
+        }
+        failBoundCommand(snapshot, new Date(), "目标角色配置预检失败，命令未派发");
+        finishClosure(attempt, history, "PREFLIGHT_TARGET_ROLE", "PREFLIGHT_REJECTED", "SYSTEM", error);
         assertExecutionLockConnectionHealthy();
     }
 
@@ -577,7 +610,7 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
         if (!original && !reconciled) {
             throw new BusinessException("仅可取消未派发或经中断核对未产生副作用的待执行升级尝试，保留实例占位");
         }
-        return finishClosure(attempt, history, CANCEL_PREPARED, "CANCELLED", operator);
+        return finishClosure(attempt, history, CANCEL_PREPARED, "CANCELLED", operator, "");
     }
 
     @Override
@@ -612,7 +645,7 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
                 || (roleCount != null && roleCount > 0)) {
             throw new BusinessException("新装存在已派发或不明确的节点、库或角色变更，保留实例占位");
         }
-        return finishClosure(attempt, history, CLOSE_FAILED_INSTALL, "NO_SIDE_EFFECTS_CONFIRMED", operator);
+        return finishClosure(attempt, history, CLOSE_FAILED_INSTALL, "NO_SIDE_EFFECTS_CONFIRMED", operator, "");
     }
 
     @Override
@@ -1417,7 +1450,7 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
     }
 
     private ServiceUpgradeAttemptEntity finishClosure(ServiceUpgradeAttemptEntity attempt, List<Map<String, Object>> history,
-                                                      String operation, String result, String operator) {
+                                                      String operation, String result, String operator, String error) {
         assertExecutionLockConnectionHealthy();
         Date now = new Date();
         Map<String, Object> event = new LinkedHashMap<>();
@@ -1429,6 +1462,9 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
         event.put("previousOperation", attempt.getLastOperation());
         event.put("previousResult", attempt.getLastResult());
         event.put("previousError", attempt.getLastError());
+        if (StringUtils.isNotBlank(error)) {
+            event.put("error", error);
+        }
         history.add(event);
 
         String commandId = attempt.getCommandId();
@@ -1446,7 +1482,7 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
                 .set(ServiceUpgradeAttemptEntity::getCancelledTime, now)
                 .set(ServiceUpgradeAttemptEntity::getLastOperation, operation)
                 .set(ServiceUpgradeAttemptEntity::getLastResult, result)
-                .set(ServiceUpgradeAttemptEntity::getLastError, "")
+                .set(ServiceUpgradeAttemptEntity::getLastError, error)
                 .set(ServiceUpgradeAttemptEntity::getOperationHistoryJson, UpgradeJson.toJson(history))
                 .set(ServiceUpgradeAttemptEntity::getLockVersion, version + 1)
                 .set(ServiceUpgradeAttemptEntity::getUpdateTime, now));

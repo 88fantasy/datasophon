@@ -22,6 +22,7 @@
 
 package com.datasophon.api.service.impl;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
@@ -71,7 +72,7 @@ class ClusterInfoServiceImplDeleteClusterTest {
     @Test
     void importedK8sClusterSkipsRunningInstanceCheckEvenWhenInstancesAreRunning() {
         ClusterInfoEntity cluster = k8sCluster(1, ManageMode.IMPORTED, ClusterState.RUNNING);
-        when(clusterInfoMapper.selectById(1)).thenReturn(cluster);
+        when(clusterInfoMapper.selectByIdForUpdate(1)).thenReturn(cluster);
         when(k8sServiceInstanceService.hasRunningInstance(1)).thenReturn(true);
 
         assertThatCode(() -> service.deleteCluster(1)).doesNotThrowAnyException();
@@ -82,7 +83,7 @@ class ClusterInfoServiceImplDeleteClusterTest {
     @Test
     void nonImportedK8sClusterRejectsDeleteWhenInstancesAreRunning() {
         ClusterInfoEntity cluster = k8sCluster(2, ManageMode.MANAGED, ClusterState.RUNNING);
-        when(clusterInfoMapper.selectById(2)).thenReturn(cluster);
+        when(clusterInfoMapper.selectByIdForUpdate(2)).thenReturn(cluster);
         when(k8sServiceInstanceService.hasRunningInstance(2)).thenReturn(true);
 
         assertThatThrownBy(() -> service.deleteCluster(2))
@@ -93,12 +94,14 @@ class ClusterInfoServiceImplDeleteClusterTest {
     @Test
     void nonImportedK8sClusterAllowsDeleteWhenNoInstancesAreRunning() {
         ClusterInfoEntity cluster = k8sCluster(3, ManageMode.MANAGED, ClusterState.RUNNING);
-        when(clusterInfoMapper.selectById(3)).thenReturn(cluster);
+        when(clusterInfoMapper.selectByIdForUpdate(3)).thenReturn(cluster);
         when(k8sServiceInstanceService.hasRunningInstance(3)).thenReturn(false);
 
         assertThatCode(() -> service.deleteCluster(3)).doesNotThrowAnyException();
+        service.updateClusterState(3, ClusterState.RUNNING.getValue());
 
         verify(k8sServiceInstanceService).hasRunningInstance(3);
+        assertThat(cluster.getClusterState()).isEqualTo(ClusterState.DELETING);
     }
 
     private static ClusterInfoEntity k8sCluster(Integer id, ManageMode manageMode, ClusterState state) {

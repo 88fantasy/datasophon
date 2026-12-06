@@ -161,7 +161,7 @@ class DolphinschedulerControlScriptTest {
     }
 
     private static Path controlScriptSource() {
-        return Path.of("..", "package", "raw", "meta", "datacluster-physical", "DS", "script", "control_ds.sh");
+        return Path.of("..", "package", "raw", "meta", "datacluster-physical", "DS", "3.4.3", "script", "control_ds.sh");
     }
 
     private static String fakeDaemonScript() {

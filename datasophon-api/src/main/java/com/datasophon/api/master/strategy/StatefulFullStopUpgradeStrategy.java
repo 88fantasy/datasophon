@@ -145,9 +145,9 @@ public class StatefulFullStopUpgradeStrategy implements ServiceLifecycleStrategy
         ServiceRoleInfo targetMaster = requireMaster(attempt.getServiceName(), targetRoles);
         upgradeService.assertTargetRolesMatch(attempt, targetRoles);
         upgradeService.pinNodePlan(attempt);
-        upgradeService.openCommandFence(attempt, serviceNode.getCommandId());
 
         if (!upgrade) {
+            upgradeService.openCommandFence(attempt, serviceNode.getCommandId());
             String fingerprint = null;
             Set<String> inspected = new HashSet<>();
             for (ServiceRoleInfo role : targetRoles) {
@@ -176,10 +176,11 @@ public class StatefulFullStopUpgradeStrategy implements ServiceLifecycleStrategy
         }
 
         if (upgrade) {
-            ServiceRoleInfo sourceMaster = upgradeService.sourceMaster(attempt);
-            upgradeService.verifySourceBeforeMutation(attempt);
             UpgradeStrategySupport.preflightTargetRoles(
                     upgradeService, serviceRoleExecutor, roleGroupConfigService, attempt, serviceNode, targetRoles);
+            upgradeService.openCommandFence(attempt, serviceNode.getCommandId());
+            ServiceRoleInfo sourceMaster = upgradeService.sourceMaster(attempt);
+            upgradeService.verifySourceBeforeMutation(attempt);
             upgradeService.advance(upgradeId, ServiceUpgradePhase.PREPARED,
                     ServiceUpgradePhase.STOPPING_OLD_ROLES, "STOP_OLD_ROLES");
             UpgradeStrategySupport.stopOldRoles(upgradeService, attempt);

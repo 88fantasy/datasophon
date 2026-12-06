@@ -283,7 +283,9 @@ class DsServiceLifecycleStrategyTest {
         assertThatThrownBy(() -> strategy.execute(node)).hasMessageContaining("不支持撤销协议");
         verify(upgrades, never()).verifySourceBeforeMutation(any());
         verify(upgrades, never()).advance(anyString(), any(), any(), anyString());
-        org.mockito.Mockito.verifyNoInteractions(worker, executor);
+        verify(executor).prepareRoleInfo(role);
+        org.mockito.Mockito.verifyNoMoreInteractions(executor);
+        org.mockito.Mockito.verifyNoInteractions(worker);
     }
 
     static void runInMockedInstanceLock(ServiceUpgradeService upgrades) {

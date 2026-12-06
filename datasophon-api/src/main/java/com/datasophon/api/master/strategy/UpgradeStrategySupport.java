@@ -241,7 +241,7 @@ final class UpgradeStrategySupport {
     }
 
     /**
-     * 停旧角色前预检每个目标角色的配置能否生成。此时尚未改动任何节点，失败即确定失败（FAILED）。
+     * 在打开命令栅栏前预检目标角色配置；失败时凭未派发证据收口命令与占位。
      */
     static void preflightTargetRoles(ServiceUpgradeService upgradeService,
                                      ServiceRoleExecutor serviceRoleExecutor,
@@ -251,8 +251,16 @@ final class UpgradeStrategySupport {
                                      List<ServiceRoleInfo> roles) {
         for (ServiceRoleInfo role : roles) {
             role.setCommandType(node.getCommandType());
-            prepareTargetRoleInfoGuarded(upgradeService, serviceRoleExecutor, roleGroupConfigService, attempt, role,
-                    "PREFLIGHT_TARGET_ROLE");
+            try {
+                prepareTargetRoleInfo(upgradeService, serviceRoleExecutor, roleGroupConfigService, attempt, role);
+            } catch (ServiceUpgradeAttemptStore.ExecutionLockException e) {
+                throw e;
+            } catch (RuntimeException e) {
+                String detail = "目标角色配置预检失败：" + role.getName() + " @ " + role.getHostname()
+                        + "，" + e.getMessage();
+                upgradeService.closeRejectedPreflight(attempt, node.getCommandId(), detail);
+                throw new BusinessException(detail, e);
+            }
         }
     }
 

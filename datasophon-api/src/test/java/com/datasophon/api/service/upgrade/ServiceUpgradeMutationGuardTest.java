@@ -220,7 +220,7 @@ class ServiceUpgradeMutationGuardTest {
         cluster.setClusterName("stopped-cluster");
         cluster.setArchType(ClusterArchType.physical);
         cluster.setClusterState(ClusterState.STOP);
-        when(clusters.selectById(1)).thenReturn(cluster);
+        when(clusters.selectByIdForUpdate(1)).thenReturn(cluster);
 
         ClusterServiceInstanceEntity earlier = instance(7);
         ClusterServiceInstanceEntity later = instance(20);
@@ -249,7 +249,8 @@ class ServiceUpgradeMutationGuardTest {
             assertThat(TransactionSynchronizationManager.getSynchronizations()).isEmpty();
             verify(deleteService, never()).deleteCluster(any());
             verify(clusters, never()).updateById(any(ClusterInfoEntity.class));
-            InOrder order = inOrder(instanceRows);
+            InOrder order = inOrder(clusters, instanceRows);
+            order.verify(clusters).selectByIdForUpdate(1);
             order.verify(instanceRows).selectByIdForUpdate(7);
             order.verify(instanceRows).selectByIdForUpdate(20);
         } finally {

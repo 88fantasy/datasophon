@@ -50,6 +50,7 @@ import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
@@ -160,15 +161,29 @@ public final class ServiceNodeDeployment {
             throw new IOException("节点目标目录身份与日志不一致");
         }
         Path link = child(record.stableLink);
-        if (!Files.notExists(link, LinkOption.NOFOLLOW_LINKS)
+        String targetState = ownerState(target);
+        if (!RESERVED.equals(targetState) && !INSTALLED.equals(targetState)) {
+            throw new IOException("节点目标目录归属状态无效");
+        }
+        boolean noLink = Files.notExists(link, LinkOption.NOFOLLOW_LINKS);
+        if (!noLink
                 && (!Files.isSymbolicLink(link) || !resolveLinkTarget(link, Files.readSymbolicLink(link)).equals(target)
-                        || !INSTALLED.equals(ownerState(target)))) {
+                        || !INSTALLED.equals(targetState))) {
             throw new IOException("节点稳定软链与目标身份不一致");
         }
         if (record.nodeKind == DsNodeKind.EXISTING) {
             requireSourceIdentity(child(record.previousInstallDir), record);
         }
-        return nodeReply(DsUpgradeResult.NODE_PREPARED, data.upgradeId, data.sha256, "节点归属与原状已只读核实", record);
+        DsUpgradeReply prepared = nodeReply(DsUpgradeResult.NODE_PREPARED, data.upgradeId, data.sha256,
+                "节点归属与原状已只读核实", record);
+        if (noLink && RESERVED.equals(targetState)) {
+            Path marker = resolveExistingOwnerMarker(target);
+            try (var entries = Files.list(target)) {
+                boolean onlyOwnerMarker = marker != null && entries.limit(2).toList().equals(List.of(marker));
+                return prepared.toBuilder().setTargetInstallReserved(onlyOwnerMarker).build();
+            }
+        }
+        return prepared;
     }
 
     /** Read-only status of a retained source directory, even after the unversioned home was renamed. */

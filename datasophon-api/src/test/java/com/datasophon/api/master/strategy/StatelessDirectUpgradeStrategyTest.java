@@ -194,6 +194,15 @@ class StatelessDirectUpgradeStrategyTest {
 
         when(admission.requireAttempt(UPGRADE_ID)).thenReturn(attempt);
         when(store.withExecutionLock(eq(33), any())).thenAnswer(inv -> inv.getArgument(1, Supplier.class).get());
+        doAnswer(inv -> {
+            attempt.setPhase(ServiceUpgradePhase.ROLLBACK_STOPPING_TARGET.name());
+            return null;
+        }).when(store).beginRollbackAfterAdmission(eq(UPGRADE_ID), any());
+        doAnswer(inv -> {
+            assertThat(attempt.getPhase()).isEqualTo(inv.getArgument(1, ServiceUpgradePhase.class).name());
+            attempt.setPhase(inv.getArgument(2, ServiceUpgradePhase.class).name());
+            return null;
+        }).when(store).transition(eq(UPGRADE_ID), any(), any(), anyString(), anyString(), anyString());
 
         ServiceRoleInfo slowWorker = role("WorkerB", ServiceRoleType.WORKER, 20);
         ServiceRoleInfo fastMaster = role("MasterA", ServiceRoleType.MASTER, 10);
@@ -273,7 +282,8 @@ class StatelessDirectUpgradeStrategyTest {
         }
 
         verify(upgrades).restoreTargetRoleGroupCache(attempt);
-        verify(upgrades).stopWithFailure(eq(UPGRADE_ID), eq(false), eq("PREFLIGHT_TARGET_ROLE"), anyString());
+        verify(upgrades).closeRejectedPreflight(eq(attempt), eq(COMMAND_ID), anyString());
+        verify(upgrades, never()).openCommandFence(any(), anyString());
         verify(upgrades, never()).advance(UPGRADE_ID, ServiceUpgradePhase.PREPARED,
                 ServiceUpgradePhase.STOPPING_OLD_ROLES, "STOP_OLD_ROLES");
         verify(upgrades, never()).sourceRoles(any());

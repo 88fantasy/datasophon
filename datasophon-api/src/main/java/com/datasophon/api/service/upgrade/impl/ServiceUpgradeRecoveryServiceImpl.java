@@ -347,21 +347,22 @@ public class ServiceUpgradeRecoveryServiceImpl implements ServiceUpgradeRecovery
             attempts.beginRollbackAfterAdmission(upgradeId, STATELESS_ROLLBACK_RESUME);
             try {
                 ServiceUpgradeAttemptEntity locked = admission.requireAttempt(upgradeId);
-                RollbackTargetPlan rollbackPlan = resolveRollbackTargetPlan(locked, "STATELESS_ROLLBACK_STOP");
-                List<ServiceRoleInfo> targetsToStop = rollbackPlan.targetsToStop();
-                stopRolesAndEnsureQuiescent(locked, targetsToStop, "STATELESS_ROLLBACK_STOP");
-                List<ServiceRoleInfo> unpreparedSources = admission.sourceRoles(locked).stream()
-                        .filter(role -> !rollbackPlan.preparedHosts().contains(role.getHostname()))
-                        .toList();
-                if (!unpreparedSources.isEmpty()) {
-                    stopSourceRoles(locked, unpreparedSources, "STATELESS_ROLLBACK_ENSURE_SOURCE_STOPPED");
-                }
-                markRoleInstancesStopped(locked, mergeUniqueRoles(targetsToStop, unpreparedSources));
-                if (ServiceUpgradePhase.valueOf(admission.requireAttempt(upgradeId).getPhase()) == ServiceUpgradePhase.ROLLBACK_STOPPING_TARGET) {
+                if (ServiceUpgradePhase.ROLLBACK_STOPPING_TARGET.name().equals(locked.getPhase())) {
+                    RollbackTargetPlan rollbackPlan = resolveRollbackTargetPlan(locked, "STATELESS_ROLLBACK_STOP");
+                    List<ServiceRoleInfo> targetsToStop = rollbackPlan.targetsToStop();
+                    stopRolesAndEnsureQuiescent(locked, targetsToStop, "STATELESS_ROLLBACK_STOP");
+                    List<ServiceRoleInfo> unpreparedSources = admission.sourceRoles(locked).stream()
+                            .filter(role -> !rollbackPlan.preparedHosts().contains(role.getHostname()))
+                            .toList();
+                    if (!unpreparedSources.isEmpty()) {
+                        stopSourceRoles(locked, unpreparedSources, "STATELESS_ROLLBACK_ENSURE_SOURCE_STOPPED");
+                    }
+                    markRoleInstancesStopped(locked, mergeUniqueRoles(targetsToStop, unpreparedSources));
                     attempts.transition(upgradeId, ServiceUpgradePhase.ROLLBACK_STOPPING_TARGET,
                             ServiceUpgradePhase.ROLLBACK_RESTORING_NODES, "STATELESS_ROLLBACK", "RESTORING", "");
+                    locked = admission.requireAttempt(upgradeId);
                 }
-                restoreNodesMetadataAndStartOldRoles(admission.requireAttempt(upgradeId));
+                restoreNodesMetadataAndStartOldRoles(locked);
                 attempts.finishRollback(upgradeId);
                 return ServiceUpgradeStatusResponse.from(admission.requireAttempt(upgradeId));
             } catch (RuntimeException e) {
@@ -381,14 +382,27 @@ public class ServiceUpgradeRecoveryServiceImpl implements ServiceUpgradeRecovery
 
     private void restoreNodesMetadataAndStartOldRoles(ServiceUpgradeAttemptEntity attempt) {
         String upgradeId = attempt.getUpgradeId();
-        List<ServiceRoleInfo> targetRoles = admission.targetRoles(attempt);
         List<ServiceRoleInfo> sourceRoles = admission.sourceRoles(attempt);
         if (sourceRoles.isEmpty()) {
             attempts.stopWithFailure(upgradeId, true, "ROLLBACK_RESTORE", "NO_SOURCE_ROLES");
             throw new BusinessException("升级尝试缺少源角色快照，无法回滚启动旧服务");
         }
 
-        // 1. Restore node directories & symlinks under strict original state verification.
+        ServiceUpgradePhase phase = ServiceUpgradePhase.valueOf(attempt.getPhase());
+        if (phase != ServiceUpgradePhase.ROLLBACK_STARTING_OLD
+                || !ServiceUpgradePolicy.UpgradeMode.STATELESS_DIRECT.name().equals(attempt.getUpgradeMode())) {
+            restoreNodesAndMetadata(attempt, sourceRoles);
+        }
+        if (phase != ServiceUpgradePhase.ROLLBACK_STARTING_OLD) {
+            attempts.transition(upgradeId, phase, ServiceUpgradePhase.ROLLBACK_STARTING_OLD,
+                    "ROLLBACK_START_OLD", "IN_PROGRESS", "");
+        }
+        startOldRoles(upgradeId, sourceRoles);
+    }
+
+    private void restoreNodesAndMetadata(ServiceUpgradeAttemptEntity attempt, List<ServiceRoleInfo> sourceRoles) {
+        String upgradeId = attempt.getUpgradeId();
+        List<ServiceRoleInfo> targetRoles = admission.targetRoles(attempt);
         Map<String, NodePlanEntry> plan = UpgradeJson.fromJson(attempt.getNodePlanJson(), new TypeReference<>() {
         });
         Map<String, Object> nodeStates = UpgradeJson.parseObjectOrEmpty(attempt.getNodeStateJson());
@@ -428,17 +442,12 @@ public class ServiceUpgradeRecoveryServiceImpl implements ServiceUpgradeRecovery
             }
         }
 
-        // 2. Roll back target-only role metadata and restore global variables/WebUIs.
+        // Roll back target-only role metadata and restore global variables/WebUIs.
         attempts.rollbackMetadata(() -> removeCreatedTargetRoleMetadata(attempt, targetRoles));
         restoreSourceMetadata(attempt, sourceRoles);
+    }
 
-        // 3. Advance to ROLLBACK_STARTING_OLD and start old roles sorted ASCENDING by sortNum (SP-17).
-        ServiceUpgradeAttemptEntity current = admission.requireAttempt(upgradeId);
-        ServiceUpgradePhase currentPhase = ServiceUpgradePhase.valueOf(current.getPhase());
-        if (currentPhase != ServiceUpgradePhase.ROLLBACK_STARTING_OLD) {
-            attempts.transition(upgradeId, currentPhase, ServiceUpgradePhase.ROLLBACK_STARTING_OLD,
-                    "ROLLBACK_START_OLD", "IN_PROGRESS", "");
-        }
+    private void startOldRoles(String upgradeId, List<ServiceRoleInfo> sourceRoles) {
         List<ServiceRoleInfo> sortedSources = new ArrayList<>(sourceRoles);
         sortedSources.sort(Comparator.comparing(ServiceRoleInfo::getSortNum,
                 Comparator.nullsLast(Comparator.naturalOrder())));
@@ -778,9 +787,14 @@ public class ServiceUpgradeRecoveryServiceImpl implements ServiceUpgradeRecovery
                 throw new BusinessException("目标角色主机不在固定节点计划中：" + target.getHostname());
             }
         }
+        List<Map<String, Object>> history = UpgradeJson.parseObjectList(attempt.getOperationHistoryJson());
         Set<String> preparedHosts = new HashSet<>();
+        Set<String> reservedHosts = new HashSet<>();
         for (String hostname : plan.keySet().stream().sorted().toList()) {
-            if (hasNodePrepareEvidence(nodeStates, hostname)) {
+            boolean prepared = hasNodePrepareEvidence(nodeStates, hostname);
+            boolean noTargetDispatch = targetRoles.stream().anyMatch(role -> hostname.equals(role.getHostname()))
+                    && noTargetRoleDispatch(attempt, history, hostname);
+            if (prepared && !noTargetDispatch) {
                 preparedHosts.add(hostname);
                 continue;
             }
@@ -807,14 +821,19 @@ public class ServiceUpgradeRecoveryServiceImpl implements ServiceUpgradeRecovery
                     && (StringUtils.isBlank(attempt.getCommandId())
                             || Objects.equals(attempt.getCommandId(), reply.getCommandId()))
                     && StringUtils.equalsIgnoreCase(attempt.getTargetPackageSha256(), reply.getTargetPackageSha256());
-            if (identityMatches && reply.getResult() == DsUpgradeResult.NODE_UNTOUCHED) {
+            if (identityMatches && !prepared && reply.getResult() == DsUpgradeResult.NODE_UNTOUCHED) {
                 attempts.recordOperation(upgradeId, "ROLLBACK_INSPECT_NODE", hostname, null, "NODE_UNTOUCHED", reply);
                 continue;
             }
             if (identityMatches && reply.getResult() == DsUpgradeResult.NODE_PREPARED
                     && attempts.nodeReceiptMatches(upgradeId, hostname, DsUpgradeOperation.PREPARE_NODE, reply)) {
-                attempts.recordOperation(upgradeId, DsUpgradeOperation.PREPARE_NODE.name(), hostname, null,
-                        "NODE_PREPARED", reply);
+                if (noTargetDispatch && reply.getTargetInstallReserved()) {
+                    attempts.recordOperation(upgradeId, "ROLLBACK_INSPECT_NODE", hostname, null, "TARGET_INSTALL_RESERVED", reply);
+                    reservedHosts.add(hostname);
+                } else {
+                    attempts.recordOperation(upgradeId, DsUpgradeOperation.PREPARE_NODE.name(), hostname, null,
+                            "NODE_PREPARED", reply);
+                }
                 preparedHosts.add(hostname);
                 continue;
             }
@@ -823,9 +842,32 @@ public class ServiceUpgradeRecoveryServiceImpl implements ServiceUpgradeRecovery
             throw new BusinessException("未获得新版节点未变更的明确回执：" + hostname);
         }
         List<ServiceRoleInfo> targetsToStop = targetRoles.stream()
-                .filter(role -> preparedHosts.contains(role.getHostname()))
+                .filter(role -> preparedHosts.contains(role.getHostname()) && !reservedHosts.contains(role.getHostname()))
                 .toList();
         return new RollbackTargetPlan(targetsToStop, Set.copyOf(preparedHosts));
+    }
+
+    private static boolean noTargetRoleDispatch(ServiceUpgradeAttemptEntity attempt, List<Map<String, Object>> history,
+                                                String hostname) {
+        String commandId = attempt.getCommandId();
+        if (StringUtils.isBlank(commandId) || history.stream().anyMatch(event -> event == null
+                || !(event.get("operation") instanceof String))) {
+            return false;
+        }
+        // The execution lock prevents new dispatch; the persisted IN_PROGRESS record precedes each target role RPC.
+        long fences = history.stream().filter(event -> "COMMAND_FENCE_V1_READY".equals(event.get("operation"))
+                && Integer.valueOf(1).equals(event.get("protocolVersion"))
+                && commandId.equals(event.get("commandId"))
+                && attempt.getUpgradeId().equals(event.get("upgradeId"))
+                && attempt.getClusterId().equals(event.get("clusterId"))
+                && attempt.getServiceInstanceId().equals(event.get("serviceInstanceId"))
+                && event.get("hosts") instanceof List<?> hosts && hosts.contains(hostname)).count();
+        return fences == 1 && history.stream().noneMatch(event -> {
+            Object operation = event.get("operation");
+            return ("INSTALL_TARGET_ROLE".equals(operation) || "CONFIGURE_TARGET_ROLE".equals(operation)
+                    || "START_TARGET_ROLE".equals(operation))
+                    && (event.get("hostname") == null || hostname.equals(event.get("hostname")));
+        });
     }
 
     private record RollbackTargetPlan(List<ServiceRoleInfo> targetsToStop, Set<String> preparedHosts) {

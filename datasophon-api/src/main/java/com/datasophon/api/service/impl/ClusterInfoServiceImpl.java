@@ -203,14 +203,16 @@ public class ClusterInfoServiceImpl extends ServiceImpl<ClusterInfoMapper, Clust
 
     @Override
     public void updateClusterState(Integer clusterId, Integer clusterState) {
-        ClusterInfoEntity clusterInfo = this.getById(clusterId);
         ClusterState state = ClusterState.of(clusterState);
-        if (state != null) {
-            clusterInfo.setClusterState(state);
-            this.updateById(clusterInfo);
-        } else {
+        if (state == null) {
             throw new BusinessHintException("未知状态");
         }
+        ClusterInfoEntity clusterInfo = baseMapper.selectByIdForUpdate(clusterId);
+        if (clusterInfo == null || ClusterState.DELETING.equals(clusterInfo.getClusterState())) {
+            return;
+        }
+        clusterInfo.setClusterState(state);
+        this.updateById(clusterInfo);
     }
 
     @Override
@@ -220,7 +222,7 @@ public class ClusterInfoServiceImpl extends ServiceImpl<ClusterInfoMapper, Clust
 
     @Override
     public void updateCluster(ClusterInfoEntity clusterInfo) {
-        ClusterInfoEntity db = getById(clusterInfo.getId());
+        ClusterInfoEntity db = baseMapper.selectByIdForUpdate(clusterInfo.getId());
         if (db == null) {
             throw new BusinessHintException("对象空指针");
         }
@@ -238,7 +240,7 @@ public class ClusterInfoServiceImpl extends ServiceImpl<ClusterInfoMapper, Clust
 
     @Override
     public void deleteCluster(Integer clusterId) {
-        ClusterInfoEntity clusterInfo = this.getById(clusterId);
+        ClusterInfoEntity clusterInfo = baseMapper.selectByIdForUpdate(clusterId);
         if (clusterInfo == null) {
             return;
         }
@@ -274,7 +276,8 @@ public class ClusterInfoServiceImpl extends ServiceImpl<ClusterInfoMapper, Clust
                 }
             }
         }
-        updateClusterState(clusterId, ClusterState.DELETING.getValue());
+        clusterInfo.setClusterState(ClusterState.DELETING);
+        this.updateById(clusterInfo);
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override
             public void afterCommit() {

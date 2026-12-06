@@ -296,6 +296,11 @@ public class ServiceUpgradeServiceImpl implements ServiceUpgradeService {
     }
 
     @Override
+    public void closeRejectedPreflight(ServiceUpgradeAttemptEntity attempt, String commandId, String error) {
+        attempts.closeRejectedPreflight(attempt.getClusterId(), attempt.getUpgradeId(), commandId, error);
+    }
+
+    @Override
     public void restoreTargetRoleGroupCache(ServiceUpgradeAttemptEntity attempt) {
         admission.restoreTargetRoleGroupCache(attempt);
     }

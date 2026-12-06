@@ -129,6 +129,8 @@ public interface ServiceUpgradeService {
 
     void openCommandFence(ServiceUpgradeAttemptEntity attempt, String commandId);
 
+    void closeRejectedPreflight(ServiceUpgradeAttemptEntity attempt, String commandId, String error);
+
     void restoreTargetRoleGroupCache(ServiceUpgradeAttemptEntity attempt);
 
     ServiceUpgradePolicy resolveTargetPolicy(ServiceUpgradeAttemptEntity attempt);

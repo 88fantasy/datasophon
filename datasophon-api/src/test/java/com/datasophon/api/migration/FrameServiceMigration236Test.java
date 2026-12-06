@@ -25,16 +25,18 @@ package com.datasophon.api.migration;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
+
 import org.junit.jupiter.api.Test;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
-import org.springframework.test.util.ReflectionTestUtils;
 
 class FrameServiceMigration236Test {
 
     @Test
-    void preservesFrameServiceIdsAndAllowsOnlyDistinctVersionsAfterRepeatMigration() {
+    void resumesAfterIndexCreationAndPreservesFrameServiceIdsAndVersionUniqueness() throws Exception {
         String url = "jdbc:h2:mem:frame_service_236;MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1";
         JdbcTemplate jdbc = new JdbcTemplate(new DriverManagerDataSource(url, "sa", ""));
         jdbc.execute("""
@@ -42,19 +44,15 @@ class FrameServiceMigration236Test {
                     id INT PRIMARY KEY, frame_id INT, service_name VARCHAR(32), service_version VARCHAR(32)
                 )
                 """);
-        jdbc.execute("""
-                CREATE TABLE migration_history (
-                    version VARCHAR(128) PRIMARY KEY, execute_user VARCHAR(128),
-                    execute_date TIMESTAMP, success TINYINT
-                )
-                """);
-        jdbc.update("INSERT INTO migration_history VALUES ('2.3.5', 'admin', CURRENT_TIMESTAMP, 1)");
+        ServiceUpgradeMigration235Test.recordAppliedVersion(jdbc, "2.3.5");
+        // The committed index survives a crash between the two ALTER statements.
+        jdbc.execute("ALTER TABLE t_ddh_frame_service ADD UNIQUE KEY uk_frame_service_version (frame_id, service_name, service_version)");
+        Path migrations = Path.of("src/main/resources/db/migration");
+        jdbc.execute(Files.readString(migrations.resolve("2.3.3/V2.3.3__DDL.sql")));
+        jdbc.execute(Files.readString(migrations.resolve("2.3.5/V2.3.5__DDL.sql")));
         jdbc.update("INSERT INTO t_ddh_frame_service VALUES (21, 1, 'DS', '3.4.1')");
 
-        DatabaseMigration migration = new DatabaseMigration(jdbc);
-        ReflectionTestUtils.setField(migration, "url", url);
-        ReflectionTestUtils.setField(migration, "username", "sa");
-        ReflectionTestUtils.setField(migration, "password", "");
+        DatabaseMigration migration = ServiceUpgradeMigration235Test.migration(jdbc, url);
 
         migration.migration();
         assertThat(jdbc.queryForObject("SELECT meta_path FROM t_ddh_frame_service WHERE id = 21", String.class))

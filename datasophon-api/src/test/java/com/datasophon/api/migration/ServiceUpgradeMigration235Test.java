@@ -24,6 +24,9 @@ package com.datasophon.api.migration;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import org.apache.ibatis.jdbc.ScriptRunner;
+
+import java.io.StringReader;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Map;
@@ -31,13 +34,33 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.test.util.ReflectionTestUtils;
 
 class ServiceUpgradeMigration235Test {
 
     @Test
+    void acceptsAnExistingUpgradeLedgerWhenTheDdlUsesTabs() throws Exception {
+        String url = "jdbc:h2:mem:service_upgrade_235_tabs;MODE=MySQL;DATABASE_TO_LOWER=TRUE";
+        DriverManagerDataSource dataSource = new DriverManagerDataSource(url, "sa", "");
+        String ddl = Files.readString(Path.of("src/main/resources/db/migration/2.3.5/V2.3.5__DDL.sql"))
+                .replace("    `", "\t`");
+
+        try (var connection = dataSource.getConnection(); var statement = connection.createStatement()) {
+            statement.execute(ddl);
+            ScriptRunner runner = new ScriptRunner(connection);
+            runner.setStopOnError(true);
+            UpgradeSchemaMigration.runDdlOrScript("V2.3.5__DDL.sql", connection, runner, new StringReader(ddl));
+            try (var rows = statement.executeQuery("SELECT COUNT(*) FROM t_ddh_service_upgrade_attempt")) {
+                assertThat(rows.next()).isTrue();
+                assertThat(rows.getInt(1)).isZero();
+            }
+        }
+    }
+
+    @Test
     void shouldMigrateExistingDsUpgradeAttemptLosslesslyAndIdempotently() throws Exception {
-        DriverManagerDataSource dataSource = new DriverManagerDataSource(
-                "jdbc:h2:mem:service_upgrade_235;MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", "");
+        String url = "jdbc:h2:mem:service_upgrade_235;MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1";
+        DriverManagerDataSource dataSource = new DriverManagerDataSource(url, "sa", "");
         JdbcTemplate jdbc = new JdbcTemplate(dataSource);
 
         Path migrations = Path.of("src/main/resources/db/migration");
@@ -83,11 +106,19 @@ class ServiceUpgradeMigration235Test {
                 )
                 """);
 
+        jdbc.execute("""
+                CREATE TABLE t_ddh_frame_service (
+                    id INT PRIMARY KEY, frame_id INT, service_name VARCHAR(32), service_version VARCHAR(32)
+                )
+                """);
+        // Model a crash after MySQL committed CREATE TABLE but before the copy or migration history write.
         jdbc.execute(Files.readString(migrations.resolve("2.3.5/V2.3.5__DDL.sql")));
-        String dml = Files.readString(migrations.resolve("2.3.5/V2.3.5__DML.sql"));
-        jdbc.execute(dml);
-        // Re-running DML must remain idempotent.
-        jdbc.execute(dml);
+        recordAppliedVersion(jdbc, "2.3.4");
+        DatabaseMigration migration = migration(jdbc, url);
+        migration.migration();
+        migration.migration();
+        assertThat(jdbc.queryForList("SELECT version FROM migration_history WHERE success = 1", String.class))
+                .contains("2.3.5", "2.3.7");
 
         Integer count = jdbc.queryForObject("SELECT COUNT(*) FROM t_ddh_service_upgrade_attempt", Integer.class);
         assertThat(count).isEqualTo(2);
@@ -112,5 +143,23 @@ class ServiceUpgradeMigration235Test {
                 "SELECT active_service_instance_id FROM t_ddh_service_upgrade_attempt WHERE upgrade_id = 'active-before-235'",
                 Integer.class);
         assertThat(migratedActive).isEqualTo(30);
+    }
+
+    static void recordAppliedVersion(JdbcTemplate jdbc, String version) {
+        jdbc.execute("""
+                CREATE TABLE migration_history (
+                    version VARCHAR(128) PRIMARY KEY, execute_user VARCHAR(128),
+                    execute_date TIMESTAMP, success TINYINT
+                )
+                """);
+        jdbc.update("INSERT INTO migration_history VALUES (?, 'admin', CURRENT_TIMESTAMP, 1)", version);
+    }
+
+    static DatabaseMigration migration(JdbcTemplate jdbc, String url) {
+        DatabaseMigration migration = new DatabaseMigration(jdbc);
+        ReflectionTestUtils.setField(migration, "url", url);
+        ReflectionTestUtils.setField(migration, "username", "sa");
+        ReflectionTestUtils.setField(migration, "password", "");
+        return migration;
     }
 }

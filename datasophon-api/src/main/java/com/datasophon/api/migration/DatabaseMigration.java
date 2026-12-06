@@ -33,6 +33,7 @@ import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.io.PrintWriter;
+import java.io.Reader;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.util.Arrays;
@@ -171,7 +172,7 @@ public class DatabaseMigration {
 
     private void prepareMigrationTable() {
         List<String> tables = jdbcTemplate.query("SHOW TABLES", (rs, rowNum) -> rs.getString(1));
-        if (!tables.contains(MIGRATION_TABLE_NAME)) {
+        if (tables.stream().noneMatch(MIGRATION_TABLE_NAME::equalsIgnoreCase)) {
             jdbcTemplate.execute(TABLE_CREATE_SQL);
         }
     }
@@ -251,7 +252,9 @@ public class DatabaseMigration {
         if (resource == null || !resource.exists()) {
             return true;
         }
-        try (Connection connection = DriverManager.getConnection(url, username, password)) {
+        try (
+                Connection connection = DriverManager.getConnection(url, username, password);
+                Reader reader = new InputStreamReader(resource.getInputStream())) {
             ScriptRunner scriptRunner = new ScriptRunner(connection);
             scriptRunner.setAutoCommit(false);
             scriptRunner.setStopOnError(stopOnError);
@@ -261,7 +264,7 @@ public class DatabaseMigration {
                 scriptRunner.setErrorLogWriter(logWriter);
             }
             scriptRunner.setLogWriter(logWriter);
-            scriptRunner.runScript(new InputStreamReader(resource.getInputStream()));
+            UpgradeSchemaMigration.runDdlOrScript(resource.getFilename(), connection, scriptRunner, reader);
             return true;
         } catch (Exception e) {
             log.error("Script execute failed! " + resource.getFilename(), e);

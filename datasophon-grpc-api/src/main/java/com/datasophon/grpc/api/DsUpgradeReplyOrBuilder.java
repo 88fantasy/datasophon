@@ -121,4 +121,14 @@ public interface DsUpgradeReplyOrBuilder extends
    */
   com.google.protobuf.ByteString
       getCommandIdBytes();
+
+  /**
+   * <pre>
+   * INSPECT_NODE verified a pristine reservation with no installed target files or stable link.
+   * </pre>
+   *
+   * <code>bool target_install_reserved = 10;</code>
+   * @return The targetInstallReserved.
+   */
+  boolean getTargetInstallReserved();
 }

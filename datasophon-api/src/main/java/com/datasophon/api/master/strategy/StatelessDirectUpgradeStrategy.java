@@ -90,7 +90,6 @@ public class StatelessDirectUpgradeStrategy implements ServiceLifecycleStrategy 
         }
         upgradeService.assertTargetRolesMatch(attempt, targetRoles);
         upgradeService.pinNodePlan(attempt);
-        upgradeService.openCommandFence(attempt, serviceNode.getCommandId());
 
         String upgradeId = attempt.getUpgradeId();
         String digest = attempt.getTargetPackageSha256();
@@ -101,6 +100,7 @@ public class StatelessDirectUpgradeStrategy implements ServiceLifecycleStrategy 
 
         UpgradeStrategySupport.preflightTargetRoles(
                 upgradeService, serviceRoleExecutor, roleGroupConfigService, attempt, serviceNode, targetRoles);
+        upgradeService.openCommandFence(attempt, serviceNode.getCommandId());
         upgradeService.advance(upgradeId, ServiceUpgradePhase.PREPARED,
                 ServiceUpgradePhase.STOPPING_OLD_ROLES, "STOP_OLD_ROLES");
         UpgradeStrategySupport.stopOldRoles(upgradeService, attempt);

@@ -106,6 +106,8 @@ public interface ServiceUpgradeAttemptStore extends IService<ServiceUpgradeAttem
 
     ServiceUpgradeAttemptEntity cancelPrepared(Integer clusterId, Integer instanceId, String upgradeId, String operator);
 
+    void closeRejectedPreflight(Integer clusterId, String upgradeId, String commandId, String error);
+
     ServiceUpgradeAttemptEntity closeFailedInstall(Integer clusterId, Integer instanceId, String upgradeId, String operator);
 
     void transition(String upgradeId, ServiceUpgradePhase expected, ServiceUpgradePhase next,

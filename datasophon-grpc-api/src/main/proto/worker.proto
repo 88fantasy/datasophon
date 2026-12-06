@@ -177,6 +177,8 @@ message DsUpgradeReply {
     // Original directory/link state read back from the durable Worker node journal.
     string node_state_json = 8;
     string command_id = 9;
+    // INSPECT_NODE verified a pristine reservation with no installed target files or stable link.
+    bool target_install_reserved = 10;
 }
 
 // Phase 3: Unix 用户/组管理

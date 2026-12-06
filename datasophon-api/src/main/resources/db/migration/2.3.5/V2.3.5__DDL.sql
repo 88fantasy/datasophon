@@ -1,4 +1,4 @@
-CREATE TABLE `t_ddh_service_upgrade_attempt` (
+CREATE TABLE IF NOT EXISTS `t_ddh_service_upgrade_attempt` (
     `id` bigint NOT NULL AUTO_INCREMENT,
     `upgrade_id` varchar(64) NOT NULL,
     `cluster_id` int NOT NULL,

@@ -365,6 +365,21 @@ private static final long serialVersionUID = 0L;
     }
   }
 
+  public static final int TARGET_INSTALL_RESERVED_FIELD_NUMBER = 10;
+  private boolean targetInstallReserved_ = false;
+  /**
+   * <pre>
+   * INSPECT_NODE verified a pristine reservation with no installed target files or stable link.
+   * </pre>
+   *
+   * <code>bool target_install_reserved = 10;</code>
+   * @return The targetInstallReserved.
+   */
+  @java.lang.Override
+  public boolean getTargetInstallReserved() {
+    return targetInstallReserved_;
+  }
+
   private byte memoizedIsInitialized = -1;
   @java.lang.Override
   public final boolean isInitialized() {
@@ -406,6 +421,9 @@ private static final long serialVersionUID = 0L;
     if (!com.google.protobuf.GeneratedMessageV3.isStringEmpty(commandId_)) {
       com.google.protobuf.GeneratedMessageV3.writeString(output, 9, commandId_);
     }
+    if (targetInstallReserved_ != false) {
+      output.writeBool(10, targetInstallReserved_);
+    }
     getUnknownFields().writeTo(output);
   }
 
@@ -444,6 +462,10 @@ private static final long serialVersionUID = 0L;
     if (!com.google.protobuf.GeneratedMessageV3.isStringEmpty(commandId_)) {
       size += com.google.protobuf.GeneratedMessageV3.computeStringSize(9, commandId_);
     }
+    if (targetInstallReserved_ != false) {
+      size += com.google.protobuf.CodedOutputStream
+        .computeBoolSize(10, targetInstallReserved_);
+    }
     size += getUnknownFields().getSerializedSize();
     memoizedSize = size;
     return size;
@@ -475,6 +497,8 @@ private static final long serialVersionUID = 0L;
         .equals(other.getNodeStateJson())) return false;
     if (!getCommandId()
         .equals(other.getCommandId())) return false;
+    if (getTargetInstallReserved()
+        != other.getTargetInstallReserved()) return false;
     if (!getUnknownFields().equals(other.getUnknownFields())) return false;
     return true;
   }
@@ -504,6 +528,9 @@ private static final long serialVersionUID = 0L;
     hash = (53 * hash) + getNodeStateJson().hashCode();
     hash = (37 * hash) + COMMAND_ID_FIELD_NUMBER;
     hash = (53 * hash) + getCommandId().hashCode();
+    hash = (37 * hash) + TARGET_INSTALL_RESERVED_FIELD_NUMBER;
+    hash = (53 * hash) + com.google.protobuf.Internal.hashBoolean(
+        getTargetInstallReserved());
     hash = (29 * hash) + getUnknownFields().hashCode();
     memoizedHashCode = hash;
     return hash;
@@ -644,6 +671,7 @@ private static final long serialVersionUID = 0L;
       nodeKind_ = 0;
       nodeStateJson_ = "";
       commandId_ = "";
+      targetInstallReserved_ = false;
       return this;
     }
 
@@ -703,6 +731,9 @@ private static final long serialVersionUID = 0L;
       }
       if (((from_bitField0_ & 0x00000100) != 0)) {
         result.commandId_ = commandId_;
+      }
+      if (((from_bitField0_ & 0x00000200) != 0)) {
+        result.targetInstallReserved_ = targetInstallReserved_;
       }
     }
 
@@ -791,6 +822,9 @@ private static final long serialVersionUID = 0L;
         bitField0_ |= 0x00000100;
         onChanged();
       }
+      if (other.getTargetInstallReserved() != false) {
+        setTargetInstallReserved(other.getTargetInstallReserved());
+      }
       this.mergeUnknownFields(other.getUnknownFields());
       onChanged();
       return this;
@@ -862,6 +896,11 @@ private static final long serialVersionUID = 0L;
               bitField0_ |= 0x00000100;
               break;
             } // case 74
+            case 80: {
+              targetInstallReserved_ = input.readBool();
+              bitField0_ |= 0x00000200;
+              break;
+            } // case 80
             default: {
               if (!super.parseUnknownField(input, extensionRegistry, tag)) {
                 done = true; // was an endgroup tag
@@ -1505,6 +1544,50 @@ private static final long serialVersionUID = 0L;
       checkByteStringIsUtf8(value);
       commandId_ = value;
       bitField0_ |= 0x00000100;
+      onChanged();
+      return this;
+    }
+
+    private boolean targetInstallReserved_ ;
+    /**
+     * <pre>
+     * INSPECT_NODE verified a pristine reservation with no installed target files or stable link.
+     * </pre>
+     *
+     * <code>bool target_install_reserved = 10;</code>
+     * @return The targetInstallReserved.
+     */
+    @java.lang.Override
+    public boolean getTargetInstallReserved() {
+      return targetInstallReserved_;
+    }
+    /**
+     * <pre>
+     * INSPECT_NODE verified a pristine reservation with no installed target files or stable link.
+     * </pre>
+     *
+     * <code>bool target_install_reserved = 10;</code>
+     * @param value The targetInstallReserved to set.
+     * @return This builder for chaining.
+     */
+    public Builder setTargetInstallReserved(boolean value) {
+
+      targetInstallReserved_ = value;
+      bitField0_ |= 0x00000200;
+      onChanged();
+      return this;
+    }
+    /**
+     * <pre>
+     * INSPECT_NODE verified a pristine reservation with no installed target files or stable link.
+     * </pre>
+     *
+     * <code>bool target_install_reserved = 10;</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearTargetInstallReserved() {
+      bitField0_ = (bitField0_ & ~0x00000200);
+      targetInstallReserved_ = false;
       onChanged();
       return this;
     }
