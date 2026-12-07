@@ -577,6 +577,42 @@ describe('service upgrade controls', () => {
     );
   });
 
+  it.each(['CONFIGURING_TARGET', 'STARTING_TARGET'])(
+    'closes an interrupted install from %s after confirming cleanup',
+    async (phase) => {
+      const installing = {
+        ...waiting,
+        operationKind: 'INSTALL' as const,
+        phase,
+        commandId: 'cmd',
+      };
+      api.current.mockResolvedValue(installing);
+      api.action.mockImplementation(async () => {
+        const next = { ...installing, phase: 'CANCELLED' };
+        api.current.mockResolvedValue(next);
+        return next;
+      });
+      render(view());
+      fireEvent.click(await progress('收口失败的新装尝试'));
+      check(/我已确认并同意/);
+      fireEvent.click(screen.getByRole('checkbox', { name: /现场目录/ }));
+      fireEvent.change(screen.getByRole('textbox', { name: '清理说明' }), {
+        target: { value: 'removed the interrupted install directory' },
+      });
+      click('确认');
+      await waitFor(() =>
+        expect(api.action).toHaveBeenCalledExactlyOnceWith(
+          'u',
+          'close-failed-install',
+          {
+            cleanupConfirmed: true,
+            cleanupReason: 'removed the interrupted install directory',
+          },
+        ),
+      );
+    },
+  );
+
   it('reloads the mounted upgrade panel when a background tab becomes visible', async () => {
     const hidden = Object.getOwnPropertyDescriptor(document, 'hidden');
     api.current.mockResolvedValue(waiting);
@@ -598,6 +634,49 @@ describe('service upgrade controls', () => {
     } finally {
       if (hidden) Object.defineProperty(document, 'hidden', hidden);
     }
+  });
+
+  it('loads a hidden upgrade tab when it becomes visible and stops after unmount', async () => {
+    const hidden = Object.getOwnPropertyDescriptor(document, 'hidden');
+    let concealed = true;
+    Object.defineProperty(document, 'hidden', {
+      configurable: true,
+      get: () => concealed,
+    });
+    api.current.mockResolvedValue(waiting);
+    try {
+      const page = render(view());
+      expect(api.current).not.toHaveBeenCalled();
+      concealed = false;
+      document.dispatchEvent(new Event('visibilitychange'));
+      await waitFor(() => expect(api.current).toHaveBeenCalledTimes(1));
+      page.unmount();
+      document.dispatchEvent(new Event('visibilitychange'));
+      expect(api.current).toHaveBeenCalledTimes(1);
+    } finally {
+      if (hidden) Object.defineProperty(document, 'hidden', hidden);
+    }
+  });
+
+  it('does not reload while the upgrade wizard is open', async () => {
+    api.current.mockResolvedValue(null);
+    api.candidates.mockResolvedValue({ currentVersion: '3.4.1', candidates: [] });
+    render(view());
+    fireEvent.click(await screen.findByRole('button', { name: '升级服务' }));
+    await screen.findByRole('dialog');
+    await waitFor(() => expect(api.current).toHaveBeenCalledTimes(1));
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(api.current).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not reload while a recovery confirmation dialog is open', async () => {
+    api.current.mockResolvedValue(waiting);
+    render(view());
+    fireEvent.click(await progress('停止新版并确认迁移静默'));
+    await waitFor(() => expect(api.current).toHaveBeenCalled());
+    const calls = api.current.mock.calls.length;
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(api.current).toHaveBeenCalledTimes(calls);
   });
 
   it('clears a rollback error when stepping back', async () => {

@@ -67,11 +67,7 @@ function availableActions(status: UpgradeStatus): Action[] {
   const actions: Action[] = [];
   if (operationKind === 'UPGRADE' && phase === 'PREPARED')
     actions.push('cancel');
-  if (
-    operationKind === 'INSTALL' &&
-    status.commandId &&
-    ['PREPARED', 'INSTALLING_TARGET', 'FAILED', 'INDETERMINATE'].includes(phase)
-  )
+  if (operationKind === 'INSTALL' && status.commandId && !terminal(phase))
     actions.push('close-failed-install');
   if (operationKind === 'UPGRADE') {
     if (phase === 'AWAITING_ACCEPTANCE')
@@ -212,15 +208,29 @@ function UpgradeControls({ service, onRefresh }: Props) {
       void load();
   }, [load, open, service.upgradeAvailable, summaryPhase, summaryTime, wizard]);
 
+  const active = status != null && !terminal(status.phase);
   useEffect(() => {
     const wake = () => {
-      if (!document.hidden) void load();
+      if (
+        !document.hidden &&
+        (open || active || summaryPhase || service.upgradeAvailable) &&
+        !wizard &&
+        !confirmation
+      )
+        void load();
     };
     document.addEventListener('visibilitychange', wake);
     return () => document.removeEventListener('visibilitychange', wake);
-  }, [load]);
+  }, [
+    active,
+    confirmation,
+    load,
+    open,
+    service.upgradeAvailable,
+    summaryPhase,
+    wizard,
+  ]);
 
-  const active = status != null && !terminal(status.phase);
   useEffect(() => {
     if ((!open && !active) || wizard || confirmation) return;
     const timer = window.setInterval(() => {
