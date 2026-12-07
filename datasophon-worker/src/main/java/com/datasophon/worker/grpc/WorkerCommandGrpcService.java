@@ -340,7 +340,7 @@ public class WorkerCommandGrpcService extends WorkerCommandServiceGrpc.WorkerCom
             Map<String, String> stopHookVars = new HashMap<>(
                     cmd.getVariables() == null ? Collections.emptyMap() : cmd.getVariables());
             ExecResult[] stopOutcome = new ExecResult[1];
-            result = ServiceNodeDeployment.withUpgradeOwnership(cmd,
+            result = ServiceNodeDeployment.withUpgradeStopOwnership(cmd,
                     cancellableUpgradeAction(cmd.getUpgradeId(), cmd.getServiceName(), cmd.getClusterId(), cmd.getDsCommandIdentity(), () -> invokeFunctions(
                             () -> invokeHook(cmd.getHooks(), HookType.PRE_STOP, cmd, stopHookVars),
                             () -> {

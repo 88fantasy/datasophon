@@ -388,6 +388,40 @@ class ServiceNodeDeploymentTest {
     }
 
     @Test
+    void partiallyInstalledDsTargetCanBeStoppedButCannotBeStarted() throws Exception {
+        assertThat(deployment.execute(addedRequest(DsUpgradeOperation.PREPARE_NODE)).getResult())
+                .isEqualTo(DsUpgradeResult.NODE_PREPARED);
+        Path target = installRoot.resolve("apache-dolphinscheduler-3.4.3-bin");
+        Files.writeString(target.resolve("partial-install.file"), "partial");
+        Files.createSymbolicLink(installRoot.resolve("ds"), target.getFileName());
+        ServiceRoleOperateCommand command = dsRoleCommand(CommandType.STOP_SERVICE);
+        command.setServiceRoleName("AlertServer");
+        command.setUpgradeId("upgrade-123");
+        command.setExpectedPackageSha256(SHA256);
+        command.setDecompressPackageName(target.getFileName().toString());
+
+        assertThat(ServiceNodeDeployment.withUpgradeStopOwnership(installRoot, command, () -> {
+            Files.writeString(target.resolve("stop-invoked"), "stop");
+            return Files.readString(target.resolve("partial-install.file"));
+        })).isEqualTo("partial");
+        assertThat(Files.readString(target.resolve("stop-invoked"))).isEqualTo("stop");
+        assertThat(deployment.withSourceRoleInspection(command,
+                () -> Files.readString(target.resolve("partial-install.file")))).isEqualTo("partial");
+        assertThat(ServiceNodeDeployment.getTargetOwnerState(target)).isEqualTo("RESERVED");
+        command.setCommandType(CommandType.START_SERVICE);
+        assertThatThrownBy(() -> ServiceNodeDeployment.withUpgradeOwnership(installRoot, command, () -> {
+            Files.writeString(target.resolve("unexpected-start"), "start");
+            return null;
+        })).isInstanceOf(IllegalStateException.class).hasMessageContaining("拒绝角色操作");
+        assertThat(target.resolve("unexpected-start")).doesNotExist();
+        command.setExpectedPackageSha256("c".repeat(64));
+        assertThatThrownBy(() -> ServiceNodeDeployment.withUpgradeStopOwnership(installRoot, command, () -> null))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("不属于当前升级尝试");
+        assertThatThrownBy(() -> deployment.withSourceRoleInspection(command, () -> null))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("不属于当前升级尝试");
+    }
+
+    @Test
     void freshInstallWithPinnedShaAndNoOwnerDoesNotNeedUpgradeId() throws Exception {
         ServiceNodeDeployment.rejectMissingUpgradeIdForAttempt(installRoot, "DS", "", SHA256,
                 "apache-dolphinscheduler-3.4.3-bin");

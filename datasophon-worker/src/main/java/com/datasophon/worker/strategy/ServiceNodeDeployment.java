@@ -191,7 +191,9 @@ public class ServiceNodeDeployment {
                                           Callable<T> action) throws Exception {
         var identity = command.getDsCommandIdentity();
         if (identity == null || command.getUpgradeId() != null) {
-            return withUpgradeOwnership(command, action);
+            return withCommandOwnership(installRoot, command.getServiceName(), command.getUpgradeId(),
+                    command.getExpectedPackageSha256(), command.getDecompressPackageName(),
+                    DolphinSchedulerRoleStopVerifier.supports(command), action);
         }
         if (command.getServiceName() == null || command.getServiceName().isBlank()
                 || !Objects.equals(command.getClusterId(), identity.clusterId())) {
@@ -299,6 +301,21 @@ public class ServiceNodeDeployment {
         }
         return withCommandOwnership(root, command.getServiceName(), command.getUpgradeId(),
                 command.getExpectedPackageSha256(), command.getDecompressPackageName(), false, action);
+    }
+
+    public static <T> T withUpgradeStopOwnership(com.datasophon.common.command.ServiceRoleOperateCommand command,
+                                                 Callable<T> action) throws Exception {
+        return withUpgradeStopOwnership(Paths.get(Constants.INSTALL_PATH), command, action);
+    }
+
+    static <T> T withUpgradeStopOwnership(Path root, com.datasophon.common.command.ServiceRoleOperateCommand command,
+                                          Callable<T> action) throws Exception {
+        if (command == null) {
+            throw new IllegalArgumentException("服务角色命令不能为空");
+        }
+        return withCommandOwnership(root, command.getServiceName(), command.getUpgradeId(),
+                command.getExpectedPackageSha256(), command.getDecompressPackageName(),
+                DolphinSchedulerRoleStopVerifier.supports(command), action);
     }
 
     public static <T> T withUpgradeOwnership(InstallServiceRoleCommand command, Callable<T> action) throws Exception {
