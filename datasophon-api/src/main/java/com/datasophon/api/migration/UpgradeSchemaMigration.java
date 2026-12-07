@@ -130,8 +130,29 @@ final class UpgradeSchemaMigration {
                     throw new SQLException("Missing column " + FRAME_TABLE + ".meta_path after migration");
                 }
             }
+        } else if ("V2.3.8__DDL.sql".equals(filename)) {
+            if (!hasRecoveryCommandId(connection)) {
+                runner.runScript(reader);
+                if (!hasRecoveryCommandId(connection)) {
+                    throw new SQLException("Missing column " + ATTEMPT_TABLE + ".recovery_command_id after migration");
+                }
+            }
         } else {
             runner.runScript(reader);
+        }
+    }
+
+    private static boolean hasRecoveryCommandId(Connection connection) throws SQLException {
+        try (ResultSet columns = connection.getMetaData().getColumns(connection.getCatalog(), null, ATTEMPT_TABLE, "recovery_command_id")) {
+            while (columns.next()) {
+                if (ATTEMPT_TABLE.equals(columns.getString("TABLE_NAME")) && "recovery_command_id".equals(columns.getString("COLUMN_NAME"))) {
+                    if (!new Column("varchar", 64, true, null, false).matches(columns)) {
+                        throw incompatible(ATTEMPT_TABLE, "recovery_command_id");
+                    }
+                    return true;
+                }
+            }
+            return false;
         }
     }
 

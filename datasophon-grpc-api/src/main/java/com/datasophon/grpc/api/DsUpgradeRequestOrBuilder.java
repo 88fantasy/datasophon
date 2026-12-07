@@ -264,4 +264,101 @@ public interface DsUpgradeRequestOrBuilder extends
    */
   com.google.protobuf.ByteString
       getServiceNameBytes();
+
+  /**
+   * <code>string original_command_id = 20;</code>
+   * @return The originalCommandId.
+   */
+  java.lang.String getOriginalCommandId();
+  /**
+   * <code>string original_command_id = 20;</code>
+   * @return The bytes for originalCommandId.
+   */
+  com.google.protobuf.ByteString
+      getOriginalCommandIdBytes();
+
+  /**
+   * <code>string operator_stop_command_id = 21;</code>
+   * @return The operatorStopCommandId.
+   */
+  java.lang.String getOperatorStopCommandId();
+  /**
+   * <code>string operator_stop_command_id = 21;</code>
+   * @return The bytes for operatorStopCommandId.
+   */
+  com.google.protobuf.ByteString
+      getOperatorStopCommandIdBytes();
+
+  /**
+   * <code>.com.datasophon.grpc.DsRecoveryStage recovery_stage = 22;</code>
+   * @return The enum numeric value on the wire for recoveryStage.
+   */
+  int getRecoveryStageValue();
+  /**
+   * <code>.com.datasophon.grpc.DsRecoveryStage recovery_stage = 22;</code>
+   * @return The recoveryStage.
+   */
+  com.datasophon.grpc.api.DsRecoveryStage getRecoveryStage();
+
+  /**
+   * <code>repeated string pinned_source_roles = 23;</code>
+   * @return A list containing the pinnedSourceRoles.
+   */
+  java.util.List<java.lang.String>
+      getPinnedSourceRolesList();
+  /**
+   * <code>repeated string pinned_source_roles = 23;</code>
+   * @return The count of pinnedSourceRoles.
+   */
+  int getPinnedSourceRolesCount();
+  /**
+   * <code>repeated string pinned_source_roles = 23;</code>
+   * @param index The index of the element to return.
+   * @return The pinnedSourceRoles at the given index.
+   */
+  java.lang.String getPinnedSourceRoles(int index);
+  /**
+   * <code>repeated string pinned_source_roles = 23;</code>
+   * @param index The index of the value to return.
+   * @return The bytes of the pinnedSourceRoles at the given index.
+   */
+  com.google.protobuf.ByteString
+      getPinnedSourceRolesBytes(int index);
+
+  /**
+   * <code>repeated string pinned_target_roles = 24;</code>
+   * @return A list containing the pinnedTargetRoles.
+   */
+  java.util.List<java.lang.String>
+      getPinnedTargetRolesList();
+  /**
+   * <code>repeated string pinned_target_roles = 24;</code>
+   * @return The count of pinnedTargetRoles.
+   */
+  int getPinnedTargetRolesCount();
+  /**
+   * <code>repeated string pinned_target_roles = 24;</code>
+   * @param index The index of the element to return.
+   * @return The pinnedTargetRoles at the given index.
+   */
+  java.lang.String getPinnedTargetRoles(int index);
+  /**
+   * <code>repeated string pinned_target_roles = 24;</code>
+   * @param index The index of the value to return.
+   * @return The bytes of the pinnedTargetRoles at the given index.
+   */
+  com.google.protobuf.ByteString
+      getPinnedTargetRolesBytes(int index);
+
+  /**
+   * <code>string node_plan_digest = 25;</code>
+   * @return The nodePlanDigest.
+   */
+  java.lang.String getNodePlanDigest();
+  /**
+   * <code>string node_plan_digest = 25;</code>
+   * @return The bytes for nodePlanDigest.
+   */
+  com.google.protobuf.ByteString
+      getNodePlanDigestBytes();
 }

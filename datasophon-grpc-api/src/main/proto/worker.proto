@@ -106,6 +106,16 @@ enum DsUpgradeOperation {
     // Durable enrollment must precede tagged mutations and any reconciliation proof.
     OPEN_COMMAND = 9;
     INSPECT_NODE = 10;
+    OPEN_RECOVERY = 11;
+    ADVANCE_RECOVERY = 12;
+    CLOSE_RECOVERY = 13;
+}
+
+enum DsRecoveryStage {
+    DS_RECOVERY_STAGE_UNSPECIFIED = 0;
+    RECOVERY_STOP = 1;
+    RECOVERY_RESTORE_AND_START = 2;
+    RECOVERY_STAGE_CLOSED = 3;
 }
 
 // Node kind is explicit for new API callers; unspecified only supports legacy existing nodes.
@@ -147,6 +157,12 @@ message DsUpgradeRequest {
     string command_id = 18;
     // Generic physical service name; empty defaults to "DS" for backward compatibility.
     string service_name = 19;
+    string original_command_id = 20;
+    string operator_stop_command_id = 21;
+    DsRecoveryStage recovery_stage = 22;
+    repeated string pinned_source_roles = 23;
+    repeated string pinned_target_roles = 24;
+    string node_plan_digest = 25;
 }
 
 enum DsUpgradeResult {
@@ -164,6 +180,8 @@ enum DsUpgradeResult {
     COMMAND_REVOKED_QUIESCENT = 11;
     COMMAND_FENCE_READY = 12;
     NODE_UNTOUCHED = 13;
+    RECOVERY_FENCE_READY = 14;
+    RECOVERY_CLOSED = 15;
 }
 
 message DsUpgradeReply {
@@ -179,6 +197,8 @@ message DsUpgradeReply {
     string command_id = 9;
     // INSPECT_NODE verified a pristine reservation with no installed target files or stable link.
     bool target_install_reserved = 10;
+    DsRecoveryStage recovery_stage = 11;
+    string original_command_id = 12;
 }
 
 // Phase 3: Unix 用户/组管理

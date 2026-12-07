@@ -131,4 +131,27 @@ public interface DsUpgradeReplyOrBuilder extends
    * @return The targetInstallReserved.
    */
   boolean getTargetInstallReserved();
+
+  /**
+   * <code>.com.datasophon.grpc.DsRecoveryStage recovery_stage = 11;</code>
+   * @return The enum numeric value on the wire for recoveryStage.
+   */
+  int getRecoveryStageValue();
+  /**
+   * <code>.com.datasophon.grpc.DsRecoveryStage recovery_stage = 11;</code>
+   * @return The recoveryStage.
+   */
+  com.datasophon.grpc.api.DsRecoveryStage getRecoveryStage();
+
+  /**
+   * <code>string original_command_id = 12;</code>
+   * @return The originalCommandId.
+   */
+  java.lang.String getOriginalCommandId();
+  /**
+   * <code>string original_command_id = 12;</code>
+   * @return The bytes for originalCommandId.
+   */
+  com.google.protobuf.ByteString
+      getOriginalCommandIdBytes();
 }

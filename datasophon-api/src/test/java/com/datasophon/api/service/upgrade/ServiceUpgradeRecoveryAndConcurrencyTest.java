@@ -161,6 +161,54 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
     private static final String SHA256 = "a".repeat(64);
 
     @Test
+    void recoveryIdentityIsAllocatedOnceUnderExecutionLockAndRejectsUnrecoverableAttempts() throws Exception {
+        try (Fixture f = new Fixture(true)) {
+            var method = ServiceUpgradeAttemptStoreImpl.class.getMethod("ensureRecoveryCommandId", String.class);
+            var tx = new TransactionTemplate(new DataSourceTransactionManager(f.db));
+            var attempt = f.attempt("upg-recovery-allocation", "UPGRADE", ServiceUpgradePhase.FAILED, "cmd-original", nodePlan("node-1"));
+            attempt.setOperatorStopCommandId("cmd-stop");
+            f.mapper.insert(attempt);
+            f.insertCommand("cmd-original", CommandType.UPGRADE_SERVICE, CommandState.FAILED);
+            assertThatThrownBy(() -> f.store.ensureRecoveryCommandId(attempt.getUpgradeId()))
+                    .isInstanceOf(ServiceUpgradeAttemptStore.ExecutionLockAcquireException.class);
+            String id = f.store.withExecutionLock(INSTANCE_ID, () -> tx.execute(status -> f.store.ensureRecoveryCommandId(attempt.getUpgradeId())));
+            assertThat(id).isNotBlank().isNotIn("cmd-original", "cmd-stop");
+            assertThat(method.getAnnotation(org.springframework.transaction.annotation.Transactional.class)).isNotNull();
+            String repeated = f.store.withExecutionLock(INSTANCE_ID,
+                    () -> tx.execute(status -> f.store.ensureRecoveryCommandId(attempt.getUpgradeId())));
+            assertThat(repeated).isEqualTo(id);
+            var response = com.datasophon.api.dto.upgrade.ServiceUpgradeStatusResponse.from(f.store.findByUpgradeId(attempt.getUpgradeId()));
+            assertThat(response.getRecoveryCommandId()).isEqualTo(id);
+            assertThat(response.toLegacyStatus().getRecoveryCommandId()).isEqualTo(id);
+            assertThat(f.store.findByUpgradeId(attempt.getUpgradeId()).getOperationHistoryJson())
+                    .containsOnlyOnce("RECOVERY_COMMAND_ALLOCATED").contains(id);
+            f.insertCommand("cmd-pending", CommandType.START_SERVICE, CommandState.RUNNING);
+            assertThatThrownBy(() -> f.store.withExecutionLock(INSTANCE_ID, () -> tx.execute(status -> f.store.ensureRecoveryCommandId(attempt.getUpgradeId()))))
+                    .isInstanceOf(BusinessException.class);
+            verifyNoInteractions(f.workers);
+        }
+        for (String invalid : List.of("INSTALL", "PREPARED", "SUCCEEDED", "ROLLED_BACK", "CANCELLED", "NO_COMMAND", "NO_PLAN", "NO_OCCUPANCY")) {
+            try (Fixture f = new Fixture(true)) {
+                var attempt = f.attempt("upg-no-recovery", "INSTALL".equals(invalid) ? "INSTALL" : "UPGRADE",
+                        ServiceUpgradePhase.FAILED, "cmd-original", nodePlan("node-1"));
+                switch (invalid) {
+                    case "PREPARED", "SUCCEEDED", "ROLLED_BACK", "CANCELLED" -> attempt.setPhase(invalid);
+                    case "NO_COMMAND" -> attempt.setCommandId(null);
+                    case "NO_PLAN" -> attempt.setNodePlanJson("{}");
+                    case "NO_OCCUPANCY" -> attempt.setActiveServiceInstanceId(null);
+                    default -> {
+                    }
+                }
+                f.mapper.insert(attempt);
+                var tx = new TransactionTemplate(new DataSourceTransactionManager(f.db));
+                assertThatThrownBy(
+                        () -> f.store.withExecutionLock(INSTANCE_ID, () -> tx.execute(status -> f.store.ensureRecoveryCommandId(attempt.getUpgradeId()))))
+                        .isInstanceOf(BusinessException.class);
+            }
+        }
+    }
+
+    @Test
     void targetPreflightReleasesReservationOnlyBeforeTheBoundCommandWasDispatched() throws Exception {
         try (Fixture f = new Fixture(true)) {
             StatelessFixture stateless = new StatelessFixture(f);
@@ -1687,6 +1735,7 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
             db.setURL("jdbc:h2:mem:srv-upgrade-test-" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1");
             try (var conn = db.getConnection(); var st = conn.createStatement()) {
                 st.execute(Files.readString(Path.of("src/main/resources/db/migration/2.3.5/V2.3.5__DDL.sql")));
+                st.execute(Files.readString(Path.of("src/main/resources/db/migration/2.3.8/V2.3.8__DDL.sql")));
                 st.execute("CREATE TABLE t_ddh_cluster_info (id int PRIMARY KEY, cluster_state int NOT NULL)");
                 st.execute("INSERT INTO t_ddh_cluster_info VALUES (" + CLUSTER_ID + ", " + ClusterState.STOP.getValue() + ")");
                 st.execute("""

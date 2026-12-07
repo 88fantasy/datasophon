@@ -26,6 +26,8 @@ private static final long serialVersionUID = 0L;
     nodeKind_ = 0;
     nodeStateJson_ = "";
     commandId_ = "";
+    recoveryStage_ = 0;
+    originalCommandId_ = "";
   }
 
   @java.lang.Override
@@ -380,6 +382,63 @@ private static final long serialVersionUID = 0L;
     return targetInstallReserved_;
   }
 
+  public static final int RECOVERY_STAGE_FIELD_NUMBER = 11;
+  private int recoveryStage_ = 0;
+  /**
+   * <code>.com.datasophon.grpc.DsRecoveryStage recovery_stage = 11;</code>
+   * @return The enum numeric value on the wire for recoveryStage.
+   */
+  @java.lang.Override public int getRecoveryStageValue() {
+    return recoveryStage_;
+  }
+  /**
+   * <code>.com.datasophon.grpc.DsRecoveryStage recovery_stage = 11;</code>
+   * @return The recoveryStage.
+   */
+  @java.lang.Override public com.datasophon.grpc.api.DsRecoveryStage getRecoveryStage() {
+    com.datasophon.grpc.api.DsRecoveryStage result = com.datasophon.grpc.api.DsRecoveryStage.forNumber(recoveryStage_);
+    return result == null ? com.datasophon.grpc.api.DsRecoveryStage.UNRECOGNIZED : result;
+  }
+
+  public static final int ORIGINAL_COMMAND_ID_FIELD_NUMBER = 12;
+  @SuppressWarnings("serial")
+  private volatile java.lang.Object originalCommandId_ = "";
+  /**
+   * <code>string original_command_id = 12;</code>
+   * @return The originalCommandId.
+   */
+  @java.lang.Override
+  public java.lang.String getOriginalCommandId() {
+    java.lang.Object ref = originalCommandId_;
+    if (ref instanceof java.lang.String) {
+      return (java.lang.String) ref;
+    } else {
+      com.google.protobuf.ByteString bs =
+          (com.google.protobuf.ByteString) ref;
+      java.lang.String s = bs.toStringUtf8();
+      originalCommandId_ = s;
+      return s;
+    }
+  }
+  /**
+   * <code>string original_command_id = 12;</code>
+   * @return The bytes for originalCommandId.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getOriginalCommandIdBytes() {
+    java.lang.Object ref = originalCommandId_;
+    if (ref instanceof java.lang.String) {
+      com.google.protobuf.ByteString b =
+          com.google.protobuf.ByteString.copyFromUtf8(
+              (java.lang.String) ref);
+      originalCommandId_ = b;
+      return b;
+    } else {
+      return (com.google.protobuf.ByteString) ref;
+    }
+  }
+
   private byte memoizedIsInitialized = -1;
   @java.lang.Override
   public final boolean isInitialized() {
@@ -424,6 +483,12 @@ private static final long serialVersionUID = 0L;
     if (targetInstallReserved_ != false) {
       output.writeBool(10, targetInstallReserved_);
     }
+    if (recoveryStage_ != com.datasophon.grpc.api.DsRecoveryStage.DS_RECOVERY_STAGE_UNSPECIFIED.getNumber()) {
+      output.writeEnum(11, recoveryStage_);
+    }
+    if (!com.google.protobuf.GeneratedMessageV3.isStringEmpty(originalCommandId_)) {
+      com.google.protobuf.GeneratedMessageV3.writeString(output, 12, originalCommandId_);
+    }
     getUnknownFields().writeTo(output);
   }
 
@@ -466,6 +531,13 @@ private static final long serialVersionUID = 0L;
       size += com.google.protobuf.CodedOutputStream
         .computeBoolSize(10, targetInstallReserved_);
     }
+    if (recoveryStage_ != com.datasophon.grpc.api.DsRecoveryStage.DS_RECOVERY_STAGE_UNSPECIFIED.getNumber()) {
+      size += com.google.protobuf.CodedOutputStream
+        .computeEnumSize(11, recoveryStage_);
+    }
+    if (!com.google.protobuf.GeneratedMessageV3.isStringEmpty(originalCommandId_)) {
+      size += com.google.protobuf.GeneratedMessageV3.computeStringSize(12, originalCommandId_);
+    }
     size += getUnknownFields().getSerializedSize();
     memoizedSize = size;
     return size;
@@ -499,6 +571,9 @@ private static final long serialVersionUID = 0L;
         .equals(other.getCommandId())) return false;
     if (getTargetInstallReserved()
         != other.getTargetInstallReserved()) return false;
+    if (recoveryStage_ != other.recoveryStage_) return false;
+    if (!getOriginalCommandId()
+        .equals(other.getOriginalCommandId())) return false;
     if (!getUnknownFields().equals(other.getUnknownFields())) return false;
     return true;
   }
@@ -531,6 +606,10 @@ private static final long serialVersionUID = 0L;
     hash = (37 * hash) + TARGET_INSTALL_RESERVED_FIELD_NUMBER;
     hash = (53 * hash) + com.google.protobuf.Internal.hashBoolean(
         getTargetInstallReserved());
+    hash = (37 * hash) + RECOVERY_STAGE_FIELD_NUMBER;
+    hash = (53 * hash) + recoveryStage_;
+    hash = (37 * hash) + ORIGINAL_COMMAND_ID_FIELD_NUMBER;
+    hash = (53 * hash) + getOriginalCommandId().hashCode();
     hash = (29 * hash) + getUnknownFields().hashCode();
     memoizedHashCode = hash;
     return hash;
@@ -672,6 +751,8 @@ private static final long serialVersionUID = 0L;
       nodeStateJson_ = "";
       commandId_ = "";
       targetInstallReserved_ = false;
+      recoveryStage_ = 0;
+      originalCommandId_ = "";
       return this;
     }
 
@@ -734,6 +815,12 @@ private static final long serialVersionUID = 0L;
       }
       if (((from_bitField0_ & 0x00000200) != 0)) {
         result.targetInstallReserved_ = targetInstallReserved_;
+      }
+      if (((from_bitField0_ & 0x00000400) != 0)) {
+        result.recoveryStage_ = recoveryStage_;
+      }
+      if (((from_bitField0_ & 0x00000800) != 0)) {
+        result.originalCommandId_ = originalCommandId_;
       }
     }
 
@@ -825,6 +912,14 @@ private static final long serialVersionUID = 0L;
       if (other.getTargetInstallReserved() != false) {
         setTargetInstallReserved(other.getTargetInstallReserved());
       }
+      if (other.recoveryStage_ != 0) {
+        setRecoveryStageValue(other.getRecoveryStageValue());
+      }
+      if (!other.getOriginalCommandId().isEmpty()) {
+        originalCommandId_ = other.originalCommandId_;
+        bitField0_ |= 0x00000800;
+        onChanged();
+      }
       this.mergeUnknownFields(other.getUnknownFields());
       onChanged();
       return this;
@@ -901,6 +996,16 @@ private static final long serialVersionUID = 0L;
               bitField0_ |= 0x00000200;
               break;
             } // case 80
+            case 88: {
+              recoveryStage_ = input.readEnum();
+              bitField0_ |= 0x00000400;
+              break;
+            } // case 88
+            case 98: {
+              originalCommandId_ = input.readStringRequireUtf8();
+              bitField0_ |= 0x00000800;
+              break;
+            } // case 98
             default: {
               if (!super.parseUnknownField(input, extensionRegistry, tag)) {
                 done = true; // was an endgroup tag
@@ -1588,6 +1693,131 @@ private static final long serialVersionUID = 0L;
     public Builder clearTargetInstallReserved() {
       bitField0_ = (bitField0_ & ~0x00000200);
       targetInstallReserved_ = false;
+      onChanged();
+      return this;
+    }
+
+    private int recoveryStage_ = 0;
+    /**
+     * <code>.com.datasophon.grpc.DsRecoveryStage recovery_stage = 11;</code>
+     * @return The enum numeric value on the wire for recoveryStage.
+     */
+    @java.lang.Override public int getRecoveryStageValue() {
+      return recoveryStage_;
+    }
+    /**
+     * <code>.com.datasophon.grpc.DsRecoveryStage recovery_stage = 11;</code>
+     * @param value The enum numeric value on the wire for recoveryStage to set.
+     * @return This builder for chaining.
+     */
+    public Builder setRecoveryStageValue(int value) {
+      recoveryStage_ = value;
+      bitField0_ |= 0x00000400;
+      onChanged();
+      return this;
+    }
+    /**
+     * <code>.com.datasophon.grpc.DsRecoveryStage recovery_stage = 11;</code>
+     * @return The recoveryStage.
+     */
+    @java.lang.Override
+    public com.datasophon.grpc.api.DsRecoveryStage getRecoveryStage() {
+      com.datasophon.grpc.api.DsRecoveryStage result = com.datasophon.grpc.api.DsRecoveryStage.forNumber(recoveryStage_);
+      return result == null ? com.datasophon.grpc.api.DsRecoveryStage.UNRECOGNIZED : result;
+    }
+    /**
+     * <code>.com.datasophon.grpc.DsRecoveryStage recovery_stage = 11;</code>
+     * @param value The recoveryStage to set.
+     * @return This builder for chaining.
+     */
+    public Builder setRecoveryStage(com.datasophon.grpc.api.DsRecoveryStage value) {
+      if (value == null) {
+        throw new NullPointerException();
+      }
+      bitField0_ |= 0x00000400;
+      recoveryStage_ = value.getNumber();
+      onChanged();
+      return this;
+    }
+    /**
+     * <code>.com.datasophon.grpc.DsRecoveryStage recovery_stage = 11;</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearRecoveryStage() {
+      bitField0_ = (bitField0_ & ~0x00000400);
+      recoveryStage_ = 0;
+      onChanged();
+      return this;
+    }
+
+    private java.lang.Object originalCommandId_ = "";
+    /**
+     * <code>string original_command_id = 12;</code>
+     * @return The originalCommandId.
+     */
+    public java.lang.String getOriginalCommandId() {
+      java.lang.Object ref = originalCommandId_;
+      if (!(ref instanceof java.lang.String)) {
+        com.google.protobuf.ByteString bs =
+            (com.google.protobuf.ByteString) ref;
+        java.lang.String s = bs.toStringUtf8();
+        originalCommandId_ = s;
+        return s;
+      } else {
+        return (java.lang.String) ref;
+      }
+    }
+    /**
+     * <code>string original_command_id = 12;</code>
+     * @return The bytes for originalCommandId.
+     */
+    public com.google.protobuf.ByteString
+        getOriginalCommandIdBytes() {
+      java.lang.Object ref = originalCommandId_;
+      if (ref instanceof String) {
+        com.google.protobuf.ByteString b =
+            com.google.protobuf.ByteString.copyFromUtf8(
+                (java.lang.String) ref);
+        originalCommandId_ = b;
+        return b;
+      } else {
+        return (com.google.protobuf.ByteString) ref;
+      }
+    }
+    /**
+     * <code>string original_command_id = 12;</code>
+     * @param value The originalCommandId to set.
+     * @return This builder for chaining.
+     */
+    public Builder setOriginalCommandId(
+        java.lang.String value) {
+      if (value == null) { throw new NullPointerException(); }
+      originalCommandId_ = value;
+      bitField0_ |= 0x00000800;
+      onChanged();
+      return this;
+    }
+    /**
+     * <code>string original_command_id = 12;</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearOriginalCommandId() {
+      originalCommandId_ = getDefaultInstance().getOriginalCommandId();
+      bitField0_ = (bitField0_ & ~0x00000800);
+      onChanged();
+      return this;
+    }
+    /**
+     * <code>string original_command_id = 12;</code>
+     * @param value The bytes for originalCommandId to set.
+     * @return This builder for chaining.
+     */
+    public Builder setOriginalCommandIdBytes(
+        com.google.protobuf.ByteString value) {
+      if (value == null) { throw new NullPointerException(); }
+      checkByteStringIsUtf8(value);
+      originalCommandId_ = value;
+      bitField0_ |= 0x00000800;
       onChanged();
       return this;
     }

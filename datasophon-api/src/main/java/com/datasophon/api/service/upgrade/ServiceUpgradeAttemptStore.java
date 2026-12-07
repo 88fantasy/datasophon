@@ -180,6 +180,8 @@ public interface ServiceUpgradeAttemptStore extends IService<ServiceUpgradeAttem
 
     ServiceUpgradeAttemptEntity requireCommandFenceEnrollment(String upgradeId, String commandId);
 
+    String ensureRecoveryCommandId(String upgradeId);
+
     void beginRollbackAfterAdmission(String upgradeId, Set<ServiceUpgradePhase> resumablePhases);
 
     void reserveOperatorStop(String upgradeId, Integer serviceInstanceId, String commandId);

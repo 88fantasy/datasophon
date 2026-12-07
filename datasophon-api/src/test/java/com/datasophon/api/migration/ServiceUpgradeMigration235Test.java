@@ -118,7 +118,7 @@ class ServiceUpgradeMigration235Test {
         migration.migration();
         migration.migration();
         assertThat(jdbc.queryForList("SELECT version FROM migration_history WHERE success = 1", String.class))
-                .contains("2.3.5", "2.3.7");
+                .contains("2.3.5", "2.3.7", "2.3.8");
 
         Integer count = jdbc.queryForObject("SELECT COUNT(*) FROM t_ddh_service_upgrade_attempt", Integer.class);
         assertThat(count).isEqualTo(2);

@@ -61,6 +61,18 @@ public enum DsUpgradeOperation
    * <code>INSPECT_NODE = 10;</code>
    */
   INSPECT_NODE(10),
+  /**
+   * <code>OPEN_RECOVERY = 11;</code>
+   */
+  OPEN_RECOVERY(11),
+  /**
+   * <code>ADVANCE_RECOVERY = 12;</code>
+   */
+  ADVANCE_RECOVERY(12),
+  /**
+   * <code>CLOSE_RECOVERY = 13;</code>
+   */
+  CLOSE_RECOVERY(13),
   UNRECOGNIZED(-1),
   ;
 
@@ -116,6 +128,18 @@ public enum DsUpgradeOperation
    * <code>INSPECT_NODE = 10;</code>
    */
   public static final int INSPECT_NODE_VALUE = 10;
+  /**
+   * <code>OPEN_RECOVERY = 11;</code>
+   */
+  public static final int OPEN_RECOVERY_VALUE = 11;
+  /**
+   * <code>ADVANCE_RECOVERY = 12;</code>
+   */
+  public static final int ADVANCE_RECOVERY_VALUE = 12;
+  /**
+   * <code>CLOSE_RECOVERY = 13;</code>
+   */
+  public static final int CLOSE_RECOVERY_VALUE = 13;
 
 
   public final int getNumber() {
@@ -153,6 +177,9 @@ public enum DsUpgradeOperation
       case 8: return REVOKE_COMMAND;
       case 9: return OPEN_COMMAND;
       case 10: return INSPECT_NODE;
+      case 11: return OPEN_RECOVERY;
+      case 12: return ADVANCE_RECOVERY;
+      case 13: return CLOSE_RECOVERY;
       default: return null;
     }
   }

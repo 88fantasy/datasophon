@@ -65,6 +65,14 @@ public enum DsUpgradeResult
    * <code>NODE_UNTOUCHED = 13;</code>
    */
   NODE_UNTOUCHED(13),
+  /**
+   * <code>RECOVERY_FENCE_READY = 14;</code>
+   */
+  RECOVERY_FENCE_READY(14),
+  /**
+   * <code>RECOVERY_CLOSED = 15;</code>
+   */
+  RECOVERY_CLOSED(15),
   UNRECOGNIZED(-1),
   ;
 
@@ -124,6 +132,14 @@ public enum DsUpgradeResult
    * <code>NODE_UNTOUCHED = 13;</code>
    */
   public static final int NODE_UNTOUCHED_VALUE = 13;
+  /**
+   * <code>RECOVERY_FENCE_READY = 14;</code>
+   */
+  public static final int RECOVERY_FENCE_READY_VALUE = 14;
+  /**
+   * <code>RECOVERY_CLOSED = 15;</code>
+   */
+  public static final int RECOVERY_CLOSED_VALUE = 15;
 
 
   public final int getNumber() {
@@ -164,6 +180,8 @@ public enum DsUpgradeResult
       case 11: return COMMAND_REVOKED_QUIESCENT;
       case 12: return COMMAND_FENCE_READY;
       case 13: return NODE_UNTOUCHED;
+      case 14: return RECOVERY_FENCE_READY;
+      case 15: return RECOVERY_CLOSED;
       default: return null;
     }
   }
@@ -194,7 +212,7 @@ public enum DsUpgradeResult
   }
   public static final com.google.protobuf.Descriptors.EnumDescriptor
       getDescriptor() {
-    return com.datasophon.grpc.api.WorkerProto.getDescriptor().getEnumTypes().get(2);
+    return com.datasophon.grpc.api.WorkerProto.getDescriptor().getEnumTypes().get(3);
   }
 
   private static final DsUpgradeResult[] VALUES = values();

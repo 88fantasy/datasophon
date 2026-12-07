@@ -41,6 +41,8 @@ public class DsUpgradeStatusResponse {
 
     private String operatorStopCommandId;
 
+    private String recoveryCommandId;
+
     private String phase;
 
     private String sourceProgramVersion;

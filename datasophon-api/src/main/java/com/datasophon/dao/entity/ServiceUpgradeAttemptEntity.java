@@ -60,6 +60,8 @@ public class ServiceUpgradeAttemptEntity implements Serializable {
 
     private String operatorStopCommandId;
 
+    private String recoveryCommandId;
+
     private Integer sourceFrameServiceId;
 
     private String sourceDdlMd5;

@@ -52,6 +52,8 @@ public class ServiceUpgradeStatusResponse {
 
     private String operatorStopCommandId;
 
+    private String recoveryCommandId;
+
     private String phase;
 
     private String sourceProgramVersion;
@@ -123,6 +125,7 @@ public class ServiceUpgradeStatusResponse {
         response.setOperationKind(entity.getOperationKind());
         response.setCommandId(entity.getCommandId());
         response.setOperatorStopCommandId(entity.getOperatorStopCommandId());
+        response.setRecoveryCommandId(entity.getRecoveryCommandId());
         response.setPhase(entity.getPhase());
         response.setSourceProgramVersion(entity.getSourceProgramVersion());
         response.setSourceSchemaVersion(entity.getSourceSchemaVersion());
@@ -187,6 +190,7 @@ public class ServiceUpgradeStatusResponse {
         response.setOperationKind(operationKind);
         response.setCommandId(commandId);
         response.setOperatorStopCommandId(operatorStopCommandId);
+        response.setRecoveryCommandId(recoveryCommandId);
         response.setPhase(phase);
         response.setSourceProgramVersion(sourceProgramVersion);
         response.setSourceSchemaVersion(sourceSchemaVersion);

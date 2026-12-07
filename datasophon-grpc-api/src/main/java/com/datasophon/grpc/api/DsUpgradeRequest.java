@@ -38,6 +38,14 @@ private static final long serialVersionUID = 0L;
     nodeKind_ = 0;
     commandId_ = "";
     serviceName_ = "";
+    originalCommandId_ = "";
+    operatorStopCommandId_ = "";
+    recoveryStage_ = 0;
+    pinnedSourceRoles_ =
+        com.google.protobuf.LazyStringArrayList.emptyList();
+    pinnedTargetRoles_ =
+        com.google.protobuf.LazyStringArrayList.emptyList();
+    nodePlanDigest_ = "";
   }
 
   @java.lang.Override
@@ -718,6 +726,215 @@ private static final long serialVersionUID = 0L;
     }
   }
 
+  public static final int ORIGINAL_COMMAND_ID_FIELD_NUMBER = 20;
+  @SuppressWarnings("serial")
+  private volatile java.lang.Object originalCommandId_ = "";
+  /**
+   * <code>string original_command_id = 20;</code>
+   * @return The originalCommandId.
+   */
+  @java.lang.Override
+  public java.lang.String getOriginalCommandId() {
+    java.lang.Object ref = originalCommandId_;
+    if (ref instanceof java.lang.String) {
+      return (java.lang.String) ref;
+    } else {
+      com.google.protobuf.ByteString bs =
+          (com.google.protobuf.ByteString) ref;
+      java.lang.String s = bs.toStringUtf8();
+      originalCommandId_ = s;
+      return s;
+    }
+  }
+  /**
+   * <code>string original_command_id = 20;</code>
+   * @return The bytes for originalCommandId.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getOriginalCommandIdBytes() {
+    java.lang.Object ref = originalCommandId_;
+    if (ref instanceof java.lang.String) {
+      com.google.protobuf.ByteString b =
+          com.google.protobuf.ByteString.copyFromUtf8(
+              (java.lang.String) ref);
+      originalCommandId_ = b;
+      return b;
+    } else {
+      return (com.google.protobuf.ByteString) ref;
+    }
+  }
+
+  public static final int OPERATOR_STOP_COMMAND_ID_FIELD_NUMBER = 21;
+  @SuppressWarnings("serial")
+  private volatile java.lang.Object operatorStopCommandId_ = "";
+  /**
+   * <code>string operator_stop_command_id = 21;</code>
+   * @return The operatorStopCommandId.
+   */
+  @java.lang.Override
+  public java.lang.String getOperatorStopCommandId() {
+    java.lang.Object ref = operatorStopCommandId_;
+    if (ref instanceof java.lang.String) {
+      return (java.lang.String) ref;
+    } else {
+      com.google.protobuf.ByteString bs =
+          (com.google.protobuf.ByteString) ref;
+      java.lang.String s = bs.toStringUtf8();
+      operatorStopCommandId_ = s;
+      return s;
+    }
+  }
+  /**
+   * <code>string operator_stop_command_id = 21;</code>
+   * @return The bytes for operatorStopCommandId.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getOperatorStopCommandIdBytes() {
+    java.lang.Object ref = operatorStopCommandId_;
+    if (ref instanceof java.lang.String) {
+      com.google.protobuf.ByteString b =
+          com.google.protobuf.ByteString.copyFromUtf8(
+              (java.lang.String) ref);
+      operatorStopCommandId_ = b;
+      return b;
+    } else {
+      return (com.google.protobuf.ByteString) ref;
+    }
+  }
+
+  public static final int RECOVERY_STAGE_FIELD_NUMBER = 22;
+  private int recoveryStage_ = 0;
+  /**
+   * <code>.com.datasophon.grpc.DsRecoveryStage recovery_stage = 22;</code>
+   * @return The enum numeric value on the wire for recoveryStage.
+   */
+  @java.lang.Override public int getRecoveryStageValue() {
+    return recoveryStage_;
+  }
+  /**
+   * <code>.com.datasophon.grpc.DsRecoveryStage recovery_stage = 22;</code>
+   * @return The recoveryStage.
+   */
+  @java.lang.Override public com.datasophon.grpc.api.DsRecoveryStage getRecoveryStage() {
+    com.datasophon.grpc.api.DsRecoveryStage result = com.datasophon.grpc.api.DsRecoveryStage.forNumber(recoveryStage_);
+    return result == null ? com.datasophon.grpc.api.DsRecoveryStage.UNRECOGNIZED : result;
+  }
+
+  public static final int PINNED_SOURCE_ROLES_FIELD_NUMBER = 23;
+  @SuppressWarnings("serial")
+  private com.google.protobuf.LazyStringArrayList pinnedSourceRoles_ =
+      com.google.protobuf.LazyStringArrayList.emptyList();
+  /**
+   * <code>repeated string pinned_source_roles = 23;</code>
+   * @return A list containing the pinnedSourceRoles.
+   */
+  public com.google.protobuf.ProtocolStringList
+      getPinnedSourceRolesList() {
+    return pinnedSourceRoles_;
+  }
+  /**
+   * <code>repeated string pinned_source_roles = 23;</code>
+   * @return The count of pinnedSourceRoles.
+   */
+  public int getPinnedSourceRolesCount() {
+    return pinnedSourceRoles_.size();
+  }
+  /**
+   * <code>repeated string pinned_source_roles = 23;</code>
+   * @param index The index of the element to return.
+   * @return The pinnedSourceRoles at the given index.
+   */
+  public java.lang.String getPinnedSourceRoles(int index) {
+    return pinnedSourceRoles_.get(index);
+  }
+  /**
+   * <code>repeated string pinned_source_roles = 23;</code>
+   * @param index The index of the value to return.
+   * @return The bytes of the pinnedSourceRoles at the given index.
+   */
+  public com.google.protobuf.ByteString
+      getPinnedSourceRolesBytes(int index) {
+    return pinnedSourceRoles_.getByteString(index);
+  }
+
+  public static final int PINNED_TARGET_ROLES_FIELD_NUMBER = 24;
+  @SuppressWarnings("serial")
+  private com.google.protobuf.LazyStringArrayList pinnedTargetRoles_ =
+      com.google.protobuf.LazyStringArrayList.emptyList();
+  /**
+   * <code>repeated string pinned_target_roles = 24;</code>
+   * @return A list containing the pinnedTargetRoles.
+   */
+  public com.google.protobuf.ProtocolStringList
+      getPinnedTargetRolesList() {
+    return pinnedTargetRoles_;
+  }
+  /**
+   * <code>repeated string pinned_target_roles = 24;</code>
+   * @return The count of pinnedTargetRoles.
+   */
+  public int getPinnedTargetRolesCount() {
+    return pinnedTargetRoles_.size();
+  }
+  /**
+   * <code>repeated string pinned_target_roles = 24;</code>
+   * @param index The index of the element to return.
+   * @return The pinnedTargetRoles at the given index.
+   */
+  public java.lang.String getPinnedTargetRoles(int index) {
+    return pinnedTargetRoles_.get(index);
+  }
+  /**
+   * <code>repeated string pinned_target_roles = 24;</code>
+   * @param index The index of the value to return.
+   * @return The bytes of the pinnedTargetRoles at the given index.
+   */
+  public com.google.protobuf.ByteString
+      getPinnedTargetRolesBytes(int index) {
+    return pinnedTargetRoles_.getByteString(index);
+  }
+
+  public static final int NODE_PLAN_DIGEST_FIELD_NUMBER = 25;
+  @SuppressWarnings("serial")
+  private volatile java.lang.Object nodePlanDigest_ = "";
+  /**
+   * <code>string node_plan_digest = 25;</code>
+   * @return The nodePlanDigest.
+   */
+  @java.lang.Override
+  public java.lang.String getNodePlanDigest() {
+    java.lang.Object ref = nodePlanDigest_;
+    if (ref instanceof java.lang.String) {
+      return (java.lang.String) ref;
+    } else {
+      com.google.protobuf.ByteString bs =
+          (com.google.protobuf.ByteString) ref;
+      java.lang.String s = bs.toStringUtf8();
+      nodePlanDigest_ = s;
+      return s;
+    }
+  }
+  /**
+   * <code>string node_plan_digest = 25;</code>
+   * @return The bytes for nodePlanDigest.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getNodePlanDigestBytes() {
+    java.lang.Object ref = nodePlanDigest_;
+    if (ref instanceof java.lang.String) {
+      com.google.protobuf.ByteString b =
+          com.google.protobuf.ByteString.copyFromUtf8(
+              (java.lang.String) ref);
+      nodePlanDigest_ = b;
+      return b;
+    } else {
+      return (com.google.protobuf.ByteString) ref;
+    }
+  }
+
   private byte memoizedIsInitialized = -1;
   @java.lang.Override
   public final boolean isInitialized() {
@@ -788,6 +1005,24 @@ private static final long serialVersionUID = 0L;
     }
     if (!com.google.protobuf.GeneratedMessageV3.isStringEmpty(serviceName_)) {
       com.google.protobuf.GeneratedMessageV3.writeString(output, 19, serviceName_);
+    }
+    if (!com.google.protobuf.GeneratedMessageV3.isStringEmpty(originalCommandId_)) {
+      com.google.protobuf.GeneratedMessageV3.writeString(output, 20, originalCommandId_);
+    }
+    if (!com.google.protobuf.GeneratedMessageV3.isStringEmpty(operatorStopCommandId_)) {
+      com.google.protobuf.GeneratedMessageV3.writeString(output, 21, operatorStopCommandId_);
+    }
+    if (recoveryStage_ != com.datasophon.grpc.api.DsRecoveryStage.DS_RECOVERY_STAGE_UNSPECIFIED.getNumber()) {
+      output.writeEnum(22, recoveryStage_);
+    }
+    for (int i = 0; i < pinnedSourceRoles_.size(); i++) {
+      com.google.protobuf.GeneratedMessageV3.writeString(output, 23, pinnedSourceRoles_.getRaw(i));
+    }
+    for (int i = 0; i < pinnedTargetRoles_.size(); i++) {
+      com.google.protobuf.GeneratedMessageV3.writeString(output, 24, pinnedTargetRoles_.getRaw(i));
+    }
+    if (!com.google.protobuf.GeneratedMessageV3.isStringEmpty(nodePlanDigest_)) {
+      com.google.protobuf.GeneratedMessageV3.writeString(output, 25, nodePlanDigest_);
     }
     getUnknownFields().writeTo(output);
   }
@@ -861,6 +1096,35 @@ private static final long serialVersionUID = 0L;
     if (!com.google.protobuf.GeneratedMessageV3.isStringEmpty(serviceName_)) {
       size += com.google.protobuf.GeneratedMessageV3.computeStringSize(19, serviceName_);
     }
+    if (!com.google.protobuf.GeneratedMessageV3.isStringEmpty(originalCommandId_)) {
+      size += com.google.protobuf.GeneratedMessageV3.computeStringSize(20, originalCommandId_);
+    }
+    if (!com.google.protobuf.GeneratedMessageV3.isStringEmpty(operatorStopCommandId_)) {
+      size += com.google.protobuf.GeneratedMessageV3.computeStringSize(21, operatorStopCommandId_);
+    }
+    if (recoveryStage_ != com.datasophon.grpc.api.DsRecoveryStage.DS_RECOVERY_STAGE_UNSPECIFIED.getNumber()) {
+      size += com.google.protobuf.CodedOutputStream
+        .computeEnumSize(22, recoveryStage_);
+    }
+    {
+      int dataSize = 0;
+      for (int i = 0; i < pinnedSourceRoles_.size(); i++) {
+        dataSize += computeStringSizeNoTag(pinnedSourceRoles_.getRaw(i));
+      }
+      size += dataSize;
+      size += 2 * getPinnedSourceRolesList().size();
+    }
+    {
+      int dataSize = 0;
+      for (int i = 0; i < pinnedTargetRoles_.size(); i++) {
+        dataSize += computeStringSizeNoTag(pinnedTargetRoles_.getRaw(i));
+      }
+      size += dataSize;
+      size += 2 * getPinnedTargetRolesList().size();
+    }
+    if (!com.google.protobuf.GeneratedMessageV3.isStringEmpty(nodePlanDigest_)) {
+      size += com.google.protobuf.GeneratedMessageV3.computeStringSize(25, nodePlanDigest_);
+    }
     size += getUnknownFields().getSerializedSize();
     memoizedSize = size;
     return size;
@@ -915,6 +1179,17 @@ private static final long serialVersionUID = 0L;
         .equals(other.getCommandId())) return false;
     if (!getServiceName()
         .equals(other.getServiceName())) return false;
+    if (!getOriginalCommandId()
+        .equals(other.getOriginalCommandId())) return false;
+    if (!getOperatorStopCommandId()
+        .equals(other.getOperatorStopCommandId())) return false;
+    if (recoveryStage_ != other.recoveryStage_) return false;
+    if (!getPinnedSourceRolesList()
+        .equals(other.getPinnedSourceRolesList())) return false;
+    if (!getPinnedTargetRolesList()
+        .equals(other.getPinnedTargetRolesList())) return false;
+    if (!getNodePlanDigest()
+        .equals(other.getNodePlanDigest())) return false;
     if (!getUnknownFields().equals(other.getUnknownFields())) return false;
     return true;
   }
@@ -969,6 +1244,22 @@ private static final long serialVersionUID = 0L;
     hash = (53 * hash) + getCommandId().hashCode();
     hash = (37 * hash) + SERVICE_NAME_FIELD_NUMBER;
     hash = (53 * hash) + getServiceName().hashCode();
+    hash = (37 * hash) + ORIGINAL_COMMAND_ID_FIELD_NUMBER;
+    hash = (53 * hash) + getOriginalCommandId().hashCode();
+    hash = (37 * hash) + OPERATOR_STOP_COMMAND_ID_FIELD_NUMBER;
+    hash = (53 * hash) + getOperatorStopCommandId().hashCode();
+    hash = (37 * hash) + RECOVERY_STAGE_FIELD_NUMBER;
+    hash = (53 * hash) + recoveryStage_;
+    if (getPinnedSourceRolesCount() > 0) {
+      hash = (37 * hash) + PINNED_SOURCE_ROLES_FIELD_NUMBER;
+      hash = (53 * hash) + getPinnedSourceRolesList().hashCode();
+    }
+    if (getPinnedTargetRolesCount() > 0) {
+      hash = (37 * hash) + PINNED_TARGET_ROLES_FIELD_NUMBER;
+      hash = (53 * hash) + getPinnedTargetRolesList().hashCode();
+    }
+    hash = (37 * hash) + NODE_PLAN_DIGEST_FIELD_NUMBER;
+    hash = (53 * hash) + getNodePlanDigest().hashCode();
     hash = (29 * hash) + getUnknownFields().hashCode();
     memoizedHashCode = hash;
     return hash;
@@ -1130,6 +1421,14 @@ private static final long serialVersionUID = 0L;
       schemaMutationDispatched_ = false;
       commandId_ = "";
       serviceName_ = "";
+      originalCommandId_ = "";
+      operatorStopCommandId_ = "";
+      recoveryStage_ = 0;
+      pinnedSourceRoles_ =
+          com.google.protobuf.LazyStringArrayList.emptyList();
+      pinnedTargetRoles_ =
+          com.google.protobuf.LazyStringArrayList.emptyList();
+      nodePlanDigest_ = "";
       return this;
     }
 
@@ -1231,6 +1530,26 @@ private static final long serialVersionUID = 0L;
       }
       if (((from_bitField0_ & 0x00040000) != 0)) {
         result.serviceName_ = serviceName_;
+      }
+      if (((from_bitField0_ & 0x00080000) != 0)) {
+        result.originalCommandId_ = originalCommandId_;
+      }
+      if (((from_bitField0_ & 0x00100000) != 0)) {
+        result.operatorStopCommandId_ = operatorStopCommandId_;
+      }
+      if (((from_bitField0_ & 0x00200000) != 0)) {
+        result.recoveryStage_ = recoveryStage_;
+      }
+      if (((from_bitField0_ & 0x00400000) != 0)) {
+        pinnedSourceRoles_.makeImmutable();
+        result.pinnedSourceRoles_ = pinnedSourceRoles_;
+      }
+      if (((from_bitField0_ & 0x00800000) != 0)) {
+        pinnedTargetRoles_.makeImmutable();
+        result.pinnedTargetRoles_ = pinnedTargetRoles_;
+      }
+      if (((from_bitField0_ & 0x01000000) != 0)) {
+        result.nodePlanDigest_ = nodePlanDigest_;
       }
       result.bitField0_ |= to_bitField0_;
     }
@@ -1385,6 +1704,44 @@ private static final long serialVersionUID = 0L;
         bitField0_ |= 0x00040000;
         onChanged();
       }
+      if (!other.getOriginalCommandId().isEmpty()) {
+        originalCommandId_ = other.originalCommandId_;
+        bitField0_ |= 0x00080000;
+        onChanged();
+      }
+      if (!other.getOperatorStopCommandId().isEmpty()) {
+        operatorStopCommandId_ = other.operatorStopCommandId_;
+        bitField0_ |= 0x00100000;
+        onChanged();
+      }
+      if (other.recoveryStage_ != 0) {
+        setRecoveryStageValue(other.getRecoveryStageValue());
+      }
+      if (!other.pinnedSourceRoles_.isEmpty()) {
+        if (pinnedSourceRoles_.isEmpty()) {
+          pinnedSourceRoles_ = other.pinnedSourceRoles_;
+          bitField0_ |= 0x00400000;
+        } else {
+          ensurePinnedSourceRolesIsMutable();
+          pinnedSourceRoles_.addAll(other.pinnedSourceRoles_);
+        }
+        onChanged();
+      }
+      if (!other.pinnedTargetRoles_.isEmpty()) {
+        if (pinnedTargetRoles_.isEmpty()) {
+          pinnedTargetRoles_ = other.pinnedTargetRoles_;
+          bitField0_ |= 0x00800000;
+        } else {
+          ensurePinnedTargetRolesIsMutable();
+          pinnedTargetRoles_.addAll(other.pinnedTargetRoles_);
+        }
+        onChanged();
+      }
+      if (!other.getNodePlanDigest().isEmpty()) {
+        nodePlanDigest_ = other.nodePlanDigest_;
+        bitField0_ |= 0x01000000;
+        onChanged();
+      }
       this.mergeUnknownFields(other.getUnknownFields());
       onChanged();
       return this;
@@ -1514,6 +1871,38 @@ private static final long serialVersionUID = 0L;
               bitField0_ |= 0x00040000;
               break;
             } // case 154
+            case 162: {
+              originalCommandId_ = input.readStringRequireUtf8();
+              bitField0_ |= 0x00080000;
+              break;
+            } // case 162
+            case 170: {
+              operatorStopCommandId_ = input.readStringRequireUtf8();
+              bitField0_ |= 0x00100000;
+              break;
+            } // case 170
+            case 176: {
+              recoveryStage_ = input.readEnum();
+              bitField0_ |= 0x00200000;
+              break;
+            } // case 176
+            case 186: {
+              java.lang.String s = input.readStringRequireUtf8();
+              ensurePinnedSourceRolesIsMutable();
+              pinnedSourceRoles_.add(s);
+              break;
+            } // case 186
+            case 194: {
+              java.lang.String s = input.readStringRequireUtf8();
+              ensurePinnedTargetRolesIsMutable();
+              pinnedTargetRoles_.add(s);
+              break;
+            } // case 194
+            case 202: {
+              nodePlanDigest_ = input.readStringRequireUtf8();
+              bitField0_ |= 0x01000000;
+              break;
+            } // case 202
             default: {
               if (!super.parseUnknownField(input, extensionRegistry, tag)) {
                 done = true; // was an endgroup tag
@@ -2989,6 +3378,497 @@ private static final long serialVersionUID = 0L;
       checkByteStringIsUtf8(value);
       serviceName_ = value;
       bitField0_ |= 0x00040000;
+      onChanged();
+      return this;
+    }
+
+    private java.lang.Object originalCommandId_ = "";
+    /**
+     * <code>string original_command_id = 20;</code>
+     * @return The originalCommandId.
+     */
+    public java.lang.String getOriginalCommandId() {
+      java.lang.Object ref = originalCommandId_;
+      if (!(ref instanceof java.lang.String)) {
+        com.google.protobuf.ByteString bs =
+            (com.google.protobuf.ByteString) ref;
+        java.lang.String s = bs.toStringUtf8();
+        originalCommandId_ = s;
+        return s;
+      } else {
+        return (java.lang.String) ref;
+      }
+    }
+    /**
+     * <code>string original_command_id = 20;</code>
+     * @return The bytes for originalCommandId.
+     */
+    public com.google.protobuf.ByteString
+        getOriginalCommandIdBytes() {
+      java.lang.Object ref = originalCommandId_;
+      if (ref instanceof String) {
+        com.google.protobuf.ByteString b =
+            com.google.protobuf.ByteString.copyFromUtf8(
+                (java.lang.String) ref);
+        originalCommandId_ = b;
+        return b;
+      } else {
+        return (com.google.protobuf.ByteString) ref;
+      }
+    }
+    /**
+     * <code>string original_command_id = 20;</code>
+     * @param value The originalCommandId to set.
+     * @return This builder for chaining.
+     */
+    public Builder setOriginalCommandId(
+        java.lang.String value) {
+      if (value == null) { throw new NullPointerException(); }
+      originalCommandId_ = value;
+      bitField0_ |= 0x00080000;
+      onChanged();
+      return this;
+    }
+    /**
+     * <code>string original_command_id = 20;</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearOriginalCommandId() {
+      originalCommandId_ = getDefaultInstance().getOriginalCommandId();
+      bitField0_ = (bitField0_ & ~0x00080000);
+      onChanged();
+      return this;
+    }
+    /**
+     * <code>string original_command_id = 20;</code>
+     * @param value The bytes for originalCommandId to set.
+     * @return This builder for chaining.
+     */
+    public Builder setOriginalCommandIdBytes(
+        com.google.protobuf.ByteString value) {
+      if (value == null) { throw new NullPointerException(); }
+      checkByteStringIsUtf8(value);
+      originalCommandId_ = value;
+      bitField0_ |= 0x00080000;
+      onChanged();
+      return this;
+    }
+
+    private java.lang.Object operatorStopCommandId_ = "";
+    /**
+     * <code>string operator_stop_command_id = 21;</code>
+     * @return The operatorStopCommandId.
+     */
+    public java.lang.String getOperatorStopCommandId() {
+      java.lang.Object ref = operatorStopCommandId_;
+      if (!(ref instanceof java.lang.String)) {
+        com.google.protobuf.ByteString bs =
+            (com.google.protobuf.ByteString) ref;
+        java.lang.String s = bs.toStringUtf8();
+        operatorStopCommandId_ = s;
+        return s;
+      } else {
+        return (java.lang.String) ref;
+      }
+    }
+    /**
+     * <code>string operator_stop_command_id = 21;</code>
+     * @return The bytes for operatorStopCommandId.
+     */
+    public com.google.protobuf.ByteString
+        getOperatorStopCommandIdBytes() {
+      java.lang.Object ref = operatorStopCommandId_;
+      if (ref instanceof String) {
+        com.google.protobuf.ByteString b =
+            com.google.protobuf.ByteString.copyFromUtf8(
+                (java.lang.String) ref);
+        operatorStopCommandId_ = b;
+        return b;
+      } else {
+        return (com.google.protobuf.ByteString) ref;
+      }
+    }
+    /**
+     * <code>string operator_stop_command_id = 21;</code>
+     * @param value The operatorStopCommandId to set.
+     * @return This builder for chaining.
+     */
+    public Builder setOperatorStopCommandId(
+        java.lang.String value) {
+      if (value == null) { throw new NullPointerException(); }
+      operatorStopCommandId_ = value;
+      bitField0_ |= 0x00100000;
+      onChanged();
+      return this;
+    }
+    /**
+     * <code>string operator_stop_command_id = 21;</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearOperatorStopCommandId() {
+      operatorStopCommandId_ = getDefaultInstance().getOperatorStopCommandId();
+      bitField0_ = (bitField0_ & ~0x00100000);
+      onChanged();
+      return this;
+    }
+    /**
+     * <code>string operator_stop_command_id = 21;</code>
+     * @param value The bytes for operatorStopCommandId to set.
+     * @return This builder for chaining.
+     */
+    public Builder setOperatorStopCommandIdBytes(
+        com.google.protobuf.ByteString value) {
+      if (value == null) { throw new NullPointerException(); }
+      checkByteStringIsUtf8(value);
+      operatorStopCommandId_ = value;
+      bitField0_ |= 0x00100000;
+      onChanged();
+      return this;
+    }
+
+    private int recoveryStage_ = 0;
+    /**
+     * <code>.com.datasophon.grpc.DsRecoveryStage recovery_stage = 22;</code>
+     * @return The enum numeric value on the wire for recoveryStage.
+     */
+    @java.lang.Override public int getRecoveryStageValue() {
+      return recoveryStage_;
+    }
+    /**
+     * <code>.com.datasophon.grpc.DsRecoveryStage recovery_stage = 22;</code>
+     * @param value The enum numeric value on the wire for recoveryStage to set.
+     * @return This builder for chaining.
+     */
+    public Builder setRecoveryStageValue(int value) {
+      recoveryStage_ = value;
+      bitField0_ |= 0x00200000;
+      onChanged();
+      return this;
+    }
+    /**
+     * <code>.com.datasophon.grpc.DsRecoveryStage recovery_stage = 22;</code>
+     * @return The recoveryStage.
+     */
+    @java.lang.Override
+    public com.datasophon.grpc.api.DsRecoveryStage getRecoveryStage() {
+      com.datasophon.grpc.api.DsRecoveryStage result = com.datasophon.grpc.api.DsRecoveryStage.forNumber(recoveryStage_);
+      return result == null ? com.datasophon.grpc.api.DsRecoveryStage.UNRECOGNIZED : result;
+    }
+    /**
+     * <code>.com.datasophon.grpc.DsRecoveryStage recovery_stage = 22;</code>
+     * @param value The recoveryStage to set.
+     * @return This builder for chaining.
+     */
+    public Builder setRecoveryStage(com.datasophon.grpc.api.DsRecoveryStage value) {
+      if (value == null) {
+        throw new NullPointerException();
+      }
+      bitField0_ |= 0x00200000;
+      recoveryStage_ = value.getNumber();
+      onChanged();
+      return this;
+    }
+    /**
+     * <code>.com.datasophon.grpc.DsRecoveryStage recovery_stage = 22;</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearRecoveryStage() {
+      bitField0_ = (bitField0_ & ~0x00200000);
+      recoveryStage_ = 0;
+      onChanged();
+      return this;
+    }
+
+    private com.google.protobuf.LazyStringArrayList pinnedSourceRoles_ =
+        com.google.protobuf.LazyStringArrayList.emptyList();
+    private void ensurePinnedSourceRolesIsMutable() {
+      if (!pinnedSourceRoles_.isModifiable()) {
+        pinnedSourceRoles_ = new com.google.protobuf.LazyStringArrayList(pinnedSourceRoles_);
+      }
+      bitField0_ |= 0x00400000;
+    }
+    /**
+     * <code>repeated string pinned_source_roles = 23;</code>
+     * @return A list containing the pinnedSourceRoles.
+     */
+    public com.google.protobuf.ProtocolStringList
+        getPinnedSourceRolesList() {
+      pinnedSourceRoles_.makeImmutable();
+      return pinnedSourceRoles_;
+    }
+    /**
+     * <code>repeated string pinned_source_roles = 23;</code>
+     * @return The count of pinnedSourceRoles.
+     */
+    public int getPinnedSourceRolesCount() {
+      return pinnedSourceRoles_.size();
+    }
+    /**
+     * <code>repeated string pinned_source_roles = 23;</code>
+     * @param index The index of the element to return.
+     * @return The pinnedSourceRoles at the given index.
+     */
+    public java.lang.String getPinnedSourceRoles(int index) {
+      return pinnedSourceRoles_.get(index);
+    }
+    /**
+     * <code>repeated string pinned_source_roles = 23;</code>
+     * @param index The index of the value to return.
+     * @return The bytes of the pinnedSourceRoles at the given index.
+     */
+    public com.google.protobuf.ByteString
+        getPinnedSourceRolesBytes(int index) {
+      return pinnedSourceRoles_.getByteString(index);
+    }
+    /**
+     * <code>repeated string pinned_source_roles = 23;</code>
+     * @param index The index to set the value at.
+     * @param value The pinnedSourceRoles to set.
+     * @return This builder for chaining.
+     */
+    public Builder setPinnedSourceRoles(
+        int index, java.lang.String value) {
+      if (value == null) { throw new NullPointerException(); }
+      ensurePinnedSourceRolesIsMutable();
+      pinnedSourceRoles_.set(index, value);
+      bitField0_ |= 0x00400000;
+      onChanged();
+      return this;
+    }
+    /**
+     * <code>repeated string pinned_source_roles = 23;</code>
+     * @param value The pinnedSourceRoles to add.
+     * @return This builder for chaining.
+     */
+    public Builder addPinnedSourceRoles(
+        java.lang.String value) {
+      if (value == null) { throw new NullPointerException(); }
+      ensurePinnedSourceRolesIsMutable();
+      pinnedSourceRoles_.add(value);
+      bitField0_ |= 0x00400000;
+      onChanged();
+      return this;
+    }
+    /**
+     * <code>repeated string pinned_source_roles = 23;</code>
+     * @param values The pinnedSourceRoles to add.
+     * @return This builder for chaining.
+     */
+    public Builder addAllPinnedSourceRoles(
+        java.lang.Iterable<java.lang.String> values) {
+      ensurePinnedSourceRolesIsMutable();
+      com.google.protobuf.AbstractMessageLite.Builder.addAll(
+          values, pinnedSourceRoles_);
+      bitField0_ |= 0x00400000;
+      onChanged();
+      return this;
+    }
+    /**
+     * <code>repeated string pinned_source_roles = 23;</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearPinnedSourceRoles() {
+      pinnedSourceRoles_ =
+        com.google.protobuf.LazyStringArrayList.emptyList();
+      bitField0_ = (bitField0_ & ~0x00400000);;
+      onChanged();
+      return this;
+    }
+    /**
+     * <code>repeated string pinned_source_roles = 23;</code>
+     * @param value The bytes of the pinnedSourceRoles to add.
+     * @return This builder for chaining.
+     */
+    public Builder addPinnedSourceRolesBytes(
+        com.google.protobuf.ByteString value) {
+      if (value == null) { throw new NullPointerException(); }
+      checkByteStringIsUtf8(value);
+      ensurePinnedSourceRolesIsMutable();
+      pinnedSourceRoles_.add(value);
+      bitField0_ |= 0x00400000;
+      onChanged();
+      return this;
+    }
+
+    private com.google.protobuf.LazyStringArrayList pinnedTargetRoles_ =
+        com.google.protobuf.LazyStringArrayList.emptyList();
+    private void ensurePinnedTargetRolesIsMutable() {
+      if (!pinnedTargetRoles_.isModifiable()) {
+        pinnedTargetRoles_ = new com.google.protobuf.LazyStringArrayList(pinnedTargetRoles_);
+      }
+      bitField0_ |= 0x00800000;
+    }
+    /**
+     * <code>repeated string pinned_target_roles = 24;</code>
+     * @return A list containing the pinnedTargetRoles.
+     */
+    public com.google.protobuf.ProtocolStringList
+        getPinnedTargetRolesList() {
+      pinnedTargetRoles_.makeImmutable();
+      return pinnedTargetRoles_;
+    }
+    /**
+     * <code>repeated string pinned_target_roles = 24;</code>
+     * @return The count of pinnedTargetRoles.
+     */
+    public int getPinnedTargetRolesCount() {
+      return pinnedTargetRoles_.size();
+    }
+    /**
+     * <code>repeated string pinned_target_roles = 24;</code>
+     * @param index The index of the element to return.
+     * @return The pinnedTargetRoles at the given index.
+     */
+    public java.lang.String getPinnedTargetRoles(int index) {
+      return pinnedTargetRoles_.get(index);
+    }
+    /**
+     * <code>repeated string pinned_target_roles = 24;</code>
+     * @param index The index of the value to return.
+     * @return The bytes of the pinnedTargetRoles at the given index.
+     */
+    public com.google.protobuf.ByteString
+        getPinnedTargetRolesBytes(int index) {
+      return pinnedTargetRoles_.getByteString(index);
+    }
+    /**
+     * <code>repeated string pinned_target_roles = 24;</code>
+     * @param index The index to set the value at.
+     * @param value The pinnedTargetRoles to set.
+     * @return This builder for chaining.
+     */
+    public Builder setPinnedTargetRoles(
+        int index, java.lang.String value) {
+      if (value == null) { throw new NullPointerException(); }
+      ensurePinnedTargetRolesIsMutable();
+      pinnedTargetRoles_.set(index, value);
+      bitField0_ |= 0x00800000;
+      onChanged();
+      return this;
+    }
+    /**
+     * <code>repeated string pinned_target_roles = 24;</code>
+     * @param value The pinnedTargetRoles to add.
+     * @return This builder for chaining.
+     */
+    public Builder addPinnedTargetRoles(
+        java.lang.String value) {
+      if (value == null) { throw new NullPointerException(); }
+      ensurePinnedTargetRolesIsMutable();
+      pinnedTargetRoles_.add(value);
+      bitField0_ |= 0x00800000;
+      onChanged();
+      return this;
+    }
+    /**
+     * <code>repeated string pinned_target_roles = 24;</code>
+     * @param values The pinnedTargetRoles to add.
+     * @return This builder for chaining.
+     */
+    public Builder addAllPinnedTargetRoles(
+        java.lang.Iterable<java.lang.String> values) {
+      ensurePinnedTargetRolesIsMutable();
+      com.google.protobuf.AbstractMessageLite.Builder.addAll(
+          values, pinnedTargetRoles_);
+      bitField0_ |= 0x00800000;
+      onChanged();
+      return this;
+    }
+    /**
+     * <code>repeated string pinned_target_roles = 24;</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearPinnedTargetRoles() {
+      pinnedTargetRoles_ =
+        com.google.protobuf.LazyStringArrayList.emptyList();
+      bitField0_ = (bitField0_ & ~0x00800000);;
+      onChanged();
+      return this;
+    }
+    /**
+     * <code>repeated string pinned_target_roles = 24;</code>
+     * @param value The bytes of the pinnedTargetRoles to add.
+     * @return This builder for chaining.
+     */
+    public Builder addPinnedTargetRolesBytes(
+        com.google.protobuf.ByteString value) {
+      if (value == null) { throw new NullPointerException(); }
+      checkByteStringIsUtf8(value);
+      ensurePinnedTargetRolesIsMutable();
+      pinnedTargetRoles_.add(value);
+      bitField0_ |= 0x00800000;
+      onChanged();
+      return this;
+    }
+
+    private java.lang.Object nodePlanDigest_ = "";
+    /**
+     * <code>string node_plan_digest = 25;</code>
+     * @return The nodePlanDigest.
+     */
+    public java.lang.String getNodePlanDigest() {
+      java.lang.Object ref = nodePlanDigest_;
+      if (!(ref instanceof java.lang.String)) {
+        com.google.protobuf.ByteString bs =
+            (com.google.protobuf.ByteString) ref;
+        java.lang.String s = bs.toStringUtf8();
+        nodePlanDigest_ = s;
+        return s;
+      } else {
+        return (java.lang.String) ref;
+      }
+    }
+    /**
+     * <code>string node_plan_digest = 25;</code>
+     * @return The bytes for nodePlanDigest.
+     */
+    public com.google.protobuf.ByteString
+        getNodePlanDigestBytes() {
+      java.lang.Object ref = nodePlanDigest_;
+      if (ref instanceof String) {
+        com.google.protobuf.ByteString b =
+            com.google.protobuf.ByteString.copyFromUtf8(
+                (java.lang.String) ref);
+        nodePlanDigest_ = b;
+        return b;
+      } else {
+        return (com.google.protobuf.ByteString) ref;
+      }
+    }
+    /**
+     * <code>string node_plan_digest = 25;</code>
+     * @param value The nodePlanDigest to set.
+     * @return This builder for chaining.
+     */
+    public Builder setNodePlanDigest(
+        java.lang.String value) {
+      if (value == null) { throw new NullPointerException(); }
+      nodePlanDigest_ = value;
+      bitField0_ |= 0x01000000;
+      onChanged();
+      return this;
+    }
+    /**
+     * <code>string node_plan_digest = 25;</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearNodePlanDigest() {
+      nodePlanDigest_ = getDefaultInstance().getNodePlanDigest();
+      bitField0_ = (bitField0_ & ~0x01000000);
+      onChanged();
+      return this;
+    }
+    /**
+     * <code>string node_plan_digest = 25;</code>
+     * @param value The bytes for nodePlanDigest to set.
+     * @return This builder for chaining.
+     */
+    public Builder setNodePlanDigestBytes(
+        com.google.protobuf.ByteString value) {
+      if (value == null) { throw new NullPointerException(); }
+      checkByteStringIsUtf8(value);
+      nodePlanDigest_ = value;
+      bitField0_ |= 0x01000000;
       onChanged();
       return this;
     }

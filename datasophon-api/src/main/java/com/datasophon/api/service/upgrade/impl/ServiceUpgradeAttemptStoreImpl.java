@@ -1255,6 +1255,52 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
 
     @Override
     @Transactional
+    public String ensureRecoveryCommandId(String upgradeId) {
+        ServiceUpgradeAttemptEntity initial = requireExecutionAttempt(upgradeId);
+        lockServiceInstance(initial.getServiceInstanceId());
+        ServiceUpgradeAttemptEntity attempt = requireExistingForUpdate(upgradeId);
+        if (hasPendingCommandForUpdate(attempt.getServiceInstanceId(), null)) {
+            throw new BusinessException("仍有等待或执行中的命令，拒绝分配恢复身份");
+        }
+        ServiceUpgradePhase phase = ServiceUpgradePhase.valueOf(attempt.getPhase());
+        if (!"UPGRADE".equals(attempt.getOperationKind()) || phase.isTerminal() || phase == ServiceUpgradePhase.PREPARED
+                || StringUtils.isBlank(attempt.getCommandId()) || UpgradeJson.parseObjectOrEmpty(attempt.getNodePlanJson()).isEmpty()
+                || !Objects.equals(attempt.getActiveServiceInstanceId(), attempt.getServiceInstanceId())) {
+            throw new BusinessException("当前尝试不满足恢复身份分配条件");
+        }
+        if (StringUtils.isNotBlank(attempt.getRecoveryCommandId())) {
+            assertExecutionLockConnectionHealthy();
+            return attempt.getRecoveryCommandId();
+        }
+        String recoveryId;
+        do {
+            recoveryId = cn.hutool.core.util.IdUtil.fastSimpleUUID();
+        } while (recoveryId.equals(attempt.getCommandId()) || recoveryId.equals(attempt.getOperatorStopCommandId()));
+        List<Map<String, Object>> history = new java.util.ArrayList<>(fenceHistory(attempt));
+        Map<String, Object> event = new LinkedHashMap<>();
+        event.put("operation", "RECOVERY_COMMAND_ALLOCATED");
+        event.put("commandId", recoveryId);
+        event.put("originalCommandId", attempt.getCommandId());
+        event.put("recordedAt", new Date());
+        history.add(event);
+        int version = lockVersionOf(attempt);
+        if (!update(new LambdaUpdateWrapper<ServiceUpgradeAttemptEntity>()
+                .eq(ServiceUpgradeAttemptEntity::getUpgradeId, upgradeId)
+                .eq(ServiceUpgradeAttemptEntity::getActiveServiceInstanceId, attempt.getServiceInstanceId())
+                .eq(ServiceUpgradeAttemptEntity::getLockVersion, version)
+                .isNull(ServiceUpgradeAttemptEntity::getRecoveryCommandId)
+                .set(ServiceUpgradeAttemptEntity::getRecoveryCommandId, recoveryId)
+                .set(ServiceUpgradeAttemptEntity::getOperationHistoryJson, UpgradeJson.toJson(history))
+                .set(ServiceUpgradeAttemptEntity::getLockVersion, version + 1)
+                .set(ServiceUpgradeAttemptEntity::getUpdateTime, new Date()))) {
+            throw new BusinessException("恢复身份分配失败（锁版本冲突）");
+        }
+        assertExecutionLockConnectionHealthy();
+        return recoveryId;
+    }
+
+    @Override
+    @Transactional
     public void beginRollbackAfterAdmission(String upgradeId, Set<ServiceUpgradePhase> resumablePhases) {
         ServiceUpgradeAttemptEntity initial = requireExecutionAttempt(upgradeId);
         lockServiceInstance(initial.getServiceInstanceId());
