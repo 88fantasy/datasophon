@@ -458,13 +458,19 @@ public class WorkerCommandGrpcService extends WorkerCommandServiceGrpc.WorkerCom
                         .build();
             } else if (!request.getCommandId().isBlank() && isDsMutation(request.getOperation())) {
                 AtomicBoolean failedMigrationExited = new AtomicBoolean();
-                reply = commandJournal.execute(commandIdentity(request),
-                        () -> executeDsOperation(request, context, () -> failedMigrationExited.set(true)),
-                        result -> result != null && switch (result.getResult()) {
-                            case SCHEMA_INITIALIZED, SCHEMA_MIGRATED, NODE_PREPARED, NODE_RESTORED -> true;
-                            case INDETERMINATE -> failedMigrationExited.get();
-                            default -> false;
-                        });
+                reply = commandJournal.execute(commandIdentity(request), () -> {
+                    try {
+                        return executeDsOperation(request, context, () -> failedMigrationExited.set(true));
+                    } catch (ServiceNodeDeployment.RejectedException | DsCommandExecutionJournal.RejectedException e) {
+                        return DsUpgradeReply.newBuilder().setUpgradeId(request.getUpgradeId())
+                                .setTargetPackageSha256(request.getTargetPackageSha256())
+                                .setResult(DsUpgradeResult.REJECTED).setDetail(e.getMessage()).build();
+                    }
+                }, result -> result != null && switch (result.getResult()) {
+                    case SCHEMA_INITIALIZED, SCHEMA_MIGRATED, NODE_PREPARED, NODE_RESTORED, REJECTED -> true;
+                    case INDETERMINATE -> failedMigrationExited.get();
+                    default -> false;
+                });
             } else {
                 reply = executeDsOperation(request, context, () -> {
                 });

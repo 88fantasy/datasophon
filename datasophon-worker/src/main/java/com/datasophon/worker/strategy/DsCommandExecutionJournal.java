@@ -35,6 +35,9 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.concurrent.Callable;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Predicate;
 
 import cn.hutool.crypto.SecureUtil;
@@ -46,6 +49,8 @@ public final class DsCommandExecutionJournal {
             super(message);
         }
     }
+
+    private static final ConcurrentHashMap<Path, ReentrantLock> CONTROL_LOCKS = new ConcurrentHashMap<>();
 
     private final Path root;
 
@@ -96,7 +101,8 @@ public final class DsCommandExecutionJournal {
             if (exitConfirmed.test(result)) {
                 withControlLock(directory, () -> {
                     bind(directory, identity);
-                    Files.delete(directory.resolve("active"));
+                    Files.deleteIfExists(directory.resolve("active"));
+                    forceDirectory(directory);
                     return null;
                 });
             }
@@ -169,11 +175,38 @@ public final class DsCommandExecutionJournal {
     }
 
     private static <T> T withControlLock(Path directory, Callable<T> action) throws Exception {
-        try (FileChannel channel = lockChannel(directory.resolve("control.lock")); FileLock lock = tryLock(channel)) {
-            if (lock == null) {
-                throw new IOException("DS command journal is busy; retry readback");
+        Path key = directory.toAbsolutePath().normalize();
+        ReentrantLock mutex = CONTROL_LOCKS.computeIfAbsent(key, ignored -> new ReentrantLock());
+        boolean locked;
+        try {
+            locked = mutex.tryLock(5, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw e;
+        }
+        if (!locked) {
+            throw new IOException("DS command journal is busy; retry readback");
+        }
+        try {
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            while (true) {
+                try (FileChannel channel = lockChannel(directory.resolve("control.lock")); FileLock lock = tryLock(channel)) {
+                    if (lock != null) {
+                        return action.call();
+                    }
+                }
+                if (System.nanoTime() >= deadline) {
+                    throw new IOException("DS command journal is busy; retry readback");
+                }
+                try {
+                    Thread.sleep(10L);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw e;
+                }
             }
-            return action.call();
+        } finally {
+            mutex.unlock();
         }
     }
 

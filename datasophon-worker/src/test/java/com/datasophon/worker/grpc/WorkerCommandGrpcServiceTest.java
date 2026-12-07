@@ -611,6 +611,23 @@ class WorkerCommandGrpcServiceTest {
     }
 
     @Test
+    void rejectedSchemaMutationClearsActiveSoRevokeCanProveQuiescence() {
+        DsUpgradeRequest request = commandRequest(DsUpgradeOperation.INITIALIZE_SCHEMA);
+        assertThat(stub.executeDsUpgrade(commandRequest(DsUpgradeOperation.OPEN_COMMAND)).getResult())
+                .isEqualTo(DsUpgradeResult.COMMAND_FENCE_READY);
+        doAnswer(call -> DsUpgradeReply.newBuilder().setUpgradeId("upgrade").setResult(DsUpgradeResult.REJECTED)
+                .setDetail("schema admission rejected").build())
+                .when(schemaMigration).execute(eq(request), any(), any(), any());
+
+        DsUpgradeReply rejected = stub.executeDsUpgrade(request);
+
+        assertThat(rejected.getResult()).isEqualTo(DsUpgradeResult.REJECTED);
+        assertThat(rejected.getDetail()).contains("schema admission rejected");
+        assertThat(stub.executeDsUpgrade(commandRequest(DsUpgradeOperation.REVOKE_COMMAND)).getResult())
+                .isEqualTo(DsUpgradeResult.COMMAND_REVOKED_QUIESCENT);
+    }
+
+    @Test
     void unknownCommandRevocationAndUnenrolledMutationCannotReturnSafetyProof() {
         DsUpgradeReply reply = stub.executeDsUpgrade(commandRequest(DsUpgradeOperation.REVOKE_COMMAND));
         assertThat(reply.getResult()).isEqualTo(DsUpgradeResult.INDETERMINATE);

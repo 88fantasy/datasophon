@@ -38,6 +38,9 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 import java.util.stream.Stream;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 /** Executes DolphinScheduler schema scripts in an isolated session group and cleans up process trees with bounded timeouts. */
 final class DsProcessTreeRunner {
 
@@ -45,10 +48,13 @@ final class DsProcessTreeRunner {
     static final long MIGRATION_TIMEOUT_SECONDS = 180L;
     static final long PROCESS_EXIT_TIMEOUT_SECONDS = 5L;
     static final long FORCE_KILL_TIMEOUT_SECONDS = 30L;
+    static final long OBSERVATION_POLL_MILLIS = 250L;
+
+    private static final Logger logger = LoggerFactory.getLogger(DsProcessTreeRunner.class);
 
     private static final Path DEFAULT_PROC_ROOT = Path.of("/proc");
 
-    private static final String READ_DATASOURCE_ENV = "source /etc/profile >/dev/null 2>&1 || exit $?; "
+    private static final String READ_DATASOURCE_ENV = "source /etc/profile >/dev/null 2>&1 || true; "
             + "unset SPRING_DATASOURCE_URL SPRING_DATASOURCE_USERNAME SPRING_DATASOURCE_PASSWORD JAVA_HOME; "
             + "source \"$1\" >/dev/null 2>&1 || exit $?; "
             + "printf '%s\\0%s\\0%s\\0%s\\0' \"$SPRING_DATASOURCE_URL\" "
@@ -127,13 +133,16 @@ final class DsProcessTreeRunner {
             ProcessHandle handle = process.toHandle();
             processGroupId = process.pid();
             long start = handle.info().startInstant().map(Instant::toEpochMilli).orElse(0L);
-            observer.started(new DsSchemaMigration.ProcessIdentity(process.pid(), start));
+            DsSchemaMigration.ProcessIdentity starter = new DsSchemaMigration.ProcessIdentity(process.pid(), start);
+            observer.started(starter);
             processTree.add(handle);
+            Set<DsSchemaMigration.ProcessIdentity> recorded = new HashSet<>();
+            recorded.add(starter);
             long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(MIGRATION_TIMEOUT_SECONDS);
             while (System.nanoTime() < deadline) {
                 collectProcessGroupMembers(DEFAULT_PROC_ROOT, processGroupId, processTree);
                 collectDescendants(handle, processTree);
-                observer.observed(processIdentities(processTree));
+                publishNewProcessIdentities(recorded, processIdentities(processTree), observer);
                 if (!anyAlive(handle, processTree)) {
                     return new DsSchemaMigration.ScriptOutcome(true, true, process.exitValue());
                 }
@@ -142,9 +151,9 @@ final class DsProcessTreeRunner {
                     return new DsSchemaMigration.ScriptOutcome(true, exited, -1);
                 }
                 if (handle.isAlive()) {
-                    process.waitFor(100L, TimeUnit.MILLISECONDS);
+                    process.waitFor(OBSERVATION_POLL_MILLIS, TimeUnit.MILLISECONDS);
                 } else {
-                    Thread.sleep(100L);
+                    Thread.sleep(OBSERVATION_POLL_MILLIS);
                 }
             }
             boolean exited = terminateProcessTree(process, processGroupId, processTree, observer);
@@ -188,7 +197,7 @@ final class DsProcessTreeRunner {
                 return "Linux".equalsIgnoreCase(System.getProperty("os.name"));
             }
             try {
-                return !processGroupMembers(DEFAULT_PROC_ROOT, receipt.pid()).isEmpty();
+                return recordedProcessGroupStillAlive(processGroupMembers(DEFAULT_PROC_ROOT, receipt.pid()), receipt);
             } catch (IOException e) {
                 return true;
             }
@@ -293,6 +302,50 @@ final class DsProcessTreeRunner {
                 root.destroyForcibly();
             }
             sleepQuietly(Math.min(250L, Math.max(25L, forceMillis / 4)));
+        }
+        return false;
+    }
+
+    static void publishNewProcessIdentities(Set<DsSchemaMigration.ProcessIdentity> recorded,
+                                            Set<DsSchemaMigration.ProcessIdentity> current,
+                                            DsSchemaMigration.ProcessObserver observer) {
+        boolean unseen = false;
+        for (DsSchemaMigration.ProcessIdentity identity : current) {
+            if (!recorded.contains(identity)) {
+                unseen = true;
+                break;
+            }
+        }
+        if (!unseen) {
+            return;
+        }
+        try {
+            observer.observed(current);
+            recorded.addAll(current);
+        } catch (Exception e) {
+            logger.warn("DolphinScheduler schema process observation failed ({})", e.getClass().getSimpleName());
+            observer.observationFailed();
+        }
+    }
+
+    static boolean recordedProcessGroupStillAlive(Set<DsSchemaMigration.ProcessIdentity> members,
+                                                  DsSchemaReceiptStore.Receipt receipt) {
+        for (DsSchemaMigration.ProcessIdentity member : members) {
+            long expectedStart = receipt.processStartEpochMillis();
+            boolean samePid = member.pid() == receipt.pid();
+            for (DsSchemaMigration.ProcessIdentity recorded : receipt.processes()) {
+                if (recorded.pid() == member.pid()) {
+                    samePid = true;
+                    expectedStart = recorded.startEpochMillis();
+                    break;
+                }
+            }
+            if (!samePid) {
+                continue;
+            }
+            if (expectedStart <= 0 || member.startEpochMillis() <= 0 || member.startEpochMillis() == expectedStart) {
+                return true;
+            }
         }
         return false;
     }

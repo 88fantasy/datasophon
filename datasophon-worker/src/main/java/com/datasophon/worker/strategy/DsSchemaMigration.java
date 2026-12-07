@@ -475,6 +475,11 @@ public final class DsSchemaMigration {
                                     }
                                 }
                             }
+
+                            @Override
+                            public void observationFailed() {
+                                receiptUpdateFailed.set(true);
+                            }
                         });
                     } catch (Exception e) {
                         DsSchemaReceiptStore.Receipt current = receiptStore.read(spec.upgradeId());
@@ -511,6 +516,7 @@ public final class DsSchemaMigration {
                     receiptStore.write(current);
                     if (receiptUpdateFailed.get()) {
                         receiptStore.write(current.withState("INDETERMINATE", true));
+                        onFailedMigrationExit.run();
                         return reply(spec.upgradeId(), DsUpgradeResult.INDETERMINATE, null, fingerprint,
                                 spec.packageSha256(), "schema script exited but its process tree receipt was incomplete");
                     }
@@ -524,6 +530,7 @@ public final class DsSchemaMigration {
                         DsMySqlLockSession.requireLockHeld(connection, DsMySqlLockSession.lockName(fingerprint));
                     } catch (SQLException e) {
                         receiptStore.write(current.withState("INDETERMINATE", true));
+                        onFailedMigrationExit.run();
                         return reply(spec.upgradeId(), DsUpgradeResult.INDETERMINATE, null, fingerprint,
                                 spec.packageSha256(), "schema lock ownership could not be confirmed after the official script");
                     }
@@ -533,11 +540,13 @@ public final class DsSchemaMigration {
                         after = DsMySqlLockSession.inspectSupportedDatabase(connection);
                     } catch (Exception e) {
                         receiptStore.write(current.withState("INDETERMINATE", true));
+                        onFailedMigrationExit.run();
                         return reply(spec.upgradeId(), DsUpgradeResult.INDETERMINATE, null, fingerprint,
                                 spec.packageSha256(), "schema script completed but database verification failed");
                     }
                     if (!after.known() || after.empty() || !sameVersion(after.version(), spec.targetVersion())) {
                         receiptStore.write(current.withState("INDETERMINATE", true));
+                        onFailedMigrationExit.run();
                         return reply(spec.upgradeId(), DsUpgradeResult.INDETERMINATE, after.version(), fingerprint,
                                 spec.packageSha256(), "schema script completed but target schema was not verified: "
                                         + after.detail());
@@ -958,6 +967,9 @@ public final class DsSchemaMigration {
         void started(ProcessIdentity process) throws Exception;
 
         default void observed(Set<ProcessIdentity> processes) throws Exception {
+        }
+
+        default void observationFailed() {
         }
     }
 

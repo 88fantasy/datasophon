@@ -25,8 +25,11 @@ package com.datasophon.worker.strategy;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.nio.channels.FileChannel;
+import java.nio.channels.FileLock;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -147,5 +150,77 @@ class DsCommandExecutionJournalTest {
         Path link = root.resolve("symlink");
         Files.createSymbolicLink(link, root.resolve("journal"));
         assertThatThrownBy(() -> new DsCommandExecutionJournal(link).revokeAndVerify(id)).isInstanceOf(Exception.class);
+    }
+
+    @Test
+    void confirmedExitClearsActiveAfterTransientControlLockContention() throws Exception {
+        Path journalRoot = root.resolve("contention");
+        DsCommandExecutionJournal journal = new DsCommandExecutionJournal(journalRoot);
+        journal.open(id);
+        Path commandDirectory;
+        try (var dirs = Files.list(journalRoot)) {
+            commandDirectory = dirs.filter(Files::isDirectory).findFirst().orElseThrow();
+        }
+        CountDownLatch actionEntered = new CountDownLatch(1);
+        CountDownLatch lockHeld = new CountDownLatch(1);
+        AtomicBoolean release = new AtomicBoolean();
+        Thread holder = new Thread(() -> {
+            try {
+                if (!actionEntered.await(3, TimeUnit.SECONDS)) {
+                    return;
+                }
+                try (
+                        FileChannel channel = FileChannel.open(commandDirectory.resolve("control.lock"),
+                                StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+                        FileLock lock = channel.lock()) {
+                    lockHeld.countDown();
+                    while (!release.get() && lock.isValid()) {
+                        Thread.sleep(10L);
+                    }
+                }
+            } catch (Exception e) {
+                throw new RuntimeException(e);
+            }
+        });
+        holder.start();
+        try {
+            assertThat(journal.execute(id, () -> {
+                actionEntered.countDown();
+                assertThat(lockHeld.await(3, TimeUnit.SECONDS)).isTrue();
+                Thread.startVirtualThread(() -> {
+                    try {
+                        Thread.sleep(200L);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                    release.set(true);
+                });
+                return true;
+            }, Boolean.TRUE::equals)).isTrue();
+        } finally {
+            release.set(true);
+            holder.join(3000L);
+        }
+        assertThat(Files.exists(commandDirectory.resolve("active"))).isFalse();
+    }
+
+    @Test
+    void confirmedExitToleratesActiveMarkerAlreadyRemoved() throws Exception {
+        Path journalRoot = root.resolve("missing-active");
+        DsCommandExecutionJournal journal = new DsCommandExecutionJournal(journalRoot);
+        journal.open(id);
+        Path commandDirectory;
+        try (var dirs = Files.list(journalRoot)) {
+            commandDirectory = dirs.filter(Files::isDirectory).findFirst().orElseThrow();
+        }
+        assertThat(journal.execute(id, () -> true, value -> {
+            try {
+                Files.deleteIfExists(commandDirectory.resolve("active"));
+            } catch (Exception e) {
+                throw new RuntimeException(e);
+            }
+            return true;
+        })).isTrue();
+        assertThat(Files.exists(commandDirectory.resolve("active"))).isFalse();
     }
 }

@@ -45,6 +45,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -296,14 +297,21 @@ public class ConfigureServiceHandler {
                 }
         }
         logger.info("config {} set value to {}", config.getName(),
-                "password".equals(config.getType())
-                        || "s3AccessKey".equals(config.getName()) || "s3SecretKey".equals(config.getName())
-                                ? "<redacted>"
-                                : config.getValue());
+                redactConfigValue(config) ? "<redacted>" : config.getValue());
         if (!"map".equals(config.getConfigType())) {
             String refName = StrUtil.isBlank(config.getKey()) ? config.getName() : config.getKey();
             logger.warn("配置项{}的configType不是‘map’，在模板中，需要通过key值为: itemList[$index].{} 使用", config.getName(), refName);
         }
+    }
+
+    private static boolean redactConfigValue(ServiceConfig config) {
+        if ("password".equals(config.getType())) {
+            return true;
+        }
+        String name = config.getName() == null ? "" : config.getName().toLowerCase(Locale.ROOT);
+        return name.contains("password") || name.contains("passwd") || name.contains("secret")
+                || name.contains("token") || name.contains("accesskey") || name.contains("access.key")
+                || name.contains("privatekey");
     }
 
     private void createPath(ServiceConfig config, RunAs runAs) {
