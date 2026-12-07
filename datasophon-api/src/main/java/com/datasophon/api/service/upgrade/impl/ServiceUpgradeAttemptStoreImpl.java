@@ -35,6 +35,7 @@ import com.datasophon.dao.entity.ClusterServiceInstanceEntity;
 import com.datasophon.dao.entity.ClusterServiceInstanceRoleGroup;
 import com.datasophon.dao.entity.ClusterServiceRoleGroupConfig;
 import com.datasophon.dao.entity.ClusterServiceRoleInstanceEntity;
+import com.datasophon.dao.entity.DsUpgradeAttemptEntity;
 import com.datasophon.dao.entity.FrameServiceEntity;
 import com.datasophon.dao.entity.ServiceUpgradeAttemptEntity;
 import com.datasophon.dao.entity.cmd.ClusterServiceCommandEntity;
@@ -49,6 +50,7 @@ import com.datasophon.dao.mapper.ClusterServiceInstanceMapper;
 import com.datasophon.dao.mapper.ClusterServiceInstanceRoleGroupMapper;
 import com.datasophon.dao.mapper.ClusterServiceRoleGroupConfigMapper;
 import com.datasophon.dao.mapper.ClusterServiceRoleInstanceMapper;
+import com.datasophon.dao.mapper.DsUpgradeAttemptMapper;
 import com.datasophon.dao.mapper.FrameServiceMapper;
 import com.datasophon.dao.mapper.ServiceUpgradeAttemptMapper;
 import com.datasophon.dao.mapper.cmd.ClusterServiceCommandHostCommandMapper;
@@ -69,6 +71,7 @@ import java.sql.SQLException;
 import java.util.Date;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -91,6 +94,7 @@ import org.springframework.transaction.annotation.Transactional;
 import com.alibaba.druid.pool.DruidDataSource;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.fasterxml.jackson.core.type.TypeReference;
 
@@ -126,6 +130,10 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
 
     @Autowired
     private ClusterServiceInstanceRoleGroupMapper roleGroupMapper;
+
+    /** Optional so fixtures that never migrated the legacy DS table can construct the store. */
+    @Autowired(required = false)
+    private DsUpgradeAttemptMapper legacyDsUpgradeAttemptMapper;
 
     @Autowired
     private ClusterServiceRoleGroupConfigMapper roleGroupConfigMapper;
@@ -264,6 +272,46 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
     @Override
     public ServiceUpgradeAttemptEntity findActive(Integer serviceInstanceId) {
         return lambdaQuery().eq(ServiceUpgradeAttemptEntity::getActiveServiceInstanceId, serviceInstanceId).one();
+    }
+
+    @Override
+    public Set<Integer> findActiveServiceInstanceIds() {
+        Set<Integer> ids = new LinkedHashSet<>();
+        List<ServiceUpgradeAttemptEntity> rows = getBaseMapper().selectList(
+                Wrappers.<ServiceUpgradeAttemptEntity>lambdaQuery()
+                        .select(ServiceUpgradeAttemptEntity::getActiveServiceInstanceId)
+                        .isNotNull(ServiceUpgradeAttemptEntity::getActiveServiceInstanceId));
+        if (rows != null) {
+            for (ServiceUpgradeAttemptEntity row : rows) {
+                if (row != null && row.getActiveServiceInstanceId() != null) {
+                    ids.add(row.getActiveServiceInstanceId());
+                }
+            }
+        }
+        if (legacyDsUpgradeAttemptMapper != null) {
+            List<DsUpgradeAttemptEntity> legacyRows = legacyDsUpgradeAttemptMapper.selectList(
+                    Wrappers.<DsUpgradeAttemptEntity>lambdaQuery()
+                            .select(DsUpgradeAttemptEntity::getActiveServiceInstanceId)
+                            .isNotNull(DsUpgradeAttemptEntity::getActiveServiceInstanceId));
+            if (legacyRows != null) {
+                for (DsUpgradeAttemptEntity row : legacyRows) {
+                    if (row != null && row.getActiveServiceInstanceId() != null) {
+                        ids.add(row.getActiveServiceInstanceId());
+                    }
+                }
+            }
+        }
+        return Set.copyOf(ids);
+    }
+
+    @Override
+    public boolean hasLegacyActiveAttempt(Integer serviceInstanceId) {
+        if (serviceInstanceId == null || legacyDsUpgradeAttemptMapper == null) {
+            return false;
+        }
+        Long count = legacyDsUpgradeAttemptMapper.selectCount(Wrappers.<DsUpgradeAttemptEntity>lambdaQuery()
+                .eq(DsUpgradeAttemptEntity::getActiveServiceInstanceId, serviceInstanceId));
+        return count != null && count > 0;
     }
 
     @Override

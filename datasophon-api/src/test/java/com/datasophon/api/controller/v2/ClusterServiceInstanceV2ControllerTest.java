@@ -30,6 +30,7 @@ import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -37,16 +38,20 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.datasophon.api.dto.ApiResponse;
 import com.datasophon.api.dto.v2.ServiceInstanceResponse;
 import com.datasophon.api.dto.v2.ServiceInstanceResponse.DsUpgradeSummary;
+import com.datasophon.api.security.ImportedReadOnly;
 import com.datasophon.api.service.ClusterInfoService;
+import com.datasophon.api.service.ClusterRoleUserService;
 import com.datasophon.api.service.ClusterServiceInstanceService;
 import com.datasophon.api.service.FrameServiceService;
 import com.datasophon.api.service.impl.ClusterServiceInstanceServiceImpl;
 import com.datasophon.api.service.upgrade.ServiceUpgradeAttemptStore;
+import com.datasophon.common.Constants;
 import com.datasophon.common.utils.Result;
 import com.datasophon.dao.entity.ClusterInfoEntity;
 import com.datasophon.dao.entity.ClusterServiceInstanceEntity;
 import com.datasophon.dao.entity.FrameServiceEntity;
 import com.datasophon.dao.entity.ServiceUpgradeAttemptEntity;
+import com.datasophon.dao.entity.UserInfoEntity;
 import com.datasophon.dao.entity.cmd.ClusterServiceCommandEntity;
 import com.datasophon.dao.enums.ClusterArchType;
 import com.datasophon.dao.enums.ServiceState;
@@ -67,6 +72,7 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 class ClusterServiceInstanceV2ControllerTest {
 
     private final ClusterServiceInstanceService service = mock(ClusterServiceInstanceService.class);
+    private final ClusterRoleUserService managers = mock(ClusterRoleUserService.class);
     private final ClusterServiceInstanceV2Controller controller = new ClusterServiceInstanceV2Controller();
 
     private final FrameServiceService frames = mock(FrameServiceService.class);
@@ -77,6 +83,7 @@ class ClusterServiceInstanceV2ControllerTest {
 
     ClusterServiceInstanceV2ControllerTest() {
         ReflectionTestUtils.setField(controller, "clusterServiceInstanceService", service);
+        ReflectionTestUtils.setField(controller, "clusterRoleUserService", managers);
         ReflectionTestUtils.setField(serviceImpl, "frameServiceService", frames);
         ReflectionTestUtils.setField(serviceImpl, "serviceUpgradeAttempts", attempts);
         ReflectionTestUtils.setField(serviceImpl, "commandMapper", commands);
@@ -94,15 +101,15 @@ class ClusterServiceInstanceV2ControllerTest {
         when(service.infoResponse(6, 17)).thenReturn(null);
 
         var mvc = MockMvcBuilders.standaloneSetup(controller).build();
-        mvc.perform(get("/v2/cluster/5/service/instance/list"))
+        mvc.perform(get("/v2/cluster/5/service/instance/list").requestAttr(Constants.SESSION_USER, admin()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data[0].registeredProgramVersion").value("3.4.1"))
                 .andExpect(jsonPath("$.data[0].latestAvailableVersion").value("3.4.3"))
                 .andExpect(jsonPath("$.data[0].upgradeAvailable").value(true));
-        mvc.perform(get("/v2/cluster/5/service/instance/17"))
+        mvc.perform(get("/v2/cluster/5/service/instance/17").requestAttr(Constants.SESSION_USER, admin()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.registeredProgramVersion").value("3.4.1"));
-        assertThat(controller.info(6, 17).getErrorCode()).isEqualTo(404);
+        assertThat(controller.info(6, 17, admin()).getErrorCode()).isEqualTo(404);
     }
 
     @Test
@@ -112,7 +119,7 @@ class ClusterServiceInstanceV2ControllerTest {
         entity.setClusterId(2);
         when(service.getById(9)).thenReturn(entity);
 
-        ApiResponse<Void> response = controller.delete(1, 9);
+        ApiResponse<Void> response = controller.delete(1, 9, admin());
 
         assertThat(response.isSuccess()).isFalse();
         assertThat(response.getErrorCode()).isEqualTo(404);
@@ -127,7 +134,7 @@ class ClusterServiceInstanceV2ControllerTest {
         when(service.getById(9)).thenReturn(entity);
         when(service.delServiceInstance(9)).thenReturn(Result.success());
 
-        ApiResponse<Void> response = controller.delete(1, 9);
+        ApiResponse<Void> response = controller.delete(1, 9, admin());
 
         assertThat(response.isSuccess()).isTrue();
         verify(service).delServiceInstance(9);
@@ -242,12 +249,74 @@ class ClusterServiceInstanceV2ControllerTest {
         assertThat(result.get(2).getRegisteredProgramVersion()).isNull();
     }
 
+    @Test
+    void anonymousListIsForbidden() throws Exception {
+        when(service.listResponses(5)).thenReturn(List.of());
+        MockMvcBuilders.standaloneSetup(controller).build()
+                .perform(get("/v2/cluster/5/service/instance/list"))
+                .andExpect(status().isForbidden());
+        verifyNoInteractions(service);
+    }
+
+    @Test
+    void deleteDeclaresImportedReadOnly() throws Exception {
+        ImportedReadOnly annotation = ClusterServiceInstanceV2Controller.class
+                .getMethod("delete", Integer.class, Integer.class, UserInfoEntity.class)
+                .getAnnotation(ImportedReadOnly.class);
+        assertThat(annotation).isNotNull();
+        assertThat(annotation.value()).isEqualTo("删除集群服务实例");
+    }
+
+    @Test
+    void clusterManagerCanListAndStrangerIsForbidden() throws Exception {
+        when(service.listResponses(5)).thenReturn(List.of());
+        when(managers.isClusterManager(7, "5")).thenReturn(true);
+        when(managers.isClusterManager(8, "5")).thenReturn(false);
+        var mvc = MockMvcBuilders.standaloneSetup(controller).build();
+
+        mvc.perform(get("/v2/cluster/5/service/instance/list").requestAttr(Constants.SESSION_USER, user(7)))
+                .andExpect(status().isOk());
+        mvc.perform(get("/v2/cluster/5/service/instance/list").requestAttr(Constants.SESSION_USER, user(8)))
+                .andExpect(status().isForbidden());
+
+        verify(service).listResponses(5);
+    }
+
+    @Test
+    void strangerCannotDeleteEvenWhenTheInstanceExists() throws Exception {
+        when(managers.isClusterManager(8, "1")).thenReturn(false);
+        MockMvcBuilders.standaloneSetup(controller).build()
+                .perform(delete("/v2/cluster/1/service/instance/9").requestAttr(Constants.SESSION_USER, user(8)))
+                .andExpect(status().isForbidden());
+        verify(service, never()).getById(9);
+        verify(service, never()).delServiceInstance(9);
+    }
+
+    @Test
+    void anonymousDeleteIsForbidden() throws Exception {
+        MockMvcBuilders.standaloneSetup(controller).build()
+                .perform(delete("/v2/cluster/1/service/instance/9"))
+                .andExpect(status().isForbidden());
+        verify(service, never()).delServiceInstance(9);
+    }
+
     private static ClusterServiceCommandEntity completion(int id, int type, long time) {
         var command = new ClusterServiceCommandEntity();
         command.setServiceInstanceId(id);
         command.setCommandType(type);
         command.setEndTime(new Date(time));
         return command;
+    }
+
+    private static UserInfoEntity admin() {
+        return user(1);
+    }
+
+    private static UserInfoEntity user(int id) {
+        UserInfoEntity user = new UserInfoEntity();
+        user.setId(id);
+        user.setUsername("user-" + id);
+        return user;
     }
 
     private static ClusterServiceInstanceEntity instance(int id, String name, int frameId) {

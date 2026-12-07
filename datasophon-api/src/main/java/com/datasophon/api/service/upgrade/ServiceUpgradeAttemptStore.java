@@ -102,6 +102,17 @@ public interface ServiceUpgradeAttemptStore extends IService<ServiceUpgradeAttem
 
     ServiceUpgradeAttemptEntity findActive(Integer serviceInstanceId);
 
+    /**
+     * Active service instance ids from the current attempt table and, when present, the legacy DS table.
+     */
+    Set<Integer> findActiveServiceInstanceIds();
+
+    /**
+     * Whether the legacy DS attempt table still holds an active row for the instance.
+     * Missing mapper (test fixtures and fresh installs) is treated as no legacy attempt.
+     */
+    boolean hasLegacyActiveAttempt(Integer serviceInstanceId);
+
     ServiceUpgradeAttemptEntity findByUpgradeId(String upgradeId);
 
     ServiceUpgradeAttemptEntity findByCommandId(String commandId);

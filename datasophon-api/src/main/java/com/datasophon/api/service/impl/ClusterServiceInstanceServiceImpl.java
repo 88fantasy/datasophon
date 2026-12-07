@@ -24,6 +24,7 @@ package com.datasophon.api.service.impl;
 
 import com.datasophon.api.dto.v2.ServiceInstanceResponse;
 import com.datasophon.api.enums.Status;
+import com.datasophon.api.exceptions.BusinessException;
 import com.datasophon.api.load.Application;
 import com.datasophon.api.load.GlobalVariables;
 import com.datasophon.api.service.ClusterInfoService;
@@ -52,6 +53,7 @@ import com.datasophon.dao.entity.ClusterServiceInstanceRoleGroup;
 import com.datasophon.dao.entity.ClusterServiceRoleGroupConfig;
 import com.datasophon.dao.entity.ClusterServiceRoleInstanceEntity;
 import com.datasophon.dao.entity.ClusterVariable;
+import com.datasophon.dao.entity.DsUpgradeAttemptEntity;
 import com.datasophon.dao.entity.FrameServiceEntity;
 import com.datasophon.dao.entity.FrameServiceRoleEntity;
 import com.datasophon.dao.entity.ServiceUpgradeAttemptEntity;
@@ -63,6 +65,8 @@ import com.datasophon.dao.enums.ServiceState;
 import com.datasophon.dao.mapper.ClusterAlertHistoryMapper;
 import com.datasophon.dao.mapper.ClusterServiceInstanceMapper;
 import com.datasophon.dao.mapper.ClusterServiceRoleInstanceMapper;
+import com.datasophon.dao.mapper.DsUpgradeAttemptMapper;
+import com.datasophon.dao.mapper.ServiceUpgradeAttemptMapper;
 import com.datasophon.dao.mapper.cmd.ClusterServiceCommandMapper;
 
 import java.util.Date;
@@ -129,6 +133,12 @@ public class ClusterServiceInstanceServiceImpl extends ServiceImpl<ClusterServic
 
     @Autowired
     private ClusterInfoService clusterInfoService;
+
+    @Autowired(required = false)
+    private ServiceUpgradeAttemptMapper serviceUpgradeAttemptMapper;
+
+    @Autowired(required = false)
+    private DsUpgradeAttemptMapper legacyDsUpgradeAttemptMapper;
 
     @Override
     public ClusterServiceInstanceEntity getServiceInstanceByClusterIdAndServiceName(Integer clusterId,
@@ -436,10 +446,18 @@ public class ClusterServiceInstanceServiceImpl extends ServiceImpl<ClusterServic
         if (!roleInstanceList.isEmpty()) {
             List<String> roleInsIds =
                     roleInstanceList.stream().map(e -> e.getId().toString()).toList();
-            Application.getBean(ClusterServiceRoleInstanceService.class).deleteServiceRole(roleInsIds);
+            Result roleDelete = Application.getBean(ClusterServiceRoleInstanceService.class).deleteServiceRole(roleInsIds);
+            if (roleDelete == null || !roleDelete.isSuccess()) {
+                throw new BusinessException(roleDelete == null
+                        ? "删除服务角色失败"
+                        : String.valueOf(roleDelete.get(Constants.MSG)));
+            }
         }
         // del web uis
         webuisService.removeByServiceInsId(serviceInstanceId);
+
+        // Terminal rows only. An active pointer is rejected earlier by the mutation guard.
+        deleteTerminalUpgradeAttempts(serviceInstanceId);
 
         // del service instance
         this.removeById(serviceInstanceId);
@@ -466,6 +484,19 @@ public class ClusterServiceInstanceServiceImpl extends ServiceImpl<ClusterServic
         List<ClusterServiceRoleInstanceEntity> list =
                 roleInstanceMapper.getRunningServiceRoleInstanceListByServiceId(serviceInstanceId);
         return !list.isEmpty();
+    }
+
+    private void deleteTerminalUpgradeAttempts(Integer serviceInstanceId) {
+        if (serviceUpgradeAttemptMapper != null) {
+            serviceUpgradeAttemptMapper.delete(Wrappers.<ServiceUpgradeAttemptEntity>lambdaQuery()
+                    .eq(ServiceUpgradeAttemptEntity::getServiceInstanceId, serviceInstanceId)
+                    .isNull(ServiceUpgradeAttemptEntity::getActiveServiceInstanceId));
+        }
+        if (legacyDsUpgradeAttemptMapper != null) {
+            legacyDsUpgradeAttemptMapper.delete(Wrappers.<DsUpgradeAttemptEntity>lambdaQuery()
+                    .eq(DsUpgradeAttemptEntity::getServiceInstanceId, serviceInstanceId)
+                    .isNull(DsUpgradeAttemptEntity::getActiveServiceInstanceId));
+        }
     }
 
 }

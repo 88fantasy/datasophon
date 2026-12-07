@@ -89,14 +89,7 @@ public class ServiceRoleStatusCheckService {
         if (roleInstanceEntity == null || roleInstanceEntity.getServiceId() == null) {
             return;
         }
-        ServiceUpgradeAttemptEntity active = upgradeAttemptStore.findActive(roleInstanceEntity.getServiceId());
-        if (active != null) {
-            logger.info(
-                    "服务 {} 实例 {} 存在活动升级尝试 {}，阶段 {}，周期巡检交由升级生命周期负责",
-                    roleInstanceEntity.getServiceName(),
-                    roleInstanceEntity.getServiceId(),
-                    active.getUpgradeId(),
-                    active.getPhase());
+        if (inspectionOwnedByUpgrade(roleInstanceEntity)) {
             return;
         }
         ClusterServiceInstanceEntity instance = serviceInstanceService.getById(roleInstanceEntity.getServiceId());
@@ -120,14 +113,43 @@ public class ServiceRoleStatusCheckService {
         try {
             ExecResult execResult = workerCommandClient.executeCmd(
                     roleInstanceEntity.getHostname(), commandList, STATUS_CHECK_DEADLINE_SECONDS);
+            if (inspectionOwnedByUpgrade(roleInstanceEntity)) {
+                return;
+            }
             if (execResult != null && execResult.getExecResult()) {
                 recoverAlert(roleInstanceEntity);
             } else {
                 saveAlert(roleInstanceEntity, roleInstanceEntity.getServiceRoleName() + " Survive");
             }
         } catch (Exception e) {
-            saveAlert(roleInstanceEntity, roleInstanceEntity.getServiceRoleName() + " Survive");
+            if (!inspectionOwnedByUpgrade(roleInstanceEntity)) {
+                saveAlert(roleInstanceEntity, roleInstanceEntity.getServiceRoleName() + " Survive");
+            }
         }
+    }
+
+    /**
+     * An upgrade can start during the 30s worker probe. Re-check both attempt tables before writing.
+     */
+    private boolean inspectionOwnedByUpgrade(ClusterServiceRoleInstanceEntity roleInstanceEntity) {
+        ServiceUpgradeAttemptEntity active = upgradeAttemptStore.findActive(roleInstanceEntity.getServiceId());
+        if (active != null) {
+            logger.debug(
+                    "服务 {} 实例 {} 存在活动升级尝试 {}，阶段 {}，周期巡检交由升级生命周期负责",
+                    roleInstanceEntity.getServiceName(),
+                    roleInstanceEntity.getServiceId(),
+                    active.getUpgradeId(),
+                    active.getPhase());
+            return true;
+        }
+        if (upgradeAttemptStore.hasLegacyActiveAttempt(roleInstanceEntity.getServiceId())) {
+            logger.debug(
+                    "服务 {} 实例 {} 存在旧表活动升级尝试，周期巡检交由升级生命周期负责",
+                    roleInstanceEntity.getServiceName(),
+                    roleInstanceEntity.getServiceId());
+            return true;
+        }
+        return false;
     }
 
     private void recoverAlert(ClusterServiceRoleInstanceEntity roleInstanceEntity) {
@@ -142,6 +164,7 @@ public class ServiceRoleStatusCheckService {
         }
         if (roleInstanceEntity.getServiceRoleState() != ServiceRoleState.RUNNING) {
             roleInstanceEntity.setServiceRoleState(ServiceRoleState.RUNNING);
+            roleInstanceEntity.setServiceRoleStateCode(ServiceRoleState.RUNNING.getValue());
             roleInstanceService.updateById(roleInstanceEntity);
         }
     }
@@ -176,6 +199,7 @@ public class ServiceRoleStatusCheckService {
         }
         if (roleInstanceEntity.getServiceRoleState() != ServiceRoleState.STOP) {
             roleInstanceEntity.setServiceRoleState(ServiceRoleState.STOP);
+            roleInstanceEntity.setServiceRoleStateCode(ServiceRoleState.STOP.getValue());
             roleInstanceService.updateById(roleInstanceEntity);
         }
         if (serviceInstanceEntity != null && serviceInstanceEntity.getServiceState() != ServiceState.EXISTS_EXCEPTION) {
