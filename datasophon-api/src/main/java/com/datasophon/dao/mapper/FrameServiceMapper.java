@@ -25,7 +25,6 @@ package com.datasophon.dao.mapper;
 import com.datasophon.common.utils.SemanticVersionUtils;
 import com.datasophon.dao.entity.FrameServiceEntity;
 
-import org.apache.hadoop.util.VersionUtil;
 import org.apache.ibatis.annotations.Mapper;
 
 import java.io.Serializable;
@@ -62,9 +61,6 @@ public interface FrameServiceMapper extends BaseMapper<FrameServiceEntity> {
     }
 
     static int compareVersions(String left, String right) {
-        if (SemanticVersionUtils.isValid(left) && SemanticVersionUtils.isValid(right)) {
-            return SemanticVersionUtils.compare(left, right);
-        }
-        return VersionUtil.compareVersions(left, right);
+        return SemanticVersionUtils.compareWithFallback(left, right);
     }
 }

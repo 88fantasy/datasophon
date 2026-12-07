@@ -24,6 +24,7 @@ package com.datasophon.common.utils;
 
 import org.apache.commons.lang3.StringUtils;
 
+import java.math.BigInteger;
 import java.util.regex.Pattern;
 
 /** Shared three-part semantic version parser and comparator (rejects leading zeros). */
@@ -90,5 +91,96 @@ public final class SemanticVersionUtils {
             return false;
         }
         return true;
+    }
+
+    /**
+     * Null is smaller than any version. Two strict three-part versions use {@link #compare}.
+     * Anything else is compared by numeric body, then release-over-prerelease.
+     */
+    public static int compareWithFallback(String left, String right) {
+        boolean leftBlank = StringUtils.isBlank(left);
+        boolean rightBlank = StringUtils.isBlank(right);
+        if (leftBlank && rightBlank) {
+            return 0;
+        }
+        if (leftBlank) {
+            return -1;
+        }
+        if (rightBlank) {
+            return 1;
+        }
+        if (isValid(left) && isValid(right)) {
+            return compare(left, right);
+        }
+        return compareLoose(left.trim(), right.trim());
+    }
+
+    private static int compareLoose(String left, String right) {
+        String[] leftParts = splitPrerelease(left);
+        String[] rightParts = splitPrerelease(right);
+        int body = compareIdentifiers(leftParts[0].split("\\.", -1), rightParts[0].split("\\.", -1), true);
+        if (body != 0) {
+            return body;
+        }
+        if (leftParts[1] == null && rightParts[1] == null) {
+            return 0;
+        }
+        if (leftParts[1] == null) {
+            return 1;
+        }
+        if (rightParts[1] == null) {
+            return -1;
+        }
+        return compareIdentifiers(leftParts[1].split("\\.", -1), rightParts[1].split("\\.", -1), false);
+    }
+
+    private static String[] splitPrerelease(String version) {
+        int dash = version.indexOf('-');
+        if (dash < 0) {
+            return new String[]{version, null};
+        }
+        return new String[]{version.substring(0, dash), version.substring(dash + 1)};
+    }
+
+    private static int compareIdentifiers(String[] left, String[] right, boolean missingIsZero) {
+        int max = Math.max(left.length, right.length);
+        for (int i = 0; i < max; i++) {
+            String leftId = i < left.length ? left[i] : null;
+            String rightId = i < right.length ? right[i] : null;
+            if (leftId == null || rightId == null) {
+                if (missingIsZero) {
+                    leftId = leftId == null ? "0" : leftId;
+                    rightId = rightId == null ? "0" : rightId;
+                } else if (leftId == null) {
+                    return -1;
+                } else {
+                    return 1;
+                }
+            }
+            int compared = compareIdentifier(leftId, rightId);
+            if (compared != 0) {
+                return compared;
+            }
+        }
+        return 0;
+    }
+
+    private static int compareIdentifier(String left, String right) {
+        boolean leftNumeric = isDigits(left);
+        boolean rightNumeric = isDigits(right);
+        if (leftNumeric && rightNumeric) {
+            return new BigInteger(left).compareTo(new BigInteger(right));
+        }
+        if (leftNumeric) {
+            return -1;
+        }
+        if (rightNumeric) {
+            return 1;
+        }
+        return left.compareToIgnoreCase(right);
+    }
+
+    private static boolean isDigits(String value) {
+        return !value.isEmpty() && value.chars().allMatch(Character::isDigit);
     }
 }

@@ -33,8 +33,6 @@ import com.datasophon.api.service.frame.ServiceDefinitionResolver;
 import com.datasophon.common.Constants;
 import com.datasophon.common.model.ServiceInfo;
 import com.datasophon.common.model.ServiceRoleInfo;
-import com.datasophon.common.model.ServiceUpgradePolicy;
-import com.datasophon.common.utils.SemanticVersionUtils;
 import com.datasophon.dao.entity.ClusterInfoEntity;
 import com.datasophon.dao.entity.ClusterServiceInstanceEntity;
 import com.datasophon.dao.entity.FrameServiceEntity;
@@ -212,38 +210,8 @@ public class ServiceDefinitionResolverImpl implements ServiceDefinitionResolver 
                 .filter(candidate -> StringUtils.isNotBlank(candidate.getServiceVersion()))
                 .filter(candidate -> FrameServiceMapper.compareVersions(
                         candidate.getServiceVersion(), current.getServiceVersion()) > 0)
-                .filter(candidate -> isCandidateCompatible(current.getServiceVersion(), candidate))
                 .sorted((left, right) -> FrameServiceMapper.compareVersions(
                         left.getServiceVersion(), right.getServiceVersion()))
                 .toList();
-    }
-
-    private boolean isCandidateCompatible(String sourceVersion, FrameServiceEntity candidate) {
-        if (StringUtils.isBlank(candidate.getServiceJson())) {
-            return true;
-        }
-        ServiceInfo info = JSON.parseObject(candidate.getServiceJson(), ServiceInfo.class);
-        if (info == null) {
-            return false;
-        }
-        ServiceUpgradePolicy policy = info.resolveUpgradePolicy();
-        if (policy == null) {
-            return true;
-        }
-        if (!SemanticVersionUtils.isValid(sourceVersion)
-                || !SemanticVersionUtils.isInRange(sourceVersion, policy.getMinSourceVersion(), policy.getMaxSourceVersionExclusive())) {
-            return false;
-        }
-        if (policy.getBlockedSourceRanges() != null) {
-            for (ServiceUpgradePolicy.BlockedSourceRange range : policy.getBlockedSourceRanges()) {
-                if (range != null
-                        && StringUtils.isNotBlank(range.getMinimumInclusive())
-                        && StringUtils.isNotBlank(range.getMaximumExclusive())
-                        && SemanticVersionUtils.isInRange(sourceVersion, range.getMinimumInclusive(), range.getMaximumExclusive())) {
-                    return false;
-                }
-            }
-        }
-        return true;
     }
 }

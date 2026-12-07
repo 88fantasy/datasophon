@@ -356,23 +356,7 @@ public class ClusterServiceInstanceServiceImpl extends ServiceImpl<ClusterServic
     }
 
     private static int compareVersionsSafe(String left, String right) {
-        if (SemanticVersionUtils.isValid(left) && SemanticVersionUtils.isValid(right)) {
-            return SemanticVersionUtils.compare(left, right);
-        }
-        String[] leftParts = left.split("[.-]");
-        String[] rightParts = right.split("[.-]");
-        int max = Math.max(leftParts.length, rightParts.length);
-        for (int i = 0; i < max; i++) {
-            String l = i < leftParts.length ? leftParts[i] : "0";
-            String r = i < rightParts.length ? rightParts[i] : "0";
-            int cmp = (l.matches("\\d+") && r.matches("\\d+"))
-                    ? Integer.compare(Integer.parseInt(l), Integer.parseInt(r))
-                    : l.compareToIgnoreCase(r);
-            if (cmp != 0) {
-                return cmp;
-            }
-        }
-        return 0;
+        return SemanticVersionUtils.compareWithFallback(left, right);
     }
 
     private static void setLatestVersionTime(ServiceInstanceResponse instance, Date time, String type) {

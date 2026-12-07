@@ -162,7 +162,8 @@ class ServiceDefinitionResolverImplTest {
         when(chain.list()).thenReturn(List.of(apisix312Blocked, apisix311, apisix38));
 
         List<FrameServiceEntity> candidates = resolver.resolveUpgradeCandidates(1, 55);
-        assertThat(candidates).extracting(FrameServiceEntity::getServiceVersion).containsExactly("3.11.0");
+        assertThat(candidates).extracting(FrameServiceEntity::getServiceVersion)
+                .containsExactly("3.11.0", "3.12.0");
     }
 
     @Test

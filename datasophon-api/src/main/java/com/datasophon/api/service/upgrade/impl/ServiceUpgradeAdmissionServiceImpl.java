@@ -1369,26 +1369,7 @@ public class ServiceUpgradeAdmissionServiceImpl implements ServiceUpgradeAdmissi
     }
 
     private static int compareVersionsSafe(String left, String right) {
-        if (SemanticVersionUtils.isValid(left) && SemanticVersionUtils.isValid(right)) {
-            return SemanticVersionUtils.compare(left, right);
-        }
-        String[] leftParts = StringUtils.defaultString(left).split("[.-]");
-        String[] rightParts = StringUtils.defaultString(right).split("[.-]");
-        int max = Math.max(leftParts.length, rightParts.length);
-        for (int i = 0; i < max; i++) {
-            String l = i < leftParts.length ? leftParts[i] : "0";
-            String r = i < rightParts.length ? rightParts[i] : "0";
-            int cmp;
-            if (l.matches("\\d+") && r.matches("\\d+")) {
-                cmp = Integer.compare(Integer.parseInt(l), Integer.parseInt(r));
-            } else {
-                cmp = l.compareToIgnoreCase(r);
-            }
-            if (cmp != 0) {
-                return cmp;
-            }
-        }
-        return 0;
+        return SemanticVersionUtils.compareWithFallback(left, right);
     }
 
     /**

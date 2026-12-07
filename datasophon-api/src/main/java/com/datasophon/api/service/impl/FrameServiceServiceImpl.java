@@ -23,6 +23,7 @@
 package com.datasophon.api.service.impl;
 
 import com.datasophon.api.exceptions.BusinessHintException;
+import com.datasophon.api.load.ServiceDefinitionMutex;
 import com.datasophon.api.service.ClusterServiceInstanceService;
 import com.datasophon.api.service.FrameServiceRoleService;
 import com.datasophon.api.service.FrameServiceService;
@@ -34,6 +35,7 @@ import com.datasophon.common.storage.PackageStorage;
 import com.datasophon.common.storage.StorageUtils;
 import com.datasophon.common.storage.vo.ServiceMetaItem;
 import com.datasophon.common.utils.Result;
+import com.datasophon.common.utils.SemanticVersionUtils;
 import com.datasophon.dao.entity.ClusterInfoEntity;
 import com.datasophon.dao.entity.ClusterServiceInstanceEntity;
 import com.datasophon.dao.entity.DsUpgradeAttemptEntity;
@@ -49,7 +51,6 @@ import com.datasophon.dao.mapper.FrameServiceMapper;
 import com.datasophon.dao.mapper.ServiceUpgradeAttemptMapper;
 
 import org.apache.commons.lang3.StringUtils;
-import org.apache.hadoop.util.VersionUtil;
 
 import java.io.FileNotFoundException;
 import java.io.Serializable;
@@ -102,10 +103,10 @@ public class FrameServiceServiceImpl extends ServiceImpl<FrameServiceMapper, Fra
     @Autowired
     private DdlMetaService ddlMetaService;
 
-    @Autowired
+    @Autowired(required = false)
     private DsUpgradeAttemptMapper upgradeAttemptMapper;
 
-    @Autowired(required = false)
+    @Autowired
     private ServiceUpgradeAttemptMapper serviceUpgradeAttemptMapper;
 
     @Override
@@ -129,6 +130,7 @@ public class FrameServiceServiceImpl extends ServiceImpl<FrameServiceMapper, Fra
                 .in(FrameServiceEntity::getServiceName, Arrays.asList("OTELCOLLECTOR"))
                 .orderByAsc(FrameServiceEntity::getServiceName)
                 .list();
+        list = selectableVersions(list, Map.of());
         setInstalled(clusterId, list);
         return list;
     }
@@ -236,7 +238,7 @@ public class FrameServiceServiceImpl extends ServiceImpl<FrameServiceMapper, Fra
         }
         FrameServiceEntity target = services.get(0);
         for (FrameServiceEntity service : services) {
-            if (VersionUtil.compareVersions(service.getServiceVersion(), target.getServiceVersion()) > 0) {
+            if (SemanticVersionUtils.compareWithFallback(service.getServiceVersion(), target.getServiceVersion()) > 0) {
                 target = service;
             }
         }
@@ -267,6 +269,9 @@ public class FrameServiceServiceImpl extends ServiceImpl<FrameServiceMapper, Fra
                 .isEmpty()) {
             return true;
         }
+        if (upgradeAttemptMapper == null) {
+            return false;
+        }
         return !upgradeAttemptMapper.selectList(new LambdaQueryWrapper<DsUpgradeAttemptEntity>()
                 .select(DsUpgradeAttemptEntity::getId)
                 .isNotNull(DsUpgradeAttemptEntity::getActiveServiceInstanceId)
@@ -292,14 +297,58 @@ public class FrameServiceServiceImpl extends ServiceImpl<FrameServiceMapper, Fra
         frameServiceRoleService.lambdaUpdate().eq(FrameServiceRoleEntity::getServiceId, id).remove();
         boolean removed = super.removeById(id);
         if (removed) {
-            // 引用快照在定义行锁内取；Nexus 删除不可回滚，必须等库删除提交后再执行
-            List<FrameServiceEntity> remaining = remainingDefinitions(serviceEntity);
-            runAfterCommit(() -> {
-                cleanupUnusedMeta(serviceEntity, remaining);
-                cleanupUnusedPackages(serviceEntity, remaining);
-            });
+            // 行锁随事务释放后再取 JVM 互斥，并在锁内重查剩余版本。
+            FrameServiceEntity removedEntity = serviceEntity;
+            runAfterCommit(() -> finishRemoval(removedEntity));
         }
         return removed;
+    }
+
+    private void finishRemoval(FrameServiceEntity removedEntity) {
+        ServiceDefinitionMutex.lock(removedEntity.getFrameCode(), removedEntity.getServiceName());
+        try {
+            List<FrameServiceEntity> remaining = remainingDefinitions(removedEntity);
+            cleanupUnusedMeta(removedEntity, remaining);
+            cleanupUnusedPackages(removedEntity, remaining);
+            refreshCachesAfterRemoval(removedEntity, remaining);
+        } finally {
+            ServiceDefinitionMutex.unlock(removedEntity.getFrameCode(), removedEntity.getServiceName());
+        }
+    }
+
+    private void refreshCachesAfterRemoval(FrameServiceEntity removedEntity, List<FrameServiceEntity> remaining) {
+        if (ddlMetaService == null || removedEntity == null) {
+            return;
+        }
+        List<FrameServiceEntity> siblings = remaining.stream()
+                .filter(other -> Objects.equals(removedEntity.getFrameCode(), other.getFrameCode())
+                        && Objects.equals(removedEntity.getServiceName(), other.getServiceName()))
+                .toList();
+        List<ClusterInfoEntity> clusters = List.of();
+        if (clusterInfoMapper != null) {
+            List<ClusterInfoEntity> loaded = clusterInfoMapper.selectList(new QueryWrapper<>());
+            if (loaded != null) {
+                clusters = loaded;
+            }
+        }
+        if (siblings.isEmpty()) {
+            ddlMetaService.clearPhysicalCaches(removedEntity.getFrameCode(), removedEntity.getServiceName(), clusters);
+            return;
+        }
+        if (frameInfoMapper == null) {
+            return;
+        }
+        FrameInfoEntity frameInfo = frameInfoMapper.getFrameInfoByFrameCode(removedEntity.getFrameCode());
+        if (frameInfo == null) {
+            return;
+        }
+        FrameServiceEntity highest = siblings.get(0);
+        for (FrameServiceEntity sibling : siblings) {
+            if (SemanticVersionUtils.compareWithFallback(sibling.getServiceVersion(), highest.getServiceVersion()) > 0) {
+                highest = sibling;
+            }
+        }
+        ddlMetaService.republishPhysicalCaches(clusters, frameInfo, highest);
     }
 
     private List<FrameServiceEntity> remainingDefinitions(FrameServiceEntity removedEntity) {

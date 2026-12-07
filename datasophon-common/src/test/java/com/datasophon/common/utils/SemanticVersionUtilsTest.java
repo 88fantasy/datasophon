@@ -59,4 +59,19 @@ class SemanticVersionUtilsTest {
         assertFalse(SemanticVersionUtils.isInRange("3.4.3", "3.0.0", "3.4.3"));
         assertFalse(SemanticVersionUtils.isInRange("2.9.9", "3.0.0", "3.4.3"));
     }
+
+    @Test
+    void fallbackTreatsNullAsSmallestAndReleaseAsNewerThanPrerelease() {
+        assertEquals(0, SemanticVersionUtils.compareWithFallback(null, "  "));
+        assertTrue(SemanticVersionUtils.compareWithFallback(null, "1.2.0") < 0);
+        assertTrue(SemanticVersionUtils.compareWithFallback("1.2.0", null) > 0);
+        assertEquals(0, SemanticVersionUtils.compareWithFallback("3.10.0", "3.10.0"));
+        assertTrue(SemanticVersionUtils.compareWithFallback("1.2.0", "1.2.0-rc1") > 0);
+        assertTrue(SemanticVersionUtils.compareWithFallback("1.2.0-alpha", "1.2.0-rc1") < 0);
+        assertEquals(0, SemanticVersionUtils.compareWithFallback("1.2.0-RC1", "1.2.0-rc1"));
+        assertTrue(SemanticVersionUtils.compareWithFallback("1.2.3.4", "1.2.3") > 0);
+        assertEquals(0, SemanticVersionUtils.compareWithFallback("1.02.0", "1.2.0"));
+        assertTrue(SemanticVersionUtils.compareWithFallback(
+                "1.0.99999999999999999999", "1.0.100000000000000000000") < 0);
+    }
 }

@@ -24,21 +24,25 @@ package com.datasophon.api.load;
 
 import com.datasophon.common.model.ServiceInfo;
 
-import java.util.HashMap;
+import java.util.concurrent.ConcurrentHashMap;
 
 public class ServiceInfoMap {
-    
-    private static HashMap<String, ServiceInfo> map = new HashMap<String, ServiceInfo>();
-    
+
+    private static ConcurrentHashMap<String, ServiceInfo> map = new ConcurrentHashMap<String, ServiceInfo>();
+
     public static void put(String key, ServiceInfo value) {
         map.put(key, value);
     }
-    
+
     public static ServiceInfo get(String key) {
         return map.get(key);
     }
-    
+
     public static boolean exists(String key) {
         return map.containsKey(key);
+    }
+
+    public static void remove(String key) {
+        map.remove(key);
     }
 }
