@@ -3,6 +3,7 @@ package com.datasophon.common.storage.impl;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -145,6 +146,17 @@ class NexusPackageStorageTest {
         assertTrue(result.isChange());
         assertArrayEquals(CONTENT, Files.readAllBytes(cached));
         assertEquals(List.of("http://nexus:8081/repository/raw/packages/spark-3.4.2-yarn-shuffle.jar"), downloadUrls);
+    }
+
+    @Test
+    void rejectsResourcePathThatEscapesThePackageDirectory() throws Exception {
+        IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
+                () -> storage.downloadResourceToLocal("../outside.jar"));
+
+        assertTrue(error.getMessage().contains("escapes package directory"));
+        assertTrue(error.getMessage().contains("../outside.jar"));
+        verify(commonClient, never()).download(anyString(), any(OutputStream.class));
+        assertFalse(Files.exists(cacheDir.getParent().resolve("outside.jar")));
     }
 
     /** 记录传给 Nexus 资产查询的 group/name，按查询返回固定 md5。 */

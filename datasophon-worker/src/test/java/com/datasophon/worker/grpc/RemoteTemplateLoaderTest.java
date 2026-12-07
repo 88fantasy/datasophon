@@ -23,12 +23,17 @@
 package com.datasophon.worker.grpc;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 
 import com.datasophon.worker.utils.RemoteTemplateLoader;
 
+import java.io.IOException;
 import java.io.Reader;
 import java.io.StringWriter;
 import java.net.InetSocketAddress;
+import java.net.SocketTimeoutException;
+import java.time.Duration;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.AfterEach;
@@ -36,6 +41,9 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import com.sun.net.httpserver.HttpServer;
+
+import cn.hutool.core.io.IORuntimeException;
+import cn.hutool.http.HttpException;
 
 class RemoteTemplateLoaderTest {
 
@@ -114,5 +122,60 @@ class RemoteTemplateLoaderTest {
         scopedLoader.findTemplateSource("valid.ftl");
 
         assertThat(lastQuery.get()).doesNotContain("frameCode=").doesNotContain("serviceName=");
+    }
+
+    @Test
+    void connectTimeoutFailsBeforeTheReadTimeoutWhenThePeerDoesNotAnswer() {
+        // 127.0.0.2 在本机没有配置，SYN 会被丢弃。外网文档地址会被本机 TUN 立刻接通，测不到连接超时。
+        RemoteTemplateLoader blocked = new RemoteTemplateLoader("http://127.0.0.2:81");
+        long started = System.nanoTime();
+
+        assertThatThrownBy(() -> assertTimeoutPreemptively(Duration.ofSeconds(8),
+                () -> blocked.findTemplateSource("valid.ftl")))
+                .isInstanceOf(IORuntimeException.class)
+                .cause()
+                .isInstanceOf(SocketTimeoutException.class)
+                .hasMessageContaining("Connect timed out");
+
+        Duration elapsed = Duration.ofNanos(System.nanoTime() - started);
+        assertThat(elapsed).isBetween(Duration.ofSeconds(4), Duration.ofSeconds(8));
+    }
+
+    @Test
+    void readTimeoutFailsWhenTheLocalServerAcceptsButNeverResponds() throws Exception {
+        HttpServer slow = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        slow.createContext("/ddh/api/service/install/downloadTemplate", exchange -> withholdResponse());
+        slow.setExecutor(command -> {
+            Thread thread = new Thread(command, "remote-template-slow-response");
+            thread.setDaemon(true);
+            thread.start();
+        });
+        slow.start();
+        try {
+            RemoteTemplateLoader blocked = new RemoteTemplateLoader(
+                    "http://127.0.0.1:" + slow.getAddress().getPort());
+            long started = System.nanoTime();
+
+            assertThatThrownBy(() -> assertTimeoutPreemptively(Duration.ofSeconds(45),
+                    () -> blocked.findTemplateSource("valid.ftl")))
+                    .isInstanceOf(HttpException.class)
+                    .cause()
+                    .isInstanceOf(SocketTimeoutException.class)
+                    .hasMessageContaining("Read timed out");
+
+            Duration elapsed = Duration.ofNanos(System.nanoTime() - started);
+            assertThat(elapsed).isBetween(Duration.ofSeconds(25), Duration.ofSeconds(40));
+        } finally {
+            slow.stop(0);
+        }
+    }
+
+    private static void withholdResponse() throws IOException {
+        try {
+            Thread.sleep(Duration.ofSeconds(60).toMillis());
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new IOException("slow response interrupted", interrupted);
+        }
     }
 }

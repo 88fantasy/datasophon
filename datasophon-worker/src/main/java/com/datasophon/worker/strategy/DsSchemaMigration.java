@@ -531,6 +531,9 @@ public final class DsSchemaMigration {
                     if (!outcome.processExited()) {
                         current = DsProcessTreeRunner.awaitRecordedProcesses(receiptStore, current);
                         boolean confirmedExit = current != null && current.processExited();
+                        if (confirmedExit) {
+                            processExited.set(true);
+                        }
                         if (current != null) {
                             receiptStore.write(current.withState("INDETERMINATE", current.processExited()));
                         }
@@ -614,8 +617,13 @@ public final class DsSchemaMigration {
         if (!prior.matches(spec)) {
             return rejected(spec, prior.fingerprint(), "upgrade_id is already bound to different schema inputs");
         }
-        if ("COMPLETED".equals(prior.state())) {
-            return verifyCompletedAttempt(spec, prior, logger, cancelled);
+        if ("COMPLETED".equals(prior.state()) || ("VERIFIED".equals(prior.state()) && prior.processExited())) {
+            DsUpgradeReply verified = verifyCompletedAttempt(spec, prior, logger, cancelled);
+            if ("VERIFIED".equals(prior.state()) && (verified.getResult() == DsUpgradeResult.SCHEMA_INITIALIZED
+                    || verified.getResult() == DsUpgradeResult.SCHEMA_MIGRATED)) {
+                receiptStore.write(prior.withState("COMPLETED", true).withSchemaVersion(verified.getSchemaVersion()));
+            }
+            return verified;
         }
         DsUpgradeResult result = "REJECTED".equals(prior.state())
                 ? DsUpgradeResult.REJECTED : DsUpgradeResult.INDETERMINATE;

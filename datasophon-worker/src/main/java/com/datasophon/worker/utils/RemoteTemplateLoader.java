@@ -61,7 +61,11 @@ public class RemoteTemplateLoader implements TemplateLoader {
         if (StringUtils.isNotBlank(metaPath)) {
             downloadUrl.append("&metaPath=").append(URLEncoder.encode(metaPath, StandardCharsets.UTF_8));
         }
-        try (HttpResponse resp = HttpUtil.createGet(downloadUrl.toString()).execute()) {
+        try (
+                HttpResponse resp = HttpUtil.createGet(downloadUrl.toString())
+                        .setConnectionTimeout(5_000)
+                        .setReadTimeout(30_000)
+                        .execute()) {
             if (resp.getStatus() < 200 || resp.getStatus() >= 300) {
                 return null;
             }

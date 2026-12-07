@@ -883,6 +883,79 @@ class DsSchemaMigrationTest {
     }
 
     @Test
+    void confirmedExitReceiptWriteFailureStillNotifiesFailedExit(@TempDir Path receiptRoot) throws Exception {
+        AtomicBoolean exitRecorded = new AtomicBoolean();
+        AtomicBoolean scriptRan = new AtomicBoolean();
+        DsSchemaReceiptStore store = new DsSchemaReceiptStore(receiptRoot) {
+            @Override
+            synchronized void write(Receipt receipt) throws IOException {
+                if ("INDETERMINATE".equals(receipt.state()) && receipt.processExited()) {
+                    throw new IOException("confirmed exit receipt failed");
+                }
+                super.write(receipt);
+            }
+        };
+        Connection connection = schemaConnection(List.of(), List.of());
+        DsUpgradeReply reply = runInitialize(receiptRoot, connection, (target, configDir, settings, cancelled, observer) -> {
+            scriptRan.set(true);
+            observer.started(new DsSchemaMigration.ProcessIdentity(999_999_999L, 1000L));
+            return new DsSchemaMigration.ScriptOutcome(true, false, -1);
+        }, exitRecorded, store);
+
+        assertThat(scriptRan).as("detail=%s", reply.getDetail()).isTrue();
+        assertThat(exitRecorded).as("detail=%s", reply.getDetail()).isTrue();
+        assertThat(reply.getResult()).isEqualTo(DsUpgradeResult.INDETERMINATE);
+        assertThat(reply.getDetail()).contains("schema operation failed after the official script started");
+    }
+
+    @Test
+    void verifiedExitedReceiptBecomesCompletedWhenTheSchemaStillMatches(@TempDir Path receiptRoot) throws Exception {
+        DsUpgradeReply reply = rerunVerifiedReceipt(receiptRoot, "verified-ok", true);
+
+        assertThat(reply.getResult()).isEqualTo(DsUpgradeResult.SCHEMA_MIGRATED);
+        assertThat(reply.getSchemaVersion()).isEqualTo("3.4.3");
+        assertThat(new DsSchemaReceiptStore(receiptRoot).read("verified-ok").state()).isEqualTo("COMPLETED");
+    }
+
+    @Test
+    void verifiedExitedReceiptStaysVerifiedWhenRecheckRejectsTheSchema(@TempDir Path receiptRoot) throws Exception {
+        DsUpgradeReply reply = rerunVerifiedReceipt(receiptRoot, "verified-bad", false);
+
+        assertThat(reply.getResult()).isEqualTo(DsUpgradeResult.REJECTED);
+        assertThat(new DsSchemaReceiptStore(receiptRoot).read("verified-bad").state()).isEqualTo("VERIFIED");
+    }
+
+    private DsUpgradeReply rerunVerifiedReceipt(Path receiptRoot, String upgradeId, boolean targetMatches) throws Exception {
+        Path sourceDir = installedProgram("3.4.1");
+        String fingerprint = "b".repeat(64);
+        DsSchemaReceiptStore store = new DsSchemaReceiptStore(receiptRoot);
+        store.write(new DsSchemaReceiptStore.Receipt(upgradeId, 1, 2, "MIGRATE_SCHEMA", fingerprint, "3.4.1", "3.4.1",
+                "3.4.3", "apache-dolphinscheduler-3.4.3-bin.tar.gz", "a".repeat(64), "VERIFIED", true, true, 0L, 0L,
+                Set.of(), "3.4.3"));
+        AtomicInteger scripts = new AtomicInteger();
+        Connection connection = mutableSchemaConnection(new AtomicReference<>("3.4.3"), new AtomicBoolean(targetMatches));
+        DsUpgradeRequest request = migrationRequest("3.4.1", "3.4.1").toBuilder()
+                .setUpgradeId(upgradeId)
+                .setCurrentInstallDir(sourceDir.getFileName().toString())
+                .clearBlockedSourceRanges()
+                .build();
+        DsSchemaMigration migration = new DsSchemaMigration(
+                installDir -> settings(),
+                (settings, expected, operation) -> operation.execute(connection, expected),
+                (packageName, sha256, installDir, targetVersion, id, logger) -> stagedPackage(receiptRoot, installDir, targetVersion),
+                (target, configDir, settings, cancelled, observer) -> {
+                    scripts.incrementAndGet();
+                    throw new AssertionError("a verified receipt must not run the schema script");
+                },
+                store);
+        DsUpgradeReply reply = migration.execute(request, LoggerFactory.getLogger(getClass()), () -> false, () -> {
+            throw new AssertionError("rechecking a verified receipt is not a failed exit");
+        });
+        assertThat(scripts).hasValue(0);
+        return reply;
+    }
+
+    @Test
     void missingCompletedReceiptAfterVerifiedExitClearsActive(@TempDir Path receiptRoot) throws Exception {
         AtomicReference<String> version = new AtomicReference<>("3.4.1");
         AtomicBoolean targetShape = new AtomicBoolean();
@@ -1638,6 +1711,9 @@ class DsSchemaMigrationTest {
             String sql = invocation.getArgument(0);
             if ("SHOW TABLES".equals(sql)) {
                 return rows(coreTables().stream().map(table -> Map.<String, Object>of("_1", table)).toList());
+            }
+            if (sql.contains("@@lower_case_table_names")) {
+                return rows(List.of(Map.of("_1", 0)));
             }
             if (sql.startsWith("SELECT version FROM t_ds_version")) {
                 return rows(List.of(Map.of("_1", version.get())));

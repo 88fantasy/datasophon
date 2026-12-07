@@ -163,6 +163,7 @@ final class DsProcessTreeRunner {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(MIGRATION_TIMEOUT_SECONDS);
         try {
             while (System.nanoTime() < deadline) {
+                DsMySqlLockSession.pulseKeepalive();
                 observeRunningProcessTree(groupScanner, handle, processGroupId, processTree, recorded, observer);
                 if (!anyAlive(handle, processTree)) {
                     return new DsSchemaMigration.ScriptOutcome(true, true, process.exitValue());

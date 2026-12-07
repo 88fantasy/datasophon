@@ -229,7 +229,8 @@ public class ServiceNodeDeployment {
         if (operation != DsUpgradeOperation.INSPECT_SCHEMA
                 && operation != DsUpgradeOperation.VERIFY_MIGRATION_QUIESCENCE
                 && operation != DsUpgradeOperation.MIGRATE_SCHEMA
-                && operation != DsUpgradeOperation.INITIALIZE_SCHEMA) {
+                && operation != DsUpgradeOperation.INITIALIZE_SCHEMA
+                && operation != DsUpgradeOperation.VERIFY_SCHEMA) {
             return action.apply(request);
         }
         if (!COMPONENT.matcher(request.getUpgradeId()).matches()) {
@@ -238,8 +239,11 @@ public class ServiceNodeDeployment {
         boolean exclusive = operation == DsUpgradeOperation.MIGRATE_SCHEMA
                 || operation == DsUpgradeOperation.INITIALIZE_SCHEMA;
         String serviceName = normalizeServiceName(request.getServiceName());
+        // VERIFY_SCHEMA 检查的是目标目录，新增节点没有旧程序目录，不能走 resolveInspectionSource。
+        boolean skipSourceResolve = operation == DsUpgradeOperation.INITIALIZE_SCHEMA
+                || operation == DsUpgradeOperation.VERIFY_SCHEMA;
         return withNodeOperationLock(installRoot, serviceName, exclusive, () -> action.apply(
-                operation == DsUpgradeOperation.INITIALIZE_SCHEMA ? request : resolveInspectionSource(request)));
+                skipSourceResolve ? request : resolveInspectionSource(request)));
     }
 
     private DsUpgradeRequest resolveInspectionSource(DsUpgradeRequest request) throws IOException, RejectedException {
@@ -326,14 +330,15 @@ public class ServiceNodeDeployment {
         if (upgradeId == null || upgradeId.isBlank()) {
             boolean hasPinnedSha = sha256 != null && !sha256.isBlank();
             boolean hasTargetDir = targetInstallDir != null && !targetInstallDir.isBlank();
-            if (!hasPinnedSha && !hasTargetDir && !DEFAULT_SERVICE_NAME.equalsIgnoreCase(serviceName)) {
-                return action.call();
-            }
-            if (!Files.isDirectory(root) && !hasPinnedSha && !DEFAULT_SERVICE_NAME.equalsIgnoreCase(serviceName)) {
+            boolean namedService = serviceName != null && !serviceName.isBlank();
+            if (!namedService && !hasPinnedSha && !hasTargetDir) {
                 return action.call();
             }
             Path operationRoot = root;
-            return withNodeOperationLock(operationRoot, serviceName, false, () -> {
+            // 安装根目录还不存在时不能创建业务目录。非 DS 且没有固定摘要时只取同一把内存锁。
+            boolean memoryLockOnly = namedService && !hasPinnedSha && !Files.isDirectory(operationRoot)
+                    && !DEFAULT_SERVICE_NAME.equalsIgnoreCase(serviceName);
+            return withNodeOperationLock(operationRoot, serviceName, false, !memoryLockOnly, () -> {
                 rejectMissingUpgradeIdForAttempt(operationRoot, serviceName, upgradeId, sha256, targetInstallDir);
                 return action.call();
             });
@@ -342,6 +347,11 @@ public class ServiceNodeDeployment {
     }
 
     static <T> T withNodeOperationLock(Path root, String serviceName, boolean exclusive, Callable<T> action) throws Exception {
+        return withNodeOperationLock(root, serviceName, exclusive, true, action);
+    }
+
+    private static <T> T withNodeOperationLock(Path root, String serviceName, boolean exclusive, boolean requireRoot,
+                                               Callable<T> action) throws Exception {
         if (action == null) {
             throw new IllegalArgumentException("节点操作不能为空");
         }
@@ -355,13 +365,15 @@ public class ServiceNodeDeployment {
         boolean serviceHeld = false;
         try {
             root = root.toAbsolutePath().normalize();
-            if (!Files.isDirectory(root)) {
-                throw new RejectedException("Worker 安装根目录不存在，拒绝执行节点操作");
-            }
             Path stateDirectory = root.resolve(STATE_DIRECTORY);
-            Files.createDirectories(stateDirectory);
-            if (Files.isSymbolicLink(stateDirectory)) {
-                throw new RejectedException("Worker 节点部署日志目录不能是软链");
+            if (requireRoot) {
+                if (!Files.isDirectory(root)) {
+                    throw new RejectedException("Worker 安装根目录不存在，拒绝执行节点操作");
+                }
+                Files.createDirectories(stateDirectory);
+                if (Files.isSymbolicLink(stateDirectory)) {
+                    throw new RejectedException("Worker 节点部署日志目录不能是软链");
+                }
             }
             String serviceKey = serviceGateKey(serviceName);
             ReentrantReadWriteLock globalGate = GLOBAL_GATES.computeIfAbsent(root, ignored -> new ReentrantReadWriteLock());
@@ -379,7 +391,7 @@ public class ServiceNodeDeployment {
                 }
                 serviceHeld = true;
             }
-            if (serviceKey == null || exclusive) {
+            if (requireRoot && (serviceKey == null || exclusive)) {
                 String lockName = serviceKey == null ? "operation-GLOBAL.lock" : "operation-" + serviceKey + ".lock";
                 Path lockPath = stateDirectory.resolve(lockName);
                 try (
@@ -501,7 +513,10 @@ public class ServiceNodeDeployment {
         }
         Record record;
         boolean newPlan = false;
-        if (Files.exists(stateFile)) {
+        if (Files.exists(stateFile, LinkOption.NOFOLLOW_LINKS)) {
+            if (Files.isSymbolicLink(stateFile)) {
+                throw new IOException("升级日志不能是符号链接");
+            }
             record = readRecord(stateFile);
             assertSameAttempt(record, data);
             if (isRestorePhase(record.phase)) {
@@ -669,6 +684,18 @@ public class ServiceNodeDeployment {
             Files.createDirectory(target);
         } catch (FileAlreadyExistsException e) {
             if (matchesOwner(target, record.upgradeId, record.sha256)) {
+                String targetFileKey = fileKey(target);
+                if (!record.targetFileKey.isEmpty() && !record.targetFileKey.equals(targetFileKey)) {
+                    throw new IOException("目标程序目录身份与升级日志不一致");
+                }
+                if (record.targetFileKey.isEmpty()) {
+                    record.targetFileKey = targetFileKey;
+                }
+                if (record.targetFileKey.isEmpty()) {
+                    throw new IOException("文件系统未提供目标目录身份，无法安全恢复");
+                }
+                record.phase = "TARGET_RESERVED";
+                writeRecord(stateFile, record);
                 return;
             }
             if (newPlan) {
@@ -1128,8 +1155,11 @@ public class ServiceNodeDeployment {
     }
 
     private Record readRecord(Path path) throws IOException {
+        if (Files.isSymbolicLink(path)) {
+            throw new IOException("升级日志不能是符号链接");
+        }
         Properties properties = new Properties();
-        try (java.io.InputStream input = Files.newInputStream(path)) {
+        try (java.io.InputStream input = Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS)) {
             properties.load(input);
         }
         Record record = new Record();
@@ -1138,8 +1168,12 @@ public class ServiceNodeDeployment {
                 ? DEFAULT_SERVICE_NAME
                 : storedServiceName.trim();
         record.upgradeId = requiredProperty(properties, "upgradeId");
-        record.clusterId = Integer.parseInt(requiredProperty(properties, "clusterId"));
-        record.serviceInstanceId = Integer.parseInt(requiredProperty(properties, "serviceInstanceId"));
+        try {
+            record.clusterId = Integer.parseInt(requiredProperty(properties, "clusterId"));
+            record.serviceInstanceId = Integer.parseInt(requiredProperty(properties, "serviceInstanceId"));
+        } catch (NumberFormatException e) {
+            throw new IOException("升级日志数字字段无效", e);
+        }
         record.currentInstallDir = requiredProperty(properties, "currentInstallDir");
         record.targetInstallDir = requiredProperty(properties, "targetInstallDir");
         record.stableLink = requiredProperty(properties, "stableLink");
@@ -1247,6 +1281,11 @@ public class ServiceNodeDeployment {
                 channel.force(true);
             }
             Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            try {
+                DsCommandExecutionJournal.forceDirectory(parent);
+            } catch (UnsupportedOperationException ignored) {
+                // 非 POSIX 文件系统无法对目录做 fsync。
+            }
         } finally {
             Files.deleteIfExists(temporary);
         }
@@ -1281,7 +1320,7 @@ public class ServiceNodeDeployment {
     }
 
     private String fileKey(Path path) throws IOException {
-        Object fileKey = Files.readAttributes(path, BasicFileAttributes.class).fileKey();
+        Object fileKey = Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS).fileKey();
         return fileKey == null ? "" : fileKey.toString();
     }
 

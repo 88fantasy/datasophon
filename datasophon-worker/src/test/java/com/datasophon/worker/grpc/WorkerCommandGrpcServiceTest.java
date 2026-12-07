@@ -23,6 +23,7 @@
 package com.datasophon.worker.grpc;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -39,6 +40,7 @@ import com.datasophon.common.Constants;
 import com.datasophon.common.command.InstallServiceRoleCommand;
 import com.datasophon.common.command.ServiceRoleOperateCommand;
 import com.datasophon.common.enums.CommandType;
+import com.datasophon.common.model.DsCommandIdentity;
 import com.datasophon.common.utils.ExecResult;
 import com.datasophon.common.utils.ShellUtils;
 import com.datasophon.grpc.api.DsUpgradeOperation;
@@ -58,6 +60,7 @@ import com.datasophon.worker.strategy.DSApiHandlerStrategy;
 import com.datasophon.worker.strategy.DSMasterHandlerStrategy;
 import com.datasophon.worker.strategy.DSWorkerHandlerStrategy;
 import com.datasophon.worker.strategy.DolphinSchedulerRoleStopVerifier;
+import com.datasophon.worker.strategy.DsCommandExecutionJournal;
 import com.datasophon.worker.strategy.DsSchemaMigration;
 import com.datasophon.worker.strategy.ServiceNodeDeployment;
 import com.datasophon.worker.strategy.ServiceRoleStrategy;
@@ -72,8 +75,10 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -577,6 +582,28 @@ class WorkerCommandGrpcServiceTest {
             assertThat(revokedResult.getExecOut()).contains("revoked");
             verify(otelStrategy, times(1)).stop(any());
         }
+    }
+
+    @Test
+    void upgradeIdMismatchInsideTheCommandFenceDoesNotRunTheRoleAction(@TempDir Path journalDir) throws Exception {
+        WorkerCommandGrpcService service = new WorkerCommandGrpcService(
+                mock(DsSchemaMigration.class), new DsCommandExecutionJournal(journalDir));
+        var method = WorkerCommandGrpcService.class.getDeclaredMethod("cancellableUpgradeAction",
+                String.class, String.class, Integer.class, DsCommandIdentity.class, Callable.class);
+        method.setAccessible(true);
+        AtomicBoolean ran = new AtomicBoolean();
+        @SuppressWarnings("unchecked")
+        Callable<ExecResult> action = (Callable<ExecResult>) method.invoke(service, "attempt-a", "DS", 5,
+                new DsCommandIdentity(5, 17, "attempt-b", "command"),
+                (Callable<ExecResult>) () -> {
+                    ran.set(true);
+                    return ExecResult.success();
+                });
+
+        assertThatThrownBy(action::call)
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("does not match");
+        assertThat(ran).isFalse();
     }
 
     @Test

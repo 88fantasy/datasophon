@@ -233,7 +233,7 @@ public final class DsCommandExecutionJournal {
         forceDirectory(path.getParent());
     }
 
-    private static void forceDirectory(Path path) throws IOException {
+    static void forceDirectory(Path path) throws IOException {
         try (FileChannel directory = FileChannel.open(path, StandardOpenOption.READ)) {
             directory.force(true);
         }

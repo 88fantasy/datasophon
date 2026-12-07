@@ -25,10 +25,11 @@ package com.datasophon.worker.strategy;
 import com.datasophon.common.utils.Sha256Utils;
 import com.datasophon.grpc.api.DsUpgradeOperation;
 
-import java.io.BufferedOutputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.OutputStream;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
@@ -58,6 +59,7 @@ class DsSchemaReceiptStore {
         ensureReceiptDirectory();
         Files.writeString(pendingPath(fingerprint), identity, StandardOpenOption.CREATE_NEW,
                 StandardOpenOption.WRITE, StandardOpenOption.SYNC);
+        forceReceiptDirectory();
     }
 
     String pendingMigration(String fingerprint) throws IOException {
@@ -70,6 +72,7 @@ class DsSchemaReceiptStore {
 
     void clearPending(String fingerprint) throws IOException {
         Files.deleteIfExists(pendingPath(fingerprint));
+        forceReceiptDirectory();
     }
 
     private Path pendingPath(String fingerprint) throws IOException {
@@ -97,8 +100,18 @@ class DsSchemaReceiptStore {
         try {
             Files.setPosixFilePermissions(temp, EnumSet.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE));
             Properties properties = receipt.toProperties();
-            try (OutputStream output = new BufferedOutputStream(Files.newOutputStream(temp))) {
-                properties.store(output, "DolphinScheduler schema operation receipt; contains no credentials");
+            ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+            properties.store(bytes, "DolphinScheduler schema operation receipt; contains no credentials");
+            try (FileChannel channel = FileChannel.open(temp, StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING)) {
+                ByteBuffer buffer = ByteBuffer.wrap(bytes.toByteArray());
+                while (buffer.hasRemaining()) {
+                    channel.write(buffer);
+                }
+                try {
+                    channel.force(true);
+                } catch (UnsupportedOperationException ignored) {
+                    // 个别文件系统不能对普通文件做 fsync。
+                }
             }
             try {
                 Files.move(temp, receiptPath(receipt.upgradeId()), StandardCopyOption.ATOMIC_MOVE,
@@ -106,8 +119,17 @@ class DsSchemaReceiptStore {
             } catch (AtomicMoveNotSupportedException e) {
                 Files.move(temp, receiptPath(receipt.upgradeId()), StandardCopyOption.REPLACE_EXISTING);
             }
+            forceReceiptDirectory();
         } finally {
             Files.deleteIfExists(temp);
+        }
+    }
+
+    private void forceReceiptDirectory() throws IOException {
+        try {
+            DsCommandExecutionJournal.forceDirectory(receiptRoot);
+        } catch (UnsupportedOperationException ignored) {
+            // 非 POSIX 文件系统无法对目录做 fsync。
         }
     }
 

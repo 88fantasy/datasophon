@@ -23,6 +23,7 @@
 package com.datasophon.worker.strategy;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.mockStatic;
 
@@ -36,6 +37,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.PosixFilePermission;
+import java.nio.file.attribute.UserPrincipal;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.EnumSet;
@@ -349,6 +351,56 @@ class DolphinSchedulerRoleStopVerifierTest {
             assertThat(DolphinSchedulerRoleStopVerifier.inspectLinuxProcesses(procRoot, mainClass, null).known())
                     .isFalse();
         }
+    }
+
+    @Test
+    void foreignOwnedUnreadableProcessIsSkippedAndSameOwnerStaysUnknown(@TempDir Path procRoot) throws Exception {
+        Path self = Files.createDirectory(procRoot.resolve("self"));
+        Path process = Files.createDirectory(procRoot.resolve("4321"));
+        Path executable = process.resolve("exe");
+        Path cmdline = process.resolve("cmdline");
+        String mainClass = "org.apache.dolphinscheduler.alert.AlertServer";
+        UserPrincipal worker = () -> "worker";
+        UserPrincipal other = () -> "other";
+        try (var files = mockStatic(Files.class, CALLS_REAL_METHODS)) {
+            files.when(() -> Files.readAllBytes(cmdline)).thenThrow(new AccessDeniedException(cmdline.toString()));
+            files.when(() -> Files.readSymbolicLink(executable))
+                    .thenThrow(new AccessDeniedException(executable.toString()));
+            files.when(() -> Files.getOwner(process)).thenReturn(other);
+            files.when(() -> Files.getOwner(self)).thenReturn(worker);
+
+            assertThat(DolphinSchedulerRoleStopVerifier.inspectLinuxProcesses(procRoot, mainClass, null).known())
+                    .isTrue();
+
+            files.when(() -> Files.getOwner(process)).thenReturn(worker);
+            assertThat(DolphinSchedulerRoleStopVerifier.inspectLinuxProcesses(procRoot, mainClass, null).known())
+                    .isFalse();
+        }
+    }
+
+    @Test
+    void timedOutCommandKillsBackgroundDescendantsBeforeReturning(@TempDir Path tempDir) throws Exception {
+        Path installDir = tempDir.resolve("program");
+        Files.createDirectories(installDir.resolve("bin"));
+        Path childPid = tempDir.resolve("child.pid");
+        Path script = installDir.resolve("bin/dolphinscheduler-daemon.sh");
+        Files.writeString(script, """
+                #!/usr/bin/env bash
+                ( sleep 30 ) &
+                echo $! > '%s'
+                sleep 30
+                """.formatted(childPid.toString()));
+        ServiceRoleRunner runner = runner("status", "api-server");
+        runner.setTimeout("1");
+
+        DolphinSchedulerRoleStopVerifier.CommandOutcome result = assertTimeoutPreemptively(Duration.ofSeconds(8),
+                () -> DolphinSchedulerRoleStopVerifier.runCommand(runner, installDir, null));
+
+        assertThat(result.timedOut()).isTrue();
+        assertThat(result.started()).isTrue();
+        assertThat(result.exitCode()).isEqualTo(-1);
+        long pid = Long.parseLong(Files.readString(childPid).trim());
+        assertThat(ProcessHandle.of(pid).map(ProcessHandle::isAlive).orElse(false)).isFalse();
     }
 
     @Test

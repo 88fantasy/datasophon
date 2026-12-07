@@ -254,10 +254,19 @@ public class WorkerCommandGrpcService extends WorkerCommandServiceGrpc.WorkerCom
 
             cmd.setNormalPkgDir(PkgInstallPathUtils.getInstallHomeName(cmd));
             result = ServiceNodeDeployment.withUpgradeOwnership(cmd,
-                    cancellableUpgradeAction(cmd.getUpgradeId(), cmd.getServiceName(), cmd.getClusterId(), cmd.getDsCommandIdentity(), () -> invokeFunctions(
-                            () -> invokeHook(cmd.getHooks(), HookType.PRE_INSTALL, cmd, hookVars),
-                            () -> doInstall(cmd, taskLog),
-                            () -> invokeHook(cmd.getHooks(), HookType.POST_INSTALL, cmd, hookVars))));
+                    cancellableUpgradeAction(cmd.getUpgradeId(), cmd.getServiceName(), cmd.getClusterId(), cmd.getDsCommandIdentity(), () -> {
+                        ExecResult installed = invokeFunctions(
+                                () -> invokeHook(cmd.getHooks(), HookType.PRE_INSTALL, cmd, hookVars),
+                                () -> doInstall(cmd, taskLog),
+                                () -> invokeHook(cmd.getHooks(), HookType.POST_INSTALL, cmd, hookVars));
+                        if (installed != null && installed.getExecResult()
+                                && cmd.getUpgradeId() != null && !cmd.getUpgradeId().isBlank()) {
+                            ServiceNodeDeployment.markTargetInstalled(
+                                    Path.of(Constants.INSTALL_PATH, cmd.getNormalPkgDir()),
+                                    cmd.getUpgradeId(), cmd.getExpectedPackageSha256());
+                        }
+                        return installed;
+                    }));
             taskLog.info("安装 {} {}, 信息: {}", cmd.getPackageName(),
                     result.getExecResult() ? "成功" : "失败", result.getExecOut());
             log.info("gRPC installServiceRole {} {} {}", cmd.getServiceName(), cmd.getServiceRoleName(),
@@ -517,7 +526,7 @@ public class WorkerCommandGrpcService extends WorkerCommandServiceGrpc.WorkerCom
             case PREPARE_NODE, RESTORE_NODE, INSPECT_NODE -> serviceNodeDeployment.execute(request, log, context::isCancelled);
             case INITIALIZE_SCHEMA, MIGRATE_SCHEMA -> serviceNodeDeployment.withInspectionSource(request,
                     resolved -> dsSchemaMigration.execute(resolved, log, context::isCancelled, onFailedMigrationExit));
-            case INSPECT_SCHEMA, VERIFY_MIGRATION_QUIESCENCE -> serviceNodeDeployment.withInspectionSource(request,
+            case INSPECT_SCHEMA, VERIFY_SCHEMA, VERIFY_MIGRATION_QUIESCENCE -> serviceNodeDeployment.withInspectionSource(request,
                     resolved -> dsSchemaMigration.execute(resolved, log, context::isCancelled));
             default -> dsSchemaMigration.execute(request, log, context::isCancelled);
         };
@@ -630,7 +639,9 @@ public class WorkerCommandGrpcService extends WorkerCommandServiceGrpc.WorkerCom
             if (identity == null) {
                 return action.call();
             }
-            if (StrUtil.isBlank(serviceName) || !Objects.equals(clusterId, identity.clusterId())) {
+            if (StrUtil.isBlank(serviceName) || !Objects.equals(clusterId, identity.clusterId())
+                    || (StrUtil.isNotBlank(upgradeId) && StrUtil.isNotBlank(identity.upgradeId())
+                            && !upgradeId.equals(identity.upgradeId()))) {
                 throw new IllegalArgumentException("Command fence identity does not match the role request");
             }
             return commandJournal.execute(identity, action, result -> result != null && result.isSuccess());

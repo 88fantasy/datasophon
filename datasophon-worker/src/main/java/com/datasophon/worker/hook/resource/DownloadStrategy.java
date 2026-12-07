@@ -1,23 +1,26 @@
 package com.datasophon.worker.hook.resource;
 
-import com.datasophon.common.Constants;
 import com.datasophon.common.storage.MetaStorage;
 import com.datasophon.common.storage.StorageUtils;
 import com.datasophon.common.storage.vo.ServiceMetaItem;
 import com.datasophon.common.utils.ExecResult;
 import com.datasophon.common.utils.FileUtils;
 import com.datasophon.common.utils.PkgInstallPathUtils;
-import com.datasophon.common.utils.ShellUtils;
 import com.datasophon.worker.hook.HookAction;
 import com.datasophon.worker.hook.HookContext;
 import com.datasophon.worker.utils.TaskConstants;
 
-import java.io.File;
+import org.apache.commons.lang3.StringUtils;
+
 import java.io.FileNotFoundException;
 import java.io.OutputStream;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.PosixFilePermission;
+import java.util.EnumSet;
+import java.util.Set;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -57,14 +60,18 @@ public class DownloadStrategy implements HookAction {
         String frameCode = context.getGlobalVariables().get("${__frameCode__}");
 
         logger.info("开始执行资源策略:{}...", DOWNLOAD_TYPE);
-        File file = new File(basePath + Constants.SLASH + to);
-        if (file.exists() && FileUtils.md5(file).equals(md5)) {
+        Path base = Path.of(basePath).toAbsolutePath().normalize();
+        Path target = base.resolve(to == null ? "" : to).toAbsolutePath().normalize();
+        if (!target.startsWith(base)) {
+            return ExecResult.error("资源路径越界: " + to);
+        }
+        if (Files.exists(target) && StringUtils.isNotBlank(md5)
+                && md5.equalsIgnoreCase(FileUtils.md5(target.toFile()))) {
             logger.info("资源 {} 已经存在, 无需下载", to);
             return ExecResult.success();
         }
 
         logger.info("start to download resource : {}", from);
-        Path target = file.toPath();
         Path tempFile = null;
         try {
             Files.createDirectories(target.getParent());
@@ -75,7 +82,7 @@ public class DownloadStrategy implements HookAction {
             item.setServiceName(context.getServiceName());
             item.setType(MetaStorage.PHYSICAL);
             String metaPath = ServiceMetaItem.normalizeVersionPath(context.getMetaPath());
-            if (!metaPath.isEmpty() && md5 == null) {
+            if (!metaPath.isEmpty() && !StringUtils.isNotBlank(md5)) {
                 return ExecResult.error("版本化资源缺少 MD5: " + from);
             }
             MetaStorage metaStorage = StorageUtils.getMetaStorage();
@@ -93,15 +100,27 @@ public class DownloadStrategy implements HookAction {
             }
 
             String actualMd5 = FileUtils.md5(tempFile.toFile());
-            if (md5 == null) {
+            if (!StringUtils.isNotBlank(md5)) {
                 logger.warn("资源 {} 未配置 md5，跳过完整性校验", to);
             } else if (!md5.equalsIgnoreCase(actualMd5)) {
                 logger.error("下载资源 {} MD5 校验失败，期望值: {}，实际值: {}", to, md5, actualMd5);
                 return ExecResult.error(String.format("下载资源 %s MD5 校验失败", to));
             }
-            Files.move(tempFile, target, StandardCopyOption.REPLACE_EXISTING);
+            try {
+                Files.move(tempFile, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            } catch (AtomicMoveNotSupportedException e) {
+                Files.move(tempFile, target, StandardCopyOption.REPLACE_EXISTING);
+            }
             tempFile = null;
-            ShellUtils.execShell(String.format("chmod 755 %s", target));
+            try {
+                Set<PosixFilePermission> mode = EnumSet.of(
+                        PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE, PosixFilePermission.OWNER_EXECUTE,
+                        PosixFilePermission.GROUP_READ, PosixFilePermission.GROUP_EXECUTE,
+                        PosixFilePermission.OTHERS_READ, PosixFilePermission.OTHERS_EXECUTE);
+                Files.setPosixFilePermissions(target, mode);
+            } catch (UnsupportedOperationException ignored) {
+                logger.warn("资源 {} 所在文件系统不支持 POSIX 权限", to);
+            }
             logger.info("end to download resource {} to {} ", from, to);
             return ExecResult.success();
         } catch (Exception e) {

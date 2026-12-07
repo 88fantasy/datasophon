@@ -36,6 +36,7 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.StandardCopyOption;
@@ -73,19 +74,32 @@ final class DsSchemaPackage {
             throw new IOException("DolphinScheduler target package download returned no file");
         }
         Path packagePath = Path.of(download.getTarget()).toAbsolutePath().normalize();
-        if (!Files.isRegularFile(packagePath) || !expectedSha256.equalsIgnoreCase(sha256(packagePath))) {
+        if (!Files.isRegularFile(packagePath)) {
             throw new IOException("DolphinScheduler target package SHA-256 does not match");
         }
         failIfInterrupted();
 
         Path installRoot = Path.of(Constants.INSTALL_PATH).toAbsolutePath().normalize();
+        Path hashRoot = Files.createTempDirectory(installRoot, ".ds-schema-hash-" + idToken(upgradeId) + "-");
+        Path hashedPackage;
+        try {
+            hashedPackage = isolatePackage(packagePath, hashRoot);
+            if (!Sha256Utils.constantTimeEquals(expectedSha256, sha256(hashedPackage))) {
+                throw new IOException("DolphinScheduler target package SHA-256 does not match");
+            }
+        } catch (Exception e) {
+            deleteTree(hashRoot);
+            throw e;
+        }
+        failIfInterrupted();
+
         Path tempRoot = Files.createTempDirectory(installRoot, ".ds-schema-upgrade-" + idToken(upgradeId) + "-");
         boolean success = false;
         try {
             Files.setPosixFilePermissions(tempRoot,
                     EnumSet.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE,
                             PosixFilePermission.OWNER_EXECUTE));
-            extractRequiredFiles(packagePath, tempRoot, installDirName);
+            extractRequiredFiles(hashedPackage, tempRoot, installDirName);
             Path packageRoot = tempRoot.resolve(installDirName).normalize();
             Path softVersion = packageRoot.resolve("tools/sql/sql/soft_version");
             Path script = packageRoot.resolve("tools/bin/upgrade-schema.sh");
@@ -103,10 +117,24 @@ final class DsSchemaPackage {
             success = true;
             return new StagedPackage(tempRoot, packageRoot, script, expectedVersion);
         } finally {
+            deleteTree(hashRoot);
             if (!success) {
                 deleteTree(tempRoot);
             }
         }
+    }
+
+    private static Path isolatePackage(Path source, Path directory) throws IOException {
+        Path isolated = directory.resolve(source.getFileName()).normalize();
+        if (!isolated.startsWith(directory)) {
+            throw new IOException("DolphinScheduler package isolation path escapes its directory");
+        }
+        try {
+            Files.createLink(isolated, source);
+        } catch (UnsupportedOperationException | IOException e) {
+            Files.copy(source, isolated);
+        }
+        return isolated;
     }
 
     private static void extractRequiredFiles(Path archive, Path stagingRoot, String expectedRoot) throws IOException {
@@ -395,12 +423,20 @@ final class DsSchemaPackage {
     }
 
     private static void deleteTree(Path root) throws IOException {
-        if (!Files.exists(root)) {
+        if (root == null || !Files.exists(root, LinkOption.NOFOLLOW_LINKS)) {
+            return;
+        }
+        if (Files.isSymbolicLink(root)) {
+            Files.deleteIfExists(root);
             return;
         }
         Files.walkFileTree(root, new SimpleFileVisitor<>() {
             @Override
             public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) throws IOException {
+                if (Files.isSymbolicLink(file)) {
+                    Files.deleteIfExists(file);
+                    return FileVisitResult.CONTINUE;
+                }
                 Files.deleteIfExists(file);
                 return FileVisitResult.CONTINUE;
             }

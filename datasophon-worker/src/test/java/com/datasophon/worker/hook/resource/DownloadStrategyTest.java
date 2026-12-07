@@ -24,6 +24,7 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermission;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.stream.Stream;
@@ -87,12 +88,16 @@ class DownloadStrategyTest {
                 MockedStatic<ShellUtils> shellUtils = mockStatic(ShellUtils.class)) {
             installPath.when(() -> PkgInstallPathUtils.getInstallHome(context)).thenReturn(tempDir.toString());
             storageUtils.when(StorageUtils::getMetaStorage).thenReturn(metaStorage);
-            shellUtils.when(() -> ShellUtils.execShell("chmod 755 " + target)).thenReturn(ExecResult.success());
 
             ExecResult result = new DownloadStrategy().invoke(context);
 
             assertThat(result.isSuccess()).isTrue();
             assertThat(Files.readAllBytes(target)).isEqualTo(RESOURCE_CONTENT);
+            assertThat(Files.getPosixFilePermissions(target)).contains(
+                    PosixFilePermission.OWNER_EXECUTE,
+                    PosixFilePermission.GROUP_READ,
+                    PosixFilePermission.OTHERS_READ);
+            shellUtils.verifyNoInteractions();
             ArgumentCaptor<ServiceMetaItem> itemCaptor = ArgumentCaptor.forClass(ServiceMetaItem.class);
             verify(metaStorage).downResource(itemCaptor.capture(), eq("script/control.sh"), any());
             assertThat(itemCaptor.getValue())
@@ -152,12 +157,30 @@ class DownloadStrategyTest {
                 MockedStatic<ShellUtils> shellUtils = mockStatic(ShellUtils.class)) {
             installPath.when(() -> PkgInstallPathUtils.getInstallHome(context)).thenReturn(tempDir.toString());
             storageUtils.when(StorageUtils::getMetaStorage).thenReturn(metaStorage);
-            shellUtils.when(() -> ShellUtils.execShell("chmod 755 " + target)).thenReturn(ExecResult.success());
 
             ExecResult result = new DownloadStrategy().invoke(context);
 
             assertThat(result.isSuccess()).isTrue();
             assertThat(Files.readAllBytes(target)).isEqualTo(RESOURCE_CONTENT);
+            shellUtils.verifyNoInteractions();
+        }
+    }
+
+    @Test
+    void rejectsPathThatEscapesTheInstallDirectory() throws Exception {
+        HookContext context = newContext("../outside.sh", md5Of(RESOURCE_CONTENT));
+        try (
+                MockedStatic<PkgInstallPathUtils> installPath = mockStatic(PkgInstallPathUtils.class);
+                MockedStatic<StorageUtils> storageUtils = mockStatic(StorageUtils.class)) {
+            installPath.when(() -> PkgInstallPathUtils.getInstallHome(context)).thenReturn(tempDir.toString());
+
+            ExecResult result = new DownloadStrategy().invoke(context);
+
+            assertThat(result.isSuccess()).isFalse();
+            assertThat(result.getExecOut()).contains("越界");
+            storageUtils.verifyNoInteractions();
+            assertThat(tempDir.resolve("../outside.sh").normalize()).isEqualTo(tempDir.getParent().resolve("outside.sh"));
+            assertThat(Files.exists(tempDir.getParent().resolve("outside.sh"))).isFalse();
         }
     }
 

@@ -39,11 +39,18 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Properties;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 
 /** Manages MySQL session advisory locks, database fingerprinting, and schema inspection. */
 final class DsMySqlLockSession implements DsSchemaMigration.DatabaseAccess {
 
     private static final String LOCK_NAME_PREFIX = "ds-schema:";
+
+    static final long KEEPALIVE_INTERVAL_NANOS = TimeUnit.SECONDS.toNanos(15);
+
+    private static final ThreadLocal<Keepalive> KEEPALIVE = new ThreadLocal<>();
 
     @Override
     public DsUpgradeReply withLock(DsSchemaMigration.DataSourceSettings settings, String expectedFingerprint,
@@ -58,12 +65,19 @@ final class DsMySqlLockSession implements DsSchemaMigration.DatabaseAccess {
             if (!acquireLock(connection, lockName)) {
                 throw new LockUnavailableException(fingerprint);
             }
+            Keepalive keepalive = new Keepalive(connection, lockName);
+            KEEPALIVE.set(keepalive);
             DsUpgradeReply result = null;
             Exception operationFailure = null;
             try {
                 result = operation.execute(connection, fingerprint);
+                if (keepalive.lost.get()) {
+                    throw new LockUnavailableException(fingerprint);
+                }
             } catch (Exception e) {
                 operationFailure = e;
+            } finally {
+                KEEPALIVE.remove();
             }
             try {
                 releaseLock(connection, lockName);
@@ -80,6 +94,40 @@ final class DsMySqlLockSession implements DsSchemaMigration.DatabaseAccess {
     static String lockName(String fingerprint) {
         int digestLength = 64 - LOCK_NAME_PREFIX.length();
         return LOCK_NAME_PREFIX + fingerprint.substring(0, digestLength);
+    }
+
+    static void bindKeepalive(Connection connection, String lockName) {
+        KEEPALIVE.set(new Keepalive(connection, lockName));
+    }
+
+    static void clearKeepalive() {
+        KEEPALIVE.remove();
+    }
+
+    static void expireKeepalive() {
+        Keepalive keepalive = KEEPALIVE.get();
+        if (keepalive != null) {
+            keepalive.lastPulse.set(0L);
+        }
+    }
+
+    /** Same-thread pulse used by the schema script poll loop. Never call this from another thread. */
+    static void pulseKeepalive() throws SQLException {
+        Keepalive keepalive = KEEPALIVE.get();
+        if (keepalive == null) {
+            return;
+        }
+        long now = System.nanoTime();
+        if (now - keepalive.lastPulse.get() < KEEPALIVE_INTERVAL_NANOS) {
+            return;
+        }
+        keepalive.lastPulse.set(now);
+        try {
+            requireLockHeld(keepalive.connection, keepalive.lockName);
+        } catch (SQLException e) {
+            keepalive.lost.set(true);
+            throw e;
+        }
     }
 
     static void requireLockHeld(Connection connection, String lockName) throws SQLException {
@@ -101,14 +149,15 @@ final class DsMySqlLockSession implements DsSchemaMigration.DatabaseAccess {
 
     static boolean migrationConnectionsClosed(Connection connection, String username) throws SQLException {
         // The official script uses the same login. MySQL exposes its own account's sessions without PROCESS.
+        int lowerCaseTableNames = readLowerCaseTableNames(connection);
+        String catalog = normalizeCatalog(connection.getCatalog(), lowerCaseTableNames);
         try (
                 Statement statement = connection.createStatement();
                 ResultSet result = statement.executeQuery("SELECT ID = CONNECTION_ID() AS lock_session, USER, DB "
                         + "FROM information_schema.PROCESSLIST")) {
-            String catalog = connection.getCatalog();
             boolean lockSessionVisible = false;
             while (result.next()) {
-                String database = result.getString("DB");
+                String database = normalizeCatalog(result.getString("DB"), lowerCaseTableNames);
                 if (result.getInt("lock_session") == 1) {
                     lockSessionVisible = username.equals(result.getString("USER")) && catalog != null
                             && catalog.equals(database);
@@ -246,12 +295,49 @@ final class DsMySqlLockSession implements DsSchemaMigration.DatabaseAccess {
                     || lowerCaseTableNames < 0 || lowerCaseTableNames > 2) {
                 throw new SQLException("MySQL database identity is incomplete");
             }
-            String normalizedDatabase = lowerCaseTableNames == 0
-                    ? database.trim()
-                    : database.trim().toLowerCase(Locale.ROOT);
+            String normalizedDatabase = normalizeCatalog(database, lowerCaseTableNames);
             String identity = serverUuid.trim().toLowerCase(Locale.ROOT) + "/" + port.trim() + "/"
                     + normalizedDatabase;
             return Sha256Utils.sha256Hex(identity.getBytes(StandardCharsets.UTF_8));
+        }
+    }
+
+    private static int readLowerCaseTableNames(Connection connection) throws SQLException {
+        try (
+                Statement statement = connection.createStatement();
+                ResultSet resultSet = statement.executeQuery("SELECT @@lower_case_table_names")) {
+            if (!resultSet.next()) {
+                throw new SQLException("MySQL lower_case_table_names is unavailable");
+            }
+            int value = resultSet.getInt(1);
+            if (resultSet.wasNull() || value < 0 || value > 2) {
+                throw new SQLException("MySQL lower_case_table_names is invalid");
+            }
+            return value;
+        }
+    }
+
+    private static String normalizeCatalog(String catalog, int lowerCaseTableNames) {
+        if (catalog == null) {
+            return null;
+        }
+        String trimmed = catalog.trim();
+        return lowerCaseTableNames == 0 ? trimmed : trimmed.toLowerCase(Locale.ROOT);
+    }
+
+    private static final class Keepalive {
+
+        private final Connection connection;
+
+        private final String lockName;
+
+        private final AtomicBoolean lost = new AtomicBoolean();
+
+        private final AtomicLong lastPulse = new AtomicLong(System.nanoTime());
+
+        private Keepalive(Connection connection, String lockName) {
+            this.connection = connection;
+            this.lockName = lockName;
         }
     }
 

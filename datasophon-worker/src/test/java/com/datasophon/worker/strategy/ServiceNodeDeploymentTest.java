@@ -1011,6 +1011,101 @@ class ServiceNodeDeploymentTest {
         return command;
     }
 
+    @Test
+    void nonDsOrdinaryCommandWaitsBehindAnExclusiveUpgradeLock() throws Exception {
+        Path sparkTarget = installRoot.resolve("spark-3.5.0");
+        DsUpgradeRequest prepareAddedSpark = DsUpgradeRequest.newBuilder()
+                .setOperation(DsUpgradeOperation.PREPARE_NODE)
+                .setServiceName("SPARK")
+                .setUpgradeId("spark-added-43")
+                .setClusterId(7)
+                .setServiceInstanceId(23)
+                .setNodeKind(DsNodeKind.ADDED)
+                .setTargetInstallDir("spark-3.5.0")
+                .setStableLink("spark")
+                .setSourceProgramVersion("3.5.0")
+                .setTargetPackageSha256(SHA256)
+                .build();
+        assertThat(deployment.execute(prepareAddedSpark).getResult()).isEqualTo(DsUpgradeResult.NODE_PREPARED);
+        ServiceNodeDeployment.markTargetInstalled(sparkTarget, "spark-added-43", SHA256);
+
+        CountDownLatch holding = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        try {
+            Future<String> holder = executor.submit(() -> ServiceNodeDeployment.withUpgradeOwnership(
+                    installRoot, "SPARK", "spark-added-43", SHA256, "spark-3.5.0", true, () -> {
+                        holding.countDown();
+                        assertThat(release.await(10, TimeUnit.SECONDS)).isTrue();
+                        return "held";
+                    }));
+            assertThat(holding.await(5, TimeUnit.SECONDS)).isTrue();
+            ServiceRoleOperateCommand ordinary = new ServiceRoleOperateCommand();
+            ordinary.setServiceName("SPARK");
+            ordinary.setServiceRoleName("SparkThriftServer");
+            ordinary.setCommandType(CommandType.START_SERVICE);
+            ordinary.setDecompressPackageName("spark-3.5.0");
+            assertThatThrownBy(() -> ServiceNodeDeployment.withUpgradeOwnership(installRoot, ordinary, () -> "ran"))
+                    .isInstanceOf(ServiceNodeDeployment.RejectedException.class)
+                    .hasMessageContaining("正在执行");
+            release.countDown();
+            assertThat(holder.get(5, TimeUnit.SECONDS)).isEqualTo("held");
+        } finally {
+            release.countDown();
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    void verifySchemaOnAddedNodeKeepsTheTargetDirectoryAndStillTakesTheLock() throws Exception {
+        assertThat(deployment.execute(addedRequest(DsUpgradeOperation.PREPARE_NODE)).getResult())
+                .isEqualTo(DsUpgradeResult.NODE_PREPARED);
+        DsUpgradeRequest verify = addedRequest(DsUpgradeOperation.VERIFY_SCHEMA);
+        String inspected = deployment.withInspectionSource(verify, DsUpgradeRequest::getTargetInstallDir);
+        assertThat(inspected).isEqualTo("apache-dolphinscheduler-3.4.3-bin");
+
+        CountDownLatch holding = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        try {
+            Future<String> holder = executor.submit(() -> deployment.withInspectionSource(
+                    addedRequest(DsUpgradeOperation.INITIALIZE_SCHEMA), request -> {
+                        holding.countDown();
+                        try {
+                            assertThat(release.await(10, TimeUnit.SECONDS)).isTrue();
+                        } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                            throw new IllegalStateException(e);
+                        }
+                        return "held";
+                    }));
+            assertThat(holding.await(5, TimeUnit.SECONDS)).isTrue();
+            assertThatThrownBy(() -> deployment.withInspectionSource(verify, request -> "ran"))
+                    .isInstanceOf(ServiceNodeDeployment.RejectedException.class)
+                    .hasMessageContaining("正在执行");
+            release.countDown();
+            assertThat(holder.get(5, TimeUnit.SECONDS)).isEqualTo("held");
+        } finally {
+            release.countDown();
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    void symbolicStateFileIsNotFollowed() throws Exception {
+        Path journal = installRoot.resolve(".datasophon-node-deployments");
+        Files.createDirectories(journal);
+        Path real = journal.resolve("real.properties");
+        Files.writeString(real, "upgradeId=upgrade-123\nclusterId=not-a-number\n");
+        Files.createSymbolicLink(journal.resolve("upgrade-123.properties"), real.getFileName());
+
+        DsUpgradeReply reply = deployment.execute(request(DsUpgradeOperation.PREPARE_NODE));
+
+        assertThat(reply.getResult()).isEqualTo(DsUpgradeResult.INDETERMINATE);
+        assertThat(reply.getDetail()).contains("符号链接");
+        assertThat(Files.readString(real)).contains("not-a-number");
+    }
+
     private static ServiceRoleOperateCommand otelCommand(CommandType commandType) {
         ServiceRoleOperateCommand command = new ServiceRoleOperateCommand();
         command.setServiceName("OTELCOLLECTOR");

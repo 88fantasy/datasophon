@@ -37,6 +37,7 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.nio.file.attribute.UserPrincipal;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -486,6 +487,7 @@ public final class DolphinSchedulerRoleStopVerifier {
         long timeout = Long.parseLong(runner.getTimeout());
         boolean exited = process.waitFor(timeout, TimeUnit.SECONDS);
         if (!exited) {
+            process.toHandle().descendants().forEach(ProcessHandle::destroyForcibly);
             process.destroyForcibly();
             process.waitFor(5, TimeUnit.SECONDS);
         }
@@ -570,11 +572,30 @@ public final class DolphinSchedulerRoleStopVerifier {
                         return ProcessSnapshot.unknown();
                     }
                 } catch (AccessDeniedException e) {
+                    if (!possibleRoleProcess && foreignProcess(procRoot, processDirectory)) {
+                        continue;
+                    }
                     return ProcessSnapshot.unknown();
                 }
             }
         }
         return new ProcessSnapshot(true, List.copyOf(matches));
+    }
+
+    private static boolean foreignProcess(Path procRoot, Path processDirectory) {
+        Path self = procRoot.resolve("self");
+        try {
+            if (!Files.exists(self)) {
+                return false;
+            }
+            UserPrincipal processOwner = Files.getOwner(processDirectory);
+            UserPrincipal selfOwner = Files.getOwner(self);
+            return processOwner != null && selfOwner != null && !processOwner.equals(selfOwner);
+        } catch (NoSuchFileException e) {
+            return false;
+        } catch (IOException e) {
+            return false;
+        }
     }
 
     private static String executableName(Path executable) throws IOException {
