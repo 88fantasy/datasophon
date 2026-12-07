@@ -61,6 +61,7 @@ import com.datasophon.dao.model.extrepo.DeploymentModel;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.Date;
@@ -218,12 +219,13 @@ public class PhysicalProductInstallServiceImpl extends ProductDeployHandlerSuppo
             }
         }
         serviceInstallService.saveDeploymentRoleHostMapping(dto.getClusterId(), hostMappings, targets);
-        apps.forEach(app -> serviceInstallService.saveDeploymentServiceConfig(
+        List<DeploySrvModel> orderedApps = orderAppsByInstanceId(dto.getClusterId(), apps);
+        orderedApps.forEach(app -> serviceInstallService.saveDeploymentServiceConfig(
                 dto.getClusterId(), app.getName(), targets.get(app.getName()).getId()));
         log.info("保存部署VOS格式的制品配置项成功");
 
-        List<String> commandIds = new ArrayList<>(apps.size());
-        apps.forEach(srv -> {
+        List<String> commandIds = new ArrayList<>(orderedApps.size());
+        orderedApps.forEach(srv -> {
             String cmdId = doGenerateInstallCmd(clusterInfo, targets.get(srv.getName()));
             commandIds.add(cmdId);
         });
@@ -246,11 +248,15 @@ public class PhysicalProductInstallServiceImpl extends ProductDeployHandlerSuppo
      * 统一模板，消除三处复制粘贴的匿名 TransactionSynchronization。
      */
     private void invokeCommandsAfterCommit(String dagId, List<String> commandIds) {
+        invokeCommandsAfterCommit(dagId, false, commandIds);
+    }
+
+    private void invokeCommandsAfterCommit(String dagId, boolean restart, List<String> commandIds) {
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
 
             @Override
             public void afterCommit() {
-                invokeCommands(dagId, false, commandIds);
+                invokeCommands(dagId, restart, commandIds);
             }
         });
     }
@@ -558,12 +564,15 @@ public class PhysicalProductInstallServiceImpl extends ProductDeployHandlerSuppo
             upgradeService.assertReplayAdmission(serviceNode);
 
             if (dto.isRestart() && !node.getStatus().equals(NodeStatus.SUCCESS)) {
-                serviceNode.getMasterRoles().forEach(role -> {
-                    Integer roleGroupId = (Integer) CacheUtils.get("UseRoleGroup_" + role.getServiceInstanceId());
-                    if (roleGroupId == null) {
-                        throw new BusinessHintException("系统已经重启，内存缓存数据已经丢失，当前任务无法恢复，请重新上传部署VOS格式的制品清单安装");
-                    }
-                });
+                List<ServiceRoleInfo> masterRoles = serviceNode.getMasterRoles();
+                if (masterRoles != null) {
+                    masterRoles.forEach(role -> {
+                        Integer roleGroupId = (Integer) CacheUtils.get("UseRoleGroup_" + role.getServiceInstanceId());
+                        if (roleGroupId == null) {
+                            throw new BusinessHintException("系统已经重启，内存缓存数据已经丢失，当前任务无法恢复，请重新上传部署VOS格式的制品清单安装");
+                        }
+                    });
+                }
             }
             commandIds.add(serviceNode.getCommandId());
         }
@@ -578,7 +587,7 @@ public class PhysicalProductInstallServiceImpl extends ProductDeployHandlerSuppo
         }
 
         commandIds.forEach(cmd -> updateCommandState(cmd, CommandState.RUNNING, dto.isRestart()));
-        invokeCommands(dto.getDagId(), dto.isRestart(), commandIds);
+        invokeCommandsAfterCommit(dto.getDagId(), dto.isRestart(), commandIds);
     }
 
     /**
@@ -598,10 +607,19 @@ public class PhysicalProductInstallServiceImpl extends ProductDeployHandlerSuppo
             roleInfoList.addAll(serviceNode.getClientRoles());
         }
         if (!roleInfoList.isEmpty()) {
+            Set<Integer> pinnedIds = new HashSet<>();
+            for (ServiceRoleInfo role : roleInfoList) {
+                if (role.getFrameServiceId() != null) {
+                    pinnedIds.add(role.getFrameServiceId());
+                }
+            }
+            if (pinnedIds.size() > 1) {
+                throw new BusinessException("同一节点的角色绑定了多个服务定义");
+            }
             String frameCode = roleInfoList.get(0).getFrameCode();
             Integer clusterId = roleInfoList.get(0).getClusterId();
             ClusterServiceInstanceEntity srvInstance = serviceInstanceService.getServiceInstanceByClusterIdAndServiceName(clusterId, serviceNode.getServiceName());
-            Integer pinnedFrameServiceId = roleInfoList.get(0).getFrameServiceId();
+            Integer pinnedFrameServiceId = pinnedIds.isEmpty() ? null : pinnedIds.iterator().next();
             if (pinnedFrameServiceId == null && srvInstance != null) {
                 pinnedFrameServiceId = srvInstance.getFrameServiceId();
             }
@@ -669,7 +687,7 @@ public class PhysicalProductInstallServiceImpl extends ProductDeployHandlerSuppo
         List<String> commandIds = new ArrayList<>(serviceNames.size());
 
         List<SimpleServiceResource> resources = new ArrayList<>();
-        serviceNames.forEach(srv -> {
+        orderServiceNamesByInstanceId(clusterId, serviceNames).forEach(srv -> {
             ClusterServiceInstanceEntity instance = clusterServiceInstanceService
                     .getServiceInstanceByClusterIdAndServiceName(clusterId, srv);
             Integer boundId = instance == null ? null : instance.getFrameServiceId();
@@ -700,7 +718,7 @@ public class PhysicalProductInstallServiceImpl extends ProductDeployHandlerSuppo
     public String generateAndExecSrvInstCmd(Integer clusterId, CommandType commandType, List<Integer> serviceInstanceIds) {
         List<Integer> serviceFrameworkIds = new ArrayList<>();
         List<String> commandIds = new ArrayList<>();
-        serviceInstanceIds.forEach(instId -> {
+        ascendingIds(serviceInstanceIds).forEach(instId -> {
             List<ClusterServiceRoleInstanceEntity> roleInstances = roleInstanceService.getServiceRoleInstanceListByServiceId(instId);
             if (CollectionUtil.isEmpty(roleInstances)) {
                 return;
@@ -837,7 +855,39 @@ public class PhysicalProductInstallServiceImpl extends ProductDeployHandlerSuppo
     @Override
     @Transactional
     public void generateAndExecSrvRoleCommands(Integer clusterId, CommandType commandType, Map<Integer, List<Integer>> instanceIdMap) {
-        instanceIdMap.forEach((instId, roleInstIds) -> generateAndExecSrvRoleCmd(clusterId, commandType, instId, roleInstIds));
+        for (Integer instId : ascendingIds(instanceIdMap.keySet())) {
+            generateAndExecSrvRoleCmd(clusterId, commandType, instId, instanceIdMap.get(instId));
+        }
+    }
+
+    private List<DeploySrvModel> orderAppsByInstanceId(Integer clusterId, List<DeploySrvModel> apps) {
+        Map<String, Integer> ids = instanceIdsByName(clusterId, apps.stream().map(DeploySrvModel::getName).toList());
+        List<DeploySrvModel> ordered = new ArrayList<>(apps);
+        ordered.sort(Comparator.comparing(app -> ids.get(app.getName()), Comparator.nullsLast(Integer::compareTo)));
+        return ordered;
+    }
+
+    private List<String> orderServiceNamesByInstanceId(Integer clusterId, List<String> serviceNames) {
+        Map<String, Integer> ids = instanceIdsByName(clusterId, serviceNames);
+        List<String> ordered = new ArrayList<>(serviceNames);
+        ordered.sort(Comparator.comparing(name -> ids.get(name), Comparator.nullsLast(Integer::compareTo)));
+        return ordered;
+    }
+
+    private Map<String, Integer> instanceIdsByName(Integer clusterId, List<String> serviceNames) {
+        Map<String, Integer> ids = new HashMap<>();
+        for (String name : serviceNames) {
+            ClusterServiceInstanceEntity instance = clusterServiceInstanceService
+                    .getServiceInstanceByClusterIdAndServiceName(clusterId, name);
+            if (instance != null && instance.getId() != null) {
+                ids.put(name, instance.getId());
+            }
+        }
+        return ids;
+    }
+
+    private static List<Integer> ascendingIds(Collection<Integer> ids) {
+        return ids.stream().filter(Objects::nonNull).distinct().sorted().toList();
     }
 
     @Override

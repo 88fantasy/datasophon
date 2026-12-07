@@ -70,8 +70,11 @@ import org.apache.commons.lang3.StringUtils;
 import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.Date;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -307,6 +310,29 @@ public class ServiceInstallServiceImpl implements ServiceInstallService {
             }
         }
 
+        if (deployment && serviceInstanceEntity != null) {
+            ClusterServiceInstanceRoleGroup group = selectedRoleGroup != null ? selectedRoleGroup
+                    : roleGroupService.getDefaultRoleGroupByServiceInstanceId(serviceInstanceEntity.getId());
+            if (group != null) {
+                if (!Objects.equals(group.getServiceInstanceId(), serviceInstanceEntity.getId())) {
+                    throw new BusinessException("角色组不属于当前服务实例");
+                }
+                ClusterServiceRoleGroupConfig saved = existingDs
+                        ? groupConfigService.getOne(new QueryWrapper<ClusterServiceRoleGroupConfig>()
+                                .eq(Constants.ROLE_GROUP_ID, group.getId())
+                                .orderByDesc(Constants.CONFIG_VERSION).last("LIMIT 1 FOR UPDATE"))
+                        : groupConfigService.getConfigByRoleGroupId(group.getId());
+                if (saved != null && saved.getConfigVersion() != null && saved.getConfigVersion() > 0
+                        && StringUtils.isNotBlank(saved.getConfigJson())) {
+                    CacheUtils.put("UseRoleGroup_" + serviceInstanceEntity.getId(), group.getId());
+                    return;
+                }
+            }
+            if (serviceInstanceEntity.getServiceState() != ServiceState.WAIT_INSTALL) {
+                throw new BusinessException("已安装服务缺少有效的已保存配置，拒绝用部署默认值覆盖");
+            }
+        }
+
         FrameServiceEntity frameServiceEntity = configDefinition(clusterInfo, serviceName, serviceInstanceEntity,
                 deployment && serviceInstanceEntity != null ? null : selected);
         if (deployment) {
@@ -425,17 +451,29 @@ public class ServiceInstallServiceImpl implements ServiceInstallService {
             serviceValidation(mapping);
             servicesByRole.computeIfAbsent(mapping.getServiceRole(), role -> getServiceName(clusterInfo.getClusterFrame(), role));
         }
-        Set<String> affected = new java.util.TreeSet<>(targets.keySet());
+        Set<String> affected = new HashSet<>(targets.keySet());
         affected.addAll(servicesByRole.values());
+        List<ClusterServiceInstanceEntity> instances = new ArrayList<>();
+        Map<Integer, FrameServiceEntity> targetByInstanceId = new HashMap<>();
         for (String service : affected) {
-            ClusterServiceInstanceEntity instance = serviceInstanceService.getServiceInstanceByClusterIdAndServiceName(clusterId, service);
-            if (instance != null) {
-                FrameServiceEntity target = targets.get(service);
-                if (target != null) {
-                    upgradeMutationGuard.lockDeploymentWrite(clusterId, instance.getId(), target, "更改部署主机映射");
-                } else {
-                    upgradeMutationGuard.lockMutableInstance(instance.getId(), "更改主机映射");
-                }
+            ClusterServiceInstanceEntity instance =
+                    serviceInstanceService.getServiceInstanceByClusterIdAndServiceName(clusterId, service);
+            if (instance == null) {
+                continue;
+            }
+            instances.add(instance);
+            FrameServiceEntity target = targets.get(service);
+            if (target != null && instance.getId() != null) {
+                targetByInstanceId.put(instance.getId(), target);
+            }
+        }
+        instances.sort(Comparator.comparing(ClusterServiceInstanceEntity::getId, Comparator.nullsLast(Integer::compareTo)));
+        for (ClusterServiceInstanceEntity instance : instances) {
+            FrameServiceEntity target = targetByInstanceId.get(instance.getId());
+            if (target != null) {
+                upgradeMutationGuard.lockDeploymentWrite(clusterId, instance.getId(), target, "更改部署主机映射");
+            } else {
+                upgradeMutationGuard.lockMutableInstance(instance.getId(), "更改主机映射");
             }
         }
         String hostMapKey = clusterInfo.getClusterCode() + Constants.UNDERLINE + Constants.SERVICE_ROLE_HOST_MAPPING;

@@ -40,6 +40,7 @@ import static org.mockito.Mockito.when;
 
 import com.datasophon.api.dag.model.NodeDefinition;
 import com.datasophon.api.dto.extrepo.RunDagDto;
+import com.datasophon.api.exceptions.BusinessException;
 import com.datasophon.api.load.ServiceConfigFileMap;
 import com.datasophon.api.master.DAGExecutor;
 import com.datasophon.api.service.ClusterInfoService;
@@ -67,6 +68,7 @@ import com.datasophon.common.enums.ServiceRoleType;
 import com.datasophon.common.model.Generators;
 import com.datasophon.common.model.ServiceConfig;
 import com.datasophon.common.model.ServiceNode;
+import com.datasophon.common.model.ServiceRoleHostMapping;
 import com.datasophon.common.model.ServiceRoleInfo;
 import com.datasophon.dao.entity.ClusterInfoEntity;
 import com.datasophon.dao.entity.ClusterServiceInstanceEntity;
@@ -80,6 +82,8 @@ import com.datasophon.dao.entity.cmd.ClusterServiceCommandEntity;
 import com.datasophon.dao.entity.cmd.ClusterServiceCommandHostCommandEntity;
 import com.datasophon.dao.entity.dag.NodeDefinitionEntity;
 import com.datasophon.dao.enums.CommandState;
+import com.datasophon.dao.enums.NeedRestart;
+import com.datasophon.dao.enums.ServiceState;
 import com.datasophon.dao.enums.dag.NodeStatus;
 
 import java.util.List;
@@ -88,7 +92,9 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import com.alibaba.fastjson2.JSON;
 import com.baomidou.mybatisplus.core.conditions.Wrapper;
@@ -157,6 +163,88 @@ class ServiceInstallServiceImplVersionedDsConfigTest {
 
         verify(fixture.mutationGuard).lockDeploymentWrite(1, 29, fixture.target, "修改部署配置");
         assertThat(fixture.savedConfig().getConfigFileJson()).contains("source.conf", "source-default");
+    }
+
+    @Test
+    void deploymentPreservesSavedProductionConfigAndRestartState() {
+        for (String service : List.of("DS", "KAFKA")) {
+            for (ServiceState state : List.of(ServiceState.RUNNING, ServiceState.WAIT_INSTALL)) {
+                Fixture fixture = new Fixture(service);
+                fixture.instance.setServiceState(state);
+                fixture.instance.setNeedRestart(NeedRestart.NO);
+                ClusterServiceRoleGroupConfig saved = new ClusterServiceRoleGroupConfig();
+                saved.setConfigVersion(3);
+                saved.setConfigJson(JSON.toJSONString(List.of(config("production-custom"))));
+                saved.setConfigFileJson("production-file-custom");
+                when(fixture.configs.getOne(any())).thenReturn(saved);
+                when(fixture.configs.getConfigByRoleGroupId(40)).thenReturn(saved);
+                try {
+                    fixture.service.saveDeploymentServiceConfig(1, service, 8);
+                    verify(fixture.mutationGuard).lockDeploymentWrite(1, 29, fixture.target, "修改部署配置");
+                    verify(fixture.configs, never()).save(any());
+                    verify(fixture.instances, never()).updateById(any());
+                    assertThat(fixture.instance.getNeedRestart()).isEqualTo(NeedRestart.NO);
+                    assertThat(CacheUtils.get("UseRoleGroup_29")).isEqualTo(40);
+                    assertThat(saved.getConfigVersion()).isEqualTo(3);
+                    assertThat(saved.getConfigJson()).contains("production-custom");
+                } finally {
+                    CacheUtils.removeKey("UseRoleGroup_29");
+                }
+            }
+        }
+    }
+
+    @Test
+    void deploymentRefusesToInventDefaultsForInstalledServiceWithoutSavedConfig() {
+        Fixture fixture = new Fixture("KAFKA");
+        fixture.instance.setServiceState(ServiceState.RUNNING);
+
+        assertThatThrownBy(() -> fixture.service.saveDeploymentServiceConfig(1, "KAFKA", 8))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("已保存配置");
+        verify(fixture.configs, never()).save(any());
+    }
+
+    @Test
+    void hostMappingLocksExistingInstancesByAscendingId() {
+        ClusterInfoService clusters = mock(ClusterInfoService.class);
+        ClusterInfoEntity cluster = new ClusterInfoEntity();
+        cluster.setId(1);
+        cluster.setClusterCode("lock-order-cluster");
+        cluster.setClusterFrame("DDH");
+        when(clusters.getById(1)).thenReturn(cluster);
+        FrameServiceRoleService roles = mock(FrameServiceRoleService.class);
+        when(roles.getServiceName("DDH", "RoleA")).thenReturn("AAA");
+        when(roles.getServiceName("DDH", "RoleZ")).thenReturn("ZZZ");
+        ClusterServiceInstanceService instances = mock(ClusterServiceInstanceService.class);
+        ClusterServiceInstanceEntity higherNameLowerId = new ClusterServiceInstanceEntity();
+        higherNameLowerId.setId(10);
+        higherNameLowerId.setServiceName("ZZZ");
+        ClusterServiceInstanceEntity lowerNameHigherId = new ClusterServiceInstanceEntity();
+        lowerNameHigherId.setId(30);
+        lowerNameHigherId.setServiceName("AAA");
+        when(instances.getServiceInstanceByClusterIdAndServiceName(1, "ZZZ")).thenReturn(higherNameLowerId);
+        when(instances.getServiceInstanceByClusterIdAndServiceName(1, "AAA")).thenReturn(lowerNameHigherId);
+        ServiceUpgradeMutationGuard guard = mock(ServiceUpgradeMutationGuard.class);
+        when(guard.lockMutableInstance(10, "更改主机映射")).thenReturn(higherNameLowerId);
+        when(guard.lockMutableInstance(30, "更改主机映射")).thenReturn(lowerNameHigherId);
+        ServiceInstallServiceImpl service = new ServiceInstallServiceImpl(
+                clusters, mock(FrameInfoService.class), mock(FrameServiceService.class), roles,
+                mock(ClusterServiceCommandService.class), instances, mock(ClusterVariableService.class),
+                mock(ClusterServiceInstanceRoleGroupService.class), mock(ClusterServiceRoleGroupConfigService.class),
+                mock(ClusterServiceRoleInstanceService.class), guard);
+        ServiceRoleHostMapping first = new ServiceRoleHostMapping();
+        first.setServiceRole("RoleA");
+        first.setHosts(List.of());
+        ServiceRoleHostMapping second = new ServiceRoleHostMapping();
+        second.setServiceRole("RoleZ");
+        second.setHosts(List.of());
+
+        service.saveServiceRoleHostMapping(1, List.of(first, second));
+
+        InOrder order = inOrder(guard);
+        order.verify(guard).lockMutableInstance(10, "更改主机映射");
+        order.verify(guard).lockMutableInstance(30, "更改主机映射");
     }
 
     @Test
@@ -343,9 +431,11 @@ class ServiceInstallServiceImplVersionedDsConfigTest {
         fixture.failedNode(156);
         clearInvocations(fixture.definitions, fixture.dag);
         CacheUtils.put("UseRoleGroup_29", 40);
+        TransactionSynchronizationManager.initSynchronization();
         try {
             fixture.install.redeploy(fixture.request());
         } finally {
+            TransactionSynchronizationManager.clearSynchronization();
             CacheUtils.removeKey("UseRoleGroup_29");
         }
 
@@ -367,9 +457,11 @@ class ServiceInstallServiceImplVersionedDsConfigTest {
         NodeDefinition node = fixture.failedNode(156);
         clearInvocations(fixture.definitions, fixture.dag);
         CacheUtils.put("UseRoleGroup_29", 40);
+        TransactionSynchronizationManager.initSynchronization();
         try {
             fixture.install.redeploy(fixture.request());
         } finally {
+            TransactionSynchronizationManager.clearSynchronization();
             CacheUtils.removeKey("UseRoleGroup_29");
         }
 
@@ -379,6 +471,64 @@ class ServiceInstallServiceImplVersionedDsConfigTest {
         ServiceRoleInfo role = JSON.parseObject((String) node.getNodeConfig(), ServiceNode.class).getMasterRoles().get(0);
         assertThat(role.getFrameServiceId()).isEqualTo(156);
         assertThat(node.getStatus()).isEqualTo(NodeStatus.FAILED);
+    }
+
+    @Test
+    void redeployRegistersRestartExecutionAfterCommit() {
+        RedeployFixture fixture = new RedeployFixture();
+        when(fixture.upgrade.findByCommandId("cmd-otel")).thenReturn(null);
+        fixture.failedNode(156);
+        CacheUtils.put("UseRoleGroup_29", 40);
+        TransactionSynchronizationManager.initSynchronization();
+        try {
+            fixture.install.redeploy(fixture.request());
+            assertThat(TransactionSynchronizationManager.getSynchronizations()).isNotEmpty();
+        } finally {
+            TransactionSynchronizationManager.clearSynchronization();
+            CacheUtils.removeKey("UseRoleGroup_29");
+        }
+    }
+
+    @Test
+    void redeployAllowsRetryWhenMasterRolesAreAbsent() {
+        RedeployFixture fixture = new RedeployFixture();
+        when(fixture.upgrade.findByCommandId("cmd-otel")).thenReturn(null);
+        NodeDefinition node = fixture.failedNode(156);
+        ServiceNode serviceNode = JSON.parseObject((String) node.getNodeConfig(), ServiceNode.class);
+        serviceNode.setMasterRoles(null);
+        node.setNodeConfig(JSON.toJSONString(serviceNode));
+        TransactionSynchronizationManager.initSynchronization();
+        try {
+            fixture.install.redeploy(fixture.request());
+        } finally {
+            TransactionSynchronizationManager.clearSynchronization();
+        }
+
+        assertThat(node.getStatus()).isEqualTo(NodeStatus.PENDING);
+    }
+
+    @Test
+    void redeployRejectsMixedFrameServiceIdsOnOneNode() {
+        RedeployFixture fixture = new RedeployFixture();
+        when(fixture.upgrade.findByCommandId("cmd-otel")).thenReturn(null);
+        NodeDefinition node = fixture.failedNode(156);
+        ServiceNode serviceNode = JSON.parseObject((String) node.getNodeConfig(), ServiceNode.class);
+        ServiceRoleInfo other = JSON.parseObject(JSON.toJSONString(serviceNode.getMasterRoles().get(0)), ServiceRoleInfo.class);
+        other.setFrameServiceId(157);
+        other.setName("OtelCollectorExtra");
+        serviceNode.setMasterRoles(List.of(serviceNode.getMasterRoles().get(0), other));
+        node.setNodeConfig(JSON.toJSONString(serviceNode));
+        CacheUtils.put("UseRoleGroup_29", 40);
+        TransactionSynchronizationManager.initSynchronization();
+        try {
+            assertThatThrownBy(() -> fixture.install.redeploy(fixture.request()))
+                    .isInstanceOf(BusinessException.class)
+                    .hasMessageContaining("多个服务定义");
+        } finally {
+            TransactionSynchronizationManager.clearSynchronization();
+            CacheUtils.removeKey("UseRoleGroup_29");
+        }
+        verify(fixture.dag, never()).updateNode(any());
     }
 
     private static ServiceConfig config(String value) {
@@ -429,6 +579,7 @@ class ServiceInstallServiceImplVersionedDsConfigTest {
             instance.setId(29);
             instance.setClusterId(1);
             instance.setServiceName(serviceName);
+            instance.setServiceState(ServiceState.WAIT_INSTALL);
             instance.setFrameServiceId(4);
             instance.setLabel(serviceName + " 3.4.1");
             when(instances.getServiceInstanceByClusterIdAndServiceName(1, serviceName)).thenReturn(instance);
