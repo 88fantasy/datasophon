@@ -160,6 +160,83 @@ class DolphinschedulerControlScriptTest {
         assertThat(output).contains("unable to determine api-server status").doesNotContain("Begin start api-server");
     }
 
+    @Test
+    void statusIgnoresNoiseThatMentionsRunningWhenTheStatusLineIsStop(@TempDir Path tempDir) throws Exception {
+        Path binDir = Files.createDirectories(tempDir.resolve("bin"));
+        Path controlScript = binDir.resolve("control_ds.sh");
+        Files.copy(controlScriptSource(), controlScript);
+        Path daemonScript = binDir.resolve("dolphinscheduler-daemon.sh");
+        Files.writeString(daemonScript, "#!/usr/bin/env bash\n"
+                + "echo \"Begin status $2......\"\n"
+                + "echo \"previous log: scheduler was RUNNING before the crash\"\n"
+                + "printf '%s  [ \\033[1;31m STOP \\033[0m ]\\n' \"$2\"\n"
+                + "echo \"End status $2.\"\n");
+        assertThat(daemonScript.toFile().setExecutable(true)).isTrue();
+
+        ProcessBuilder builder = new ProcessBuilder("bash", controlScript.toString(), "status", "api-server");
+        builder.directory(tempDir.toFile());
+        builder.environment().put("HADOOP_HOME", "");
+        builder.redirectErrorStream(true);
+        Process process = builder.start();
+        assertThat(process.waitFor(10, TimeUnit.SECONDS)).isTrue();
+        String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+
+        assertThat(process.exitValue()).isEqualTo(1);
+        assertThat(output).contains("INFO: api-server is not running").doesNotContain("unable to determine");
+    }
+
+    @Test
+    void twoStatusLinesStayUnknown(@TempDir Path tempDir) throws Exception {
+        Path binDir = Files.createDirectories(tempDir.resolve("bin"));
+        Path controlScript = binDir.resolve("control_ds.sh");
+        Files.copy(controlScriptSource(), controlScript);
+        Path daemonScript = binDir.resolve("dolphinscheduler-daemon.sh");
+        Files.writeString(daemonScript, "#!/usr/bin/env bash\n"
+                + "printf '%s [ RUNNING ]\\n' \"$2\"\n"
+                + "printf '%s [ STOP ]\\n' \"$2\"\n");
+        assertThat(daemonScript.toFile().setExecutable(true)).isTrue();
+
+        ProcessBuilder builder = new ProcessBuilder("bash", controlScript.toString(), "status", "api-server");
+        builder.directory(tempDir.toFile());
+        builder.environment().put("HADOOP_HOME", "");
+        builder.redirectErrorStream(true);
+        Process process = builder.start();
+        assertThat(process.waitFor(10, TimeUnit.SECONDS)).isTrue();
+        String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+
+        assertThat(process.exitValue()).isEqualTo(2);
+        assertThat(output).contains("unable to determine api-server status");
+    }
+
+    @Test
+    void startCopiesTheHadoopSiteFileThatExistsAndSkipsTheMissingOne(@TempDir Path tempDir) throws Exception {
+        Path binDir = Files.createDirectories(tempDir.resolve("bin"));
+        Path controlScript = binDir.resolve("control_ds.sh");
+        Files.copy(controlScriptSource(), controlScript);
+        Path stateFile = tempDir.resolve("daemon-state");
+        Files.writeString(stateFile, "STOP");
+        Path daemonScript = binDir.resolve("dolphinscheduler-daemon.sh");
+        Files.writeString(daemonScript, fakeDaemonScript());
+        assertThat(daemonScript.toFile().setExecutable(true)).isTrue();
+        Path hadoopConf = Files.createDirectories(tempDir.resolve("hadoop/etc/hadoop"));
+        Files.writeString(hadoopConf.resolve("core-site.xml"), "<configuration/>");
+        Path roleConf = Files.createDirectories(tempDir.resolve("api-server/conf"));
+
+        ProcessBuilder builder = new ProcessBuilder("bash", controlScript.toString(), "start", "api-server");
+        builder.directory(tempDir.toFile());
+        builder.environment().put("DS_FAKE_STATE_FILE", stateFile.toString());
+        builder.environment().put("HADOOP_HOME", tempDir.resolve("hadoop").toString());
+        builder.redirectErrorStream(true);
+        Process process = builder.start();
+        assertThat(process.waitFor(10, TimeUnit.SECONDS)).isTrue();
+        String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+
+        assertThat(process.exitValue()).as(output).isZero();
+        assertThat(Files.readString(roleConf.resolve("core-site.xml"))).isEqualTo("<configuration/>");
+        assertThat(roleConf.resolve("hdfs-site.xml")).doesNotExist();
+        assertThat(Files.readString(stateFile).trim()).isEqualTo("RUNNING");
+    }
+
     private static Path controlScriptSource() {
         return Path.of("..", "package", "raw", "meta", "datacluster-physical", "DS", "3.4.3", "script", "control_ds.sh");
     }

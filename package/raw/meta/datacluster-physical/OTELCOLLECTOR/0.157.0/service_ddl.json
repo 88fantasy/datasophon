@@ -60,7 +60,7 @@
           "params": {
             "from": "script/control.sh",
             "to": "control.sh",
-            "md5": "a5608008fc549956018eb21a52718307"
+            "md5": "e4a20cba7f1abb91169a16bd3d278d61"
           }
         }
       ]
@@ -210,7 +210,7 @@
       "required": false,
       "enabled": true,
       "configType": "map",
-      "type": "input",
+      "type": "password",
       "defaultValue": "",
       "configurableInWizard": false,
       "hidden": true
@@ -309,7 +309,7 @@
       "required": true,
       "enabled": true,
       "configType": "map",
-      "type": "input",
+      "type": "password",
       "defaultValue": "${ROOT.Rustfs.secret_key}",
       "configurableInWizard": false,
       "hidden": true

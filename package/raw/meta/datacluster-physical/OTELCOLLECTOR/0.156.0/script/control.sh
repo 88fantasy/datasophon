@@ -16,8 +16,8 @@ export STOP_TIMEOUT=10
 # （常见于多个中间件角色相继安装、各自触发一次共享 OtelCollector 重启），
 # 用 flock 串行化，避免 pid 文件记录的进程与实际存活进程错位。
 lockfile=$PID_DIR/control.lock
-exec 200>"$lockfile"
-flock -w 60 200 || { echo "another control.sh operation holds the lock, giving up"; exit 1; }
+exec 9>"$lockfile"
+flock -w 60 9 || { echo "another control.sh operation holds the lock, giving up"; exit 1; }
 
 log=$LOG_DIR/otelcol.out
 pid=$PID_DIR/otelcol.pid
@@ -54,16 +54,32 @@ start() {
     done < "$env_file"
   fi
   echo "starting otelcol, logging to $log"
-  nohup $bin --config=$conf > $log 2>&1 200>&- &
+  nohup $bin --config=$conf > $log 2>&1 9>&- &
   echo $! > $pid
 }
 
 stop() {
   if [ -f $pid ]; then
     TARGET_PID=`cat $pid`
-    if kill -0 $TARGET_PID >/dev/null 2>&1; then
-      echo "stopping otelcol"; kill $TARGET_PID; sleep $STOP_TIMEOUT
-      kill -0 $TARGET_PID >/dev/null 2>&1 && { echo "force kill"; kill -9 $TARGET_PID; }
+    case "$TARGET_PID" in
+      ''|*[!0-9]*)
+        echo "invalid otelcol pid"
+        exit 1
+        ;;
+    esac
+    if kill -0 "$TARGET_PID" >/dev/null 2>&1; then
+      echo "stopping otelcol"
+      kill "$TARGET_PID"
+      waited=0
+      while kill -0 "$TARGET_PID" >/dev/null 2>&1; do
+        if [ "$waited" -ge "$STOP_TIMEOUT" ]; then
+          echo "force kill"
+          kill -9 "$TARGET_PID"
+          break
+        fi
+        sleep 1
+        waited=`expr "$waited" + 1`
+      done
     else echo "no otelcol to stop"; fi
     rm -f $pid
   else echo "no otelcol to stop"; fi
@@ -78,7 +94,7 @@ status() {
 case $startStop in
   (start) start ;;
   (stop) stop ;;
-  (restart) stop; sleep 2s; start ;;
+  (restart) stop; sleep 2; start ;;
   (status) status ;;
   (*) echo $usage; exit 1 ;;
 esac

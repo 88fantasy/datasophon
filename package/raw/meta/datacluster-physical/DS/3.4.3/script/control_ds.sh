@@ -6,13 +6,18 @@ state=""
 
 function prepareEnv() {
     local process_name=$1
-    source /etc/profile
+    [ -r /etc/profile ] && source /etc/profile >/dev/null 2>&1 || true
     local hadoop_conf="$HADOOP_HOME/etc/hadoop"
     # 无 Hadoop 的集群 profile 里仍可能导出 HADOOP_HOME,以配置目录是否存在判定 Hadoop 是否已安装
     if [ -n "$HADOOP_HOME" ] && [ -d "$hadoop_conf" ]; then
         echo "sync hive conf "
-        cp "$hadoop_conf/core-site.xml" "$current_path/../$process_name/conf/" || return $?
-        cp "$hadoop_conf/hdfs-site.xml" "$current_path/../$process_name/conf/" || return $?
+        local dest="$current_path/../$process_name/conf"
+        if [ -f "$hadoop_conf/core-site.xml" ]; then
+            cp "$hadoop_conf/core-site.xml" "$dest/" || return $?
+        fi
+        if [ -f "$hadoop_conf/hdfs-site.xml" ]; then
+            cp "$hadoop_conf/hdfs-site.xml" "$dest/" || return $?
+        fi
     else
         echo "INFO: hadoop not installed (HADOOP_HOME=${HADOOP_HOME:-unset}); skip syncing hadoop conf"
     fi
@@ -20,11 +25,18 @@ function prepareEnv() {
 
 function execStatus() {
     local process_name=$1
-    local output
+    local output line stripped matches=0 verdict=""
     output=$("$daemon_script" status "$process_name" 2>&1 || true)
-    if [[ "$output" == *"RUNNING"* && "$output" != *"STOP"* ]]; then
+    stripped=$(printf '%s\n' "$output" | sed $'s/\033\\[[0-9;]*[[:alpha:]]//g')
+    while IFS= read -r line || [ -n "$line" ]; do
+        if [[ "$line" =~ ^[[:space:]]*${process_name}[[:space:]]+\[[[:space:]]*(RUNNING|STOP)[[:space:]]*\][[:space:]]*$ ]]; then
+            matches=$((matches + 1))
+            verdict="${BASH_REMATCH[1]}"
+        fi
+    done <<< "$stripped"
+    if [ "$matches" -eq 1 ] && [ "$verdict" = "RUNNING" ]; then
         state=0
-    elif [[ "$output" == *"STOP"* && "$output" != *"RUNNING"* ]]; then
+    elif [ "$matches" -eq 1 ] && [ "$verdict" = "STOP" ]; then
         state=1
     else
         echo "ERROR: unable to determine $process_name status: $output" >&2

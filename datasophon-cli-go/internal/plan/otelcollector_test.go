@@ -153,7 +153,7 @@ func TestEmbeddedCollectorControlScriptMatchesPackageTemplates(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, string(canonical), baseOtelCollectorControlScript,
 				"embedded control.sh drifted from the package template")
-			assert.Contains(t, string(canonical), "200>&- &")
+			assert.Contains(t, string(canonical), "9>&- &")
 		})
 	}
 }

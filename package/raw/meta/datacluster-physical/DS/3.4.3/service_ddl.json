@@ -62,7 +62,7 @@
           "action": "download",
           "params": {
             "to": "bin/control_ds.sh",
-            "md5": "64b624412de2ff3e1bbd9d6494af036c",
+            "md5": "6262dc6e7e68ecc20598e0a6281e8b58",
             "from": "script/control_ds.sh",
             "templateId": "2003753396534054913"
           }
@@ -216,7 +216,7 @@
           "action": "download",
           "params": {
             "to": "bin/control_ds.sh",
-            "md5": "64b624412de2ff3e1bbd9d6494af036c",
+            "md5": "6262dc6e7e68ecc20598e0a6281e8b58",
             "from": "script/control_ds.sh",
             "templateId": "2003753368964894722"
           }
@@ -378,7 +378,7 @@
           "action": "download",
           "params": {
             "to": "bin/control_ds.sh",
-            "md5": "64b624412de2ff3e1bbd9d6494af036c",
+            "md5": "6262dc6e7e68ecc20598e0a6281e8b58",
             "from": "script/control_ds.sh",
             "templateId": "2003753336559702018"
           }
@@ -542,7 +542,7 @@
           "action": "download",
           "params": {
             "to": "bin/control_ds.sh",
-            "md5": "64b624412de2ff3e1bbd9d6494af036c",
+            "md5": "6262dc6e7e68ecc20598e0a6281e8b58",
             "from": "script/control_ds.sh",
             "templateId": "2003753300299943937"
           }
@@ -682,7 +682,7 @@
       "hidden": false,
       "required": true,
       "configType": "map",
-      "type": "input",
+      "type": "password",
       "defaultValue": "fI5sQ4yQ4fP5",
       "configurableInWizard": true,
       "register": false
@@ -811,7 +811,7 @@
       "label": "aws.s3.access.key.secret",
       "hidden": true,
       "required": true,
-      "type": "input",
+      "type": "password",
       "defaultValue": "${ROOT.Rustfs.secret_key}",
       "configurableInWizard": false,
       "register": false

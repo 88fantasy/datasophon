@@ -142,8 +142,8 @@ class DsDdlLoadTest {
         byte[] controlScript = Files.readAllBytes(new File(metaDir, "script/control_ds.sh").toPath());
         String controlScriptSha256 = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(controlScript));
         String controlScriptMd5 = HexFormat.of().formatHex(MessageDigest.getInstance("MD5").digest(controlScript));
-        assertEquals("019a720a142055a7d792cc9574e64720042b38ec321d612e5f6c247ed3026434", controlScriptSha256);
-        assertEquals("64b624412de2ff3e1bbd9d6494af036c", controlScriptMd5);
+        assertEquals("d6289fec8ab4612c086fd7553fc06c8f5ac7f2919308f6b662c21951f7590e4a", controlScriptSha256);
+        assertEquals("6262dc6e7e68ecc20598e0a6281e8b58", controlScriptMd5);
         Map<String, String> roleDirs = Map.of(
                 "ApiServer", "api-server",
                 "MasterServer", "master-server",
@@ -221,6 +221,19 @@ class DsDdlLoadTest {
                 .map(JSONObject.class::cast)
                 .flatMap(generator -> generator.getJSONArray("includeParams").stream())
                 .anyMatch(name -> "data-quality.jar.name".equals(name)));
+    }
+
+    @Test
+    void databaseAndObjectStorageSecretsUsePasswordFieldType() throws Exception {
+        JSONArray parameters = loadDdl(locateMetaDir()).getJSONArray("parameters");
+        for (String name : List.of("password", "aws.s3.access.key.secret")) {
+            JSONObject parameter = parameters.stream()
+                    .map(JSONObject.class::cast)
+                    .filter(item -> name.equals(item.getString("name")))
+                    .findFirst()
+                    .orElseThrow(() -> new AssertionError("parameter not found: " + name));
+            assertEquals("password", parameter.getString("type"), name);
+        }
     }
 
     @Test

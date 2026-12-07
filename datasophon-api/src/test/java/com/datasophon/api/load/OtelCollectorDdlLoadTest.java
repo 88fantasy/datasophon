@@ -91,9 +91,25 @@ class OtelCollectorDdlLoadTest {
             JSONObject params = hook.getJSONObject("params");
             var script = new File(directory, params.getString("from")).toPath();
             assertEquals(cn.hutool.crypto.SecureUtil.md5(script.toFile()), params.getString("md5"));
-            assertTrue(Files.readString(script).contains("200>&- &"));
+            assertTrue(Files.readString(script).contains("9>&- &"));
             for (String template : List.of("otelcol.ftl", "otelcol-env.ftl")) {
                 assertTrue(Files.isRegularFile(new File(directory, "templates/" + template).toPath()));
+            }
+        }
+    }
+
+    @Test
+    void secretParametersUsePasswordFieldType() throws Exception {
+        for (String version : List.of("0.156.0", "0.157.0")) {
+            JSONObject ddl = JSONObject.parseObject(Files.readString(
+                    new File(locateRepoFile(META_RELATIVE), version + "/service_ddl.json").toPath()));
+            for (String name : List.of("dorisPassword", "s3SecretKey")) {
+                JSONObject parameter = ddl.getJSONArray("parameters").stream()
+                        .map(JSONObject.class::cast)
+                        .filter(item -> name.equals(item.getString("name")))
+                        .findFirst()
+                        .orElseThrow(() -> new AssertionError(version + " missing " + name));
+                assertEquals("password", parameter.getString("type"), version + " " + name);
             }
         }
     }
