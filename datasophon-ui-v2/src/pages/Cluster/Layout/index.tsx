@@ -54,8 +54,8 @@ import {
   upgradeError,
 } from '@/services/serviceUpgrade';
 import { isSystemAdmin } from '@/utils/clusterPermission';
-import { isUpgradePhase, useUpgradeText } from '@/utils/upgradeText';
 import { serviceStatePresentation } from '@/utils/serviceState';
+import { isUpgradePhase, useUpgradeText } from '@/utils/upgradeText';
 import AddServiceModal from '../AddService/AddServiceModal';
 import UploadManifestModal from '../Deploy/UploadManifestModal';
 import UploadPackageModal from '../Deploy/UploadPackageModal';
@@ -96,6 +96,7 @@ interface K8sInstanceMenuItemProps {
 const K8sInstanceMenuItem: React.FC<K8sInstanceMenuItemProps> = ({
   instance,
 }) => {
+  const t = useUpgradeText();
   // 轻对账发现 release 已从集群消失时，状态色让位给失联提示
   const badgeStatus = instance.missing
     ? 'error'
@@ -110,14 +111,10 @@ const K8sInstanceMenuItem: React.FC<K8sInstanceMenuItemProps> = ({
           textOverflow: 'ellipsis',
           whiteSpace: 'nowrap',
         }}
-        title={
-          instance.missing
-            ? '该服务的 Helm release 已不在集群中，登记仍保留'
-            : undefined
-        }
+        title={instance.missing ? t('helmReleaseMissing') : undefined}
       >
         {instance.serviceName}
-        {instance.missing ? '（已失联）' : ''}
+        {instance.missing ? t('helmReleaseMissingSuffix') : ''}
       </span>
     </div>
   );
@@ -192,6 +189,7 @@ const ClusterLayout: React.FC = () => {
   const { styles } = useStyles();
   const intl = useIntl();
   const t = useUpgradeText();
+  const serviceRefreshFailed = t('serviceRefreshFailed');
   const { initialState } = useModel('@@initialState');
   const { message } = App.useApp();
   const [syncing, setSyncing] = useState(false);
@@ -314,7 +312,7 @@ const ClusterLayout: React.FC = () => {
             const res = await listClusterServices(numericClusterId);
             if (cancelled) return;
             if (!Array.isArray(res) && !res.success)
-              throw new Error('服务状态刷新失败');
+              throw new Error(serviceRefreshFailed);
             setServiceList(Array.isArray(res) ? res : (res.data ?? []));
           }
           setServicesError(false);
@@ -343,7 +341,7 @@ const ClusterLayout: React.FC = () => {
       clearInterval(timer);
       document.removeEventListener('visibilitychange', poll);
     };
-  }, [numericClusterId, clusterInfo]);
+  }, [clusterInfo, numericClusterId, serviceRefreshFailed]);
 
   // ── 按 catalog 分组 ────────────────────────────────────
   const groupedServices = useMemo(() => {
@@ -521,14 +519,14 @@ const ClusterLayout: React.FC = () => {
 
   if (clusterError) {
     return (
-      <PageContainer title="集群加载失败">
+      <PageContainer title={t('clusterLoadFailed')}>
         <Alert
           type="error"
           showIcon
-          title="集群加载失败，请检查网络后重试"
+          title={t('clusterLoadFailedDetail')}
           action={
             <Button onClick={() => setClusterRetry((value) => value + 1)}>
-              重试
+              {t('retry')}
             </Button>
           }
         />
@@ -745,11 +743,13 @@ const ClusterLayout: React.FC = () => {
                 <Alert
                   type="warning"
                   showIcon
-                  title="服务状态刷新失败"
+                  title={t('serviceRefreshFailed')}
                   description={
                     lastUpdated
-                      ? `当前显示旧数据，最近成功更新于 ${lastUpdated.toLocaleTimeString()}`
-                      : '尚未获取到服务状态，将自动重试'
+                      ? t('serviceRefreshStale', {
+                          time: lastUpdated.toLocaleTimeString(),
+                        })
+                      : t('serviceRefreshEmpty')
                   }
                   style={{ marginBottom: 16 }}
                 />

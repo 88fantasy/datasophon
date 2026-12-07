@@ -56,9 +56,8 @@ vi.mock('@umijs/max', () => ({
       { defaultMessage }: { defaultMessage: string },
       values?: Record<string, string | number>,
     ) =>
-      defaultMessage.replace(
-        /\{(\w+)\}/g,
-        (_, key) => String(values?.[key] ?? ''),
+      defaultMessage.replace(/\{(\w+)\}/g, (_, key) =>
+        String(values?.[key] ?? ''),
       ),
   }),
   useModel: () => ({ initialState: { currentUser: auth.user } }),
@@ -174,6 +173,7 @@ vi.mock('antd', async () => {
         children?: Array<{
           key?: string;
           label?: ReactNode;
+          className?: string;
           style?: CSSProperties;
         }>;
       }>;
@@ -188,6 +188,7 @@ vi.mock('antd', async () => {
               <div
                 key={child.key}
                 data-testid="menu-child-label"
+                className={child.className}
                 style={child.style}
               >
                 {child.label}
@@ -611,6 +612,15 @@ describe('DS upgrade sidebar status', () => {
     } as never);
   });
 
+  it('gives an open upgrade the tall menu row', async () => {
+    render(<ClusterLayout />);
+    await screen.findByText('升级待验收');
+    const menuRow = screen
+      .getAllByTestId('menu-child-label')
+      .find((row) => row.textContent?.includes('DolphinScheduler'));
+    expect(menuRow).toHaveClass('!min-h-[60px]');
+  });
+
   it('shows orange acceptance stage independently of a green runtime dot and explains alert count', async () => {
     render(<ClusterLayout />);
     expect(await screen.findByText('升级待验收')).toHaveAttribute(
@@ -665,7 +675,7 @@ describe('DS upgrade sidebar status', () => {
       const menuRow = screen
         .getAllByTestId('menu-child-label')
         .find((row) => row.textContent?.startsWith('DolphinScheduler'));
-      expect(menuRow).not.toHaveStyle({ height: '60px' });
+      expect(menuRow).not.toHaveClass('!min-h-[60px]');
       expect(screen.getByTestId('badge')).toHaveAttribute(
         'data-status',
         'success',

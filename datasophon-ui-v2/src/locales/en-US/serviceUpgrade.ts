@@ -11,6 +11,7 @@ export default {
   'upgrade.current': 'Current version: {version}',
   'upgrade.stateless': 'Stateless direct upgrade',
   'upgrade.stateful': 'Stateful upgrade with full shutdown',
+  'upgrade.rolling': 'Rolling stateful upgrade',
   'upgrade.compatible': 'Compatible',
   'upgrade.incompatible': 'Incompatible',
   'upgrade.noCandidates': 'No target versions available',
@@ -18,6 +19,8 @@ export default {
   'upgrade.added': 'New parameters',
   'upgrade.removed': 'Removed parameters',
   'upgrade.changedDefaults': 'Changed defaults',
+  'upgrade.retainedCurrent': 'Retained current value: {value}',
+  'upgrade.targetDefault': 'New default: {value}',
   'upgrade.override': 'Edit {name}',
   'upgrade.drained':
     'I have drained scheduling and confirmed the downtime window',
@@ -46,6 +49,9 @@ export default {
   'upgrade.noNodeProgress': 'No node receipts yet',
   'upgrade.cancelAttempt': 'Cancel prepared upgrade',
   'upgrade.closeInstall': 'Close failed installation attempt',
+  'upgrade.cleanupConfirmed':
+    'I have removed the failed install directories and external database',
+  'upgrade.cleanupReason': 'Cleanup note',
   'upgrade.accept': 'Confirm acceptance',
   'upgrade.reconcile': 'Reconcile interrupted command',
   'upgrade.reconcileAck':
@@ -128,4 +134,15 @@ export default {
   'upgrade.sidebarUpgradeSuffix':
     '; phase: {phase}; upgrade record updated: {time}',
   'upgrade.sidebarTooltip': '{name}; {runtime}; {alerts}{restart}{upgrade}',
+  'upgrade.clusterLoadFailed': 'Failed to load the cluster',
+  'upgrade.clusterLoadFailedDetail':
+    'Failed to load the cluster. Check the network and retry.',
+  'upgrade.serviceRefreshFailed': 'Failed to refresh service status',
+  'upgrade.serviceRefreshStale':
+    'Showing previous data. Last successful update: {time}',
+  'upgrade.serviceRefreshEmpty':
+    'Service status is not available yet. Retrying automatically.',
+  'upgrade.helmReleaseMissing':
+    'The Helm release for this service is no longer in the cluster; the registration is kept',
+  'upgrade.helmReleaseMissingSuffix': ' (missing)',
 };

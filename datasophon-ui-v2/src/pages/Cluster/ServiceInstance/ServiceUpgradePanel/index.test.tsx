@@ -260,12 +260,6 @@ describe('service upgrade controls', () => {
       'rollback/execute',
       'ROLLED_BACK',
     ],
-    [
-      { ...waiting, operationKind: 'INSTALL', phase: 'FAILED' },
-      '收口失败的新装尝试',
-      'close-failed-install',
-      'CANCELLED',
-    ],
   ] as const)('submits only the selected recovery operation %s', async (status, label, action, phase) => {
     api.current.mockResolvedValue(status);
     api.action.mockImplementation(async () => {
@@ -297,6 +291,9 @@ describe('service upgrade controls', () => {
     expect(
       await screen.findByText('升级状态已变化，请重新检查后再操作'),
     ).toBeInTheDocument();
+    expect(
+      screen.queryByRole('checkbox', { name: /已核验业务/ }),
+    ).not.toBeInTheDocument();
     expect(api.action).not.toHaveBeenCalled();
   });
 
@@ -378,26 +375,26 @@ describe('service upgrade controls', () => {
     );
   });
 
-  it.each(['AWAITING_ACCEPTANCE', 'MIGRATING_SCHEMA'])(
-    'reconciles %s immediately when a command is bound',
-    async (phase) => {
-      const current = { ...waiting, phase, commandId: 'cmd-1' };
-      api.current.mockResolvedValue(current);
-      api.reconcile.mockResolvedValue({
-        attempt: current,
-        reconciled: true,
-        commandId: 'cmd-1',
-        checks: [],
-      });
-      render(view());
-      fireEvent.click(await progress('核对中断状态'));
-      check(/已确认该命令已中断/);
-      click('确认');
-      await waitFor(() =>
-        expect(api.reconcile).toHaveBeenCalledExactlyOnceWith('u', 'cmd-1'),
-      );
-    },
-  );
+  it.each([
+    'AWAITING_ACCEPTANCE',
+    'MIGRATING_SCHEMA',
+  ])('reconciles %s immediately when a command is bound', async (phase) => {
+    const current = { ...waiting, phase, commandId: 'cmd-1' };
+    api.current.mockResolvedValue(current);
+    api.reconcile.mockResolvedValue({
+      attempt: current,
+      reconciled: true,
+      commandId: 'cmd-1',
+      checks: [],
+    });
+    render(view());
+    fireEvent.click(await progress('核对中断状态'));
+    check(/已确认该命令已中断/);
+    click('确认');
+    await waitFor(() =>
+      expect(api.reconcile).toHaveBeenCalledExactlyOnceWith('u', 'cmd-1'),
+    );
+  });
 
   it('drops a dialog error when the dialog is cancelled and keeps an incomplete reconcile until the drawer closes', async () => {
     api.current.mockResolvedValue(waiting);
@@ -418,7 +415,9 @@ describe('service upgrade controls', () => {
       commandId: 'cmd',
       checks: [],
     });
-    fireEvent.click(await screen.findByRole('button', { name: '核对中断状态' }));
+    fireEvent.click(
+      await screen.findByRole('button', { name: '核对中断状态' }),
+    );
     check(/已确认该命令已中断/);
     click('确认');
     expect(
@@ -510,5 +509,147 @@ describe('service upgrade controls', () => {
     await act(async () => resolve(pending));
     expect(api.execute).not.toHaveBeenCalled();
     expect(api.current).not.toHaveBeenCalledWith(18);
+  });
+
+  it.each([
+    'PREPARED',
+    'INSTALLING_TARGET',
+    'FAILED',
+    'INDETERMINATE',
+  ])('offers close-failed-install while an install command is in %s', async (phase) => {
+    api.current.mockResolvedValue({
+      ...waiting,
+      operationKind: 'INSTALL',
+      phase,
+      commandId: 'cmd',
+    });
+    render(view());
+    expect(await progress('收口失败的新装尝试')).toBeInTheDocument();
+  });
+
+  it('hides close-failed-install when the failed install has no command', async () => {
+    api.current.mockResolvedValue({
+      ...waiting,
+      operationKind: 'INSTALL',
+      phase: 'FAILED',
+      commandId: undefined,
+    });
+    render(view());
+    click('升级进度');
+    await screen.findByText(/阶段：/);
+    expect(
+      screen.queryByRole('button', { name: '收口失败的新装尝试' }),
+    ).not.toBeInTheDocument();
+  });
+
+  it('sends cleanup confirmation and a reason when closing a failed install', async () => {
+    const installing = {
+      ...waiting,
+      operationKind: 'INSTALL',
+      phase: 'INSTALLING_TARGET',
+      commandId: 'cmd',
+    };
+    api.current.mockResolvedValue(installing);
+    api.action.mockImplementation(async () => {
+      const next = { ...installing, phase: 'CANCELLED' };
+      api.current.mockResolvedValue(next);
+      return next;
+    });
+    render(view());
+    fireEvent.click(await progress('收口失败的新装尝试'));
+    check(/我已确认并同意/);
+    expect(button('确认')).toBeDisabled();
+    fireEvent.click(screen.getByRole('checkbox', { name: /现场目录/ }));
+    fireEvent.change(screen.getByRole('textbox', { name: '清理说明' }), {
+      target: { value: 'removed staged files and dropped the empty schema' },
+    });
+    expect(button('确认')).toBeEnabled();
+    click('确认');
+    await waitFor(() =>
+      expect(api.action).toHaveBeenCalledExactlyOnceWith(
+        'u',
+        'close-failed-install',
+        {
+          cleanupConfirmed: true,
+          cleanupReason: 'removed staged files and dropped the empty schema',
+        },
+      ),
+    );
+  });
+
+  it('reloads the mounted upgrade panel when a background tab becomes visible', async () => {
+    const hidden = Object.getOwnPropertyDescriptor(document, 'hidden');
+    api.current.mockResolvedValue(waiting);
+    render(view());
+    await waitFor(() => expect(api.current).toHaveBeenCalledTimes(1));
+    try {
+      Object.defineProperty(document, 'hidden', {
+        configurable: true,
+        get: () => true,
+      });
+      document.dispatchEvent(new Event('visibilitychange'));
+      expect(api.current).toHaveBeenCalledTimes(1);
+      Object.defineProperty(document, 'hidden', {
+        configurable: true,
+        get: () => false,
+      });
+      document.dispatchEvent(new Event('visibilitychange'));
+      await waitFor(() => expect(api.current).toHaveBeenCalledTimes(2));
+    } finally {
+      if (hidden) Object.defineProperty(document, 'hidden', hidden);
+    }
+  });
+
+  it('clears a rollback error when stepping back', async () => {
+    api.current.mockResolvedValue(waiting);
+    api.action.mockRejectedValue(new Error('回滚被拒绝'));
+    render(view());
+    fireEvent.click(await progress('停止新版并确认迁移静默'));
+    check(/我已确认并同意/);
+    click('确认');
+    expect(await screen.findByText('回滚被拒绝')).toBeInTheDocument();
+    click('上一步');
+    expect(screen.queryByText('回滚被拒绝')).not.toBeInTheDocument();
+  });
+
+  it('closes rollback confirmation when the attempt changes before submit', async () => {
+    api.current.mockResolvedValue(waiting);
+    render(view());
+    fireEvent.click(await progress('停止新版并确认迁移静默'));
+    api.current.mockResolvedValue({ ...waiting, upgradeId: 'other' });
+    check(/我已确认并同意/);
+    click('确认');
+    expect(
+      await screen.findByText('升级状态已变化，请重新检查后再操作'),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: '上一步' }),
+    ).not.toBeInTheDocument();
+  });
+
+  it('drops reconcile evidence when the progress drawer closes', async () => {
+    const failed = { ...waiting, phase: 'INDETERMINATE' };
+    api.current.mockResolvedValue(failed);
+    api.reconcile.mockResolvedValue({
+      attempt: failed,
+      reconciled: false,
+      commandId: 'cmd',
+      checks: [
+        {
+          operation: 'REVOKE_COMMAND',
+          hostname: 'ddh-01',
+          verified: false,
+          result: 'INDETERMINATE',
+        },
+      ],
+    });
+    render(view());
+    fireEvent.click(await progress('核对中断状态'));
+    check(/已确认该命令已中断/);
+    click('确认');
+    expect(await screen.findByText('未核实')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    click('升级进度');
+    expect(screen.queryByText('未核实')).not.toBeInTheDocument();
   });
 });

@@ -5,13 +5,6 @@ import DsUpgradePhaseTag, {
 import { serviceStatePresentation } from '@/utils/serviceState';
 import { useUpgradeText } from '@/utils/upgradeText';
 
-const stateLabels = {
-  1: 'runtimeWaiting',
-  2: 'runtimeHealthy',
-  3: 'runtimeWarning',
-  4: 'runtimeFailed',
-} as const;
-
 export default function ServiceInfoHeader({
   service,
 }: {
@@ -43,13 +36,7 @@ export default function ServiceInfoHeader({
         </span>
         <Badge
           status={runtime.status}
-          text={t('runtime', {
-            state: t(
-              stateLabels[
-                service.serviceStateCode as keyof typeof stateLabels
-              ] ?? 'runtimeUnknown',
-            ),
-          })}
+          text={t('runtime', { state: t(runtime.textKey) })}
         />
         {service.upgradeAvailable && service.latestAvailableVersion && (
           <Tag color="blue">

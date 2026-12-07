@@ -1,9 +1,19 @@
 import { history, useModel } from '@umijs/max';
-import { Alert, Button, Checkbox, Drawer, Modal, Space, Tag } from 'antd';
+import {
+  Alert,
+  Button,
+  Checkbox,
+  Drawer,
+  Input,
+  Modal,
+  Space,
+  Tag,
+} from 'antd';
 import {
   useCallback,
   useContext,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -57,7 +67,11 @@ function availableActions(status: UpgradeStatus): Action[] {
   const actions: Action[] = [];
   if (operationKind === 'UPGRADE' && phase === 'PREPARED')
     actions.push('cancel');
-  if (operationKind === 'INSTALL' && failed(phase))
+  if (
+    operationKind === 'INSTALL' &&
+    status.commandId &&
+    ['PREPARED', 'INSTALLING_TARGET', 'FAILED', 'INDETERMINATE'].includes(phase)
+  )
     actions.push('close-failed-install');
   if (operationKind === 'UPGRADE') {
     if (phase === 'AWAITING_ACCEPTANCE')
@@ -123,6 +137,7 @@ export default function ServiceUpgradePanel(props: Props) {
 
 function UpgradeControls({ service, onRefresh }: Props) {
   const t = useUpgradeText();
+  const cleanupReasonId = useId();
   const { id: instanceId, clusterId } = service;
   const api = useMemo(() => serviceUpgradeApi(clusterId), [clusterId]);
   const summary = service.serviceUpgrade ?? service.dsUpgrade;
@@ -140,6 +155,8 @@ function UpgradeControls({ service, onRefresh }: Props) {
     action: Action;
   }>();
   const [ack, setAck] = useState(false);
+  const [cleanupConfirmed, setCleanupConfirmed] = useState(false);
+  const [cleanupReason, setCleanupReason] = useState('');
   const [checks, setChecks] = useState<ReconcileResult>();
   const alive = useRef(false);
   const busy = useRef(false);
@@ -195,6 +212,14 @@ function UpgradeControls({ service, onRefresh }: Props) {
       void load();
   }, [load, open, service.upgradeAvailable, summaryPhase, summaryTime, wizard]);
 
+  useEffect(() => {
+    const wake = () => {
+      if (!document.hidden) void load();
+    };
+    document.addEventListener('visibilitychange', wake);
+    return () => document.removeEventListener('visibilitychange', wake);
+  }, [load]);
+
   const active = status != null && !terminal(status.phase);
   useEffect(() => {
     if ((!open && !active) || wizard || confirmation) return;
@@ -208,13 +233,22 @@ function UpgradeControls({ service, onRefresh }: Props) {
     if (busy.current) return;
     ++epoch.current;
     setAck(false);
+    setCleanupConfirmed(false);
+    setCleanupReason('');
     setActionError(undefined);
     setChecks(undefined);
     setConfirmation({ status: current, action });
   }
 
   async function submit() {
-    if (busy.current || !confirmation || !ack) return;
+    if (
+      busy.current ||
+      !confirmation ||
+      !ack ||
+      (confirmation.action === 'close-failed-install' &&
+        (!cleanupConfirmed || cleanupReason.trim().length === 0))
+    )
+      return;
     busy.current = true;
     ++epoch.current;
     setWorking(true);
@@ -233,6 +267,7 @@ function UpgradeControls({ service, onRefresh }: Props) {
       ) {
         setStatus(latest);
         setAck(false);
+        setConfirmation(undefined);
         throw new Error(changed);
       }
       let result: UpgradeStatus;
@@ -251,7 +286,12 @@ function UpgradeControls({ service, onRefresh }: Props) {
           action,
           action === 'rollback/restore-confirmation'
             ? latest.backupReference
-            : undefined,
+            : action === 'close-failed-install'
+              ? {
+                  cleanupConfirmed,
+                  cleanupReason: cleanupReason.trim(),
+                }
+              : undefined,
         );
       }
       if (!alive.current) return;
@@ -332,8 +372,31 @@ function UpgradeControls({ service, onRefresh }: Props) {
               : 'ack',
         )}
       </Checkbox>
+      {action === 'close-failed-install' && (
+        <>
+          <Checkbox
+            checked={cleanupConfirmed}
+            disabled={working}
+            onChange={(event) => setCleanupConfirmed(event.target.checked)}
+          >
+            {t('cleanupConfirmed')}
+          </Checkbox>
+          <label htmlFor={cleanupReasonId}>
+            {t('cleanupReason')}
+            <Input
+              id={cleanupReasonId}
+              value={cleanupReason}
+              disabled={working}
+              onChange={(event) => setCleanupReason(event.target.value)}
+            />
+          </label>
+        </>
+      )}
     </div>
   );
+  const cleanupReady =
+    action !== 'close-failed-install' ||
+    (cleanupConfirmed && cleanupReason.trim().length > 0);
 
   if (!service.upgradeAvailable && !summary && !status && !wizard && !open)
     return null;
@@ -372,6 +435,7 @@ function UpgradeControls({ service, onRefresh }: Props) {
           if (busy.current) return;
           setConfirmation(undefined);
           setActionError(undefined);
+          setChecks(undefined);
           setOpen(false);
         }}
         closable={!working}
@@ -389,7 +453,10 @@ function UpgradeControls({ service, onRefresh }: Props) {
               <Space wrap>
                 <Button
                   disabled={working}
-                  onClick={() => setConfirmation(undefined)}
+                  onClick={() => {
+                    setConfirmation(undefined);
+                    setActionError(undefined);
+                  }}
                 >
                   {t('back')}
                 </Button>
@@ -397,7 +464,7 @@ function UpgradeControls({ service, onRefresh }: Props) {
                   danger
                   type="primary"
                   aria-label={t('confirm')}
-                  disabled={!ack}
+                  disabled={!ack || !cleanupReady}
                   loading={working}
                   onClick={() => void submit()}
                 >
@@ -518,7 +585,10 @@ function UpgradeControls({ service, onRefresh }: Props) {
           onOk={() => void submit()}
           okText={t('confirm')}
           cancelText={t('cancel')}
-          okButtonProps={{ disabled: !ack, 'aria-label': t('confirm') }}
+          okButtonProps={{
+            disabled: !ack || !cleanupReady,
+            'aria-label': t('confirm'),
+          }}
           cancelButtonProps={{ disabled: working }}
           confirmLoading={working}
           closable={!working}

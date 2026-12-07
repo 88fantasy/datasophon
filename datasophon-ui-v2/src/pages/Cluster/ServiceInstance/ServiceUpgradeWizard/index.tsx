@@ -218,15 +218,24 @@ export default function ServiceUpgradeWizard({
                   name="upgrade-target"
                   disabled={!item.compatible || working}
                   checked={target?.frameServiceId === item.frameServiceId}
-                  onChange={() => setTarget(item)}
+                  onChange={() => {
+                    if (target?.frameServiceId !== item.frameServiceId) {
+                      setDrained(false);
+                      setBackup('');
+                      setRecoverable(false);
+                    }
+                    setTarget(item);
+                  }}
                 />
                 <strong>v{item.version}</strong>
                 <Tag>
-                  {t(
-                    item.upgradeMode === 'STATEFUL_FULL_STOP'
-                      ? 'stateful'
-                      : 'stateless',
-                  )}
+                  {item.upgradeMode === 'STATEFUL_FULL_STOP'
+                    ? t('stateful')
+                    : item.upgradeMode === 'STATELESS_DIRECT'
+                      ? t('stateless')
+                      : item.upgradeMode === 'ROLLING_STATEFUL'
+                        ? t('rolling')
+                        : item.upgradeMode}
                 </Tag>
                 <span>
                   {item.compatible
@@ -278,9 +287,24 @@ export default function ServiceUpgradeWizard({
                       {section !== 'removed' &&
                         parameter?.type !== 'password' && (
                           <span>
-                            {section === 'added'
-                              ? show(value)
-                              : `${show(item.currentValue)} → ${show(value)}`}
+                            {section === 'changedDefaults' ? (
+                              <>
+                                <span>
+                                  {t('retainedCurrent', {
+                                    value: show(item.currentValue),
+                                  })}
+                                </span>{' '}
+                                <span>
+                                  {t('targetDefault', {
+                                    value: show(item.targetDefaultValue),
+                                  })}
+                                </span>
+                              </>
+                            ) : section === 'added' ? (
+                              show(value)
+                            ) : (
+                              `${show(item.currentValue)} → ${show(value)}`
+                            )}
                           </span>
                         )}
                       {editable && typeof value === 'boolean' && (
