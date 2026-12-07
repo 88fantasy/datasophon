@@ -76,6 +76,34 @@ class ServiceNodeDeploymentTest {
     }
 
     @Test
+    void stopOwnershipRejectsWrongServiceAndReplacedDirectoryBeforeAction() throws Exception {
+        assertThat(deployment.execute(addedRequest(DsUpgradeOperation.PREPARE_NODE)).getResult()).isEqualTo(DsUpgradeResult.NODE_PREPARED);
+        Path target = installRoot.resolve("apache-dolphinscheduler-3.4.3-bin");
+        Path marker = target.resolve(ServiceNodeDeployment.OWNER_MARKER);
+        String original = Files.readString(marker);
+        ServiceRoleOperateCommand command = dsRoleCommand(CommandType.STOP_SERVICE);
+        command.setServiceRoleName("AlertServer");
+        command.setUpgradeId("upgrade-123");
+        command.setExpectedPackageSha256(SHA256);
+        command.setDecompressPackageName(target.getFileName().toString());
+        Files.writeString(marker, original.replace("serviceName=DS", "serviceName=FOREIGN"));
+        assertThatThrownBy(() -> ServiceNodeDeployment.withUpgradeStopOwnership(installRoot, command, () -> {
+            Files.writeString(installRoot.resolve("unexpected-stop"), "ran");
+            return true;
+        })).isInstanceOf(Exception.class);
+        assertThat(installRoot.resolve("unexpected-stop")).doesNotExist();
+        Files.writeString(marker, original);
+        Files.move(target, installRoot.resolve("original-inode"));
+        Files.createDirectory(target);
+        Files.writeString(marker, original);
+        assertThatThrownBy(() -> ServiceNodeDeployment.withUpgradeStopOwnership(installRoot, command, () -> {
+            Files.writeString(installRoot.resolve("unexpected-stop"), "ran");
+            return true;
+        })).isInstanceOf(Exception.class);
+        assertThat(installRoot.resolve("unexpected-stop")).doesNotExist();
+    }
+
+    @Test
     void inspectionReadsPristineAndPreparedOriginalsWithoutReplayingTransitions() throws Exception {
         Path source = createOldInstall("apache-dolphinscheduler");
         Path link = installRoot.resolve("ds");

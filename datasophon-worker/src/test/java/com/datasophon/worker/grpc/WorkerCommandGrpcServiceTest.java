@@ -134,6 +134,492 @@ class WorkerCommandGrpcServiceTest {
     private boolean installRootExisted;
 
     @Test
+    void recoveryGrantSurvivesRestartWithoutEnrollmentAndCannotBeOpenedAsOrdinaryCommand() throws Exception {
+        assertThat(stub.executeDsUpgrade(commandRequest(DsUpgradeOperation.OPEN_COMMAND)).getResult()).isEqualTo(DsUpgradeResult.COMMAND_FENCE_READY);
+        var request = recoveryRequest();
+        var ready = stub.executeDsUpgrade(request);
+        assertThat(ready.getResult()).isEqualTo(DsUpgradeResult.RECOVERY_FENCE_READY);
+        assertThat(ready.getRecoveryStage()).isEqualTo(com.datasophon.grpc.api.DsRecoveryStage.RECOVERY_STOP);
+        assertThat(ready.getOriginalCommandId()).isEqualTo("command");
+        assertThat(ready.getCommandId()).isEqualTo("recovery");
+        Path directory = commandJournalDirectory.resolve(cn.hutool.crypto.SecureUtil.sha256("5\n17\nrecovery"));
+        assertThat(directory.resolve("recovery-grant.properties")).isRegularFile();
+        assertThat(directory.resolve("enrolled")).doesNotExist();
+        var restarted = new DsCommandExecutionJournal(commandJournalDirectory);
+        var identity = new DsCommandIdentity(5, 17, "upgrade", "recovery");
+        assertThatThrownBy(() -> restarted.execute(identity, () -> ExecResult.success(), ExecResult::isSuccess)).isInstanceOf(DsCommandExecutionJournal.RejectedException.class);
+        assertThatThrownBy(() -> restarted.open(identity)).isInstanceOf(DsCommandExecutionJournal.RejectedException.class);
+        assertThat(stub.executeDsUpgrade(request.toBuilder().setNodePlanDigest("c".repeat(64)).build()).getResult()).isEqualTo(DsUpgradeResult.REJECTED);
+        assertThat(stub.executeDsUpgrade(request.toBuilder().setOperation(DsUpgradeOperation.ADVANCE_RECOVERY)
+                .setRecoveryStage(com.datasophon.grpc.api.DsRecoveryStage.RECOVERY_RESTORE_AND_START).build()).getResult()).isEqualTo(DsUpgradeResult.RECOVERY_FENCE_READY);
+        assertThat(stub.executeDsUpgrade(request).getRecoveryStage()).isEqualTo(com.datasophon.grpc.api.DsRecoveryStage.RECOVERY_RESTORE_AND_START);
+        var close = request.toBuilder().setOperation(DsUpgradeOperation.CLOSE_RECOVERY).build();
+        assertThat(stub.executeDsUpgrade(close).getResult()).isEqualTo(DsUpgradeResult.RECOVERY_CLOSED);
+        assertThat(stub.executeDsUpgrade(close).getResult()).isEqualTo(DsUpgradeResult.RECOVERY_CLOSED);
+        assertThat(stub.executeDsUpgrade(request).getResult()).isEqualTo(DsUpgradeResult.REJECTED);
+        assertThat(directory.resolve("revoked")).isRegularFile();
+        assertThat(directory.resolve("enrolled")).doesNotExist();
+    }
+
+    @Test
+    void legacyActiveCommandCannotIssueRecoveryGrantOrLoseItsEvidence() throws Exception {
+        var journal = new DsCommandExecutionJournal(commandJournalDirectory);
+        var identity = new DsCommandIdentity(5, 17, "upgrade", "command");
+        journal.open(identity);
+        journal.execute(identity, () -> ExecResult.error("unknown child"), ExecResult::isSuccess);
+        assertThat(stub.executeDsUpgrade(recoveryRequest()).getResult()).isEqualTo(DsUpgradeResult.REJECTED);
+        Path original = commandJournalDirectory.resolve(cn.hutool.crypto.SecureUtil.sha256("5\n17\ncommand"));
+        assertThat(original.resolve("active")).isRegularFile();
+        assertThat(original.resolve("revoked")).isRegularFile();
+        Path recovery = commandJournalDirectory.resolve(cn.hutool.crypto.SecureUtil.sha256("5\n17\nrecovery"));
+        assertThat(recovery.resolve("recovery-grant.properties")).doesNotExist();
+    }
+
+    @Test
+    void recoveryStopIsUsableButForbiddenRpcMethodsCannotReachStrategies() throws Exception {
+        assertThat(stub.executeDsUpgrade(commandRequest(DsUpgradeOperation.OPEN_COMMAND)).getResult()).isEqualTo(DsUpgradeResult.COMMAND_FENCE_READY);
+        var grant = recoveryRequest().toBuilder().setServiceName("OTELCOLLECTOR").clearPinnedSourceRoles().clearPinnedTargetRoles()
+                .addPinnedSourceRoles("OtelCollector").addPinnedTargetRoles("OtelCollector").setStableLink("otelcollector").build();
+        assertThat(stub.executeDsUpgrade(grant).getResult()).isEqualTo(DsUpgradeResult.RECOVERY_FENCE_READY);
+        var command = new ServiceRoleOperateCommand();
+        command.setClusterId(5);
+        command.setServiceName("OTELCOLLECTOR");
+        command.setServiceRoleName("OtelCollector");
+        command.setDecompressPackageName("ds-3.4.1");
+        command.setDsCommandIdentity(new DsCommandIdentity(5, 17, "upgrade", "recovery"));
+        command.setCommandType(CommandType.STOP_SERVICE);
+        var mapper = new ObjectMapper();
+        try (var strategies = mockStatic(ServiceRoleStrategyContext.class)) {
+            ServiceRoleStrategy strategy = mock(ServiceRoleStrategy.class);
+            when(strategy.stop(any())).thenReturn(ExecResult.success("stopped"));
+            strategies.when(() -> ServiceRoleStrategyContext.getServiceRoleHandler("OtelCollector")).thenReturn(strategy);
+            var request = ServiceRoleRequest.newBuilder().setJsonPayload(mapper.writeValueAsString(command)).build();
+            assertThat(stub.stopServiceRole(request).getExecResult()).isTrue();
+            assertThat(stub.installServiceRole(request).getExecResult()).isFalse();
+            assertThat(stub.configureServiceRole(request).getExecResult()).isFalse();
+            assertThat(stub.restartServiceRole(request).getExecResult()).isFalse();
+            assertThat(stub.inspectDsInstall(request).getResult()).isIn(DsUpgradeResult.REJECTED, DsUpgradeResult.INDETERMINATE);
+            for (var operation : List.of(DsUpgradeOperation.PREPARE_NODE, DsUpgradeOperation.MIGRATE_SCHEMA, DsUpgradeOperation.INITIALIZE_SCHEMA, DsUpgradeOperation.RESTORE_NODE)) {
+                assertThat(stub.executeDsUpgrade(grant.toBuilder().setOperation(operation).build()).getResult()).isEqualTo(DsUpgradeResult.REJECTED);
+            }
+            var hook = new com.datasophon.common.model.HookConfig();
+            hook.setType(com.datasophon.common.enums.HookType.PRE_STOP);
+            hook.setAction("execShell");
+            command.setHooks(List.of(hook));
+            assertThat(stub.stopServiceRole(ServiceRoleRequest.newBuilder().setJsonPayload(mapper.writeValueAsString(command)).build()).getExecResult()).isFalse();
+            command.setHooks(List.of());
+            command.setServiceRoleName("OtherRole");
+            assertThat(stub.stopServiceRole(ServiceRoleRequest.newBuilder().setJsonPayload(mapper.writeValueAsString(command)).build()).getExecResult()).isFalse();
+            command.setServiceRoleName("OtelCollector");
+            command.setDecompressPackageName("foreign-directory");
+            assertThat(stub.stopServiceRole(ServiceRoleRequest.newBuilder().setJsonPayload(mapper.writeValueAsString(command)).build()).getExecResult()).isFalse();
+            verify(strategy, times(1)).stop(any());
+            verify(strategy, org.mockito.Mockito.never()).handler(any());
+            verify(strategy, org.mockito.Mockito.never()).restart(any());
+        }
+    }
+
+    @Test
+    void emptyCommandIdentityCannotBypassRecoveryNodeAndRoleFences() throws Exception {
+        assertThat(stub.executeDsUpgrade(commandRequest(DsUpgradeOperation.OPEN_COMMAND)).getResult()).isEqualTo(DsUpgradeResult.COMMAND_FENCE_READY);
+        var restore = recoveryRequest().toBuilder().setOperation(DsUpgradeOperation.RESTORE_NODE).clearCommandId().build();
+        var reply = stub.executeDsUpgrade(restore);
+        assertThat(reply.getResult()).isEqualTo(DsUpgradeResult.REJECTED);
+        assertThat(reply.getDetail()).contains("command");
+        var command = new ServiceRoleOperateCommand();
+        command.setClusterId(5);
+        command.setServiceName("DS");
+        command.setServiceRoleName("AlertServer");
+        command.setUpgradeId("upgrade");
+        command.setExpectedPackageSha256("a".repeat(64));
+        command.setDecompressPackageName("ds-3.4.3");
+        var result = stub.stopServiceRole(ServiceRoleRequest.newBuilder().setJsonPayload(new ObjectMapper().writeValueAsString(command)).build());
+        assertThat(result.getExecResult()).isFalse();
+        assertThat(result.getExecOut()).contains("identity");
+    }
+
+    @Test
+    void recoveryStartRequiresUntouchedSourceAndExactStartMethodScope(@TempDir Path root) throws Exception {
+        var ctor = ServiceNodeDeployment.class.getDeclaredConstructor(Path.class);
+        ctor.setAccessible(true);
+        ServiceNodeDeployment deployment = ctor.newInstance(root);
+        String name = "recovery-source-start";
+        Server localServer = InProcessServerBuilder.forName(name).directExecutor()
+                .addService(new WorkerCommandGrpcService(schemaMigration, new DsCommandExecutionJournal(commandJournalDirectory), deployment)).build().start();
+        ManagedChannel localChannel = InProcessChannelBuilder.forName(name).directExecutor().build();
+        var local = WorkerCommandServiceGrpc.newBlockingStub(localChannel);
+        try (var strategies = mockStatic(ServiceRoleStrategyContext.class)) {
+            var strategy = mock(ServiceRoleStrategy.class);
+            when(strategy.handler(any())).thenReturn(ExecResult.success("source started"));
+            strategies.when(() -> ServiceRoleStrategyContext.getServiceRoleHandler("OtelCollector")).thenReturn(strategy);
+            var open = recoveryRequest().toBuilder().setServiceName("OTELCOLLECTOR").setStableLink("otelcollector")
+                    .clearPinnedSourceRoles().addPinnedSourceRoles("OtelCollector").clearPinnedTargetRoles().addPinnedTargetRoles("OtelCollector").build();
+            local.executeDsUpgrade(commandRequest(DsUpgradeOperation.OPEN_COMMAND));
+            assertThat(local.executeDsUpgrade(open).getResult()).isEqualTo(DsUpgradeResult.RECOVERY_FENCE_READY);
+            var cmd = new ServiceRoleOperateCommand();
+            cmd.setServiceName("OTELCOLLECTOR");
+            cmd.setServiceRoleName("OtelCollector");
+            cmd.setClusterId(5);
+            cmd.setDsCommandIdentity(new DsCommandIdentity(5, 17, "upgrade", "recovery"));
+            cmd.setCommandType(CommandType.START_SERVICE);
+            cmd.setDecompressPackageName("ds-3.4.1");
+            assertThat(local.startServiceRole(roleRequest(cmd)).getExecResult()).isFalse();
+            assertThat(local.executeDsUpgrade(open.toBuilder().setOperation(DsUpgradeOperation.ADVANCE_RECOVERY)
+                    .setRecoveryStage(com.datasophon.grpc.api.DsRecoveryStage.RECOVERY_RESTORE_AND_START).build()).getResult()).isEqualTo(DsUpgradeResult.RECOVERY_FENCE_READY);
+            Files.createDirectory(root.resolve("ds-3.4.1"));
+            Files.createSymbolicLink(root.resolve("otelcollector"), Path.of("ds-3.4.1"));
+            for (CommandType type : List.of(CommandType.RESTART_SERVICE, CommandType.RESTART_WITH_CONFIG)) {
+                cmd.setCommandType(type);
+                assertThat(local.startServiceRole(roleRequest(cmd)).getExecResult()).isFalse();
+            }
+            cmd.setCommandType(null);
+            assertThat(local.startServiceRole(roleRequest(cmd)).getExecResult()).isFalse();
+            cmd.setCommandType(CommandType.START_SERVICE);
+            cmd.setUpgradeId("upgrade");
+            cmd.setExpectedPackageSha256("a".repeat(64));
+            assertThat(local.startServiceRole(roleRequest(cmd)).getExecResult()).isFalse();
+            cmd.setUpgradeId(null);
+            cmd.setExpectedPackageSha256(null);
+            var hook = new com.datasophon.common.model.HookConfig();
+            hook.setType(com.datasophon.common.enums.HookType.POST_START);
+            hook.setAction("execShell");
+            cmd.setHooks(List.of(hook));
+            assertThat(local.startServiceRole(roleRequest(cmd)).getExecResult()).isFalse();
+            cmd.setHooks(List.of());
+            assertThat(local.startServiceRole(roleRequest(cmd)).getExecResult()).isTrue();
+            Files.delete(root.resolve("otelcollector"));
+            assertThat(local.startServiceRole(roleRequest(cmd)).getExecResult()).isFalse();
+            verify(strategy, times(1)).handler(any());
+            assertThat(local.executeDsUpgrade(open.toBuilder().setOperation(DsUpgradeOperation.CLOSE_RECOVERY).build()).getResult()).isEqualTo(DsUpgradeResult.RECOVERY_CLOSED);
+            assertThat(local.startServiceRole(roleRequest(cmd)).getExecResult()).isFalse();
+            assertThat(local.stopServiceRole(roleRequest(cmd)).getExecResult()).isFalse();
+        } finally {
+            localChannel.shutdownNow().awaitTermination(5, TimeUnit.SECONDS);
+            localServer.shutdownNow().awaitTermination(5, TimeUnit.SECONDS);
+        }
+    }
+
+    private static ServiceRoleRequest roleRequest(ServiceRoleOperateCommand command) throws Exception {
+        return ServiceRoleRequest.newBuilder().setJsonPayload(new ObjectMapper().writeValueAsString(command)).build();
+    }
+
+    @Test
+    void downloadMd5FailureClearsOnlyItsOwnActiveAndLaterShellFailureStaysUncertain() throws Exception {
+        var command = new InstallServiceRoleCommand();
+        command.setClusterId(5);
+        command.setServiceName("DS");
+        command.setServiceRoleName("AlertServer");
+        command.setFrameCode("DDH");
+        command.setPackageName("test.tar.gz");
+        String directory = "pr54-download-" + java.util.UUID.randomUUID();
+        command.setDecompressPackageName(directory);
+        command.setDsCommandIdentity(new DsCommandIdentity(5, 17, "upgrade", "command"));
+        var hook = new com.datasophon.common.model.HookConfig();
+        hook.setType(com.datasophon.common.enums.HookType.PRE_INSTALL);
+        hook.setAction("download");
+        hook.setParams(java.util.Map.of("from", "control.sh", "to", "control.sh", "md5", "0".repeat(32)));
+        command.setHooks(List.of(hook));
+        var storage = mock(com.datasophon.common.storage.MetaStorage.class);
+        doAnswer(call -> {
+            com.datasophon.common.storage.MetaStorage.OutputStreamSupplier supplier = call.getArgument(2);
+            try (var out = supplier.get()) {
+                out.write("wrong checksum".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            }
+            return null;
+        }).when(storage).downResource(any(), anyString(), any());
+        Path journal = commandJournalDirectory.resolve(cn.hutool.crypto.SecureUtil.sha256("5\n17\ncommand"));
+        try (var storages = mockStatic(com.datasophon.common.storage.StorageUtils.class); var shell = mockStatic(ShellUtils.class)) {
+            storages.when(com.datasophon.common.storage.StorageUtils::getMetaStorage).thenReturn(storage);
+            shell.when(() -> ShellUtils.execShell("fixture failure")).thenReturn(ExecResult.error("unknown child"));
+            stub.executeDsUpgrade(commandRequest(DsUpgradeOperation.OPEN_COMMAND));
+            var failed = stub.installServiceRole(ServiceRoleRequest.newBuilder().setJsonPayload(new ObjectMapper().writeValueAsString(command)).build());
+            assertThat(failed.getExecResult()).isFalse();
+            assertThat(failed.getExecOut()).contains("MD5");
+            assertThat(journal.resolve("active")).doesNotExist();
+            shell.verifyNoInteractions();
+            hook.setAction("execShell");
+            hook.setParams(java.util.Map.of("commands", List.of("fixture failure")));
+            command.setHooks(List.of(hook));
+            assertThat(stub.installServiceRole(ServiceRoleRequest.newBuilder().setJsonPayload(new ObjectMapper().writeValueAsString(command)).build()).getExecResult()).isFalse();
+            assertThat(journal.resolve("active")).isRegularFile();
+            assertThat(journal.resolve("exit_confirmed")).doesNotExist();
+            assertThat(stub.executeDsUpgrade(commandRequest(DsUpgradeOperation.REVOKE_COMMAND)).getResult()).isEqualTo(DsUpgradeResult.INDETERMINATE);
+        } finally {
+            Path owned = Path.of(Constants.INSTALL_PATH, directory);
+            if (Files.isDirectory(owned)) {
+                Files.delete(owned);
+            }
+        }
+    }
+
+    @Test
+    void reservedTargetStopRejectsHooksBeforeAnyShellOrStrategy() throws Exception {
+        String target = "pr54-reserved-" + java.util.UUID.randomUUID();
+        var plan = commandRequest(DsUpgradeOperation.PREPARE_NODE).toBuilder().setNodeKind(com.datasophon.grpc.api.DsNodeKind.ADDED)
+                .setServiceName("DS").setTargetInstallDir(target).setStableLink("pr54-reserved-link").setSourceProgramVersion("3.4.1").build();
+        var deployment = new ServiceNodeDeployment();
+        try (var shell = mockStatic(ShellUtils.class); var strategies = mockStatic(ServiceRoleStrategyContext.class)) {
+            stub.executeDsUpgrade(commandRequest(DsUpgradeOperation.OPEN_COMMAND));
+            assertThat(stub.executeDsUpgrade(plan).getResult()).isEqualTo(DsUpgradeResult.NODE_PREPARED);
+            var command = new ServiceRoleOperateCommand();
+            command.setClusterId(5);
+            command.setServiceName("DS");
+            command.setServiceRoleName("AlertServer");
+            command.setUpgradeId("upgrade");
+            command.setExpectedPackageSha256("a".repeat(64));
+            command.setDecompressPackageName(target);
+            command.setDsCommandIdentity(new DsCommandIdentity(5, 17, "upgrade", "command"));
+            var hook = new com.datasophon.common.model.HookConfig();
+            hook.setType(com.datasophon.common.enums.HookType.PRE_STOP);
+            hook.setAction("execShell");
+            hook.setParams(java.util.Map.of("commands", List.of("forbidden hook")));
+            shell.when(() -> ShellUtils.execShell("forbidden hook")).thenReturn(ExecResult.success("must not run"));
+            command.setHooks(List.of(hook));
+            var result = stub.stopServiceRole(roleRequest(command));
+            assertThat(result.getExecResult()).isFalse();
+            assertThat(result.getExecOut()).contains("forbids hooks");
+            shell.verifyNoInteractions();
+            strategies.verifyNoInteractions();
+            assertThat(stub.executeDsUpgrade(commandRequest(DsUpgradeOperation.REVOKE_COMMAND)).getResult()).isEqualTo(DsUpgradeResult.COMMAND_REVOKED_QUIESCENT);
+        } finally {
+            assertThat(deployment.execute(plan.toBuilder().setOperation(DsUpgradeOperation.RESTORE_NODE).build()).getResult()).isEqualTo(DsUpgradeResult.NODE_RESTORED);
+            Files.delete(Path.of(Constants.INSTALL_PATH, ".datasophon-node-deployments", "upgrade.properties"));
+        }
+    }
+
+    @Test
+    void restoredSourceStatusCannotUseProcessOnlyRunningEvidence() throws Exception {
+        String suffix = java.util.UUID.randomUUID().toString();
+        String upgradeId = "pr54-status-" + suffix;
+        Path root = Path.of(Constants.INSTALL_PATH);
+        Path source = Files.createDirectory(root.resolve("pr54-source-" + suffix + "-3.4.1"));
+        Path link = root.resolve("pr54-link-" + suffix);
+        Files.createSymbolicLink(link, source.getFileName());
+        var plan = recoveryRequest().toBuilder().setOperation(DsUpgradeOperation.PREPARE_NODE).setUpgradeId(upgradeId)
+                .setSourceProgramVersion("3.4.1").setCurrentInstallDir(source.getFileName().toString())
+                .setTargetInstallDir("pr54-target-" + suffix + "-3.4.3").setStableLink(link.getFileName().toString()).build();
+        var deployment = new ServiceNodeDeployment();
+        var command = new ServiceRoleOperateCommand();
+        command.setClusterId(5);
+        command.setServiceName("DS");
+        command.setServiceRoleName("AlertServer");
+        command.setDecompressPackageName(source.getFileName().toString());
+        command.setDsCommandIdentity(new DsCommandIdentity(5, 17, upgradeId, "recovery"));
+        var strategy = new DSAlertHandlerStrategy("DS", "AlertServer");
+        try (var verifier = mockStatic(DolphinSchedulerRoleStopVerifier.class, org.mockito.Mockito.CALLS_REAL_METHODS)) {
+            verifier.when(() -> DolphinSchedulerRoleStopVerifier.sourceStatus(eq(command), any())).thenReturn(ExecResult.success("orphan JVM running"));
+            assertThat(deployment.execute(plan).getResult()).isEqualTo(DsUpgradeResult.NODE_PREPARED);
+            assertThat(strategy.status(command).isSuccess()).isTrue();
+            assertThat(deployment.execute(plan.toBuilder().setOperation(DsUpgradeOperation.RESTORE_NODE).build()).getResult()).isEqualTo(DsUpgradeResult.NODE_RESTORED);
+            // No daemon/PID evidence exists: process-only evidence must not make this restored source healthy.
+            assertThat(strategy.status(command).isSuccess()).isFalse();
+            verifier.verify(() -> DolphinSchedulerRoleStopVerifier.sourceStatus(eq(command), any()), times(1));
+            verifier.verify(() -> DolphinSchedulerRoleStopVerifier.status(eq(command), any()), times(1));
+        } finally {
+            Files.deleteIfExists(link);
+            Files.deleteIfExists(source);
+            Files.deleteIfExists(root.resolve(".datasophon-node-deployments").resolve(upgradeId + ".properties"));
+        }
+    }
+
+    @Test
+    void recoveryRestoresPreparedNodeAndStartsOnlyItsPinnedOldRole(@TempDir Path root) throws Exception {
+        var ctor = ServiceNodeDeployment.class.getDeclaredConstructor(Path.class);
+        ctor.setAccessible(true);
+        ServiceNodeDeployment deployment = ctor.newInstance(root);
+        Files.createDirectory(root.resolve("otel-0.156.0"));
+        Files.writeString(root.resolve("otel-0.156.0/config.yaml"), "retained config");
+        Files.createSymbolicLink(root.resolve("otelcollector"), Path.of("otel-0.156.0"));
+        var plan = recoveryRequest().toBuilder().setServiceName("OTELCOLLECTOR").setCurrentInstallDir("otel-0.156.0")
+                .setTargetInstallDir("otel-0.157.0").setStableLink("otelcollector").setSourceProgramVersion("0.156.0")
+                .clearPinnedSourceRoles().addPinnedSourceRoles("OtelCollector").clearPinnedTargetRoles().addPinnedTargetRoles("OtelCollector").build();
+        assertThat(deployment.execute(plan.toBuilder().setOperation(DsUpgradeOperation.PREPARE_NODE).build()).getResult()).isEqualTo(DsUpgradeResult.NODE_PREPARED);
+        String name = "restore-prepared-node";
+        Server localServer = InProcessServerBuilder.forName(name).directExecutor()
+                .addService(new WorkerCommandGrpcService(schemaMigration, new DsCommandExecutionJournal(commandJournalDirectory), deployment)).build().start();
+        ManagedChannel localChannel = InProcessChannelBuilder.forName(name).directExecutor().build();
+        var local = WorkerCommandServiceGrpc.newBlockingStub(localChannel);
+        try (var strategies = mockStatic(ServiceRoleStrategyContext.class)) {
+            var strategy = mock(ServiceRoleStrategy.class);
+            when(strategy.handler(any())).thenReturn(ExecResult.success("running"));
+            strategies.when(() -> ServiceRoleStrategyContext.getServiceRoleHandler("OtelCollector")).thenReturn(strategy);
+            local.executeDsUpgrade(commandRequest(DsUpgradeOperation.OPEN_COMMAND));
+            assertThat(local.executeDsUpgrade(plan).getResult()).isEqualTo(DsUpgradeResult.RECOVERY_FENCE_READY);
+            var cmd = new ServiceRoleOperateCommand();
+            cmd.setClusterId(5);
+            cmd.setServiceName("OTELCOLLECTOR");
+            cmd.setServiceRoleName("OtelCollector");
+            cmd.setCommandType(CommandType.START_SERVICE);
+            cmd.setDecompressPackageName("otel-0.156.0");
+            cmd.setDsCommandIdentity(new DsCommandIdentity(5, 17, "upgrade", "recovery"));
+            assertThat(local.executeDsUpgrade(plan.toBuilder().setOperation(DsUpgradeOperation.ADVANCE_RECOVERY)
+                    .setRecoveryStage(com.datasophon.grpc.api.DsRecoveryStage.RECOVERY_RESTORE_AND_START).build()).getResult()).isEqualTo(DsUpgradeResult.RECOVERY_FENCE_READY);
+            assertThat(local.startServiceRole(roleRequest(cmd)).getExecResult()).isFalse();
+            for (var invalid : List.of(plan.toBuilder().setTargetInstallDir("foreign-dir").build(), plan.toBuilder().setTargetPackageSha256("c".repeat(64)).build())) {
+                assertThat(local.executeDsUpgrade(invalid.toBuilder().setOperation(DsUpgradeOperation.RESTORE_NODE).build()).getResult()).isEqualTo(DsUpgradeResult.REJECTED);
+            }
+            var restored = local.executeDsUpgrade(plan.toBuilder().setOperation(DsUpgradeOperation.RESTORE_NODE).build());
+            assertThat(restored.getResult()).isEqualTo(DsUpgradeResult.NODE_RESTORED);
+            assertThat(restored.getCommandId()).isEqualTo("recovery");
+            assertThat(Files.readString(root.resolve("otel-0.156.0/config.yaml"))).isEqualTo("retained config");
+            assertThat(root.resolve("otel-0.157.0")).doesNotExist();
+            assertThat(local.startServiceRole(roleRequest(cmd)).getExecResult()).isTrue();
+            verify(strategy, times(1)).handler(any());
+            assertThat(local.executeDsUpgrade(plan.toBuilder().setOperation(DsUpgradeOperation.RESTORE_NODE).setCommandId("command").build()).getResult()).isEqualTo(DsUpgradeResult.REJECTED);
+            assertThat(local.executeDsUpgrade(plan.toBuilder().setOperation(DsUpgradeOperation.CLOSE_RECOVERY).build()).getResult()).isEqualTo(DsUpgradeResult.RECOVERY_CLOSED);
+            assertThat(local.executeDsUpgrade(plan.toBuilder().setOperation(DsUpgradeOperation.RESTORE_NODE).build()).getResult()).isEqualTo(DsUpgradeResult.REJECTED);
+            assertThat(local.serviceRoleStatus(roleRequest(cmd)).getExecResult()).isFalse();
+        } finally {
+            localChannel.shutdownNow().awaitTermination(5, TimeUnit.SECONDS);
+            localServer.shutdownNow().awaitTermination(5, TimeUnit.SECONDS);
+        }
+    }
+
+    @Test
+    void timedOutInstallerShellAndConfigurationFailuresRetainActive(@TempDir Path root) throws Exception {
+        Path tar = root.resolve("tar");
+        Files.writeString(tar, "#!/bin/sh\nsleep 5 &\nwait\n");
+        Files.setPosixFilePermissions(tar, java.util.Set.of(java.nio.file.attribute.PosixFilePermission.OWNER_READ,
+                java.nio.file.attribute.PosixFilePermission.OWNER_WRITE, java.nio.file.attribute.PosixFilePermission.OWNER_EXECUTE));
+        var installer = new InstallServiceHandler() {
+            @Override
+            public ExecResult install(InstallServiceRoleCommand command) {
+                return runCommand(List.of(tar.toString()), 1);
+            }
+        };
+        var command = new InstallServiceRoleCommand();
+        command.setClusterId(5);
+        command.setServiceName("DS");
+        command.setServiceRoleName("AlertServer");
+        command.setDecompressPackageName("fixture-missing-install");
+        command.setFrameCode("DDH");
+        command.setPackageName("fixture.tar.gz");
+        try (var loaders = mockStatic(ServiceLoaderUtil.class, org.mockito.Mockito.CALLS_REAL_METHODS); var shell = mockStatic(ShellUtils.class)) {
+            loaders.when(() -> ServiceLoaderUtil.loadList(InstallServiceHandler.class)).thenReturn(new ArrayList<>(List.of(installer)));
+            shell.when(() -> ShellUtils.exec(anyString(), any(), eq(60L))).thenReturn(ExecResult.error("unknown shell child"));
+            for (String mode : List.of("tar-timeout", "shell-failure", "config-failure")) {
+                var identity = new DsCommandIdentity(5, 17, "upgrade", mode);
+                command.setDsCommandIdentity(identity);
+                command.setHooks(List.of());
+                stub.executeDsUpgrade(commandRequest(DsUpgradeOperation.OPEN_COMMAND).toBuilder().setCommandId(mode).build());
+                ExecResultPb result;
+                if ("config-failure".equals(mode)) {
+                    var config = new com.datasophon.common.command.GenerateServiceConfigCommand();
+                    config.setServiceName("DS");
+                    config.setServiceRoleName("AlertServer");
+                    config.setClusterId(5);
+                    config.setDecompressPackageName("fixture-missing-install");
+                    config.setDsCommandIdentity(identity);
+                    result = stub.configureServiceRole(ServiceRoleRequest.newBuilder().setJsonPayload(new ObjectMapper().writeValueAsString(config)).build());
+                } else {
+                    if ("shell-failure".equals(mode)) {
+                        var hook = new com.datasophon.common.model.HookConfig();
+                        hook.setType(com.datasophon.common.enums.HookType.PRE_INSTALL);
+                        hook.setAction("sh");
+                        hook.setParams(java.util.Map.of("commands", List.of(List.of("fixture", "fail"))));
+                        command.setHooks(List.of(hook));
+                    }
+                    result = stub.installServiceRole(ServiceRoleRequest.newBuilder().setJsonPayload(new ObjectMapper().writeValueAsString(command)).build());
+                }
+                assertThat(result.getExecResult()).as(mode).isFalse();
+                if ("tar-timeout".equals(mode)) {
+                    assertThat(result.getExecOut()).contains("command timed out:", tar.toString());
+                }
+                Path journal = commandJournalDirectory.resolve(cn.hutool.crypto.SecureUtil.sha256("5\n17\n" + mode));
+                assertThat(journal.resolve("active")).isRegularFile();
+                assertThat(stub.executeDsUpgrade(commandRequest(DsUpgradeOperation.REVOKE_COMMAND).toBuilder().setCommandId(mode).build()).getResult()).isEqualTo(DsUpgradeResult.INDETERMINATE);
+            }
+        }
+    }
+
+    @Test
+    void postInstallMd5FailureAfterRealInstallCanRevokeButUnknownPreHookCannot(@TempDir Path root) throws Exception {
+        String suffix = java.util.UUID.randomUUID().toString().replace("-", "");
+        String directory = "pr54-post-" + suffix;
+        String service = "PR54" + suffix;
+        Path archive = root.resolve("fixture.zip");
+        try (var zip = new java.util.zip.ZipOutputStream(Files.newOutputStream(archive))) {
+            zip.putNextEntry(new java.util.zip.ZipEntry("fixture.conf"));
+            zip.write("installed".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            zip.closeEntry();
+        }
+        var download = new com.datasophon.common.storage.vo.DownloadResult();
+        download.setTarget(archive.toString());
+        download.setChange(false);
+        var packages = mock(com.datasophon.common.storage.PackageStorage.class);
+        when(packages.downloadPackageToLocal("fixture.zip")).thenReturn(download);
+        var metadata = mock(com.datasophon.common.storage.MetaStorage.class);
+        doAnswer(call -> {
+            com.datasophon.common.storage.MetaStorage.OutputStreamSupplier supplier = call.getArgument(2);
+            try (var out = supplier.get()) {
+                out.write("wrong md5".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            }
+            return null;
+        }).when(metadata).downResource(any(), anyString(), any());
+        var command = new InstallServiceRoleCommand();
+        command.setClusterId(5);
+        command.setServiceName(service);
+        command.setServiceRoleName("FixtureRole");
+        command.setFrameCode("DDH");
+        command.setPackageName("fixture.zip");
+        command.setCreateDecompressDir(true);
+        command.setDecompressPackageName(directory);
+        command.setDsCommandIdentity(new DsCommandIdentity(5, 17, "upgrade", "command"));
+        var post = new com.datasophon.common.model.HookConfig();
+        post.setType(com.datasophon.common.enums.HookType.POST_INSTALL);
+        post.setAction("download");
+        post.setParams(java.util.Map.of("from", "control.sh", "to", "control.sh", "md5", "0".repeat(32)));
+        command.setHooks(List.of(post));
+        Path installed = Path.of(Constants.INSTALL_PATH, directory);
+        Path link = Path.of(Constants.INSTALL_PATH, service.toLowerCase(java.util.Locale.ROOT));
+        try (
+                var storages = mockStatic(com.datasophon.common.storage.StorageUtils.class);
+                var loaders = mockStatic(ServiceLoaderUtil.class, org.mockito.Mockito.CALLS_REAL_METHODS);
+                var shell = mockStatic(ShellUtils.class)) {
+            storages.when(com.datasophon.common.storage.StorageUtils::getPackageStorage).thenReturn(packages);
+            storages.when(com.datasophon.common.storage.StorageUtils::getMetaStorage).thenReturn(metadata);
+            loaders.when(() -> ServiceLoaderUtil.loadList(InstallServiceHandler.class)).thenReturn(new ArrayList<>(List.of(new InstallServiceHandler())));
+            shell.when(() -> ShellUtils.execShell("unknown successful hook")).thenReturn(ExecResult.success("could leave child"));
+            stub.executeDsUpgrade(commandRequest(DsUpgradeOperation.OPEN_COMMAND));
+            var result = stub.installServiceRole(ServiceRoleRequest.newBuilder().setJsonPayload(new ObjectMapper().writeValueAsString(command)).build());
+            assertThat(result.getExecResult()).isFalse();
+            assertThat(result.getExecOut()).contains("MD5");
+            assertThat(Files.readString(installed.resolve("fixture.conf"))).isEqualTo("installed");
+            assertThat(link).isSymbolicLink();
+            assertThat(stub.executeDsUpgrade(commandRequest(DsUpgradeOperation.REVOKE_COMMAND)).getResult()).isEqualTo(DsUpgradeResult.COMMAND_REVOKED_QUIESCENT);
+            command.setDsCommandIdentity(new DsCommandIdentity(5, 17, "upgrade", "unknown-pre"));
+            var pre = new com.datasophon.common.model.HookConfig();
+            pre.setType(com.datasophon.common.enums.HookType.PRE_INSTALL);
+            pre.setAction("execShell");
+            pre.setParams(java.util.Map.of("commands", List.of("unknown successful hook")));
+            command.setHooks(List.of(pre, post));
+            stub.executeDsUpgrade(commandRequest(DsUpgradeOperation.OPEN_COMMAND).toBuilder().setCommandId("unknown-pre").build());
+            result = stub.installServiceRole(ServiceRoleRequest.newBuilder().setJsonPayload(new ObjectMapper().writeValueAsString(command)).build());
+            assertThat(result.getExecResult()).isFalse();
+            assertThat(result.getExecOut()).contains("MD5");
+            assertThat(stub.executeDsUpgrade(commandRequest(DsUpgradeOperation.REVOKE_COMMAND).toBuilder().setCommandId("unknown-pre").build()).getResult()).isEqualTo(DsUpgradeResult.INDETERMINATE);
+        } finally {
+            Files.deleteIfExists(link);
+            if (Files.isDirectory(installed, LinkOption.NOFOLLOW_LINKS)) {
+                try (var walk = Files.walk(installed)) {
+                    for (Path path : walk.sorted(java.util.Comparator.reverseOrder()).toList()) {
+                        Files.delete(path);
+                    }
+                }
+            }
+            Files.deleteIfExists(Path.of(Constants.INSTALL_PATH, ".install_meta", directory + ".md5"));
+        }
+    }
+
+    private static DsUpgradeRequest recoveryRequest() {
+        return commandRequest(DsUpgradeOperation.OPEN_RECOVERY).toBuilder().setCommandId("recovery")
+                .setOriginalCommandId("command").setServiceName("DS").setNodeKind(com.datasophon.grpc.api.DsNodeKind.EXISTING)
+                .setCurrentInstallDir("ds-3.4.1").setTargetInstallDir("ds-3.4.3").setStableLink("ds")
+                .setNodePlanDigest("b".repeat(64)).addPinnedSourceRoles("AlertServer").addPinnedTargetRoles("AlertServer")
+                .setRecoveryStage(com.datasophon.grpc.api.DsRecoveryStage.RECOVERY_STOP).build();
+    }
+
+    @Test
     void installAdmissionUsesTypedConfigurationAndIsDeniedAfterDurableRevocation() throws Exception {
         var identity = new com.datasophon.common.model.DsCommandIdentity(5, 17, "install-admission", "install-command");
         var command = new com.datasophon.common.command.GenerateServiceConfigCommand();
@@ -468,7 +954,11 @@ class WorkerCommandGrpcServiceTest {
 
             assertThat(reply.getResult()).as(operation.name()).isEqualTo(DsUpgradeResult.REJECTED);
             assertThat(reply.getUpgradeId()).isEqualTo("known-attempt");
-            assertThat(reply.getDetail()).contains("cluster_id", "service_instance_id");
+            if (operation == DsUpgradeOperation.RESTORE_NODE) {
+                assertThat(reply.getDetail()).contains("command identity");
+            } else {
+                assertThat(reply.getDetail()).contains("cluster_id", "service_instance_id");
+            }
         }
     }
 
@@ -490,6 +980,7 @@ class WorkerCommandGrpcServiceTest {
 
         InstallServiceHandler handler = mock(InstallServiceHandler.class);
         when(handler.match(any())).thenReturn(true);
+        when(handler.installWithOutcome(any())).thenAnswer(call -> com.datasophon.worker.utils.ActionOutcome.uncertain(handler.install(call.getArgument(0))));
         when(handler.install(any())).thenAnswer(call -> {
             InstallServiceRoleCommand actual = call.getArgument(0);
             assertThat(actual.getNormalPkgDir()).isEqualTo(directory);

@@ -89,9 +89,13 @@ public abstract class AbstractDolphinSchedulerRoleStrategy extends AbstractHandl
         if (!DolphinSchedulerRoleStopVerifier.supports(command)) {
             return ServiceRoleStrategy.super.status(command);
         }
-        return command.getDsCommandIdentity() != null && command.getUpgradeId() == null
-                ? DolphinSchedulerRoleStopVerifier.sourceStatus(command, getLogger())
-                : DolphinSchedulerRoleStopVerifier.status(command, getLogger());
+        try {
+            return ServiceNodeDeployment.requiresRetainedSourceInspection(command)
+                    ? DolphinSchedulerRoleStopVerifier.sourceStatus(command, getLogger())
+                    : DolphinSchedulerRoleStopVerifier.status(command, getLogger());
+        } catch (java.io.IOException e) {
+            return ExecResult.error("Cannot verify retained source inspection scope");
+        }
     }
 
     private ExecResult verifyInstalledSchema(ServiceRoleOperateCommand command) {

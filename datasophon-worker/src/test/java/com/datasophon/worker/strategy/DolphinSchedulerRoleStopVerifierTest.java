@@ -59,6 +59,36 @@ class DolphinSchedulerRoleStopVerifierTest {
     private Fixture fixture;
 
     @Test
+    void reservedTargetBeforeLinkAndDaemonRequiresKnownEmptyGlobalProcessSnapshot(@TempDir Path root) throws Exception {
+        fixture = new Fixture(root, "AlertServer");
+        deleteTree(fixture.installDir);
+        Files.delete(fixture.stableLink);
+        var request = com.datasophon.grpc.api.DsUpgradeRequest.newBuilder()
+                .setOperation(com.datasophon.grpc.api.DsUpgradeOperation.PREPARE_NODE)
+                .setUpgradeId("reserved-stop").setClusterId(5).setServiceInstanceId(17)
+                .setNodeKind(com.datasophon.grpc.api.DsNodeKind.ADDED).setServiceName("DS")
+                .setTargetInstallDir(fixture.installDir.getFileName().toString()).setStableLink("ds").setSourceProgramVersion("3.4.1")
+                .setTargetPackageSha256("a".repeat(64)).build();
+        assertThat(new ServiceNodeDeployment(root).execute(request).getResult()).isEqualTo(com.datasophon.grpc.api.DsUpgradeResult.NODE_PREPARED);
+        fixture.command.setUpgradeId("reserved-stop");
+        fixture.command.setExpectedPackageSha256("a".repeat(64));
+        fixture.command.setClusterId(5);
+        fixture.processes.set(List.of());
+        ExecResult stopped = fixture.verifier.stopRole(fixture.command, LoggerFactory.getLogger(getClass()));
+        assertThat(stopped.getExecResult()).isTrue();
+        assertThat(stopped.getExecOut()).isEqualTo(DolphinSchedulerRoleStopVerifier.VERIFIED_STOP).isNotEqualTo(DolphinSchedulerRoleStopVerifier.VERIFIED_ABSENT_STOP);
+        fixture.processesKnown.set(false);
+        assertThat(fixture.verifier.stopRole(fixture.command, LoggerFactory.getLogger(getClass())).isSuccess()).isFalse();
+        fixture.processesKnown.set(true);
+        fixture.processes.set(List.of(fixture.process(77, 88)));
+        assertThat(fixture.verifier.stopRole(fixture.command, LoggerFactory.getLogger(getClass())).isSuccess()).isFalse();
+        fixture.processes.set(List.of());
+        Files.createSymbolicLink(fixture.stableLink, fixture.installDir);
+        assertThat(fixture.verifier.stopRole(fixture.command, LoggerFactory.getLogger(getClass())).isSuccess()).isFalse();
+        assertThat(fixture.actions).isEmpty();
+    }
+
+    @Test
     void retainedSourceInspectionDistinguishesTargetJvmAndNeverRunsALauncher(@TempDir Path root) throws Exception {
         fixture = new Fixture(root, "ApiServer");
         fixture.processes.set(List.of(new DolphinSchedulerRoleStopVerifier.RoleProcess(
@@ -505,6 +535,12 @@ class DolphinSchedulerRoleStopVerifierTest {
         assertThat(LinuxProcessFixture.fixtureProcesses(tempDir.toRealPath())).isEmpty();
     }
 
+    @Test
+    @EnabledOnOs(OS.LINUX)
+    void reservedTargetBeforeLinkUsesRealUnprivilegedProcInspection(@TempDir Path root) throws Exception {
+        runLinuxFixture(root, "reserved-before-link");
+    }
+
     private static void runLinuxFixture(Path root, String scenario) throws Exception {
         runLinuxFixture(root, scenario, 75);
     }
@@ -545,6 +581,21 @@ class DolphinSchedulerRoleStopVerifierTest {
             Path root = Path.of(args[0]).toRealPath();
             Files.createDirectories(root.resolve("conf"));
             Files.writeString(root.resolve("conf/worker.properties"), "install.path=" + root + "\n");
+            if ("reserved-before-link".equals(args[1])) {
+                var request = com.datasophon.grpc.api.DsUpgradeRequest.newBuilder()
+                        .setOperation(com.datasophon.grpc.api.DsUpgradeOperation.PREPARE_NODE).setUpgradeId("reserved-linux")
+                        .setServiceName("DS").setClusterId(5).setServiceInstanceId(17).setNodeKind(com.datasophon.grpc.api.DsNodeKind.ADDED)
+                        .setTargetInstallDir("ds-reserved").setStableLink("ds").setSourceProgramVersion("3.4.1").setTargetPackageSha256("a".repeat(64)).build();
+                assertThat(new ServiceNodeDeployment(root).execute(request).getResult()).isEqualTo(com.datasophon.grpc.api.DsUpgradeResult.NODE_PREPARED);
+                var command = command("AlertServer", "ds-reserved", "alert-server");
+                command.setUpgradeId("reserved-linux");
+                command.setExpectedPackageSha256("a".repeat(64));
+                command.setClusterId(5);
+                ExecResult result = DolphinSchedulerRoleStopVerifier.stop(command, LoggerFactory.getLogger(LinuxProcessFixture.class));
+                assertThat(result.isSuccess()).withFailMessage(result.getExecOut()).isTrue();
+                assertThat(result.getExecOut()).isEqualTo(DolphinSchedulerRoleStopVerifier.VERIFIED_STOP);
+                return;
+            }
             boolean official = "official-lifecycle".equals(args[1]);
             Path install = root.resolve("apache-dolphinscheduler-" + (official ? "3.4.3" : "3.4.1") + "-bin");
             Path role = install.resolve("alert-server");

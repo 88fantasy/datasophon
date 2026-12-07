@@ -37,6 +37,7 @@ import com.datasophon.common.utils.PkgInstallPathUtils;
 import com.datasophon.common.utils.PlaceholderUtils;
 import com.datasophon.common.utils.PropertyUtils;
 import com.datasophon.common.utils.ShellUtils;
+import com.datasophon.grpc.api.DsRecoveryStage;
 import com.datasophon.grpc.api.DsUpgradeOperation;
 import com.datasophon.grpc.api.DsUpgradeReply;
 import com.datasophon.grpc.api.DsUpgradeRequest;
@@ -59,6 +60,7 @@ import com.datasophon.worker.strategy.DsSchemaMigration;
 import com.datasophon.worker.strategy.ServiceNodeDeployment;
 import com.datasophon.worker.strategy.ServiceRoleStrategy;
 import com.datasophon.worker.strategy.ServiceRoleStrategyContext;
+import com.datasophon.worker.utils.ActionOutcome;
 import com.datasophon.worker.utils.FileUtils;
 import com.datasophon.worker.utils.TaskConstants;
 import com.datasophon.worker.utils.UnixUtils;
@@ -236,6 +238,7 @@ public class WorkerCommandGrpcService extends WorkerCommandServiceGrpc.WorkerCom
         ExecResult result;
         try {
             InstallServiceRoleCommand cmd = MAPPER.readValue(req.getJsonPayload(), InstallServiceRoleCommand.class);
+            rejectRecoveryMethod(cmd.getDsCommandIdentity());
             if (!req.getConfigMapJson().isEmpty()) {
                 List<ConfigFileEntry> entries = MAPPER.readValue(
                         req.getConfigMapJson(), new TypeReference<List<ConfigFileEntry>>() {
@@ -254,18 +257,16 @@ public class WorkerCommandGrpcService extends WorkerCommandServiceGrpc.WorkerCom
 
             cmd.setNormalPkgDir(PkgInstallPathUtils.getInstallHomeName(cmd));
             result = ServiceNodeDeployment.withUpgradeOwnership(cmd,
-                    cancellableUpgradeAction(cmd.getUpgradeId(), cmd.getServiceName(), cmd.getClusterId(), cmd.getDsCommandIdentity(), () -> {
-                        ExecResult installed = invokeFunctions(
-                                () -> invokeHook(cmd.getHooks(), HookType.PRE_INSTALL, cmd, hookVars),
-                                () -> doInstall(cmd, taskLog),
-                                () -> invokeHook(cmd.getHooks(), HookType.POST_INSTALL, cmd, hookVars));
+                    cancellableInstallAction(cmd, () -> {
+                        ActionOutcome outcome = installWithHooks(cmd, taskLog, hookVars);
+                        ExecResult installed = outcome.result();
                         if (installed != null && installed.getExecResult()
                                 && cmd.getUpgradeId() != null && !cmd.getUpgradeId().isBlank()) {
                             ServiceNodeDeployment.markTargetInstalled(
                                     Path.of(Constants.INSTALL_PATH, cmd.getNormalPkgDir()),
                                     cmd.getUpgradeId(), cmd.getExpectedPackageSha256());
                         }
-                        return installed;
+                        return outcome;
                     }));
             taskLog.info("安装 {} {}, 信息: {}", cmd.getPackageName(),
                     result.getExecResult() ? "成功" : "失败", result.getExecOut());
@@ -286,6 +287,7 @@ public class WorkerCommandGrpcService extends WorkerCommandServiceGrpc.WorkerCom
         ExecResult result;
         try {
             GenerateServiceConfigCommand cmd = MAPPER.readValue(req.getJsonPayload(), GenerateServiceConfigCommand.class);
+            rejectRecoveryMethod(cmd.getDsCommandIdentity());
             if (!req.getConfigMapJson().isEmpty()) {
                 List<ConfigFileEntry> entries = MAPPER.readValue(
                         req.getConfigMapJson(), new TypeReference<List<ConfigFileEntry>>() {
@@ -311,14 +313,16 @@ public class WorkerCommandGrpcService extends WorkerCommandServiceGrpc.WorkerCom
         ExecResult result;
         try {
             ServiceRoleOperateCommand cmd = MAPPER.readValue(req.getJsonPayload(), ServiceRoleOperateCommand.class);
+            rejectMissingRoleIdentity(cmd);
             log.info("gRPC startServiceRole: {} {}", cmd.getServiceName(), cmd.getServiceRoleName());
             Map<String, String> startHookVars = new HashMap<>(
                     cmd.getVariables() == null ? Collections.emptyMap() : cmd.getVariables());
-            result = ServiceNodeDeployment.withUpgradeOwnership(cmd,
-                    cancellableUpgradeAction(cmd.getUpgradeId(), cmd.getServiceName(), cmd.getClusterId(), cmd.getDsCommandIdentity(), () -> invokeFunctions(
-                            () -> invokeHook(cmd.getHooks(), HookType.PRE_START, cmd, startHookVars),
-                            () -> roleStrategy(cmd).handler(cmd),
-                            () -> invokeHook(cmd.getHooks(), HookType.POST_START, cmd, startHookVars))));
+            result = commandJournal.isRecoveryIdentity(cmd.getDsCommandIdentity()) ? recoveryStart(cmd)
+                    : ServiceNodeDeployment.withUpgradeOwnership(cmd,
+                            cancellableUpgradeAction(cmd.getUpgradeId(), cmd.getServiceName(), cmd.getClusterId(), cmd.getDsCommandIdentity(), () -> invokeFunctions(
+                                    () -> invokeHook(cmd.getHooks(), HookType.PRE_START, cmd, startHookVars),
+                                    () -> roleStrategy(cmd).handler(cmd),
+                                    () -> invokeHook(cmd.getHooks(), HookType.POST_START, cmd, startHookVars))));
             log.info("gRPC startServiceRole {} {} {}", cmd.getServiceName(), cmd.getServiceRoleName(),
                     result.getExecResult() ? "success" : "failed");
         } catch (Exception e) {
@@ -336,19 +340,26 @@ public class WorkerCommandGrpcService extends WorkerCommandServiceGrpc.WorkerCom
         ExecResult result;
         try {
             ServiceRoleOperateCommand cmd = MAPPER.readValue(req.getJsonPayload(), ServiceRoleOperateCommand.class);
+            rejectMissingRoleIdentity(cmd);
+            if (ServiceNodeDeployment.isReservedUpgradeTarget(Path.of(Constants.INSTALL_PATH), cmd)
+                    && (!HookUtils.getMatchedHooks(cmd.getHooks(), HookType.PRE_STOP).isEmpty()
+                            || !HookUtils.getMatchedHooks(cmd.getHooks(), HookType.POST_STOP).isEmpty())) {
+                throw new DsCommandExecutionJournal.RejectedException("Reserved target stop forbids hooks");
+            }
             log.info("gRPC stopServiceRole: {} {}", cmd.getServiceName(), cmd.getServiceRoleName());
             Map<String, String> stopHookVars = new HashMap<>(
                     cmd.getVariables() == null ? Collections.emptyMap() : cmd.getVariables());
             ExecResult[] stopOutcome = new ExecResult[1];
-            result = ServiceNodeDeployment.withUpgradeStopOwnership(cmd,
-                    cancellableUpgradeAction(cmd.getUpgradeId(), cmd.getServiceName(), cmd.getClusterId(), cmd.getDsCommandIdentity(), () -> invokeFunctions(
-                            () -> invokeHook(cmd.getHooks(), HookType.PRE_STOP, cmd, stopHookVars),
-                            () -> {
-                                ExecResult outcome = roleStrategy(cmd).stop(cmd);
-                                stopOutcome[0] = outcome;
-                                return outcome;
-                            },
-                            () -> invokeHook(cmd.getHooks(), HookType.POST_STOP, cmd, stopHookVars))));
+            result = commandJournal.isRecoveryIdentity(cmd.getDsCommandIdentity()) ? recoveryStop(cmd)
+                    : ServiceNodeDeployment.withUpgradeStopOwnership(cmd,
+                            cancellableUpgradeAction(cmd.getUpgradeId(), cmd.getServiceName(), cmd.getClusterId(), cmd.getDsCommandIdentity(), () -> invokeFunctions(
+                                    () -> invokeHook(cmd.getHooks(), HookType.PRE_STOP, cmd, stopHookVars),
+                                    () -> {
+                                        ExecResult outcome = roleStrategy(cmd).stop(cmd);
+                                        stopOutcome[0] = outcome;
+                                        return outcome;
+                                    },
+                                    () -> invokeHook(cmd.getHooks(), HookType.POST_STOP, cmd, stopHookVars))));
             if (result.getExecResult() && stopOutcome[0] != null
                     && (result.getExecOut() == null || result.getExecOut().isBlank())
                     && stopOutcome[0].getExecOut() != null && !stopOutcome[0].getExecOut().isBlank()) {
@@ -371,6 +382,7 @@ public class WorkerCommandGrpcService extends WorkerCommandServiceGrpc.WorkerCom
         ExecResult result;
         try {
             ServiceRoleOperateCommand cmd = MAPPER.readValue(req.getJsonPayload(), ServiceRoleOperateCommand.class);
+            rejectRecoveryMethod(cmd.getDsCommandIdentity());
             log.info("gRPC restartServiceRole: {} {}", cmd.getServiceName(), cmd.getServiceRoleName());
             result = ServiceNodeDeployment.withUpgradeOwnership(cmd, cancellableUpgradeAction(cmd.getUpgradeId(), cmd.getServiceName(), cmd.getClusterId(), cmd.getDsCommandIdentity(),
                     () -> roleStrategy(cmd).restart(cmd)));
@@ -396,6 +408,10 @@ public class WorkerCommandGrpcService extends WorkerCommandServiceGrpc.WorkerCom
         ExecResult result;
         try {
             ServiceRoleOperateCommand cmd = MAPPER.readValue(req.getJsonPayload(), ServiceRoleOperateCommand.class);
+            if (commandJournal.isRecoveryIdentity(cmd.getDsCommandIdentity())) {
+                var grant = commandJournal.recoveryGrant(cmd.getDsCommandIdentity());
+                verifyRecoveryRoleScope(cmd, grant);
+            }
             log.info("gRPC serviceRoleStatus: {} {}", cmd.getServiceName(), cmd.getServiceRoleName());
             result = serviceNodeDeployment.withSourceRoleInspection(cmd, () -> {
                 if (Context.current().isCancelled()) {
@@ -420,6 +436,7 @@ public class WorkerCommandGrpcService extends WorkerCommandServiceGrpc.WorkerCom
         String commandId = "";
         try {
             GenerateServiceConfigCommand command = MAPPER.readValue(request.getJsonPayload(), GenerateServiceConfigCommand.class);
+            rejectRecoveryMethod(command.getDsCommandIdentity());
             var identity = command.getDsCommandIdentity();
             if (identity == null || !"DS".equalsIgnoreCase(command.getServiceName()) || !Objects.equals(command.getClusterId(), identity.clusterId())) {
                 throw new IllegalArgumentException("Invalid DS admission identity");
@@ -466,6 +483,21 @@ public class WorkerCommandGrpcService extends WorkerCommandServiceGrpc.WorkerCom
                 reply = DsUpgradeReply.newBuilder().setUpgradeId(request.getUpgradeId())
                         .setTargetPackageSha256(request.getTargetPackageSha256())
                         .setResult(DsUpgradeResult.COMMAND_FENCE_READY).setDetail("Durable command fence protocol v1 is ready").build();
+            } else if (request.getOperation() == DsUpgradeOperation.OPEN_RECOVERY || request.getOperation() == DsUpgradeOperation.ADVANCE_RECOVERY) {
+                var spec = DsCommandExecutionJournal.RecoveryGrantSpec.from(request);
+                if (request.getOperation() == DsUpgradeOperation.OPEN_RECOVERY && request.getRecoveryStage() != DsRecoveryStage.RECOVERY_STOP) {
+                    throw new DsCommandExecutionJournal.RejectedException("OPEN_RECOVERY requires RECOVERY_STOP");
+                }
+                var grant = request.getOperation() == DsUpgradeOperation.OPEN_RECOVERY
+                        ? commandJournal.openRecovery(commandIdentity(request), spec)
+                        : commandJournal.advanceRecovery(commandIdentity(request), spec, request.getRecoveryStage());
+                reply = DsUpgradeReply.newBuilder().setUpgradeId(request.getUpgradeId()).setTargetPackageSha256(spec.targetPackageSha256())
+                        .setOriginalCommandId(spec.originalCommandId()).setRecoveryStage(grant.stage()).setResult(DsUpgradeResult.RECOVERY_FENCE_READY).build();
+            } else if (request.getOperation() == DsUpgradeOperation.CLOSE_RECOVERY) {
+                boolean closed = commandJournal.closeRecovery(commandIdentity(request), request.getOriginalCommandId());
+                reply = DsUpgradeReply.newBuilder().setUpgradeId(request.getUpgradeId()).setTargetPackageSha256(request.getTargetPackageSha256())
+                        .setOriginalCommandId(request.getOriginalCommandId()).setRecoveryStage(closed ? DsRecoveryStage.RECOVERY_STAGE_CLOSED : request.getRecoveryStage())
+                        .setResult(closed ? DsUpgradeResult.RECOVERY_CLOSED : DsUpgradeResult.INDETERMINATE).build();
             } else if (request.getOperation() == DsUpgradeOperation.REVOKE_COMMAND) {
                 boolean exited = commandJournal.revokeAndVerify(commandIdentity(request));
                 reply = DsUpgradeReply.newBuilder().setUpgradeId(request.getUpgradeId())
@@ -473,6 +505,28 @@ public class WorkerCommandGrpcService extends WorkerCommandServiceGrpc.WorkerCom
                         .setResult(exited ? DsUpgradeResult.COMMAND_REVOKED_QUIESCENT : DsUpgradeResult.INDETERMINATE)
                         .setDetail(exited ? "Command revoked; admitted RPC chains exited" : "Command revoked; RPC-chain exit is unproven")
                         .build();
+            } else if (isDsMutation(request.getOperation()) && request.getCommandId().isBlank()
+                    && (request.getOperation() == DsUpgradeOperation.RESTORE_NODE || serviceNodeDeployment.hasStateForUpgrade(request.getUpgradeId())
+                            || commandJournal.hasAnyJournalForUpgrade(request.getUpgradeId()))) {
+                throw new DsCommandExecutionJournal.RejectedException("Mutation requires a command identity");
+            } else if (!request.getCommandId().isBlank() && commandJournal.isRecoveryIdentity(commandIdentity(request))) {
+                if (request.getOperation() != DsUpgradeOperation.RESTORE_NODE && request.getOperation() != DsUpgradeOperation.INSPECT_NODE
+                        && request.getOperation() != DsUpgradeOperation.INSPECT_SCHEMA && request.getOperation() != DsUpgradeOperation.VERIFY_SCHEMA
+                        && request.getOperation() != DsUpgradeOperation.VERIFY_MIGRATION_QUIESCENCE) {
+                    throw new DsCommandExecutionJournal.RejectedException("Operation forbidden for recovery identity");
+                }
+                if (request.getOperation() == DsUpgradeOperation.RESTORE_NODE) {
+                    reply = commandJournal.executeRecovery(commandIdentity(request), grant -> {
+                        verifyRecoveryNode(request, grant);
+                        requireRecovery(grant.stage() == DsRecoveryStage.RECOVERY_RESTORE_AND_START);
+                    }, () -> executeDsOperation(request, context, () -> {
+                    }),
+                            value -> value != null && (value.getResult() == DsUpgradeResult.NODE_RESTORED || value.getResult() == DsUpgradeResult.REJECTED));
+                } else {
+                    verifyRecoveryNode(request, commandJournal.recoveryGrant(commandIdentity(request)));
+                    reply = executeDsOperation(request, context, () -> {
+                    });
+                }
             } else if (!request.getCommandId().isBlank() && isDsMutation(request.getOperation())) {
                 AtomicBoolean failedMigrationExited = new AtomicBoolean();
                 reply = commandJournal.execute(commandIdentity(request), () -> {
@@ -493,7 +547,7 @@ public class WorkerCommandGrpcService extends WorkerCommandServiceGrpc.WorkerCom
                 reply = executeDsOperation(request, context, () -> {
                 });
             }
-        } catch (ServiceNodeDeployment.RejectedException | DsCommandExecutionJournal.RejectedException e) {
+        } catch (ServiceNodeDeployment.RejectedException | DsCommandExecutionJournal.RejectedException | IllegalArgumentException e) {
             reply = DsUpgradeReply.newBuilder().setUpgradeId(request.getUpgradeId())
                     .setTargetPackageSha256(request.getTargetPackageSha256())
                     .setResult(DsUpgradeResult.REJECTED)
@@ -626,6 +680,77 @@ public class WorkerCommandGrpcService extends WorkerCommandServiceGrpc.WorkerCom
 
     // ─── private helpers ──────────────────────────────────────────────────────
 
+    private void rejectRecoveryMethod(DsCommandIdentity identity) throws Exception {
+        if (commandJournal.isRecoveryIdentity(identity)) {
+            throw new DsCommandExecutionJournal.RejectedException("RPC method forbidden for recovery identity");
+        }
+    }
+
+    private void rejectMissingRoleIdentity(ServiceRoleOperateCommand command) throws Exception {
+        if (StrUtil.isNotBlank(command.getUpgradeId()) && command.getDsCommandIdentity() == null
+                && (serviceNodeDeployment.hasStateForUpgrade(command.getUpgradeId()) || commandJournal.hasAnyJournalForUpgrade(command.getUpgradeId()))) {
+            throw new DsCommandExecutionJournal.RejectedException("Upgrade role request requires a command identity");
+        }
+    }
+
+    private static void requireRecovery(boolean allowed) throws DsCommandExecutionJournal.RejectedException {
+        if (!allowed) {
+            throw new DsCommandExecutionJournal.RejectedException("RPC is outside the recovery grant scope or stage");
+        }
+    }
+
+    private static void verifyRecoveryNode(DsUpgradeRequest request, DsCommandExecutionJournal.RecoveryGrant grant) throws Exception {
+        var spec = grant.spec();
+        requireRecovery(request.getServiceName().equals(spec.serviceName()) && request.getTargetPackageSha256().equals(spec.targetPackageSha256())
+                && request.getNodeKind() == spec.nodeKind() && request.getCurrentInstallDir().equals(spec.currentInstallDir())
+                && request.getTargetInstallDir().equals(spec.targetInstallDir()) && request.getStableLink().equals(spec.stableLink()));
+    }
+
+    private static void verifyRecoveryRoleScope(ServiceRoleOperateCommand command, DsCommandExecutionJournal.RecoveryGrant grant) throws Exception {
+        var spec = grant.spec();
+        requireRecovery(command.getServiceName().equals(spec.serviceName()) && Objects.equals(command.getClusterId(), grant.identity().clusterId()));
+        boolean target = grant.identity().upgradeId().equals(command.getUpgradeId())
+                && spec.targetPackageSha256().equals(command.getExpectedPackageSha256())
+                && spec.targetInstallDir().equals(command.getDecompressPackageName()) && spec.pinnedTargetRoles().contains(command.getServiceRoleName());
+        boolean source = StrUtil.isBlank(command.getUpgradeId()) && StrUtil.isBlank(command.getExpectedPackageSha256())
+                && spec.currentInstallDir().equals(command.getDecompressPackageName()) && spec.pinnedSourceRoles().contains(command.getServiceRoleName());
+        requireRecovery(target || source);
+    }
+
+    private ExecResult recoveryStart(ServiceRoleOperateCommand command) throws Exception {
+        var grant = commandJournal.recoveryGrant(command.getDsCommandIdentity());
+        return serviceNodeDeployment.withRestoredRecoverySource(grant, () -> commandJournal.executeRecovery(command.getDsCommandIdentity(), actual -> {
+            verifyRecoveryRoleScope(command, actual);
+            requireRecovery(actual.stage() == DsRecoveryStage.RECOVERY_RESTORE_AND_START
+                    && command.getCommandType() == com.datasophon.common.enums.CommandType.START_SERVICE
+                    && StrUtil.isBlank(command.getUpgradeId()) && StrUtil.isBlank(command.getExpectedPackageSha256())
+                    && actual.spec().pinnedSourceRoles().contains(command.getServiceRoleName())
+                    && (command.getHooks() == null || command.getHooks().isEmpty()));
+        }, () -> roleStrategy(command).handler(command), value -> value != null && value.isSuccess()));
+    }
+
+    private static void verifyRecoveryStop(ServiceRoleOperateCommand command, DsCommandExecutionJournal.RecoveryGrant grant) throws Exception {
+        var spec = grant.spec();
+        requireRecovery(grant.stage() == DsRecoveryStage.RECOVERY_STOP && command.getServiceName().equals(spec.serviceName())
+                && Objects.equals(command.getClusterId(), grant.identity().clusterId()));
+        requireRecovery(command.getHooks() == null || command.getHooks().isEmpty());
+        boolean target = grant.identity().upgradeId().equals(command.getUpgradeId())
+                && spec.targetPackageSha256().equals(command.getExpectedPackageSha256())
+                && spec.targetInstallDir().equals(command.getDecompressPackageName()) && spec.pinnedTargetRoles().contains(command.getServiceRoleName());
+        boolean source = StrUtil.isBlank(command.getUpgradeId()) && StrUtil.isBlank(command.getExpectedPackageSha256())
+                && spec.currentInstallDir().equals(command.getDecompressPackageName()) && spec.pinnedSourceRoles().contains(command.getServiceRoleName());
+        requireRecovery(target || source);
+    }
+
+    private ExecResult recoveryStop(ServiceRoleOperateCommand command) throws Exception {
+        var grant = commandJournal.recoveryGrant(command.getDsCommandIdentity());
+        Callable<ExecResult> action = () -> commandJournal.executeRecovery(command.getDsCommandIdentity(),
+                actual -> verifyRecoveryStop(command, actual), () -> roleStrategy(command).stop(command), value -> value != null && value.isSuccess());
+        return StrUtil.isBlank(command.getUpgradeId())
+                ? serviceNodeDeployment.withUnpreparedRecoverySource(grant, action)
+                : ServiceNodeDeployment.withUpgradeStopOwnership(command, action);
+    }
+
     private Callable<ExecResult> cancellableUpgradeAction(String upgradeId, String serviceName, Integer clusterId,
                                                           DsCommandIdentity identity, Callable<ExecResult> action) {
         if (StrUtil.isBlank(upgradeId) && !"DS".equalsIgnoreCase(serviceName) && identity == null) {
@@ -648,14 +773,70 @@ public class WorkerCommandGrpcService extends WorkerCommandServiceGrpc.WorkerCom
         };
     }
 
-    private static ExecResult doInstall(InstallServiceRoleCommand command, Logger taskLog) {
+    private Callable<ExecResult> cancellableInstallAction(InstallServiceRoleCommand command, Callable<ActionOutcome> action) {
+        Context context = Context.current();
+        return () -> {
+            if (context.isCancelled()) {
+                return ExecResult.error("升级安装请求已取消");
+            }
+            var identity = command.getDsCommandIdentity();
+            if (identity == null) {
+                return action.call().result();
+            }
+            if (StrUtil.isBlank(command.getServiceName()) || !Objects.equals(command.getClusterId(), identity.clusterId())
+                    || (StrUtil.isNotBlank(command.getUpgradeId()) && !command.getUpgradeId().equals(identity.upgradeId()))) {
+                throw new IllegalArgumentException("Command fence identity does not match the role request");
+            }
+            return commandJournal.execute(identity, action,
+                    value -> value != null && value.result() != null && (value.result().isSuccess() || value.exitConfirmed())).result();
+        };
+    }
+
+    private static ActionOutcome installWithHooks(InstallServiceRoleCommand command, Logger taskLog, Map<String, String> variables) throws Exception {
         taskLog.info("开始安装软件包{}", command.getPackageName());
-        InstallServiceHandler serviceHandler = getInstallHandler(command);
-        ExecResult installResult = serviceHandler.install(command);
-        if (installResult.getExecResult()) {
-            installResult = serviceHandler.createLink(command);
+        ActionOutcome pre = invokeInstallHooks(command, HookType.PRE_INSTALL, variables);
+        if (!pre.result().isSuccess()) {
+            return pre;
         }
-        return installResult;
+        InstallServiceHandler handler = getInstallHandler(command);
+        ActionOutcome installed = handler.installWithOutcome(command);
+        if (!installed.result().isSuccess()) {
+            return new ActionOutcome(installed.result(), pre.exitConfirmed() && installed.exitConfirmed());
+        }
+        boolean safePrefix = pre.exitConfirmed() && installed.exitConfirmed() && handler.getClass() == InstallServiceHandler.class;
+        ExecResult link;
+        try {
+            link = handler.createLink(command);
+        } catch (Exception e) {
+            return new ActionOutcome(ExecResult.error(e.getMessage()), safePrefix);
+        }
+        if (!link.isSuccess()) {
+            return new ActionOutcome(link, safePrefix);
+        }
+        ActionOutcome post = invokeInstallHooks(command, HookType.POST_INSTALL, variables);
+        return new ActionOutcome(post.result(), safePrefix && post.exitConfirmed());
+    }
+
+    private static ActionOutcome invokeInstallHooks(InstallServiceRoleCommand command, HookType type, Map<String, String> variables) {
+        if (command.getHooks() == null || command.getHooks().isEmpty()) {
+            return ActionOutcome.confirmedExit(ExecResult.success());
+        }
+        boolean safePrefix = true;
+        try {
+            for (HookConfig hook : HookUtils.getMatchedHooks(command.getHooks(), type)) {
+                HookContext context = HookUtils.createContext(hook, command, variables);
+                if (HookUtils.isHookEnable(hook.getCondition(), context.getAllInfoAsMap())) {
+                    ActionOutcome outcome = HookUtils.invokeHookWithOutcome(hook, context);
+                    safePrefix = safePrefix && outcome.exitConfirmed();
+                    if (!outcome.result().isSuccess()) {
+                        return new ActionOutcome(outcome.result(), safePrefix);
+                    }
+                }
+            }
+            return new ActionOutcome(ExecResult.success(), safePrefix);
+        } catch (Exception e) {
+            return ActionOutcome.uncertain(ExecResult.error(e.getMessage()));
+        }
     }
 
     private static InstallServiceHandler getInstallHandler(InstallServiceRoleCommand command) {

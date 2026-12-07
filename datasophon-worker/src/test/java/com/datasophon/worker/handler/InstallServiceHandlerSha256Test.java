@@ -64,6 +64,24 @@ class InstallServiceHandlerSha256Test {
     Path tempDir;
 
     @Test
+    void onlyDefaultInstallerPureJavaFailureIsConfirmed() throws Exception {
+        var command = command("0".repeat(64));
+        var handler = new InstallServiceHandler();
+        handler.init(command);
+        var storage = storageReturning(packageFile());
+        try (var storages = mockStatic(StorageUtils.class)) {
+            storages.when(StorageUtils::getPackageStorage).thenReturn(storage);
+            var outcome = handler.installWithOutcome(command);
+            assertThat(outcome.result().isSuccess()).isFalse();
+            assertThat(outcome.result().getExecOut()).contains("SHA-256");
+            assertThat(outcome.exitConfirmed()).isTrue();
+            var specialized = new RecordingInstallHandler(new AtomicBoolean());
+            specialized.init(command);
+            assertThat(specialized.installWithOutcome(command).exitConfirmed()).isFalse();
+        }
+    }
+
+    @Test
     void rejectsPackageShaMismatchBeforeDecompression() throws Exception {
         Path packageFile = packageFile();
         PackageStorage storage = storageReturning(packageFile);

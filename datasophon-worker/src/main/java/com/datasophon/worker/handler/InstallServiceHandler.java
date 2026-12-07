@@ -31,6 +31,7 @@ import com.datasophon.common.utils.PkgInstallPathUtils;
 import com.datasophon.common.utils.Sha256Utils;
 import com.datasophon.common.utils.ZipUtils;
 import com.datasophon.worker.strategy.ServiceNodeDeployment;
+import com.datasophon.worker.utils.ActionOutcome;
 import com.datasophon.worker.utils.TaskConstants;
 
 import java.io.ByteArrayOutputStream;
@@ -86,14 +87,23 @@ public class InstallServiceHandler {
     }
 
     public ExecResult install(InstallServiceRoleCommand command) {
-        String linkName = getLinkName(command);
-        if (command.getNormalPkgDir().equals(linkName)) {
-            throw new IllegalStateException(String.format("软件%s安装目录和软链目录名字一致，无法解压", command.getServiceName()));
-        }
+        return installDefault(command).result();
+    }
 
+    public ActionOutcome installWithOutcome(InstallServiceRoleCommand command) {
+        // Specialized installers may execute arbitrary actions outside this method's subprocess boundaries.
+        return getClass() == InstallServiceHandler.class ? installDefault(command) : ActionOutcome.uncertain(install(command));
+    }
+
+    private ActionOutcome installDefault(InstallServiceRoleCommand command) {
+        boolean exitConfirmed = true;
         ExecResult execResult = new ExecResult();
         Path hashDirectory = null;
         try {
+            String linkName = getLinkName(command);
+            if (command.getNormalPkgDir().equals(linkName)) {
+                throw new IllegalStateException(String.format("软件%s安装目录和软链目录名字一致，无法解压", command.getServiceName()));
+            }
             String upgradeId = command.getUpgradeId();
             String expectedSha256 = command.getExpectedPackageSha256();
             validatePinnedInstall(command, upgradeId, expectedSha256);
@@ -127,7 +137,11 @@ public class InstallServiceHandler {
             boolean unpackPkg = needDecompressPkg(command, downloadResult);
             if (unpackPkg) {
                 logger.info("开始解压安装包{}->{}", command.getPackageName(), command.getNormalPkgDir());
+                exitConfirmed = "zip".equals(FileUtil.getSuffix(command.getPackageName()));
                 goon = decompressPkg(command, downloadResult);
+                if (goon) {
+                    exitConfirmed = true;
+                }
                 if (!goon) {
                     logger.error("解压安装包{}失败，请查看解压命令的输出提示信息", command.getPackageName());
                     execResult.setExecOut(String.format("解压安装包%s失败，请查看日志", command.getPackageName()));
@@ -139,8 +153,10 @@ public class InstallServiceHandler {
                 String normalPkgDir = PkgInstallPathUtils.getInstallHomeName(command);
                 String installHome = Constants.INSTALL_PATH + Constants.SLASH + normalPkgDir;
                 if (command.getRunAs() != null && command.getRunAs().hasOwner()) {
+                    exitConfirmed = false;
                     ExecResult chownResult = runCommand(List.of("chown", "-R", command.getRunAs().getOwner(), installHome));
                     if (chownResult.isSuccess()) {
+                        exitConfirmed = true;
                         logger.info("chown {} success", normalPkgDir);
                     } else {
                         logger.warn("chown {} fail", normalPkgDir);
@@ -149,9 +165,11 @@ public class InstallServiceHandler {
                     }
                 }
                 if (goon) {
+                    exitConfirmed = false;
                     ExecResult chmodResult = runCommand(List.of("chmod", "-R", "775", installHome));
                     logger.info("chmod {} {}", normalPkgDir, chmodResult.getExecResult() ? "success" : "fail");
                     execResult = chmodResult;
+                    exitConfirmed = chmodResult.isSuccess();
                 }
             }
         } catch (Exception e) {
@@ -162,7 +180,7 @@ public class InstallServiceHandler {
                 deleteTree(hashDirectory);
             }
         }
-        return execResult;
+        return new ActionOutcome(execResult, exitConfirmed);
     }
 
     private static Path isolatePackage(Path source, Path directory) throws IOException {

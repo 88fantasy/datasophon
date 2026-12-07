@@ -23,8 +23,12 @@
 package com.datasophon.worker.strategy;
 
 import com.datasophon.common.model.DsCommandIdentity;
+import com.datasophon.grpc.api.DsNodeKind;
+import com.datasophon.grpc.api.DsRecoveryStage;
+import com.datasophon.grpc.api.DsUpgradeRequest;
 
 import java.io.IOException;
+import java.io.StringWriter;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.channels.FileLock;
@@ -33,7 +37,11 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
+import java.util.List;
+import java.util.Properties;
+import java.util.TreeSet;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
@@ -64,6 +72,9 @@ public final class DsCommandExecutionJournal {
         withControlLock(directory, () -> {
             bind(directory, identity);
             rejectRevoked(directory);
+            if (Files.exists(directory.resolve("recovery-grant.properties"), LinkOption.NOFOLLOW_LINKS)) {
+                throw new RejectedException("Command directory is reserved for recovery");
+            }
             if (Files.exists(directory.resolve("active"), LinkOption.NOFOLLOW_LINKS)) {
                 throw new RejectedException("DS command has prior active execution evidence");
             }
@@ -87,8 +98,8 @@ public final class DsCommandExecutionJournal {
             withControlLock(directory, () -> {
                 bind(directory, identity);
                 rejectRevoked(directory);
-                if (!enrolled(directory, identity)) {
-                    throw new RejectedException("DS command requires durable enrollment before execution");
+                if (Files.exists(directory.resolve("recovery-grant.properties"), LinkOption.NOFOLLOW_LINKS) || !enrolled(directory, identity)) {
+                    throw new RejectedException("DS command requires ordinary durable enrollment before execution");
                 }
                 if (Files.exists(directory.resolve("active"), LinkOption.NOFOLLOW_LINKS)) {
                     throw new IOException("DS command has uncertain prior execution evidence");
@@ -127,6 +138,275 @@ public final class DsCommandExecutionJournal {
                         && !Files.exists(directory.resolve("active"), LinkOption.NOFOLLOW_LINKS);
             }
         });
+    }
+
+    public record RecoveryGrantSpec(String originalCommandId, String operatorStopCommandId, String serviceName,
+                                    String targetPackageSha256, DsNodeKind nodeKind, String currentInstallDir,
+                                    String targetInstallDir, String stableLink, List<String> pinnedSourceRoles,
+                                    List<String> pinnedTargetRoles, String nodePlanDigest) {
+        public RecoveryGrantSpec {
+            pinnedSourceRoles = sortedRoles(pinnedSourceRoles);
+            pinnedTargetRoles = sortedRoles(pinnedTargetRoles);
+            if (originalCommandId == null || !originalCommandId.matches("[A-Za-z0-9_-]{1,128}")
+                    || operatorStopCommandId == null || (!operatorStopCommandId.isEmpty() && !operatorStopCommandId.matches("[A-Za-z0-9_-]{1,128}"))
+                    || serviceName == null || !serviceName.matches("[A-Za-z0-9_-]{1,64}")
+                    || targetPackageSha256 == null || !targetPackageSha256.matches("[a-fA-F0-9]{64}")
+                    || nodePlanDigest == null || !nodePlanDigest.matches("[a-fA-F0-9]{64}")
+                    || (nodeKind != DsNodeKind.EXISTING && nodeKind != DsNodeKind.ADDED)
+                    || !component(targetInstallDir) || !component(stableLink)
+                    || (nodeKind == DsNodeKind.EXISTING && !component(currentInstallDir))
+                    || (nodeKind == DsNodeKind.ADDED && (!"".equals(currentInstallDir) || !pinnedSourceRoles.isEmpty()))
+                    || targetInstallDir.equals(stableLink) || targetInstallDir.equals(currentInstallDir)) {
+                throw new IllegalArgumentException("Invalid recovery scope");
+            }
+        }
+
+        public static RecoveryGrantSpec from(DsUpgradeRequest request) {
+            return new RecoveryGrantSpec(request.getOriginalCommandId(), request.getOperatorStopCommandId(), request.getServiceName(),
+                    request.getTargetPackageSha256(), request.getNodeKind(), request.getCurrentInstallDir(),
+                    request.getTargetInstallDir(), request.getStableLink(), request.getPinnedSourceRolesList(),
+                    request.getPinnedTargetRolesList(), request.getNodePlanDigest());
+        }
+
+        private static boolean component(String name) {
+            return name != null && name.matches("[A-Za-z0-9_][A-Za-z0-9._-]{0,254}") && !name.equals(".") && !name.equals("..");
+        }
+
+        private static List<String> sortedRoles(List<String> roles) {
+            if (roles == null || roles.stream().anyMatch(role -> role == null || !role.matches("[A-Za-z0-9_-]{1,128}"))
+                    || new TreeSet<>(roles).size() != roles.size()) {
+                throw new IllegalArgumentException("Invalid pinned recovery roles");
+            }
+            return List.copyOf(new TreeSet<>(roles));
+        }
+    }
+
+    public record RecoveryGrant(DsCommandIdentity identity, RecoveryGrantSpec spec, DsRecoveryStage stage) {
+    }
+
+    @FunctionalInterface
+    public interface RecoveryPermissionCheck {
+        void verify(RecoveryGrant grant) throws Exception;
+    }
+
+    public boolean isRecoveryIdentity(DsCommandIdentity identity) throws IOException {
+        return identity != null && Files.exists(directory(identity).resolve("recovery-grant.properties"), LinkOption.NOFOLLOW_LINKS);
+    }
+
+    public RecoveryGrant recoveryGrant(DsCommandIdentity identity) throws Exception {
+        Path directory = directory(identity);
+        return withControlLock(directory, () -> {
+            bind(directory, identity);
+            rejectRevoked(directory);
+            return readGrant(directory, identity);
+        });
+    }
+
+    public boolean hasAnyJournalForUpgrade(String upgradeId) throws IOException {
+        if (upgradeId == null || upgradeId.isBlank() || !Files.exists(root, LinkOption.NOFOLLOW_LINKS)) {
+            return false;
+        }
+        if (!Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS)) {
+            throw new IOException("Invalid command journal root");
+        }
+        try (var directories = Files.list(root)) {
+            for (Path directory : directories.toList()) {
+                Path identity = directory.resolve("identity");
+                if (Files.isSymbolicLink(directory) || Files.isSymbolicLink(identity)) {
+                    throw new IOException("Invalid command journal path");
+                }
+                if (Files.isRegularFile(identity, LinkOption.NOFOLLOW_LINKS)) {
+                    String[] fields = Files.readString(identity).split("\n", -1);
+                    if (fields.length != 4) {
+                        throw new IOException("Incomplete command journal identity");
+                    }
+                    if (upgradeId.equals(fields[3])) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    public RecoveryGrant openRecovery(DsCommandIdentity identity, RecoveryGrantSpec spec) throws Exception {
+        verifyOriginals(identity, spec);
+        Path directory = directory(identity);
+        return withControlLock(directory, () -> {
+            bind(directory, identity);
+            rejectRevoked(directory);
+            if (Files.exists(directory.resolve("enrolled"), LinkOption.NOFOLLOW_LINKS)) {
+                throw new RejectedException("Ordinary command cannot become a recovery command");
+            }
+            if (Files.exists(directory.resolve("recovery-grant.properties"), LinkOption.NOFOLLOW_LINKS)) {
+                return requireGrant(directory, identity, spec);
+            }
+            RecoveryGrant grant = new RecoveryGrant(identity, spec, DsRecoveryStage.RECOVERY_STOP);
+            writeGrant(directory, grant);
+            return grant;
+        });
+    }
+
+    public RecoveryGrant advanceRecovery(DsCommandIdentity identity, RecoveryGrantSpec spec, DsRecoveryStage stage) throws Exception {
+        if (stage != DsRecoveryStage.RECOVERY_RESTORE_AND_START) {
+            throw new RejectedException("Invalid recovery stage transition");
+        }
+        verifyOriginals(identity, spec);
+        Path directory = directory(identity);
+        return withControlLock(directory, () -> {
+            bind(directory, identity);
+            rejectRevoked(directory);
+            RecoveryGrant grant = requireGrant(directory, identity, spec);
+            try (FileChannel channel = lockChannel(directory.resolve("execution.lock")); FileLock lock = tryLock(channel)) {
+                if (lock == null || Files.exists(directory.resolve("active"), LinkOption.NOFOLLOW_LINKS)) {
+                    throw new RejectedException("Recovery RPC-chain exit is unproven");
+                }
+                if (grant.stage() == DsRecoveryStage.RECOVERY_STOP) {
+                    grant = new RecoveryGrant(identity, spec, stage);
+                    writeGrant(directory, grant);
+                }
+                return grant;
+            }
+        });
+    }
+
+    public boolean closeRecovery(DsCommandIdentity identity, String originalCommandId) throws Exception {
+        Path directory = directory(identity);
+        return withControlLock(directory, () -> {
+            bind(directory, identity);
+            RecoveryGrant grant = readGrant(directory, identity);
+            if (!grant.spec().originalCommandId().equals(originalCommandId)) {
+                throw new RejectedException("Recovery original command mismatch");
+            }
+            Path revoked = directory.resolve("revoked");
+            if (!Files.exists(revoked, LinkOption.NOFOLLOW_LINKS)) {
+                writeAtomically(revoked, binding(identity));
+            }
+            if (!Files.isRegularFile(revoked, LinkOption.NOFOLLOW_LINKS) || !Files.readString(revoked).equals(binding(identity))) {
+                throw new RejectedException("Invalid recovery revocation");
+            }
+            try (FileChannel channel = lockChannel(directory.resolve("execution.lock")); FileLock lock = tryLock(channel)) {
+                return lock != null && !Files.exists(directory.resolve("active"), LinkOption.NOFOLLOW_LINKS);
+            }
+        });
+    }
+
+    public <T> T executeRecovery(DsCommandIdentity identity, RecoveryPermissionCheck check, Callable<T> action,
+                                 Predicate<T> exitConfirmed) throws Exception {
+        Path directory = directory(identity);
+        try (FileChannel channel = lockChannel(directory.resolve("execution.lock")); FileLock lock = tryLock(channel)) {
+            if (lock == null) {
+                throw new RejectedException("Recovery RPC chain is busy");
+            }
+            withControlLock(directory, () -> {
+                bind(directory, identity);
+                rejectRevoked(directory);
+                check.verify(readGrant(directory, identity));
+                if (Files.exists(directory.resolve("active"), LinkOption.NOFOLLOW_LINKS)) {
+                    throw new RejectedException("Recovery RPC-chain exit is unproven");
+                }
+                writeNew(directory.resolve("active"), binding(identity));
+                return null;
+            });
+            T result = action.call();
+            if (exitConfirmed.test(result)) {
+                withControlLock(directory, () -> {
+                    bind(directory, identity);
+                    Files.deleteIfExists(directory.resolve("active"));
+                    forceDirectory(directory);
+                    return null;
+                });
+            }
+            return result;
+        }
+    }
+
+    private void verifyOriginals(DsCommandIdentity identity, RecoveryGrantSpec spec) throws Exception {
+        if (identity.commandId().equals(spec.originalCommandId()) || identity.commandId().equals(spec.operatorStopCommandId())) {
+            throw new RejectedException("Recovery identity must be independent");
+        }
+        if (!revokeAndVerify(new DsCommandIdentity(identity.clusterId(), identity.serviceInstanceId(), identity.upgradeId(), spec.originalCommandId()))
+                || (!spec.operatorStopCommandId().isEmpty()
+                        && !revokeAndVerify(new DsCommandIdentity(identity.clusterId(), identity.serviceInstanceId(), identity.upgradeId(), spec.operatorStopCommandId())))) {
+            throw new RejectedException("Original command is not durably revoked and quiescent");
+        }
+    }
+
+    private RecoveryGrant requireGrant(Path directory, DsCommandIdentity identity, RecoveryGrantSpec spec) throws IOException {
+        RecoveryGrant grant = readGrant(directory, identity);
+        if (!grant.spec().equals(spec)) {
+            throw new RejectedException("Recovery scope mismatch");
+        }
+        return grant;
+    }
+
+    private RecoveryGrant readGrant(Path directory, DsCommandIdentity identity) throws IOException {
+        Path path = directory.resolve("recovery-grant.properties");
+        if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) || Files.exists(directory.resolve("enrolled"), LinkOption.NOFOLLOW_LINKS)) {
+            throw new RejectedException("Missing or invalid recovery grant");
+        }
+        Properties properties = new Properties();
+        try (var input = Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS)) {
+            properties.load(input);
+        }
+        try {
+            DsCommandIdentity stored = new DsCommandIdentity(Integer.parseInt(properties.getProperty("clusterId")),
+                    Integer.parseInt(properties.getProperty("serviceInstanceId")), properties.getProperty("upgradeId"), properties.getProperty("commandId"));
+            if (!identity.equals(stored)) {
+                throw new IllegalArgumentException("identity mismatch");
+            }
+            RecoveryGrantSpec spec = new RecoveryGrantSpec(properties.getProperty("originalCommandId"), properties.getProperty("operatorStopCommandId"),
+                    properties.getProperty("serviceName"), properties.getProperty("targetPackageSha256"), DsNodeKind.valueOf(properties.getProperty("nodeKind")),
+                    properties.getProperty("currentInstallDir"), properties.getProperty("targetInstallDir"), properties.getProperty("stableLink"),
+                    roles(properties.getProperty("pinnedSourceRoles")), roles(properties.getProperty("pinnedTargetRoles")), properties.getProperty("nodePlanDigest"));
+            DsRecoveryStage stage = DsRecoveryStage.valueOf(properties.getProperty("stage"));
+            if (stage != DsRecoveryStage.RECOVERY_STOP && stage != DsRecoveryStage.RECOVERY_RESTORE_AND_START) {
+                throw new IllegalArgumentException("stage mismatch");
+            }
+            return new RecoveryGrant(stored, spec, stage);
+        } catch (RuntimeException e) {
+            throw new RejectedException("Invalid persisted recovery grant");
+        }
+    }
+
+    private static List<String> roles(String value) {
+        return value.isEmpty() ? List.of() : List.of(value.split(",", -1));
+    }
+
+    private static void writeGrant(Path directory, RecoveryGrant grant) throws IOException {
+        Properties p = new Properties();
+        p.setProperty("clusterId", Integer.toString(grant.identity().clusterId()));
+        p.setProperty("serviceInstanceId", Integer.toString(grant.identity().serviceInstanceId()));
+        p.setProperty("upgradeId", grant.identity().upgradeId());
+        p.setProperty("commandId", grant.identity().commandId());
+        RecoveryGrantSpec s = grant.spec();
+        p.setProperty("originalCommandId", s.originalCommandId());
+        p.setProperty("operatorStopCommandId", s.operatorStopCommandId());
+        p.setProperty("serviceName", s.serviceName());
+        p.setProperty("targetPackageSha256", s.targetPackageSha256());
+        p.setProperty("nodeKind", s.nodeKind().name());
+        p.setProperty("currentInstallDir", s.currentInstallDir());
+        p.setProperty("targetInstallDir", s.targetInstallDir());
+        p.setProperty("stableLink", s.stableLink());
+        p.setProperty("pinnedSourceRoles", String.join(",", s.pinnedSourceRoles()));
+        p.setProperty("pinnedTargetRoles", String.join(",", s.pinnedTargetRoles()));
+        p.setProperty("nodePlanDigest", s.nodePlanDigest());
+        p.setProperty("stage", grant.stage().name());
+        StringWriter writer = new StringWriter();
+        p.store(writer, "Recovery command scope");
+        writeAtomically(directory.resolve("recovery-grant.properties"), writer.toString());
+    }
+
+    private static void writeAtomically(Path target, String value) throws IOException {
+        Path directory = target.getParent();
+        Path temporary = directory.resolve("recovery-" + java.util.UUID.randomUUID() + ".tmp");
+        try {
+            writeNew(temporary, value);
+            Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            forceDirectory(directory);
+        } finally {
+            Files.deleteIfExists(temporary);
+        }
     }
 
     private static void rejectRevoked(Path directory) throws RejectedException {

@@ -230,6 +230,16 @@ public final class DolphinSchedulerRoleStopVerifier {
 
     ExecResult stopRole(ServiceRoleOperateCommand command, Logger logger) {
         try {
+            Role role = role(command.getServiceRoleName());
+            if (role != null && ServiceNodeDeployment.isReservedUpgradeTarget(installRoot, command)
+                    && Files.notExists(installRoot.resolve("ds"), LinkOption.NOFOLLOW_LINKS)
+                    && Files.notExists(installRoot.resolve(command.getDecompressPackageName()).resolve(DAEMON), LinkOption.NOFOLLOW_LINKS)) {
+                ProcessSnapshot snapshot = processInspector.inspect(role.mainClass(), null);
+                if (snapshot.known() && snapshot.processes().isEmpty()) {
+                    return ExecResult.success(VERIFIED_STOP);
+                }
+                return ExecResult.error("Reserved target role process exit is unproven");
+            }
             RoleContext context = context(command);
             validateRunner(command.getStopRunner(), "stop", context.role().processName(), 600L);
             RoleState before = readState(context, command.getStatusRunner(), "status", logger);

@@ -193,7 +193,7 @@ public class ServiceNodeDeployment {
         if (identity == null || command.getUpgradeId() != null) {
             return withCommandOwnership(installRoot, command.getServiceName(), command.getUpgradeId(),
                     command.getExpectedPackageSha256(), command.getDecompressPackageName(),
-                    DolphinSchedulerRoleStopVerifier.supports(command), action);
+                    DolphinSchedulerRoleStopVerifier.supports(command), checkedOwnerAction(installRoot, command, action));
         }
         if (command.getServiceName() == null || command.getServiceName().isBlank()
                 || !Objects.equals(command.getClusterId(), identity.clusterId())) {
@@ -223,6 +223,68 @@ public class ServiceNodeDeployment {
                 command.setDecompressPackageName(original);
             }
         });
+    }
+
+    public boolean hasStateForUpgrade(String upgradeId) {
+        return upgradeId != null && COMPONENT.matcher(upgradeId).matches() && existingStateFile(upgradeId) != null;
+    }
+
+    public <T> T withUnpreparedRecoverySource(DsCommandExecutionJournal.RecoveryGrant grant, Callable<T> action) throws Exception {
+        return withNodeOperationLock(installRoot, grant.spec().serviceName(), false, () -> {
+            if (existingStateFile(grant.identity().upgradeId()) != null
+                    || !Files.notExists(child(grant.spec().targetInstallDir()), LinkOption.NOFOLLOW_LINKS)) {
+                throw new RejectedException("Recovery source stop requires an untouched node");
+            }
+            return action.call();
+        });
+    }
+
+    public <T> T withRestoredRecoverySource(DsCommandExecutionJournal.RecoveryGrant grant, Callable<T> action) throws Exception {
+        return withNodeOperationLock(installRoot, grant.spec().serviceName(), false, () -> {
+            assertRecoverySourceReady(grant);
+            return action.call();
+        });
+    }
+
+    public void assertReadyToStartRestoredSource(DsCommandExecutionJournal.RecoveryGrant grant) throws Exception {
+        withRestoredRecoverySource(grant, () -> null);
+    }
+
+    private void assertRecoverySourceReady(DsCommandExecutionJournal.RecoveryGrant grant) throws IOException, RejectedException {
+        var spec = grant.spec();
+        if (spec.nodeKind() != DsNodeKind.EXISTING) {
+            throw new RejectedException("Added nodes have no source role to start");
+        }
+        Path state = existingStateFile(grant.identity().upgradeId());
+        if (state != null) {
+            Record record = readRecord(state);
+            if (!record.upgradeId.equals(grant.identity().upgradeId()) || record.clusterId != grant.identity().clusterId()
+                    || record.serviceInstanceId != grant.identity().serviceInstanceId() || !record.serviceName.equals(spec.serviceName())
+                    || !record.sha256.equals(spec.targetPackageSha256()) || !record.currentInstallDir.equals(spec.currentInstallDir())
+                    || !record.targetInstallDir.equals(spec.targetInstallDir()) || !record.stableLink.equals(spec.stableLink())
+                    || record.nodeKind != spec.nodeKind() || !"RESTORED".equals(record.phase)) {
+                throw new RejectedException("Recovery source is not durably restored");
+            }
+            verifyRestored(record);
+        } else {
+            Path source = child(spec.currentInstallDir());
+            Path link = child(spec.stableLink());
+            if (!Files.notExists(child(spec.targetInstallDir()), LinkOption.NOFOLLOW_LINKS)
+                    || !Files.isDirectory(source, LinkOption.NOFOLLOW_LINKS) || !Files.isSymbolicLink(link)
+                    || !resolveLinkTarget(link, Files.readSymbolicLink(link)).equals(source)) {
+                throw new RejectedException("Recovery source is not physically untouched");
+            }
+        }
+    }
+
+    /** Only the retained source of an unrestored node may use the process-only inspection. */
+    public static boolean requiresRetainedSourceInspection(com.datasophon.common.command.ServiceRoleOperateCommand command) throws IOException {
+        if (command.getDsCommandIdentity() == null || command.getUpgradeId() != null) {
+            return false;
+        }
+        ServiceNodeDeployment deployment = new ServiceNodeDeployment();
+        Path state = deployment.existingStateFile(command.getDsCommandIdentity().upgradeId());
+        return state != null && !"RESTORED".equals(deployment.readRecord(state).phase);
     }
 
     /** Resolves and uses the original program directory under the same lock as prepare and restore. */
@@ -300,7 +362,7 @@ public class ServiceNodeDeployment {
             throw new IllegalArgumentException("服务角色命令不能为空");
         }
         return withCommandOwnership(root, command.getServiceName(), command.getUpgradeId(),
-                command.getExpectedPackageSha256(), command.getDecompressPackageName(), false, action);
+                command.getExpectedPackageSha256(), command.getDecompressPackageName(), false, checkedOwnerAction(root, command, action));
     }
 
     public static <T> T withUpgradeStopOwnership(com.datasophon.common.command.ServiceRoleOperateCommand command,
@@ -315,7 +377,7 @@ public class ServiceNodeDeployment {
         }
         return withCommandOwnership(root, command.getServiceName(), command.getUpgradeId(),
                 command.getExpectedPackageSha256(), command.getDecompressPackageName(),
-                DolphinSchedulerRoleStopVerifier.supports(command), action);
+                DolphinSchedulerRoleStopVerifier.supports(command), checkedOwnerAction(root, command, action));
     }
 
     public static <T> T withUpgradeOwnership(InstallServiceRoleCommand command, Callable<T> action) throws Exception {
@@ -324,13 +386,13 @@ public class ServiceNodeDeployment {
         }
         Path root = Paths.get(Constants.INSTALL_PATH);
         return withCommandOwnership(root, command.getServiceName(), command.getUpgradeId(),
-                command.getExpectedPackageSha256(), command.getDecompressPackageName(), true, () -> {
+                command.getExpectedPackageSha256(), command.getDecompressPackageName(), true, checkedOwnerAction(root, command, () -> {
                     if (!Objects.equals(command.getNormalPkgDir(), command.getDecompressPackageName())) {
                         rejectMissingUpgradeIdForAttempt(root, command.getServiceName(), command.getUpgradeId(),
                                 command.getExpectedPackageSha256(), command.getNormalPkgDir());
                     }
                     return action.call();
-                });
+                }));
     }
 
     public static <T> T withUpgradeOwnership(GenerateServiceConfigCommand command, Callable<T> action) throws Exception {
@@ -338,7 +400,55 @@ public class ServiceNodeDeployment {
             throw new IllegalArgumentException("配置命令不能为空");
         }
         return withCommandOwnership(Paths.get(Constants.INSTALL_PATH), command.getServiceName(), command.getUpgradeId(),
-                command.getExpectedPackageSha256(), command.getDecompressPackageName(), false, action);
+                command.getExpectedPackageSha256(), command.getDecompressPackageName(), false,
+                checkedOwnerAction(Paths.get(Constants.INSTALL_PATH), command, action));
+    }
+
+    private static <T> Callable<T> checkedOwnerAction(Path root, GenerateServiceConfigCommand command, Callable<T> action) {
+        BaseCommand owner = new BaseCommand();
+        owner.setServiceName(command.getServiceName());
+        owner.setUpgradeId(command.getUpgradeId());
+        owner.setDecompressPackageName(command.getDecompressPackageName());
+        owner.setClusterId(command.getClusterId());
+        owner.setDsCommandIdentity(command.getDsCommandIdentity());
+        return checkedOwnerAction(root, owner, action);
+    }
+
+    private static <T> Callable<T> checkedOwnerAction(Path root, BaseCommand command, Callable<T> action) {
+        return () -> {
+            verifyCommandOwner(root, command);
+            return action.call();
+        };
+    }
+
+    private static void verifyCommandOwner(Path root, BaseCommand command) throws IOException {
+        if (command.getUpgradeId() == null || command.getUpgradeId().isBlank()) {
+            return;
+        }
+        Path target = root.resolve(command.getDecompressPackageName());
+        Properties owner = new ServiceNodeDeployment(root).readOwner(target);
+        if ((!owner.getProperty("serviceName", "").isBlank()
+                && !normalizeServiceName(command.getServiceName()).equalsIgnoreCase(owner.getProperty("serviceName")))
+                || (command.getClusterId() != null && !owner.getProperty("clusterId", "").isBlank()
+                        && !command.getClusterId().toString().equals(owner.getProperty("clusterId")))
+                || (command.getDsCommandIdentity() != null && !owner.getProperty("serviceInstanceId", "").isBlank()
+                        && !Integer.toString(command.getDsCommandIdentity().serviceInstanceId()).equals(owner.getProperty("serviceInstanceId")))) {
+            throw new IllegalStateException("目标目录归属与角色命令身份不一致");
+        }
+    }
+
+    public static boolean isReservedUpgradeTarget(Path root, com.datasophon.common.command.ServiceRoleOperateCommand command) throws IOException {
+        if (command.getUpgradeId() == null || command.getUpgradeId().isBlank() || command.getDecompressPackageName() == null
+                || !COMPONENT.matcher(command.getDecompressPackageName()).matches() || !Sha256Utils.isValidHex(command.getExpectedPackageSha256())) {
+            return false;
+        }
+        ServiceNodeDeployment deployment = new ServiceNodeDeployment(root);
+        Path target = deployment.child(command.getDecompressPackageName());
+        if (!deployment.matchesOwner(target, command.getUpgradeId(), command.getExpectedPackageSha256()) || !RESERVED.equals(deployment.ownerState(target))) {
+            return false;
+        }
+        verifyCommandOwner(root, command);
+        return true;
     }
 
     private static <T> T withCommandOwnership(Path root, String serviceName, String upgradeId, String sha256,
@@ -476,6 +586,11 @@ public class ServiceNodeDeployment {
             ServiceNodeDeployment deployment = new ServiceNodeDeployment(operationRoot);
             if (!deployment.matchesOwner(target, upgradeId, sha256)) {
                 throw new IllegalStateException("目标目录不属于当前升级尝试，拒绝迟到的角色操作");
+            }
+            Properties owner = deployment.readOwner(target);
+            if (!owner.getProperty("serviceName", "").isBlank()
+                    && !normalizeServiceName(serviceName).equalsIgnoreCase(owner.getProperty("serviceName"))) {
+                throw new IllegalStateException("目标目录不属于当前服务，拒绝角色操作");
             }
             String state = deployment.ownerState(target);
             if (!INSTALLED.equals(state) && !(allowReserved && RESERVED.equals(state))) {
@@ -1078,8 +1193,23 @@ public class ServiceNodeDeployment {
         try (java.io.InputStream input = Files.newInputStream(marker)) {
             properties.load(input);
         }
-        return upgradeId.equals(properties.getProperty("upgradeId"))
-                && sha256.equalsIgnoreCase(properties.getProperty("targetPackageSha256", ""));
+        if (!upgradeId.equals(properties.getProperty("upgradeId"))
+                || !sha256.equalsIgnoreCase(properties.getProperty("targetPackageSha256", ""))
+                || (!properties.getProperty("targetInstallDir", "").isBlank()
+                        && !directory.getFileName().toString().equals(properties.getProperty("targetInstallDir")))) {
+            return false;
+        }
+        Path state = existingStateFile(upgradeId);
+        if (state != null) {
+            Record record = readRecord(state);
+            return record.upgradeId.equals(upgradeId) && record.sha256.equalsIgnoreCase(sha256)
+                    && record.targetInstallDir.equals(directory.getFileName().toString())
+                    && (properties.getProperty("serviceName", "").isBlank() || record.serviceName.equalsIgnoreCase(properties.getProperty("serviceName")))
+                    && (properties.getProperty("clusterId", "").isBlank() || Integer.toString(record.clusterId).equals(properties.getProperty("clusterId")))
+                    && (properties.getProperty("serviceInstanceId", "").isBlank() || Integer.toString(record.serviceInstanceId).equals(properties.getProperty("serviceInstanceId")))
+                    && !record.targetFileKey.isEmpty() && record.targetFileKey.equals(fileKey(directory));
+        }
+        return true;
     }
 
     private String ownerState(Path directory) throws IOException {
