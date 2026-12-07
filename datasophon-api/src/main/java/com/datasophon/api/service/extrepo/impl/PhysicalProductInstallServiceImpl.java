@@ -557,7 +557,8 @@ public class PhysicalProductInstallServiceImpl extends ProductDeployHandlerSuppo
     @Override
     @Transactional
     public void redeploy(RunDagDto dto) {
-        List<NodeDefinition> nodes = dagService.getNodesByDagId(dto.getDagId(), true);
+        List<NodeDefinition> nodes = new ArrayList<>(dagService.getNodesByDagId(dto.getDagId(), true));
+        nodes.sort(Comparator.comparing(this::firstReplayInstanceId, Comparator.nullsLast(Integer::compareTo)));
         List<String> commandIds = new ArrayList<>();
         for (NodeDefinition node : nodes) {
             ServiceNode serviceNode = JSONObject.parseObject((String) node.getNodeConfig(), ServiceNode.class);
@@ -588,6 +589,26 @@ public class PhysicalProductInstallServiceImpl extends ProductDeployHandlerSuppo
 
         commandIds.forEach(cmd -> updateCommandState(cmd, CommandState.RUNNING, dto.isRestart()));
         invokeCommandsAfterCommit(dto.getDagId(), dto.isRestart(), commandIds);
+    }
+
+    private Integer firstReplayInstanceId(NodeDefinition node) {
+        ServiceNode serviceNode = JSONObject.parseObject((String) node.getNodeConfig(), ServiceNode.class);
+        if (serviceNode == null) {
+            return null;
+        }
+        for (List<ServiceRoleInfo> roles : List.of(rolesOf(serviceNode.getMasterRoles()),
+                rolesOf(serviceNode.getWorkerRoles()), rolesOf(serviceNode.getClientRoles()))) {
+            for (ServiceRoleInfo role : roles) {
+                if (role != null && role.getServiceInstanceId() != null) {
+                    return role.getServiceInstanceId();
+                }
+            }
+        }
+        return null;
+    }
+
+    private static List<ServiceRoleInfo> rolesOf(List<ServiceRoleInfo> roles) {
+        return roles == null ? List.of() : roles;
     }
 
     /**

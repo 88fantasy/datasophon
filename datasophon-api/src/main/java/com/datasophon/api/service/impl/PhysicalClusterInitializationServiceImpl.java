@@ -148,12 +148,11 @@ public class PhysicalClusterInitializationServiceImpl implements PhysicalCluster
             return getStatus(clusterId);
         }
 
+        FrameServiceEntity selected = selectCompatibleDefinition(cluster, hosts);
         ServiceRoleHostMapping mapping = new ServiceRoleHostMapping();
         mapping.setServiceRole(OTEL_ROLE);
         mapping.setHosts(hosts.stream().map(ClusterHostDO::getHostname).toList());
         serviceInstallService.saveServiceRoleHostMapping(clusterId, List.of(mapping));
-
-        FrameServiceEntity selected = selectCompatibleDefinition(cluster, hosts);
         List<ServiceConfig> configs = serviceInstallService.getServiceConfigFromDdl(clusterId, OTEL_SERVICE, selected.getId());
         applyS3Endpoint(configs);
         serviceInstallService.saveServiceConfig(clusterId, OTEL_SERVICE, configs, -1, selected.getId());

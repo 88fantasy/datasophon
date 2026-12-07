@@ -24,6 +24,7 @@ package com.datasophon.api.service.upgrade;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -52,6 +53,13 @@ import java.util.concurrent.TimeUnit;
 import javax.sql.DataSource;
 
 import org.junit.jupiter.api.Test;
+import org.springframework.aop.framework.ProxyFactory;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.transaction.IllegalTransactionStateException;
+import org.springframework.transaction.annotation.AnnotationTransactionAttributeSource;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.interceptor.TransactionInterceptor;
 
 class ServiceUpgradeAttemptStoreLockAndFenceTest {
 
@@ -187,6 +195,31 @@ class ServiceUpgradeAttemptStoreLockAndFenceTest {
         }
         assertThat(store.withExecutionLock(17, () -> true)).isTrue();
         verify(source, times(17)).getConnection();
+    }
+
+    @Test
+    void instanceAndRoleSnapshotWritesRequireAnExistingTransaction() throws Exception {
+        ProxyFactory factory = new ProxyFactory(store);
+        factory.addAdvice(new TransactionInterceptor(
+                new DataSourceTransactionManager(source), new AnnotationTransactionAttributeSource()));
+        ServiceUpgradeAttemptStore proxied = (ServiceUpgradeAttemptStore) factory.getProxy();
+        Transactional lockTx = ServiceUpgradeAttemptStoreImpl.class
+                .getMethod("lockServiceInstance", Integer.class)
+                .getAnnotation(Transactional.class);
+        Transactional snapshotTx = ServiceUpgradeAttemptStoreImpl.class
+                .getMethod("updateRoleSnapshot", String.class, String.class)
+                .getAnnotation(Transactional.class);
+
+        assertAll(
+                () -> assertThat(lockTx).isNotNull(),
+                () -> assertThat(lockTx).isNotNull().extracting(Transactional::propagation).isEqualTo(Propagation.MANDATORY),
+                () -> assertThatThrownBy(() -> proxied.lockServiceInstance(17))
+                        .isInstanceOf(IllegalTransactionStateException.class),
+                () -> assertThat(snapshotTx).isNotNull(),
+                () -> assertThat(snapshotTx).isNotNull().extracting(Transactional::propagation)
+                        .isEqualTo(Propagation.MANDATORY),
+                () -> assertThatThrownBy(() -> proxied.updateRoleSnapshot("upgrade-1", "{}"))
+                        .isInstanceOf(IllegalTransactionStateException.class));
     }
 
     private static void respond(Connection connection, String sql, int value) throws SQLException {

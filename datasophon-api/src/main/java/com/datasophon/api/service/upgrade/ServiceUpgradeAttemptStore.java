@@ -118,6 +118,8 @@ public interface ServiceUpgradeAttemptStore extends IService<ServiceUpgradeAttem
 
     boolean hasPendingCommand(Integer serviceInstanceId);
 
+    boolean hasOtherPendingCommand(Integer serviceInstanceId, String excludedCommandId);
+
     ServiceUpgradeAttemptEntity createAfterAdmission(ServiceUpgradeAttemptEntity attempt);
 
     void createInstallAfterAdmission(ServiceUpgradeAttemptEntity attempt);
@@ -151,6 +153,8 @@ public interface ServiceUpgradeAttemptStore extends IService<ServiceUpgradeAttem
                          String result, DsUpgradeReply reply);
 
     void stopWithFailure(String upgradeId, boolean indeterminate, String operation, String error);
+
+    void retainInstallBeforeDispatchFailure(String upgradeId, String error);
 
     void finalizeAutoAcceptance(String upgradeId, String username, Date acceptedAt);
 

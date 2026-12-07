@@ -312,6 +312,11 @@ public class ServiceUpgradeServiceImpl implements ServiceUpgradeService {
     }
 
     @Override
+    public void retainInstallBeforeDispatchFailure(String upgradeId, String error) {
+        attempts.retainInstallBeforeDispatchFailure(upgradeId, error);
+    }
+
+    @Override
     public void restoreTargetRoleGroupCache(ServiceUpgradeAttemptEntity attempt) {
         admission.restoreTargetRoleGroupCache(attempt);
     }

@@ -22,8 +22,10 @@
 
 package com.datasophon.api.service.impl;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -166,6 +168,54 @@ class PhysicalClusterInitArchFilterTest {
                 .hasMessageContaining("ddh-01")
                 .hasMessageContaining("CPU 架构");
         verify(installDelegateService, never()).generateGenericInstallCommand(any(), any());
+    }
+
+    @Test
+    void mixedArchitecturesSelectTheHighestCoveringVersionBeforeSavingRoleHosts() {
+        ClusterHostDO amd = host("ddh-02", "192.168.10.132", "x86_64");
+        when(clusterHostService.getHostListByClusterId(7)).thenReturn(List.of(amd, host));
+        when(workerRegistry.getEndpoint("ddh-02"))
+                .thenReturn(Optional.of(new WorkerEndpoint("ddh-02", "192.168.10.132", 18082, "x86_64", 7)));
+        when(workerCommandClient.ping("ddh-02")).thenReturn(ExecResult.success());
+        FrameServiceEntity amdOnly = definition(157, "0.157.0",
+                "{\"x86_64\":{\"packageName\":\"otel-0.157.0-amd.tar.gz\",\"decompressPackageName\":\"otel-0.157.0\"}}");
+        FrameServiceEntity bothOlder = definition(156, "0.156.0",
+                "{\"x86_64\":{\"packageName\":\"otel-0.156.0-amd.tar.gz\",\"decompressPackageName\":\"otel-0.156.0\"},"
+                        + "\"aarch64\":{\"packageName\":\"otel-0.156.0-arm.tar.gz\",\"decompressPackageName\":\"otel-0.156.0\"}}");
+        FrameServiceEntity bothNewer = definition(158, "0.158.0",
+                "{\"x86_64\":{\"packageName\":\"otel-0.158.0-amd.tar.gz\",\"decompressPackageName\":\"otel-0.158.0\"},"
+                        + "\"aarch64\":{\"packageName\":\"otel-0.158.0-arm.tar.gz\",\"decompressPackageName\":\"otel-0.158.0\"}}");
+        when(frameServiceService.getAllFrameServiceByFrameCode(FRAME)).thenReturn(List.of(amdOnly, bothOlder, bothNewer));
+        ServiceConfig endpoint = config("s3Endpoint", "http://192.168.10.131:9040");
+        when(serviceInstallService.getServiceConfigFromDdl(7, "OTELCOLLECTOR", 158)).thenReturn(List.of(endpoint));
+        when(installDelegateService.generateGenericInstallCommand(7, List.of("OTELCOLLECTOR"))).thenReturn("dag-mixed");
+
+        service.start(7);
+
+        InOrder order = inOrder(frameServiceService, serviceInstallService);
+        order.verify(frameServiceService).getAllFrameServiceByFrameCode(FRAME);
+        order.verify(serviceInstallService).saveServiceRoleHostMapping(eq(7), any());
+        verify(serviceInstallService).saveServiceConfig(7, "OTELCOLLECTOR", List.of(endpoint), -1, 158);
+    }
+
+    @Test
+    void incompatibleArchitecturesDoNotSaveRoleHosts() {
+        ClusterHostDO amd = host("ddh-02", "192.168.10.132", "x86_64");
+        when(clusterHostService.getHostListByClusterId(7)).thenReturn(List.of(host, amd));
+        when(workerRegistry.getEndpoint("ddh-02"))
+                .thenReturn(Optional.of(new WorkerEndpoint("ddh-02", "192.168.10.132", 18082, "x86_64", 7)));
+        when(workerCommandClient.ping("ddh-02")).thenReturn(ExecResult.success());
+        when(frameServiceService.getAllFrameServiceByFrameCode(FRAME)).thenReturn(List.of(
+                definition(157, "0.157.0",
+                        "{\"x86_64\":{\"packageName\":\"otel-0.157.0-amd.tar.gz\",\"decompressPackageName\":\"otel-0.157.0\"}}"),
+                definition(156, "0.156.0",
+                        "{\"aarch64\":{\"packageName\":\"otel-0.156.0-arm.tar.gz\",\"decompressPackageName\":\"otel-0.156.0\"}}")));
+
+        Throwable thrown = org.assertj.core.api.Assertions.catchThrowable(() -> service.start(7));
+
+        assertThat(thrown).isInstanceOf(ServiceException.class);
+        assertThat(((ServiceException) thrown).getCode()).isEqualTo(400);
+        verify(serviceInstallService, never()).saveServiceRoleHostMapping(any(), any());
     }
 
     private static ClusterHostDO host(String hostname, String ip, String architecture) {

@@ -331,6 +331,7 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
     }
 
     @Override
+    @Transactional(propagation = Propagation.MANDATORY)
     public ClusterServiceInstanceEntity lockServiceInstance(Integer serviceInstanceId) {
         ClusterServiceInstanceEntity instance = serviceInstanceMapper.selectByIdForUpdate(serviceInstanceId);
         if (instance == null) {
@@ -341,8 +342,14 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
 
     @Override
     public boolean hasPendingCommand(Integer serviceInstanceId) {
+        return hasOtherPendingCommand(serviceInstanceId, null);
+    }
+
+    @Override
+    public boolean hasOtherPendingCommand(Integer serviceInstanceId, String excludedCommandId) {
         Long count = commandMapper.selectCount(new LambdaQueryWrapper<ClusterServiceCommandEntity>()
                 .eq(ClusterServiceCommandEntity::getServiceInstanceId, serviceInstanceId)
+                .ne(StringUtils.isNotBlank(excludedCommandId), ClusterServiceCommandEntity::getCommandId, excludedCommandId)
                 .in(ClusterServiceCommandEntity::getCommandState, CommandState.WAIT, CommandState.RUNNING));
         return count != null && count > 0;
     }
@@ -493,8 +500,20 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
         List<Map<String, Object>> history = fenceHistory(attempt);
         ServiceUpgradePhase phase = ServiceUpgradePhase.valueOf(attempt.getPhase());
         Map<String, Object> nodeState = UpgradeJson.parseObjectOrEmpty(attempt.getNodeStateJson());
-        boolean beforeDispatch = phase == ServiceUpgradePhase.PREPARED && nodeState.isEmpty()
-                && history.stream().allMatch(event -> isBeforeDispatchEvent(event, attempt, commandId) || isPreparationEvent(event));
+        boolean historyQuiet = history.stream().allMatch(event -> isBeforeDispatchEvent(event, attempt, commandId)
+                || isPreparationEvent(event));
+        boolean preparedBeforeDispatch = phase == ServiceUpgradePhase.PREPARED && nodeState.isEmpty() && historyQuiet;
+        boolean failedBeforeReady = false;
+        if (!preparedBeforeDispatch && "INSTALL".equals(attempt.getOperationKind()) && phase == ServiceUpgradePhase.FAILED
+                && nodeState.isEmpty() && historyQuiet && attempt.getObservedSchemaVersion() == null
+                && attempt.getSchemaFingerprint() == null
+                && history.stream().noneMatch(event -> isCommandFenceEvent(event, attempt, commandId,
+                        "COMMAND_FENCE_V1_READY"))) {
+            Long roleCount = roleInstanceMapper.selectCount(new LambdaQueryWrapper<ClusterServiceRoleInstanceEntity>()
+                    .eq(ClusterServiceRoleInstanceEntity::getServiceId, attempt.getServiceInstanceId()));
+            failedBeforeReady = roleCount != null && roleCount == 0;
+        }
+        final boolean beforeDispatch = preparedBeforeDispatch || failedBeforeReady;
         boolean already = history.stream().anyMatch(event -> isCommandFenceEvent(event, attempt, commandId, "RECONCILE_INTERRUPTED")
                 && (beforeDispatch || Boolean.FALSE.equals(event.get("beforeDispatch"))));
         if (already && command.getCommandState() == CommandState.FAILED) {
@@ -640,7 +659,8 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
         ReconciliationSnapshot snapshot = reconciliationSnapshot(clusterId, upgradeId, commandId);
         ServiceUpgradeAttemptEntity attempt = snapshot.attempt();
         List<Map<String, Object>> history = undispatchedHistory(attempt);
-        if (!snapshot.beforeDispatch() || !"UPGRADE".equals(attempt.getOperationKind())
+        if (!snapshot.beforeDispatch()
+                || (!"UPGRADE".equals(attempt.getOperationKind()) && !"INSTALL".equals(attempt.getOperationKind()))
                 || !ServiceUpgradePhase.PREPARED.name().equals(attempt.getPhase())
                 || !commandId.equals(attempt.getCommandId()) || attempt.getOperatorStopCommandId() != null
                 || history.stream().anyMatch(event -> !isPreparationEvent(event)
@@ -694,9 +714,10 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
         if (instance.getServiceState() != ServiceState.WAIT_INSTALL || StringUtils.isBlank(attempt.getCommandId())) {
             throw new BusinessException("新装尝试未处于可核对的失败阶段");
         }
-        if (phase != ServiceUpgradePhase.PREPARED) {
+        if (phase != ServiceUpgradePhase.PREPARED && !failedInstallBeforeDispatch(attempt, phase)) {
             throw new BusinessException("新装尝试已离开派发前阶段，须先核对命令撤销，保留实例占位");
         }
+        failActiveInstallCommand(attempt);
         verifyFailedInstallCommand(attempt);
         List<Map<String, Object>> history = undispatchedHistory(attempt);
         Long roleCount = roleInstanceMapper.selectCount(new LambdaQueryWrapper<ClusterServiceRoleInstanceEntity>()
@@ -737,7 +758,7 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
         }
         Long runningRoles = roleInstanceMapper.selectCount(new LambdaQueryWrapper<ClusterServiceRoleInstanceEntity>()
                 .eq(ClusterServiceRoleInstanceEntity::getServiceId, instanceId)
-                .eq(ClusterServiceRoleInstanceEntity::getServiceRoleState, ServiceRoleState.RUNNING));
+                .ne(ClusterServiceRoleInstanceEntity::getServiceRoleState, ServiceRoleState.STOP));
         if (runningRoles == null || runningRoles > 0) {
             throw new BusinessException("新装角色仍在运行或状态未知，保留实例占位");
         }
@@ -775,6 +796,59 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
                 || (command.getCommandState() != CommandState.FAILED && command.getCommandState() != CommandState.CANCEL)) {
             throw new BusinessException("新装绑定命令未确认失败或取消，保留实例占位");
         }
+    }
+
+    /**
+     * 把仍在等待或执行中的新装绑定命令标成失败。已经失败或取消的命令保持原状。
+     * 主机行更新行数不作为成功条件，测试和空主机列表都可能是 0。
+     */
+    private void failActiveInstallCommand(ServiceUpgradeAttemptEntity attempt) {
+        ClusterServiceCommandEntity command = commandMapper.selectOne(new LambdaQueryWrapper<ClusterServiceCommandEntity>()
+                .eq(ClusterServiceCommandEntity::getCommandId, attempt.getCommandId()).last("FOR UPDATE"));
+        if (command == null || (command.getCommandState() != CommandState.WAIT
+                && command.getCommandState() != CommandState.RUNNING)) {
+            return;
+        }
+        Date now = new Date();
+        int commandUpdated = commandMapper.update(null, new LambdaUpdateWrapper<ClusterServiceCommandEntity>()
+                .eq(ClusterServiceCommandEntity::getCommandId, attempt.getCommandId())
+                .eq(ClusterServiceCommandEntity::getServiceInstanceId, attempt.getServiceInstanceId())
+                .in(ClusterServiceCommandEntity::getCommandState, CommandState.WAIT, CommandState.RUNNING)
+                .set(ClusterServiceCommandEntity::getCommandState, CommandState.FAILED)
+                .set(ClusterServiceCommandEntity::getEndTime, now));
+        if (commandUpdated != 1) {
+            throw new BusinessException("绑定命令已变化，拒绝部分收口");
+        }
+        commandHostMapper.update(null, new LambdaUpdateWrapper<ClusterServiceCommandHostEntity>()
+                .eq(ClusterServiceCommandHostEntity::getCommandId, attempt.getCommandId())
+                .in(ClusterServiceCommandHostEntity::getCommandState, CommandState.WAIT, CommandState.RUNNING)
+                .set(ClusterServiceCommandHostEntity::getCommandState, CommandState.FAILED));
+        hostCommandMapper.update(null, new LambdaUpdateWrapper<ClusterServiceCommandHostCommandEntity>()
+                .eq(ClusterServiceCommandHostCommandEntity::getCommandId, attempt.getCommandId())
+                .in(ClusterServiceCommandHostCommandEntity::getCommandState, CommandState.WAIT, CommandState.RUNNING)
+                .set(ClusterServiceCommandHostCommandEntity::getCommandState, CommandState.FAILED)
+                .set(ClusterServiceCommandHostCommandEntity::getResultMsg, "派发前失败的新装命令已收口"));
+    }
+
+    /**
+     * FAILED 且栅栏尚未 READY、库和角色都未变化时，才允许走派发前收口。
+     * READY 或其他派发后事件直接返回 false，避免额外查询角色数量。
+     */
+    private boolean failedInstallBeforeDispatch(ServiceUpgradeAttemptEntity attempt, ServiceUpgradePhase phase) {
+        if (phase != ServiceUpgradePhase.FAILED || !"INSTALL".equals(attempt.getOperationKind())
+                || attempt.getObservedSchemaVersion() != null || attempt.getSchemaFingerprint() != null
+                || !UpgradeJson.parseObjectOrEmpty(attempt.getNodeStateJson()).isEmpty()) {
+            return false;
+        }
+        List<Map<String, Object>> history = fenceHistory(attempt);
+        if (history.stream().anyMatch(event -> isCommandFenceEvent(event, attempt, attempt.getCommandId(),
+                "COMMAND_FENCE_V1_READY")
+                || (!isBeforeDispatchEvent(event, attempt, attempt.getCommandId()) && !isPreparationEvent(event)))) {
+            return false;
+        }
+        Long roleCount = roleInstanceMapper.selectCount(new LambdaQueryWrapper<ClusterServiceRoleInstanceEntity>()
+                .eq(ClusterServiceRoleInstanceEntity::getServiceId, attempt.getServiceInstanceId()));
+        return roleCount != null && roleCount == 0;
     }
 
     @Override
@@ -907,6 +981,34 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
     }
 
     @Override
+    @Transactional
+    public void retainInstallBeforeDispatchFailure(String upgradeId, String error) {
+        ServiceUpgradeAttemptEntity current = requireExecutionAttempt(upgradeId);
+        List<Map<String, Object>> history = fenceHistory(current);
+        boolean ready = history.stream().anyMatch(event -> isCommandFenceEvent(event, current, current.getCommandId(),
+                "COMMAND_FENCE_V1_READY"));
+        if (!"INSTALL".equals(current.getOperationKind()) || !ServiceUpgradePhase.PREPARED.name().equals(current.getPhase())
+                || ready) {
+            stopWithFailure(upgradeId, false, "DEPLOYMENT", error);
+            return;
+        }
+        int version = lockVersionOf(current);
+        boolean updated = update(pendingDagWrite(new LambdaUpdateWrapper<ServiceUpgradeAttemptEntity>()
+                .eq(ServiceUpgradeAttemptEntity::getUpgradeId, upgradeId)
+                .eq(ServiceUpgradeAttemptEntity::getPhase, ServiceUpgradePhase.PREPARED.name())
+                .eq(ServiceUpgradeAttemptEntity::getLockVersion, version)
+                .set(ServiceUpgradeAttemptEntity::getLastOperation, "DEPLOYMENT")
+                .set(ServiceUpgradeAttemptEntity::getLastResult, ServiceUpgradePhase.FAILED.name())
+                .set(ServiceUpgradeAttemptEntity::getLastError, StringUtils.defaultString(error))
+                .set(ServiceUpgradeAttemptEntity::getLockVersion, version + 1)
+                .set(ServiceUpgradeAttemptEntity::getUpdateTime, new Date())));
+        if (!updated) {
+            throw new BusinessException("升级失败状态写回冲突");
+        }
+        failActiveInstallCommand(current);
+    }
+
+    @Override
     public boolean nodeReceiptMatches(String upgradeId, String hostname, DsUpgradeOperation operation,
                                       DsUpgradeReply reply) {
         if (reply == null || StringUtils.isBlank(hostname)
@@ -996,6 +1098,7 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
     }
 
     @Override
+    @Transactional(propagation = Propagation.MANDATORY)
     public void updateRoleSnapshot(String upgradeId, String roleSnapshotJson) {
         ServiceUpgradeAttemptEntity current = requireExisting(upgradeId);
         int version = lockVersionOf(current);

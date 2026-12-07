@@ -35,6 +35,7 @@ import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -63,6 +64,7 @@ import com.datasophon.api.service.upgrade.ServiceUpgradeService;
 import com.datasophon.common.Constants;
 import com.datasophon.common.cache.CacheUtils;
 import com.datasophon.common.cache.Namespace;
+import com.datasophon.common.command.dag.DAGExecCommand;
 import com.datasophon.common.enums.CommandType;
 import com.datasophon.common.enums.ServiceRoleType;
 import com.datasophon.common.model.Generators;
@@ -94,6 +96,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import com.alibaba.fastjson2.JSON;
@@ -483,10 +486,18 @@ class ServiceInstallServiceImplVersionedDsConfigTest {
         try {
             fixture.install.redeploy(fixture.request());
             assertThat(TransactionSynchronizationManager.getSynchronizations()).isNotEmpty();
+            for (TransactionSynchronization synchronization : TransactionSynchronizationManager.getSynchronizations()) {
+                synchronization.afterCommit();
+            }
         } finally {
             TransactionSynchronizationManager.clearSynchronization();
             CacheUtils.removeKey("UseRoleGroup_29");
         }
+
+        ArgumentCaptor<DAGExecCommand> command = ArgumentCaptor.forClass(DAGExecCommand.class);
+        verify(fixture.executor, timeout(2000)).execDAG(command.capture());
+        assertThat(command.getValue().getDagId()).isEqualTo("dag-otel");
+        assertThat(command.getValue().isRestart()).isTrue();
     }
 
     @Test
@@ -624,13 +635,14 @@ class ServiceInstallServiceImplVersionedDsConfigTest {
         private final ClusterServiceCommandService commands = mock(ClusterServiceCommandService.class);
         private final ServiceUpgradeService upgrade = mock(ServiceUpgradeService.class);
         private final DAGService dag = mock(DAGService.class);
+        private final DAGExecutor executor = mock(DAGExecutor.class);
         private final PhysicalProductInstallServiceImpl install;
 
         private RedeployFixture() {
             install = new PhysicalProductInstallServiceImpl(mock(com.datasophon.api.service.ServiceInstallService.class),
                     instances, roles, mock(ClusterServiceCommandHostService.class),
                     mock(ClusterServiceCommandHostCommandService.class), commands, instances, roleInstances,
-                    mock(ClusterHostService.class), definitions, upgrade, mock(DAGExecutor.class));
+                    mock(ClusterHostService.class), definitions, upgrade, executor);
             ReflectionTestUtils.setField(install, "dagService", dag);
             FrameServiceEntity selected = product(156, "0.156.0");
             FrameServiceEntity newer = product(157, "0.157.0");

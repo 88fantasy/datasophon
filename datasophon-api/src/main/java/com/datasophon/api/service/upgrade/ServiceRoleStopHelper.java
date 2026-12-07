@@ -41,6 +41,7 @@ import lombok.extern.slf4j.Slf4j;
 public final class ServiceRoleStopHelper {
 
     public static final String DS_STOP_VERIFIED = "DS_STOP_VERIFIED";
+    public static final String DS_ABSENT_STOP_VERIFIED = "DS_ABSENT_STOP_VERIFIED";
     public static final String STOP_VERIFIED = "STOP_VERIFIED";
     public static final String CLIENT_NO_PROCESS = "CLIENT_NO_PROCESS";
 

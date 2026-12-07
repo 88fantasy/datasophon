@@ -430,7 +430,13 @@ final class UpgradeStrategySupport {
             }
             ServiceUpgradePhase phase = ServiceUpgradePhase.valueOf(current.getPhase());
             if (!phase.isTerminal() && phase != ServiceUpgradePhase.FAILED && phase != ServiceUpgradePhase.INDETERMINATE) {
-                upgradeService.stopWithFailure(attempt.getUpgradeId(), sideEffectStarted, "DEPLOYMENT", failure.getMessage());
+                if ("INSTALL".equals(current.getOperationKind()) && !sideEffectStarted
+                        && phase == ServiceUpgradePhase.PREPARED) {
+                    upgradeService.retainInstallBeforeDispatchFailure(attempt.getUpgradeId(), failure.getMessage());
+                } else {
+                    upgradeService.stopWithFailure(attempt.getUpgradeId(), sideEffectStarted, "DEPLOYMENT",
+                            failure.getMessage());
+                }
             }
         } catch (ExecutionLockLostException lost) {
             lost.addSuppressed(failure);

@@ -24,6 +24,7 @@ package com.datasophon.api.master.strategy;
 
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -59,6 +60,9 @@ import java.util.ArrayList;
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
+
+import io.grpc.Status;
+import io.grpc.StatusRuntimeException;
 
 class DsServiceLifecycleStrategyTest {
 
@@ -403,6 +407,35 @@ class DsServiceLifecycleStrategyTest {
         verify(executor).prepareRoleInfoWithoutConfig(role);
         org.mockito.Mockito.verifyNoMoreInteractions(executor);
         org.mockito.Mockito.verifyNoInteractions(worker);
+    }
+
+    @Test
+    void installFenceFailureBeforeReadyKeepsTheOriginalErrorAndDoesNotFailTheAttempt() {
+        ServiceUpgradeService upgrades = mock(ServiceUpgradeService.class);
+        runInMockedInstanceLock(upgrades);
+        ServiceUpgradeAttemptEntity attempt = new ServiceUpgradeAttemptEntity();
+        attempt.setUpgradeId(UPGRADE_ID);
+        attempt.setServiceInstanceId(17);
+        attempt.setServiceName("DS");
+        attempt.setUpgradeMode("STATEFUL_FULL_STOP");
+        attempt.setOperationKind("INSTALL");
+        attempt.setPhase(ServiceUpgradePhase.PREPARED.name());
+        attempt.setCommandId("install-command");
+        when(upgrades.beginDeployment("install-command")).thenReturn(attempt);
+        when(upgrades.findByCommandId("install-command")).thenReturn(attempt);
+        doThrow(new StatusRuntimeException(Status.UNIMPLEMENTED.withDescription("upgrade worker required")))
+                .when(upgrades).openCommandFence(attempt, "install-command");
+        StatefulFullStopUpgradeStrategy strategy = new StatefulFullStopUpgradeStrategy(
+                upgrades, mock(WorkerCallAdapter.class), mock(ServiceRoleExecutor.class),
+                mock(ClusterServiceRoleGroupConfigService.class));
+        ServiceNode node = node("DS", CommandType.INSTALL_SERVICE,
+                role("master", "MasterServer", CommandType.INSTALL_SERVICE));
+        node.setCommandId("install-command");
+
+        assertThatThrownBy(() -> strategy.execute(node)).hasMessageContaining("UNIMPLEMENTED");
+
+        verify(upgrades, never()).stopWithFailure(anyString(), anyBoolean(), anyString(), anyString());
+        verify(upgrades, never()).advance(anyString(), any(), any(), anyString());
     }
 
     static void runInMockedInstanceLock(ServiceUpgradeService upgrades) {

@@ -140,10 +140,14 @@ public class ServiceUpgradeRecoveryServiceImpl implements ServiceUpgradeRecovery
                 throw new BusinessException("必须明确确认已清理失败新装的现场目录和外部数据库，并填写清理说明");
             }
             if (phase != ServiceUpgradePhase.PREPARED && phase != ServiceUpgradePhase.INSTALLING_TARGET
+                    && phase != ServiceUpgradePhase.CONFIGURING_TARGET
+                    && phase != ServiceUpgradePhase.INITIALIZING_SCHEMA
+                    && phase != ServiceUpgradePhase.VERIFYING_SCHEMA
+                    && phase != ServiceUpgradePhase.STARTING_TARGET
                     && phase != ServiceUpgradePhase.FAILED && phase != ServiceUpgradePhase.INDETERMINATE) {
                 throw new BusinessException("新装尝试不处于可收口阶段：" + phase);
             }
-            if (attempts.hasPendingCommand(attempt.getServiceInstanceId())) {
+            if (attempts.hasOtherPendingCommand(attempt.getServiceInstanceId(), attempt.getCommandId())) {
                 throw new BusinessException("服务仍有在途命令，不能收口失败新装");
             }
             ReconciliationSnapshot snapshot = attempts.reconciliationSnapshot(clusterId, upgradeId, attempt.getCommandId());
@@ -167,7 +171,7 @@ public class ServiceUpgradeRecoveryServiceImpl implements ServiceUpgradeRecovery
             for (ServiceRoleInfo role : roles) {
                 try {
                     attempts.assertExecutionLockHeld(attempt.getServiceInstanceId());
-                    inspectReconciliationRole(attempt, attempt.getCommandId(), role, false, true, checks);
+                    inspectReconciliationRole(attempt, attempt.getCommandId(), role, false, true, true, checks);
                 } catch (ServiceUpgradeAttemptStore.ExecutionLockException e) {
                     throw e;
                 } catch (Exception e) {
@@ -239,7 +243,6 @@ public class ServiceUpgradeRecoveryServiceImpl implements ServiceUpgradeRecovery
             throw new BusinessException("升级尝试不属于指定集群或不是升级操作");
         }
         return attempts.withExecutionLock(initial.getServiceInstanceId(), () -> {
-            attempts.lockServiceInstance(initial.getServiceInstanceId());
             if (attempts.hasPendingCommand(initial.getServiceInstanceId())) {
                 throw new BusinessException("服务仍有等待或执行中的命令，不能执行验收");
             }
@@ -647,7 +650,7 @@ public class ServiceUpgradeRecoveryServiceImpl implements ServiceUpgradeRecovery
                         schemaQuiet ? "QUIESCENT" : "UNPROVEN"));
             }
             for (ServiceRoleInfo source : sources) {
-                inspectReconciliationRole(attempt, commandId, source, true, !schemaQuiet, checks);
+                inspectReconciliationRole(attempt, commandId, source, true, !schemaQuiet, false, checks);
             }
             for (ServiceRoleInfo target : targets) {
                 if (!nodeReplies.containsKey(target.getHostname())) {
@@ -673,7 +676,7 @@ public class ServiceUpgradeRecoveryServiceImpl implements ServiceUpgradeRecovery
                 }
                 boolean operatorStop = Objects.equals(commandId, attempt.getOperatorStopCommandId());
                 if (operatorStop || ServiceUpgradePhase.AWAITING_ACCEPTANCE.name().equals(attempt.getPhase())) {
-                    inspectReconciliationRole(attempt, commandId, target, false, operatorStop, checks);
+                    inspectReconciliationRole(attempt, commandId, target, false, operatorStop, false, checks);
                 }
             }
         } catch (Exception e) {
@@ -683,7 +686,7 @@ public class ServiceUpgradeRecoveryServiceImpl implements ServiceUpgradeRecovery
 
     private void inspectReconciliationRole(ServiceUpgradeAttemptEntity attempt, String commandId,
                                            ServiceRoleInfo role, boolean source, boolean stoppedRequired,
-                                           List<Check> checks) throws Exception {
+                                           boolean allowAbsentDsStop, List<Check> checks) throws Exception {
         if (role.getRoleType() == ServiceRoleType.CLIENT) {
             checks.add(new Check("ROLE_STATUS", role.getHostname(), true, "CLIENT_NO_PROCESS"));
             return;
@@ -692,15 +695,19 @@ public class ServiceUpgradeRecoveryServiceImpl implements ServiceUpgradeRecovery
                 new DsCommandIdentity(attempt.getClusterId(), attempt.getServiceInstanceId(),
                         attempt.getUpgradeId(), commandId));
         boolean strictDs = "DS".equalsIgnoreCase(attempt.getServiceName());
-        boolean stopped = status != null && !status.isSuccess()
-                && (!strictDs || ServiceRoleStopHelper.DS_STOP_VERIFIED.equals(status.getExecOut()));
+        boolean absentStopped = allowAbsentDsStop && strictDs && status != null && !status.isSuccess()
+                && ServiceRoleStopHelper.DS_ABSENT_STOP_VERIFIED.equals(status.getExecOut());
+        boolean stopped = absentStopped || (status != null && !status.isSuccess()
+                && (!strictDs || ServiceRoleStopHelper.DS_STOP_VERIFIED.equals(status.getExecOut())));
         boolean running = status != null && status.isSuccess();
         boolean known = stopped || (running && !stoppedRequired);
         if (!source && ServiceUpgradePhase.AWAITING_ACCEPTANCE.name().equals(attempt.getPhase())) {
             known &= running;
         }
-        checks.add(new Check(source ? "SOURCE_ROLE_STATUS" : "TARGET_ROLE_STATUS", role.getHostname(), known,
-                stopped ? role.getName() + ":STOPPED" : running ? role.getName() + ":RUNNING" : role.getName() + ":UNPROVEN"));
+        String detail = absentStopped ? role.getName() + ":STOPPED_ABSENT"
+                : stopped ? role.getName() + ":STOPPED"
+                        : running ? role.getName() + ":RUNNING" : role.getName() + ":UNPROVEN";
+        checks.add(new Check(source ? "SOURCE_ROLE_STATUS" : "TARGET_ROLE_STATUS", role.getHostname(), known, detail));
     }
 
     private void verifyRolesForAcceptance(ServiceUpgradeAttemptEntity attempt, List<ServiceRoleInfo> roles,
