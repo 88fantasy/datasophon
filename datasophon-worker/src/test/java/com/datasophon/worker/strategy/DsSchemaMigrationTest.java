@@ -751,26 +751,37 @@ class DsSchemaMigrationTest {
                 request.getUpgradeId(), request.getCommandId());
         DsCommandExecutionJournal journal = new DsCommandExecutionJournal(receiptRoot.resolve("commands"));
         journal.open(identity);
-        DsSchemaMigration migration = new DsSchemaMigration(
-                installDir -> settings(),
-                (settings, expected, operation) -> operation.execute(connection, "b".repeat(64)),
-                (packageName, sha256, installDir, targetVersion, upgradeId, logger) -> stagedPackage(receiptRoot, installDir, targetVersion),
-                (target, configDir, settings, cancelled, observer) -> {
-                    observer.started(new DsSchemaMigration.ProcessIdentity(98766L, 1000L));
-                    return new DsSchemaMigration.ScriptOutcome(true, exited, -1);
-                },
-                new DsSchemaMigration.ReceiptStore(receiptRoot));
+        Process live = exited ? null : startSleep("30");
+        try {
+            long pid = exited ? 98766L : live.pid();
+            long start = exited ? 1000L
+                    : live.toHandle().info().startInstant()
+                            .map(instant -> instant.toEpochMilli()).orElse(0L);
+            DsSchemaMigration migration = new DsSchemaMigration(
+                    installDir -> settings(),
+                    (settings, expected, operation) -> operation.execute(connection, "b".repeat(64)),
+                    (packageName, sha256, installDir, targetVersion, upgradeId, logger) -> stagedPackage(receiptRoot, installDir, targetVersion),
+                    (target, configDir, settings, cancelled, observer) -> {
+                        observer.started(new DsSchemaMigration.ProcessIdentity(pid, start));
+                        return new DsSchemaMigration.ScriptOutcome(true, exited, -1);
+                    },
+                    new DsSchemaMigration.ReceiptStore(receiptRoot));
 
-        AtomicBoolean exitRecorded = new AtomicBoolean();
-        DsUpgradeReply result = journal.execute(identity,
-                () -> migration.execute(request, LoggerFactory.getLogger(getClass()), () -> false,
-                        () -> exitRecorded.set(true)),
-                reply -> exitRecorded.get());
+            AtomicBoolean exitRecorded = new AtomicBoolean();
+            DsUpgradeReply result = journal.execute(identity,
+                    () -> migration.execute(request, LoggerFactory.getLogger(getClass()), () -> false,
+                            () -> exitRecorded.set(true)),
+                    reply -> exitRecorded.get());
 
-        assertThat(result.getResult()).isEqualTo(DsUpgradeResult.INDETERMINATE);
-        assertThat(journal.revokeAndVerify(identity)).isEqualTo(exited);
-        assertThatThrownBy(() -> journal.execute(identity, () -> "replayed", ignored -> true))
-                .hasMessageContaining("revoked");
+            assertThat(result.getResult()).isEqualTo(DsUpgradeResult.INDETERMINATE);
+            assertThat(journal.revokeAndVerify(identity)).isEqualTo(exited);
+            assertThatThrownBy(() -> journal.execute(identity, () -> "replayed", ignored -> true))
+                    .hasMessageContaining("revoked");
+        } finally {
+            if (live != null) {
+                terminateProcess(live);
+            }
+        }
     }
 
     @Test
@@ -854,6 +865,90 @@ class DsSchemaMigrationTest {
 
         assertThat(reply.getResult()).isEqualTo(DsUpgradeResult.INDETERMINATE);
         assertThat(reply.getDetail()).contains("schema lock ownership could not be confirmed");
+        assertThat(exitRecorded).isTrue();
+    }
+
+    @Test
+    void awaitConfirmedProcessExitClearsActiveEvenWhenTheRunnerStillReportsRunning(@TempDir Path receiptRoot) throws Exception {
+        AtomicBoolean exitRecorded = new AtomicBoolean();
+        DsUpgradeReply reply = runInitialize(receiptRoot, schemaConnection(List.of(), List.of()),
+                (target, configDir, settings, cancelled, observer) -> {
+                    observer.started(new DsSchemaMigration.ProcessIdentity(98766L, 1000L));
+                    return new DsSchemaMigration.ScriptOutcome(true, false, -1);
+                }, exitRecorded, null);
+
+        assertThat(reply.getResult()).isEqualTo(DsUpgradeResult.INDETERMINATE);
+        assertThat(reply.getDetail()).contains("schema script process did not exit");
+        assertThat(exitRecorded).isTrue();
+    }
+
+    @Test
+    void missingCompletedReceiptAfterVerifiedExitClearsActive(@TempDir Path receiptRoot) throws Exception {
+        AtomicReference<String> version = new AtomicReference<>("3.4.1");
+        AtomicBoolean targetShape = new AtomicBoolean();
+        Connection connection = mutableSchemaConnection(version, targetShape);
+        AtomicBoolean exitRecorded = new AtomicBoolean();
+        DsUpgradeReply reply = runSuccessfulMigration(receiptRoot, exitRecorded, version, targetShape,
+                new DsSchemaReceiptStore(receiptRoot) {
+                    private boolean verified;
+
+                    @Override
+                    synchronized void write(Receipt receipt) throws IOException {
+                        if ("VERIFIED".equals(receipt.state())) {
+                            verified = true;
+                        }
+                        super.write(receipt);
+                    }
+
+                    @Override
+                    synchronized Receipt read(String upgradeId) throws IOException {
+                        if (verified) {
+                            return null;
+                        }
+                        return super.read(upgradeId);
+                    }
+                }, (settings, expected, operation) -> operation.execute(connection, "b".repeat(64)));
+
+        assertThat(reply.getResult()).isEqualTo(DsUpgradeResult.INDETERMINATE);
+        assertThat(reply.getDetail()).contains("durable Worker receipt is missing");
+        assertThat(exitRecorded).isTrue();
+    }
+
+    @Test
+    void completedReceiptWriteFailureAfterVerifiedExitClearsActive(@TempDir Path receiptRoot) throws Exception {
+        AtomicReference<String> version = new AtomicReference<>("3.4.1");
+        AtomicBoolean targetShape = new AtomicBoolean();
+        Connection connection = mutableSchemaConnection(version, targetShape);
+        AtomicBoolean exitRecorded = new AtomicBoolean();
+        DsUpgradeReply reply = runSuccessfulMigration(receiptRoot, exitRecorded, version, targetShape,
+                new DsSchemaReceiptStore(receiptRoot) {
+                    @Override
+                    synchronized void write(Receipt receipt) throws IOException {
+                        if ("COMPLETED".equals(receipt.state())) {
+                            throw new IOException("completed receipt failed");
+                        }
+                        super.write(receipt);
+                    }
+                }, (settings, expected, operation) -> operation.execute(connection, "b".repeat(64)));
+
+        assertThat(reply.getResult()).isEqualTo(DsUpgradeResult.INDETERMINATE);
+        assertThat(exitRecorded).isTrue();
+    }
+
+    @Test
+    void lockReleaseFailureAfterVerifiedExitClearsActive(@TempDir Path receiptRoot) throws Exception {
+        AtomicReference<String> version = new AtomicReference<>("3.4.1");
+        AtomicBoolean targetShape = new AtomicBoolean();
+        Connection connection = mutableSchemaConnection(version, targetShape);
+        AtomicBoolean exitRecorded = new AtomicBoolean();
+        DsUpgradeReply reply = runSuccessfulMigration(receiptRoot, exitRecorded, version, targetShape,
+                new DsSchemaMigration.ReceiptStore(receiptRoot), (settings, expected, operation) -> {
+                    operation.execute(connection, "b".repeat(64));
+                    throw new DsMySqlLockSession.LockReleaseException("b".repeat(64), new SQLException("release failed"));
+                });
+
+        assertThat(reply.getResult()).isEqualTo(DsUpgradeResult.INDETERMINATE);
+        assertThat(reply.getDetail()).contains("schema lock release is uncertain");
         assertThat(exitRecorded).isTrue();
     }
 
@@ -956,6 +1051,54 @@ class DsSchemaMigrationTest {
         assertThat(DsProcessTreeRunner.recordedProcessGroupStillAlive(
                 Set.of(new DsSchemaMigration.ProcessIdentity(50L, 2000L)), receipt)).isFalse();
         assertThat(DsProcessTreeRunner.recordedProcessGroupStillAlive(Set.of(recordedProcess), receipt)).isTrue();
+    }
+
+    @Test
+    void procCollectionFailureLeavesTheSchemaScriptRunningAndMarksObservationFailed() {
+        Process process = startSleep("1");
+        try {
+            AtomicInteger failed = new AtomicInteger();
+            DsSchemaMigration.ProcessObserver observer = new DsSchemaMigration.ProcessObserver() {
+                @Override
+                public void started(DsSchemaMigration.ProcessIdentity ignored) {
+                }
+
+                @Override
+                public void observationFailed() {
+                    failed.incrementAndGet();
+                }
+            };
+            DsSchemaMigration.ScriptOutcome outcome = assertTimeoutPreemptively(Duration.ofSeconds(10),
+                    () -> DsProcessTreeRunner.watchUpgradeProcess(process, process.pid(), () -> false, observer,
+                            (processGroupId, processTree) -> {
+                                throw new IOException("proc scan failed");
+                            }));
+
+            assertThat(failed.get()).isPositive();
+            assertThat(outcome.started()).isTrue();
+            assertThat(outcome.processExited()).isTrue();
+            assertThat(outcome.exitCode()).isZero();
+            assertThat(process.isAlive()).isFalse();
+        } finally {
+            if (process.isAlive()) {
+                process.destroyForcibly();
+            }
+        }
+    }
+
+    @Test
+    void unregisteredSameGroupChildStaysAliveUntilTheLeaderIdentityIsReused() {
+        DsSchemaMigration.ProcessIdentity recordedProcess = new DsSchemaMigration.ProcessIdentity(50L, 1000L);
+        DsSchemaReceiptStore.Receipt receipt = new DsSchemaReceiptStore.Receipt("upgrade", 1, 2, "MIGRATE_SCHEMA",
+                "f".repeat(64), "3.4.1", "3.4.1", "3.4.3", "pkg", "a".repeat(64), "IN_PROGRESS", true, false,
+                50L, 1000L, Set.of(recordedProcess), "");
+
+        assertThat(DsProcessTreeRunner.recordedProcessGroupStillAlive(
+                Set.of(new DsSchemaMigration.ProcessIdentity(51L, 1050L)), receipt)).isTrue();
+        assertThat(DsProcessTreeRunner.recordedProcessGroupStillAlive(
+                Set.of(new DsSchemaMigration.ProcessIdentity(50L, 9999L),
+                        new DsSchemaMigration.ProcessIdentity(51L, 9999L)),
+                receipt)).isFalse();
     }
 
     @Test
@@ -1353,6 +1496,37 @@ class DsSchemaMigrationTest {
     private static final class SimulatedWorkerDeath extends Error {
 
         private static final long serialVersionUID = 1L;
+    }
+
+    private DsUpgradeReply runSuccessfulMigration(Path receiptRoot, AtomicBoolean exitRecorded,
+                                                  AtomicReference<String> version, AtomicBoolean targetShape,
+                                                  DsSchemaReceiptStore receiptStore,
+                                                  DsSchemaMigration.DatabaseAccess databaseAccess) throws Exception {
+        Path sourceDir = installedProgram("3.4.1");
+        DsUpgradeRequest request = migrationRequest("3.4.1", "3.4.1").toBuilder()
+                .setCurrentInstallDir(sourceDir.getFileName().toString())
+                .clearBlockedSourceRanges()
+                .build();
+        DsSchemaMigration migration = new DsSchemaMigration(
+                installDir -> settings(),
+                databaseAccess,
+                (packageName, sha256, installDir, targetVersion, upgradeId, logger) -> stagedPackage(receiptRoot, installDir, targetVersion),
+                (target, configDir, settings, cancelled, observer) -> {
+                    observer.started(new DsSchemaMigration.ProcessIdentity(98765L, 1000L));
+                    version.set("3.4.3");
+                    targetShape.set(true);
+                    return new DsSchemaMigration.ScriptOutcome(true, true, 0);
+                },
+                receiptStore);
+        return migration.execute(request, LoggerFactory.getLogger(getClass()), () -> false, () -> exitRecorded.set(true));
+    }
+
+    private static Process startSleep(String seconds) {
+        try {
+            return new ProcessBuilder("sleep", seconds).start();
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     private DsUpgradeReply runInitialize(Path receiptRoot, Connection connection, DsSchemaMigration.SchemaScriptRunner runner,

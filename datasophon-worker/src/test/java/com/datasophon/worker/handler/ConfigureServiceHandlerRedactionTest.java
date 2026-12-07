@@ -23,6 +23,9 @@
 package com.datasophon.worker.handler;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 
@@ -30,9 +33,11 @@ import com.datasophon.common.Constants;
 import com.datasophon.common.model.ServiceConfig;
 
 import java.lang.reflect.Method;
+import java.util.List;
 import java.util.Map;
 
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.slf4j.Logger;
 
 class ConfigureServiceHandlerRedactionTest {
@@ -46,7 +51,7 @@ class ConfigureServiceHandlerRedactionTest {
         method.setAccessible(true);
 
         for (String name : new String[]{"dbPassword", "mysql_passwd", "apiSecret", "apiToken", "userAccessKey",
-                "s3.access.key", "privateKey", "DB_PASSWORD"}) {
+                "s3.access.key", "privateKey", "DB_PASSWORD", "aws_access_key", "private_key", "secret_key"}) {
             ServiceConfig config = new ServiceConfig();
             config.setName(name);
             config.setType(Constants.INPUT);
@@ -63,5 +68,36 @@ class ConfigureServiceHandlerRedactionTest {
         hostname.setValue("ddh-01");
         method.invoke(handler, hostname, Map.of());
         verify(logger).info("config {} set value to {}", "hostname", "ddh-01");
+    }
+
+    @Test
+    void replacePlaceholderRedactsSensitiveKeysInsideCustomGroups() throws Exception {
+        ConfigureServiceHandler handler = new ConfigureServiceHandler("DS", "ApiServer");
+        Logger logger = mock(Logger.class);
+        handler.setLogger(logger);
+        Method method = ConfigureServiceHandler.class.getDeclaredMethod("replacePlaceholder", ServiceConfig.class, Map.class);
+        method.setAccessible(true);
+
+        ServiceConfig config = new ServiceConfig();
+        config.setName("custom.xxx.properties");
+        config.setType(Constants.INPUT);
+        config.setValue(List.of(Map.of(
+                "password", "plain-secret",
+                "host", "db",
+                "nested", Map.of("private_key", "key-material", "port", "3306"))));
+        method.invoke(handler, config, Map.of());
+
+        ArgumentCaptor<Object> logged = ArgumentCaptor.forClass(Object.class);
+        verify(logger).info(eq("config {} set value to {}"), eq("custom.xxx.properties"), logged.capture());
+        String text = String.valueOf(logged.getValue());
+        assertTrue(text.contains("<redacted>"));
+        assertTrue(text.contains("db"));
+        assertTrue(text.contains("3306"));
+        assertFalse(text.contains("plain-secret"));
+        assertFalse(text.contains("key-material"));
+        assertEquals(List.of(Map.of(
+                "password", "plain-secret",
+                "host", "db",
+                "nested", Map.of("private_key", "key-material", "port", "3306"))), config.getValue());
     }
 }

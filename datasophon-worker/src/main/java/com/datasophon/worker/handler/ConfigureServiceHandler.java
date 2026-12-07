@@ -44,6 +44,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -296,22 +297,52 @@ public class ConfigureServiceHandler {
                     }
                 }
         }
-        logger.info("config {} set value to {}", config.getName(),
-                redactConfigValue(config) ? "<redacted>" : config.getValue());
+        logger.info("config {} set value to {}", config.getName(), loggedConfigValue(config));
         if (!"map".equals(config.getConfigType())) {
             String refName = StrUtil.isBlank(config.getKey()) ? config.getName() : config.getKey();
             logger.warn("配置项{}的configType不是‘map’，在模板中，需要通过key值为: itemList[$index].{} 使用", config.getName(), refName);
         }
     }
 
+    private static Object loggedConfigValue(ServiceConfig config) {
+        if (redactConfigValue(config)) {
+            return "<redacted>";
+        }
+        return redactSensitiveValues(config.getValue());
+    }
+
     private static boolean redactConfigValue(ServiceConfig config) {
         if ("password".equals(config.getType())) {
             return true;
         }
-        String name = config.getName() == null ? "" : config.getName().toLowerCase(Locale.ROOT);
-        return name.contains("password") || name.contains("passwd") || name.contains("secret")
-                || name.contains("token") || name.contains("accesskey") || name.contains("access.key")
-                || name.contains("privatekey");
+        return sensitiveConfigKey(config.getName());
+    }
+
+    private static boolean sensitiveConfigKey(String name) {
+        String normalized = name == null ? "" : name.toLowerCase(Locale.ROOT);
+        return normalized.contains("password") || normalized.contains("passwd") || normalized.contains("secret")
+                || normalized.contains("token") || normalized.contains("accesskey") || normalized.contains("access.key")
+                || normalized.contains("access_key") || normalized.contains("privatekey")
+                || normalized.contains("private_key") || normalized.contains("secret_key");
+    }
+
+    private static Object redactSensitiveValues(Object value) {
+        if (value instanceof Map<?, ?> map) {
+            Map<String, Object> redacted = new LinkedHashMap<>();
+            for (Map.Entry<?, ?> entry : map.entrySet()) {
+                String key = String.valueOf(entry.getKey());
+                redacted.put(key, sensitiveConfigKey(key) ? "<redacted>" : redactSensitiveValues(entry.getValue()));
+            }
+            return redacted;
+        }
+        if (value instanceof List<?> list) {
+            List<Object> redacted = new ArrayList<>(list.size());
+            for (Object item : list) {
+                redacted.add(redactSensitiveValues(item));
+            }
+            return redacted;
+        }
+        return value;
     }
 
     private void createPath(ServiceConfig config, RunAs runAs) {

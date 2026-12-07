@@ -151,12 +151,19 @@ public final class DsSchemaMigration {
             return reply(spec.upgradeId(), DsUpgradeResult.REJECTED, null, null, spec.packageSha256(),
                     "schema operation was cancelled before execution");
         }
+        AtomicBoolean processExited = new AtomicBoolean();
+        AtomicBoolean failedExitNotified = new AtomicBoolean();
+        Runnable notifyFailedExit = () -> {
+            if (processExited.get() && failedExitNotified.compareAndSet(false, true)) {
+                onFailedMigrationExit.run();
+            }
+        };
         try {
             return switch (spec.operation()) {
                 case INSPECT_SCHEMA -> inspectSchema(spec, cancelled);
                 case VERIFY_MIGRATION_QUIESCENCE -> verifyMigrationQuiescence(spec, cancelled);
-                case INITIALIZE_SCHEMA -> initializeSchema(spec, logger, cancelled, onFailedMigrationExit);
-                case MIGRATE_SCHEMA -> migrateSchema(spec, logger, cancelled, onFailedMigrationExit);
+                case INITIALIZE_SCHEMA -> initializeSchema(spec, logger, cancelled, notifyFailedExit, processExited);
+                case MIGRATE_SCHEMA -> migrateSchema(spec, logger, cancelled, notifyFailedExit, processExited);
                 case VERIFY_SCHEMA -> verifySchema(spec, logger, cancelled);
                 default -> reply(spec.upgradeId(), DsUpgradeResult.REJECTED, null, null, null,
                         "operation is not implemented by the Worker schema executor");
@@ -173,6 +180,7 @@ public final class DsSchemaMigration {
                     spec.packageSha256(), "DolphinScheduler schema fingerprint changed");
         } catch (DsMySqlLockSession.LockReleaseException e) {
             logger.error("DolphinScheduler schema lock could not be confirmed released");
+            notifyFailedExit.run();
             return reply(spec.upgradeId(), DsUpgradeResult.INDETERMINATE, null, e.fingerprint(),
                     spec.packageSha256(), "DolphinScheduler schema lock release is uncertain");
         } catch (Exception e) {
@@ -181,6 +189,10 @@ public final class DsSchemaMigration {
             try {
                 DsSchemaReceiptStore.Receipt prior = receiptStore.read(spec.upgradeId());
                 if (prior != null && prior.scriptStarted()) {
+                    if (prior.processExited()) {
+                        processExited.set(true);
+                    }
+                    notifyFailedExit.run();
                     return reply(spec.upgradeId(), DsUpgradeResult.INDETERMINATE, null, prior.fingerprint(),
                             spec.packageSha256(), "schema operation failed after the official script started");
                 }
@@ -190,6 +202,7 @@ public final class DsSchemaMigration {
             }
             if (spec.operation() == DsUpgradeOperation.VERIFY_MIGRATION_QUIESCENCE
                     || (receiptUnreadable && isMutation(spec.operation()))) {
+                notifyFailedExit.run();
                 return reply(spec.upgradeId(), DsUpgradeResult.INDETERMINATE, null, null,
                         spec.packageSha256(), spec.operation() == DsUpgradeOperation.VERIFY_MIGRATION_QUIESCENCE
                                 ? "migration quiescence could not be confirmed"
@@ -342,7 +355,7 @@ public final class DsSchemaMigration {
     }
 
     private DsUpgradeReply initializeSchema(RequestSpec spec, Logger logger, BooleanSupplier cancelled,
-                                           Runnable onFailedMigrationExit) throws Exception {
+                                           Runnable onFailedMigrationExit, AtomicBoolean processExited) throws Exception {
         requireSupportedTargetVersion(spec.targetVersion());
         DsUpgradeReply priorResult = existingMutationAttempt(spec, logger, cancelled);
         if (priorResult != null) {
@@ -361,12 +374,12 @@ public final class DsSchemaMigration {
                         "schema initialization was cancelled after package staging");
             }
             return runSchemaScript(spec, targetDir, settings, target, null, DsUpgradeResult.SCHEMA_INITIALIZED,
-                    logger, cancelled, onFailedMigrationExit);
+                    logger, cancelled, onFailedMigrationExit, processExited);
         }
     }
 
     private DsUpgradeReply migrateSchema(RequestSpec spec, Logger logger, BooleanSupplier cancelled,
-                                        Runnable onFailedMigrationExit) throws Exception {
+                                        Runnable onFailedMigrationExit, AtomicBoolean processExited) throws Exception {
         requireSupportedTargetVersion(spec.targetVersion());
         DsUpgradeReply priorResult = existingMutationAttempt(spec, logger, cancelled);
         if (priorResult != null) {
@@ -384,7 +397,7 @@ public final class DsSchemaMigration {
                         "schema migration was cancelled after package staging");
             }
             return runSchemaScript(spec, currentDir, settings, target, spec.sourceSchemaVersion(),
-                    DsUpgradeResult.SCHEMA_MIGRATED, logger, cancelled, onFailedMigrationExit);
+                    DsUpgradeResult.SCHEMA_MIGRATED, logger, cancelled, onFailedMigrationExit, processExited);
         }
     }
 
@@ -418,7 +431,12 @@ public final class DsSchemaMigration {
 
     private DsUpgradeReply runSchemaScript(RequestSpec spec, Path configDir, DataSourceSettings settings,
             DsSchemaPackage.StagedPackage target, Version expectedSourceVersion, DsUpgradeResult successResult,
-            Logger logger, BooleanSupplier cancelled, Runnable onFailedMigrationExit) throws Exception {
+            Logger logger, BooleanSupplier cancelled, Runnable onFailedMigrationExit,
+            AtomicBoolean processExited) throws Exception {
+        Runnable markFailedMigrationExit = () -> {
+            processExited.set(true);
+            onFailedMigrationExit.run();
+        };
         DsUpgradeReply result = withReadySchema(settings, spec.expectedFingerprint(), spec.upgradeId(), spec.packageSha256(),
                 (connection, fingerprint) -> {
                     if (cancelled.getAsBoolean()) {
@@ -492,6 +510,9 @@ public final class DsSchemaMigration {
                     DsSchemaReceiptStore.Receipt current = receiptStore.read(spec.upgradeId());
                     if (current == null) {
                         logger.error("DolphinScheduler schema receipt is missing; retaining the durable database guard");
+                        if (outcome.processExited()) {
+                            markFailedMigrationExit.run();
+                        }
                         return reply(spec.upgradeId(), DsUpgradeResult.INDETERMINATE, null, fingerprint,
                                 spec.packageSha256(), "schema script receipt could not be read");
                     }
@@ -501,17 +522,25 @@ public final class DsSchemaMigration {
                         return rejected(spec, fingerprint, "schema script could not be started");
                     }
                     if (!current.scriptStarted()) {
+                        if (outcome.processExited()) {
+                            markFailedMigrationExit.run();
+                        }
                         return reply(spec.upgradeId(), DsUpgradeResult.INDETERMINATE, null, fingerprint,
                                 spec.packageSha256(), "schema script started without durable process identity");
                     }
                     if (!outcome.processExited()) {
                         current = DsProcessTreeRunner.awaitRecordedProcesses(receiptStore, current);
+                        boolean confirmedExit = current != null && current.processExited();
                         if (current != null) {
                             receiptStore.write(current.withState("INDETERMINATE", current.processExited()));
+                        }
+                        if (confirmedExit) {
+                            markFailedMigrationExit.run();
                         }
                         return reply(spec.upgradeId(), DsUpgradeResult.INDETERMINATE, null, fingerprint,
                                 spec.packageSha256(), "schema script process did not exit; do not retry automatically");
                     }
+                    processExited.set(true);
                     current = current.withProcessExited(true);
                     receiptStore.write(current);
                     if (receiptUpdateFailed.get()) {
@@ -557,13 +586,22 @@ public final class DsSchemaMigration {
                             "official DolphinScheduler schema script completed and target schema was verified");
                 });
         if (result.getResult() == successResult) {
+            processExited.set(true);
             DsSchemaReceiptStore.Receipt completed = receiptStore.read(spec.upgradeId());
             if (completed == null) {
+                onFailedMigrationExit.run();
                 return reply(spec.upgradeId(), DsUpgradeResult.INDETERMINATE, result.getSchemaVersion(),
                         result.getSchemaFingerprint(), spec.packageSha256(),
                         "schema was verified but the durable Worker receipt is missing");
             }
-            receiptStore.write(completed.withState("COMPLETED", true));
+            try {
+                receiptStore.write(completed.withState("COMPLETED", true));
+            } catch (IOException e) {
+                onFailedMigrationExit.run();
+                return reply(spec.upgradeId(), DsUpgradeResult.INDETERMINATE, result.getSchemaVersion(),
+                        result.getSchemaFingerprint(), spec.packageSha256(),
+                        "schema was verified but the durable Worker receipt could not be completed");
+            }
         }
         return result;
     }

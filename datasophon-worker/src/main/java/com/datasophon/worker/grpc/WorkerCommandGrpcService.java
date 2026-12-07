@@ -63,6 +63,8 @@ import com.datasophon.worker.utils.FileUtils;
 import com.datasophon.worker.utils.TaskConstants;
 import com.datasophon.worker.utils.UnixUtils;
 
+import org.apache.commons.lang3.StringUtils;
+
 import java.io.File;
 import java.net.InetAddress;
 import java.net.UnknownHostException;
@@ -125,7 +127,7 @@ public class WorkerCommandGrpcService extends WorkerCommandServiceGrpc.WorkerCom
 
     private final DsSchemaMigration dsSchemaMigration;
     private final DsCommandExecutionJournal commandJournal;
-    private final ServiceNodeDeployment serviceNodeDeployment = new ServiceNodeDeployment();
+    private final ServiceNodeDeployment serviceNodeDeployment;
     private static final ServiceRoleStrategy DEFAULT_ROLE_STRATEGY = new ServiceRoleStrategy() {
     };
     private final ThreadPoolExecutor dsMutationExecutor = new ThreadPoolExecutor(0, 1, 30, TimeUnit.SECONDS,
@@ -145,8 +147,14 @@ public class WorkerCommandGrpcService extends WorkerCommandServiceGrpc.WorkerCom
     }
 
     WorkerCommandGrpcService(DsSchemaMigration dsSchemaMigration, DsCommandExecutionJournal commandJournal) {
+        this(dsSchemaMigration, commandJournal, new ServiceNodeDeployment());
+    }
+
+    WorkerCommandGrpcService(DsSchemaMigration dsSchemaMigration, DsCommandExecutionJournal commandJournal,
+                             ServiceNodeDeployment serviceNodeDeployment) {
         this.dsSchemaMigration = dsSchemaMigration;
         this.commandJournal = commandJournal;
+        this.serviceNodeDeployment = serviceNodeDeployment;
     }
 
     // ─── Phase 1: Ping ────────────────────────────────────────────────────────
@@ -464,7 +472,8 @@ public class WorkerCommandGrpcService extends WorkerCommandServiceGrpc.WorkerCom
                     } catch (ServiceNodeDeployment.RejectedException | DsCommandExecutionJournal.RejectedException e) {
                         return DsUpgradeReply.newBuilder().setUpgradeId(request.getUpgradeId())
                                 .setTargetPackageSha256(request.getTargetPackageSha256())
-                                .setResult(DsUpgradeResult.REJECTED).setDetail(e.getMessage()).build();
+                                .setResult(DsUpgradeResult.REJECTED)
+                                .setDetail(StringUtils.defaultString(e.getMessage(), e.getClass().getSimpleName())).build();
                     }
                 }, result -> result != null && switch (result.getResult()) {
                     case SCHEMA_INITIALIZED, SCHEMA_MIGRATED, NODE_PREPARED, NODE_RESTORED, REJECTED -> true;
@@ -478,7 +487,8 @@ public class WorkerCommandGrpcService extends WorkerCommandServiceGrpc.WorkerCom
         } catch (ServiceNodeDeployment.RejectedException | DsCommandExecutionJournal.RejectedException e) {
             reply = DsUpgradeReply.newBuilder().setUpgradeId(request.getUpgradeId())
                     .setTargetPackageSha256(request.getTargetPackageSha256())
-                    .setResult(DsUpgradeResult.REJECTED).setDetail(e.getMessage()).build();
+                    .setResult(DsUpgradeResult.REJECTED)
+                    .setDetail(StringUtils.defaultString(e.getMessage(), e.getClass().getSimpleName())).build();
         } catch (Exception e) {
             log.error("DolphinScheduler upgrade RPC failed ({})", e.getClass().getSimpleName());
             reply = DsUpgradeReply.newBuilder()

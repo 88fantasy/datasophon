@@ -54,6 +54,8 @@ public final class DolphinSchedulerRoleStopVerifier {
 
     public static final String VERIFIED_STOP = "DS_STOP_VERIFIED";
 
+    public static final String VERIFIED_ABSENT_STOP = "DS_ABSENT_STOP_VERIFIED";
+
     private static final Pattern ANSI_ESCAPE = Pattern.compile("\\u001B\\[[;\\d]*m");
 
     private static final Pattern PID = Pattern.compile("[1-9][0-9]{0,18}");
@@ -144,6 +146,10 @@ public final class DolphinSchedulerRoleStopVerifier {
 
     ExecResult statusRole(ServiceRoleOperateCommand command, Logger logger) {
         try {
+            ExecResult absentStop = verifiedAbsentStop(command);
+            if (absentStop != null) {
+                return absentStop;
+            }
             RoleContext context = context(command);
             RoleState state = readState(context, command.getStatusRunner(), "status", logger);
             if (state.status() == RoleStatus.RUNNING) {
@@ -360,6 +366,37 @@ public final class DolphinSchedulerRoleStopVerifier {
             }
         }
         return true;
+    }
+
+    private ExecResult verifiedAbsentStop(ServiceRoleOperateCommand command) throws IOException {
+        if (!supports(command) || !DsSchemaPackage.isInstallDirName(command.getDecompressPackageName())) {
+            return null;
+        }
+        Role role = role(command.getServiceRoleName());
+        if (role == null) {
+            return null;
+        }
+        Path root = installRoot.toAbsolutePath().normalize();
+        if (Files.isDirectory(root)) {
+            root = root.toRealPath();
+        }
+        Path installDir = root.resolve(command.getDecompressPackageName()).normalize();
+        if (!installDir.getParent().equals(root)) {
+            return null;
+        }
+        Path stableLink = root.resolve("ds");
+        if (Files.exists(installDir, LinkOption.NOFOLLOW_LINKS)
+                || Files.exists(stableLink, LinkOption.NOFOLLOW_LINKS)) {
+            return null;
+        }
+        ProcessSnapshot snapshot = processInspector.inspect(role.mainClass(), null);
+        if (!snapshot.known()) {
+            return ExecResult.error("Linux process information is unavailable");
+        }
+        if (!snapshot.processes().isEmpty()) {
+            return ExecResult.error("DolphinScheduler role JVM is still alive after install directory removal");
+        }
+        return ExecResult.error(VERIFIED_ABSENT_STOP);
     }
 
     private RoleContext context(ServiceRoleOperateCommand command) throws IOException {

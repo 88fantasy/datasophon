@@ -71,7 +71,7 @@ import org.slf4j.LoggerFactory;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 /** Performs bounded program-directory transitions for one physical-service upgrade attempt. */
-public final class ServiceNodeDeployment {
+public class ServiceNodeDeployment {
 
     public static final String OWNER_MARKER = ".datasophon-upgrade-owner";
     static final String LEGACY_OWNER_MARKER = ".datasophon-ds-upgrade-owner";

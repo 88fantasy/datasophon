@@ -57,7 +57,9 @@ import com.datasophon.worker.strategy.DSAlertHandlerStrategy;
 import com.datasophon.worker.strategy.DSApiHandlerStrategy;
 import com.datasophon.worker.strategy.DSMasterHandlerStrategy;
 import com.datasophon.worker.strategy.DSWorkerHandlerStrategy;
+import com.datasophon.worker.strategy.DolphinSchedulerRoleStopVerifier;
 import com.datasophon.worker.strategy.DsSchemaMigration;
+import com.datasophon.worker.strategy.ServiceNodeDeployment;
 import com.datasophon.worker.strategy.ServiceRoleStrategy;
 import com.datasophon.worker.strategy.ServiceRoleStrategyContext;
 import com.datasophon.worker.utils.TaskConstants;
@@ -65,6 +67,7 @@ import com.datasophon.worker.utils.TaskConstants;
 import java.io.IOException;
 import java.net.URL;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -364,12 +367,27 @@ class WorkerCommandGrpcServiceTest {
     }
 
     @Test
-    @DisplayName("DS 状态 RPC 不把 exit=0 的 STOP 状态当作 running")
+    @DisplayName("DS 状态 RPC 不把缺失安装或未证实进程当成 running")
     void dsStatusRequiresVerifiedRunningProcess() throws Exception {
         ExecResultPb result = stub.serviceRoleStatus(dsRoleRequest("WorkerServer", CommandType.START_SERVICE));
 
+        Path root = Path.of(Constants.INSTALL_PATH).toAbsolutePath().normalize();
+        if (Files.isDirectory(root)) {
+            root = root.toRealPath();
+        }
+        boolean absent = !Files.exists(root.resolve("missing-ds-schema-gate-package"), LinkOption.NOFOLLOW_LINKS)
+                && !Files.exists(root.resolve("ds"), LinkOption.NOFOLLOW_LINKS);
         assertThat(result.getExecResult()).isFalse();
-        assertThat(result.getExecOut()).contains("status could not be verified");
+        if (!absent) {
+            assertThat(result.getExecOut()).contains("status could not be verified");
+        } else if (!Files.isDirectory(Path.of("/proc"))) {
+            assertThat(result.getExecOut()).isEqualTo("Linux process information is unavailable");
+        } else {
+            assertThat(result.getExecOut()).isIn(
+                    DolphinSchedulerRoleStopVerifier.VERIFIED_ABSENT_STOP,
+                    "DolphinScheduler role JVM is still alive after install directory removal");
+        }
+        assertThat(result.getExecOut()).doesNotContain("DS_STOP_VERIFIED");
     }
 
     @Test
@@ -625,6 +643,45 @@ class WorkerCommandGrpcServiceTest {
         assertThat(rejected.getDetail()).contains("schema admission rejected");
         assertThat(stub.executeDsUpgrade(commandRequest(DsUpgradeOperation.REVOKE_COMMAND)).getResult())
                 .isEqualTo(DsUpgradeResult.COMMAND_REVOKED_QUIESCENT);
+    }
+
+    @Test
+    void thrownRejectedExceptionWithNullMessageClearsActiveFence() throws Exception {
+        channel.shutdownNow().awaitTermination(5, TimeUnit.SECONDS);
+        server.shutdownNow().awaitTermination(5, TimeUnit.SECONDS);
+        var constructor = ServiceNodeDeployment.RejectedException.class.getDeclaredConstructor(String.class);
+        constructor.setAccessible(true);
+        Exception rejected = (Exception) constructor.newInstance(new Object[]{null});
+        ServiceNodeDeployment deployment = new ServiceNodeDeployment() {
+            @Override
+            public <T> T withInspectionSource(DsUpgradeRequest request,
+                                              java.util.function.Function<DsUpgradeRequest, T> action) throws Exception {
+                throw rejected;
+            }
+        };
+        String name = "rejected-null-message";
+        Server localServer = InProcessServerBuilder.forName(name).directExecutor()
+                .addService(new WorkerCommandGrpcService(schemaMigration,
+                        new com.datasophon.worker.strategy.DsCommandExecutionJournal(commandJournalDirectory), deployment))
+                .build()
+                .start();
+        ManagedChannel localChannel = InProcessChannelBuilder.forName(name).directExecutor().build();
+        try {
+            var localStub = WorkerCommandServiceGrpc.newBlockingStub(localChannel);
+            DsUpgradeRequest request = commandRequest(DsUpgradeOperation.INITIALIZE_SCHEMA);
+            assertThat(localStub.executeDsUpgrade(commandRequest(DsUpgradeOperation.OPEN_COMMAND)).getResult())
+                    .isEqualTo(DsUpgradeResult.COMMAND_FENCE_READY);
+
+            DsUpgradeReply reply = localStub.executeDsUpgrade(request);
+
+            assertThat(reply.getResult()).isEqualTo(DsUpgradeResult.REJECTED);
+            assertThat(reply.getDetail()).isEqualTo(ServiceNodeDeployment.RejectedException.class.getSimpleName());
+            assertThat(localStub.executeDsUpgrade(commandRequest(DsUpgradeOperation.REVOKE_COMMAND)).getResult())
+                    .isEqualTo(DsUpgradeResult.COMMAND_REVOKED_QUIESCENT);
+        } finally {
+            localChannel.shutdownNow().awaitTermination(5, TimeUnit.SECONDS);
+            localServer.shutdownNow().awaitTermination(5, TimeUnit.SECONDS);
+        }
     }
 
     @Test

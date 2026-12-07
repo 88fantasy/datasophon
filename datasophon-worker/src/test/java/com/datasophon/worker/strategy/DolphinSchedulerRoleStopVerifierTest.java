@@ -229,6 +229,63 @@ class DolphinSchedulerRoleStopVerifierTest {
     }
 
     @Test
+    void removedInstallAndStableLinkProveAbsentStopWhenNoRoleJvmRemains(@TempDir Path tempDir) throws Exception {
+        fixture = new Fixture(tempDir, "ApiServer");
+        deleteTree(fixture.installDir);
+        Files.deleteIfExists(fixture.stableLink);
+        fixture.processes.set(List.of());
+        fixture.processesKnown.set(true);
+
+        ExecResult result = fixture.verifier.statusRole(fixture.command, LoggerFactory.getLogger(getClass()));
+
+        assertThat(result.getExecResult()).isFalse();
+        assertThat(result.getExecOut()).isEqualTo("DS_ABSENT_STOP_VERIFIED");
+        assertThat(fixture.actions).isEmpty();
+    }
+
+    @Test
+    void removedInstallDoesNotProveAbsentStopWhileARoleJvmIsAlive(@TempDir Path tempDir) throws Exception {
+        fixture = new Fixture(tempDir, "ApiServer");
+        deleteTree(fixture.installDir);
+        Files.deleteIfExists(fixture.stableLink);
+        fixture.processes.set(List.of(new DolphinSchedulerRoleStopVerifier.RoleProcess(
+                new DolphinSchedulerRoleStopVerifier.ProcessIdentity(77L, 88L), tempDir)));
+        fixture.processesKnown.set(true);
+
+        ExecResult result = fixture.verifier.statusRole(fixture.command, LoggerFactory.getLogger(getClass()));
+
+        assertThat(result.getExecOut()).isEqualTo("DolphinScheduler role JVM is still alive after install directory removal");
+        assertThat(result.getExecOut()).doesNotContain("DS_ABSENT_STOP_VERIFIED");
+    }
+
+    @Test
+    void missingInstallWithRemainingStableLinkKeepsStrictVerification(@TempDir Path tempDir) throws Exception {
+        fixture = new Fixture(tempDir, "MasterServer");
+        deleteTree(fixture.installDir);
+        fixture.processes.set(List.of());
+        fixture.processesKnown.set(true);
+
+        ExecResult result = fixture.verifier.statusRole(fixture.command, LoggerFactory.getLogger(getClass()));
+
+        assertThat(result.getExecOut()).isNotEqualTo("DS_ABSENT_STOP_VERIFIED");
+        assertThat(result.getExecOut()).doesNotContain("still alive after install directory removal");
+        assertThat(fixture.actions).isEmpty();
+    }
+
+    @Test
+    void removedInstallWithoutAKnownProcessTableDoesNotProveAbsentStop(@TempDir Path tempDir) throws Exception {
+        fixture = new Fixture(tempDir, "WorkerServer");
+        deleteTree(fixture.installDir);
+        Files.deleteIfExists(fixture.stableLink);
+        fixture.processesKnown.set(false);
+
+        ExecResult result = fixture.verifier.statusRole(fixture.command, LoggerFactory.getLogger(getClass()));
+
+        assertThat(result.getExecOut()).isEqualTo("Linux process information is unavailable");
+        assertThat(result.getExecOut()).doesNotContain("DS_ABSENT_STOP_VERIFIED");
+    }
+
+    @Test
     void unknownProcessSnapshotBlocksStatusAndStop(@TempDir Path tempDir) throws Exception {
         fixture = new Fixture(tempDir, "MasterServer");
         fixture.running(4134L, 9009L);
@@ -792,6 +849,18 @@ class DolphinSchedulerRoleStopVerifierTest {
 
         private static DolphinSchedulerRoleStopVerifier.CommandOutcome success() {
             return new DolphinSchedulerRoleStopVerifier.CommandOutcome(true, 0, "", false, true);
+        }
+    }
+
+    private static void deleteTree(Path root) throws IOException {
+        if (!Files.exists(root)) {
+            return;
+        }
+        try (var walk = Files.walk(root)) {
+            List<Path> paths = walk.sorted((left, right) -> right.getNameCount() - left.getNameCount()).toList();
+            for (Path path : paths) {
+                Files.deleteIfExists(path);
+            }
         }
     }
 

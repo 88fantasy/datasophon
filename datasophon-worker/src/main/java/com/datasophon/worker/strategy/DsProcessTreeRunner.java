@@ -112,7 +112,6 @@ final class DsProcessTreeRunner {
                                                             DsSchemaMigration.DataSourceSettings settings, BooleanSupplier cancelled,
                                                             DsSchemaMigration.ProcessObserver observer) {
         Process process = null;
-        Set<ProcessHandle> processTree = new HashSet<>();
         long processGroupId = 0;
         try {
             if (cancelled.getAsBoolean()) {
@@ -130,19 +129,41 @@ final class DsProcessTreeRunner {
             builder.environment().clear();
             builder.environment().putAll(environment);
             process = builder.start();
-            ProcessHandle handle = process.toHandle();
             processGroupId = process.pid();
-            long start = handle.info().startInstant().map(Instant::toEpochMilli).orElse(0L);
-            DsSchemaMigration.ProcessIdentity starter = new DsSchemaMigration.ProcessIdentity(process.pid(), start);
-            observer.started(starter);
-            processTree.add(handle);
-            Set<DsSchemaMigration.ProcessIdentity> recorded = new HashSet<>();
-            recorded.add(starter);
-            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(MIGRATION_TIMEOUT_SECONDS);
+            long start = process.toHandle().info().startInstant().map(Instant::toEpochMilli).orElse(0L);
+            observer.started(new DsSchemaMigration.ProcessIdentity(process.pid(), start));
+            return watchUpgradeProcess(process, processGroupId, cancelled, observer,
+                    (pgid, tree) -> collectProcessGroupMembers(DEFAULT_PROC_ROOT, pgid, tree));
+        } catch (InterruptedException e) {
+            boolean exited = true;
+            if (process != null) {
+                exited = terminateProcessTree(process, processGroupId, new HashSet<>(), observer);
+            }
+            Thread.currentThread().interrupt();
+            return new DsSchemaMigration.ScriptOutcome(process != null, exited, -1);
+        } catch (Exception e) {
+            boolean exited = true;
+            if (process != null) {
+                exited = terminateProcessTree(process, processGroupId, new HashSet<>(), observer);
+            }
+            return new DsSchemaMigration.ScriptOutcome(process != null, exited, -1);
+        }
+    }
+
+    /** Production observation loop. A /proc or receipt failure must not be handled by killing the script. */
+    static DsSchemaMigration.ScriptOutcome watchUpgradeProcess(Process process, long processGroupId,
+                                                               BooleanSupplier cancelled, DsSchemaMigration.ProcessObserver observer,
+                                                               GroupScanner groupScanner) {
+        Set<ProcessHandle> processTree = new HashSet<>();
+        ProcessHandle handle = process.toHandle();
+        processTree.add(handle);
+        long start = handle.info().startInstant().map(Instant::toEpochMilli).orElse(0L);
+        Set<DsSchemaMigration.ProcessIdentity> recorded = new HashSet<>();
+        recorded.add(new DsSchemaMigration.ProcessIdentity(process.pid(), start));
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(MIGRATION_TIMEOUT_SECONDS);
+        try {
             while (System.nanoTime() < deadline) {
-                collectProcessGroupMembers(DEFAULT_PROC_ROOT, processGroupId, processTree);
-                collectDescendants(handle, processTree);
-                publishNewProcessIdentities(recorded, processIdentities(processTree), observer);
+                observeRunningProcessTree(groupScanner, handle, processGroupId, processTree, recorded, observer);
                 if (!anyAlive(handle, processTree)) {
                     return new DsSchemaMigration.ScriptOutcome(true, true, process.exitValue());
                 }
@@ -159,18 +180,12 @@ final class DsProcessTreeRunner {
             boolean exited = terminateProcessTree(process, processGroupId, processTree, observer);
             return new DsSchemaMigration.ScriptOutcome(true, exited, -1);
         } catch (InterruptedException e) {
-            boolean exited = true;
-            if (process != null) {
-                exited = terminateProcessTree(process, processGroupId, processTree, observer);
-            }
+            boolean exited = terminateProcessTree(process, processGroupId, processTree, observer);
             Thread.currentThread().interrupt();
-            return new DsSchemaMigration.ScriptOutcome(process != null, exited, -1);
+            return new DsSchemaMigration.ScriptOutcome(true, exited, -1);
         } catch (Exception e) {
-            boolean exited = true;
-            if (process != null) {
-                exited = terminateProcessTree(process, processGroupId, processTree, observer);
-            }
-            return new DsSchemaMigration.ScriptOutcome(process != null, exited, -1);
+            boolean exited = terminateProcessTree(process, processGroupId, processTree, observer);
+            return new DsSchemaMigration.ScriptOutcome(true, exited, -1);
         }
     }
 
@@ -306,9 +321,29 @@ final class DsProcessTreeRunner {
         return false;
     }
 
+    static void observeRunningProcessTree(GroupScanner groupScanner, ProcessHandle handle, long processGroupId,
+                                          Set<ProcessHandle> processTree, Set<DsSchemaMigration.ProcessIdentity> recorded,
+                                          DsSchemaMigration.ProcessObserver observer) throws InterruptedException {
+        try {
+            groupScanner.scan(processGroupId, processTree);
+            collectDescendants(handle, processTree);
+            publishNewProcessIdentities(recorded, processIdentities(processTree), observer);
+        } catch (InterruptedException e) {
+            throw e;
+        } catch (Exception e) {
+            logger.warn("DolphinScheduler schema process observation failed ({})", e.getClass().getSimpleName());
+            try {
+                observer.observationFailed();
+            } catch (RuntimeException failure) {
+                logger.warn("DolphinScheduler schema observation failure hook failed ({})",
+                        failure.getClass().getSimpleName());
+            }
+        }
+    }
+
     static void publishNewProcessIdentities(Set<DsSchemaMigration.ProcessIdentity> recorded,
                                             Set<DsSchemaMigration.ProcessIdentity> current,
-                                            DsSchemaMigration.ProcessObserver observer) {
+                                            DsSchemaMigration.ProcessObserver observer) throws InterruptedException {
         boolean unseen = false;
         for (DsSchemaMigration.ProcessIdentity identity : current) {
             if (!recorded.contains(identity)) {
@@ -322,6 +357,9 @@ final class DsProcessTreeRunner {
         try {
             observer.observed(current);
             recorded.addAll(current);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw e;
         } catch (Exception e) {
             logger.warn("DolphinScheduler schema process observation failed ({})", e.getClass().getSimpleName());
             observer.observationFailed();
@@ -331,23 +369,40 @@ final class DsProcessTreeRunner {
     static boolean recordedProcessGroupStillAlive(Set<DsSchemaMigration.ProcessIdentity> members,
                                                   DsSchemaReceiptStore.Receipt receipt) {
         for (DsSchemaMigration.ProcessIdentity member : members) {
-            long expectedStart = receipt.processStartEpochMillis();
-            boolean samePid = member.pid() == receipt.pid();
-            for (DsSchemaMigration.ProcessIdentity recorded : receipt.processes()) {
-                if (recorded.pid() == member.pid()) {
-                    samePid = true;
-                    expectedStart = recorded.startEpochMillis();
-                    break;
-                }
+            if (member.pid() == receipt.pid()
+                    && receipt.processStartEpochMillis() > 0
+                    && member.startEpochMillis() > 0
+                    && member.startEpochMillis() != receipt.processStartEpochMillis()) {
+                return false;
             }
-            if (!samePid) {
+        }
+        for (DsSchemaMigration.ProcessIdentity member : members) {
+            Long expectedStart = registeredStart(member, receipt);
+            if (expectedStart != null) {
+                if (expectedStart <= 0 || member.startEpochMillis() <= 0
+                        || member.startEpochMillis() == expectedStart) {
+                    return true;
+                }
                 continue;
             }
-            if (expectedStart <= 0 || member.startEpochMillis() <= 0 || member.startEpochMillis() == expectedStart) {
+            long groupStart = receipt.processStartEpochMillis();
+            if (groupStart <= 0 || member.startEpochMillis() <= 0 || member.startEpochMillis() >= groupStart) {
                 return true;
             }
         }
         return false;
+    }
+
+    private static Long registeredStart(DsSchemaMigration.ProcessIdentity member, DsSchemaReceiptStore.Receipt receipt) {
+        for (DsSchemaMigration.ProcessIdentity recorded : receipt.processes()) {
+            if (recorded.pid() == member.pid()) {
+                return recorded.startEpochMillis();
+            }
+        }
+        if (member.pid() == receipt.pid()) {
+            return receipt.processStartEpochMillis();
+        }
+        return null;
     }
 
     static Set<DsSchemaMigration.ProcessIdentity> processGroupMembers(Path procRoot, long processGroupId) throws IOException {
