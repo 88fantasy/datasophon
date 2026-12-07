@@ -159,6 +159,27 @@ class NexusPackageStorageTest {
         assertFalse(Files.exists(cacheDir.getParent().resolve("outside.jar")));
     }
 
+    @Test
+    void md5MismatchDoesNotOverwriteExistingFileAndCleansTempFile() throws Exception {
+        Path existing = cacheDir.resolve("corrupted.tar.gz");
+        byte[] previous = "previous-good-bytes".getBytes(StandardCharsets.UTF_8);
+        Files.write(existing, previous);
+        doAnswer(invocation -> {
+            OutputStream out = invocation.getArgument(1);
+            out.write("tampered-download-bytes".getBytes(StandardCharsets.UTF_8));
+            return null;
+        }).when(commonClient).download(anyString(), any(OutputStream.class));
+
+        IllegalStateException error = assertThrows(IllegalStateException.class,
+                () -> storage.downloadResourceToLocal("corrupted.tar.gz"));
+
+        assertTrue(error.getMessage().contains("md5 mismatch"));
+        assertArrayEquals(previous, Files.readAllBytes(existing));
+        try (var files = Files.list(cacheDir)) {
+            assertTrue(files.noneMatch(path -> path.getFileName().toString().endsWith(".download")));
+        }
+    }
+
     /** 记录传给 Nexus 资产查询的 group/name，按查询返回固定 md5。 */
     private static class RecordingRawRepoClient extends RawRepoClient {
 

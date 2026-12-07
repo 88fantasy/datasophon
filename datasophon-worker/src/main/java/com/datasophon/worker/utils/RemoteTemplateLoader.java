@@ -12,6 +12,7 @@ import java.net.URLEncoder;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 
+import cn.hutool.http.HttpRequest;
 import cn.hutool.http.HttpResponse;
 import cn.hutool.http.HttpUtil;
 import freemarker.cache.TemplateLoader;
@@ -21,6 +22,10 @@ import freemarker.cache.TemplateLoader;
  */
 public class RemoteTemplateLoader implements TemplateLoader {
 
+    public static final int DEFAULT_CONNECT_TIMEOUT_MS = 5_000;
+
+    public static final int DEFAULT_READ_TIMEOUT_MS = 30_000;
+
     private final String baseUrl;
 
     private final String frameCode;
@@ -28,6 +33,10 @@ public class RemoteTemplateLoader implements TemplateLoader {
     private final String serviceName;
 
     private final String metaPath;
+
+    private final int connectTimeoutMs;
+
+    private final int readTimeoutMs;
 
     public RemoteTemplateLoader(String baseUrl) {
         this(baseUrl, null, null);
@@ -42,10 +51,31 @@ public class RemoteTemplateLoader implements TemplateLoader {
     }
 
     public RemoteTemplateLoader(String baseUrl, String frameCode, String serviceName, String metaPath) {
+        this(baseUrl, frameCode, serviceName, metaPath, DEFAULT_CONNECT_TIMEOUT_MS, DEFAULT_READ_TIMEOUT_MS);
+    }
+
+    public RemoteTemplateLoader(String baseUrl, String frameCode, String serviceName, String metaPath,
+                                int connectTimeoutMs, int readTimeoutMs) {
         this.baseUrl = baseUrl;
         this.frameCode = frameCode;
         this.serviceName = serviceName;
         this.metaPath = metaPath;
+        this.connectTimeoutMs = connectTimeoutMs;
+        this.readTimeoutMs = readTimeoutMs;
+    }
+
+    public int getConnectTimeoutMs() {
+        return connectTimeoutMs;
+    }
+
+    public int getReadTimeoutMs() {
+        return readTimeoutMs;
+    }
+
+    protected HttpRequest createRequest(String url) {
+        return HttpUtil.createGet(url)
+                .setConnectionTimeout(connectTimeoutMs)
+                .setReadTimeout(readTimeoutMs);
     }
 
     @Override
@@ -61,11 +91,7 @@ public class RemoteTemplateLoader implements TemplateLoader {
         if (StringUtils.isNotBlank(metaPath)) {
             downloadUrl.append("&metaPath=").append(URLEncoder.encode(metaPath, StandardCharsets.UTF_8));
         }
-        try (
-                HttpResponse resp = HttpUtil.createGet(downloadUrl.toString())
-                        .setConnectionTimeout(5_000)
-                        .setReadTimeout(30_000)
-                        .execute()) {
+        try (HttpResponse resp = createRequest(downloadUrl.toString()).execute()) {
             if (resp.getStatus() < 200 || resp.getStatus() >= 300) {
                 return null;
             }

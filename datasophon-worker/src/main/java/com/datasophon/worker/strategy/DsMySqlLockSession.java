@@ -107,7 +107,7 @@ final class DsMySqlLockSession implements DsSchemaMigration.DatabaseAccess {
     static void expireKeepalive() {
         Keepalive keepalive = KEEPALIVE.get();
         if (keepalive != null) {
-            keepalive.lastPulse.set(0L);
+            keepalive.lastPulse.set(System.nanoTime() - KEEPALIVE_INTERVAL_NANOS);
         }
     }
 

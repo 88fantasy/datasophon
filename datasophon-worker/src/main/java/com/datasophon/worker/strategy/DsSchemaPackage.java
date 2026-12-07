@@ -81,21 +81,16 @@ final class DsSchemaPackage {
 
         Path installRoot = Path.of(Constants.INSTALL_PATH).toAbsolutePath().normalize();
         Path hashRoot = Files.createTempDirectory(installRoot, ".ds-schema-hash-" + idToken(upgradeId) + "-");
-        Path hashedPackage;
+        Path tempRoot = null;
+        boolean success = false;
         try {
-            hashedPackage = isolatePackage(packagePath, hashRoot);
+            Path hashedPackage = isolatePackage(packagePath, hashRoot);
             if (!Sha256Utils.constantTimeEquals(expectedSha256, sha256(hashedPackage))) {
                 throw new IOException("DolphinScheduler target package SHA-256 does not match");
             }
-        } catch (Exception e) {
-            deleteTree(hashRoot);
-            throw e;
-        }
-        failIfInterrupted();
+            failIfInterrupted();
 
-        Path tempRoot = Files.createTempDirectory(installRoot, ".ds-schema-upgrade-" + idToken(upgradeId) + "-");
-        boolean success = false;
-        try {
+            tempRoot = Files.createTempDirectory(installRoot, ".ds-schema-upgrade-" + idToken(upgradeId) + "-");
             Files.setPosixFilePermissions(tempRoot,
                     EnumSet.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE,
                             PosixFilePermission.OWNER_EXECUTE));
@@ -118,7 +113,7 @@ final class DsSchemaPackage {
             return new StagedPackage(tempRoot, packageRoot, script, expectedVersion);
         } finally {
             deleteTree(hashRoot);
-            if (!success) {
+            if (!success && tempRoot != null) {
                 deleteTree(tempRoot);
             }
         }

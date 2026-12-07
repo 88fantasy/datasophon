@@ -33,8 +33,10 @@ import com.datasophon.common.utils.ZipUtils;
 import com.datasophon.worker.strategy.ServiceNodeDeployment;
 import com.datasophon.worker.utils.TaskConstants;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
@@ -199,30 +201,83 @@ public class InstallServiceHandler {
         }
     }
 
-    private ExecResult runCommand(List<String> command) {
+    private static final long COMMAND_TIMEOUT_SECONDS = 120L;
+    private static final int MAX_COMMAND_OUTPUT_BYTES = 64 * 1024;
+
+    protected ExecResult runCommand(List<String> command) {
+        return runCommand(command, COMMAND_TIMEOUT_SECONDS);
+    }
+
+    protected ExecResult runCommand(List<String> command, long timeoutSeconds) {
         ExecResult result = new ExecResult();
         Process process = null;
+        Thread drainer = null;
+        ByteArrayOutputStream output = new ByteArrayOutputStream();
         try {
             process = new ProcessBuilder(command).redirectErrorStream(true).start();
-            boolean finished = process.waitFor(120, TimeUnit.SECONDS);
+            InputStream stream = process.getInputStream();
+            drainer = new Thread(() -> drainCommandOutput(stream, output), "install-cmd-output");
+            drainer.setDaemon(true);
+            drainer.start();
+            boolean finished = process.waitFor(timeoutSeconds, TimeUnit.SECONDS);
             if (!finished) {
-                process.toHandle().descendants().forEach(ProcessHandle::destroyForcibly);
-                process.destroyForcibly();
-                process.waitFor(5, TimeUnit.SECONDS);
+                destroyProcessTree(process);
+                drainer.join(2_000);
                 result.setExecOut("command timed out: " + command.get(0));
                 return result;
             }
+            drainer.join(2_000);
+            String commandOutput = output.toString(StandardCharsets.UTF_8).trim();
             result.setExecResult(process.exitValue() == 0);
             if (!result.isSuccess()) {
-                result.setExecOut(command.get(0) + " exited " + process.exitValue());
+                String message = commandOutput.isEmpty()
+                        ? command.get(0) + " exited " + process.exitValue()
+                        : command.get(0) + " exited " + process.exitValue() + ": " + commandOutput;
+                if (logger != null) {
+                    logger.error("Command {} failed: {}", command.get(0), message);
+                }
+                result.setExecOut(message);
             }
+            return result;
+        } catch (InterruptedException e) {
+            destroyProcessTree(process);
+            Thread.currentThread().interrupt();
+            result.setExecOut("command interrupted: " + command.get(0));
             return result;
         } catch (Exception e) {
-            if (process != null) {
-                process.destroyForcibly();
-            }
+            destroyProcessTree(process);
             result.setExecOut(e.getMessage());
             return result;
+        }
+    }
+
+    private static void drainCommandOutput(InputStream stream, ByteArrayOutputStream output) {
+        byte[] buffer = new byte[4096];
+        int captured = 0;
+        try (InputStream in = stream) {
+            int read;
+            while ((read = in.read(buffer)) != -1) {
+                if (captured < MAX_COMMAND_OUTPUT_BYTES) {
+                    int toWrite = Math.min(read, MAX_COMMAND_OUTPUT_BYTES - captured);
+                    output.write(buffer, 0, toWrite);
+                    captured += toWrite;
+                }
+            }
+        } catch (IOException ignored) {
+            // 进程终止关闭管道后结束排空即可。
+        }
+    }
+
+    private static void destroyProcessTree(Process process) {
+        if (process == null) {
+            return;
+        }
+        try {
+            process.toHandle().descendants().forEach(ProcessHandle::destroyForcibly);
+            process.destroyForcibly();
+            process.waitFor(5, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
         }
     }
 

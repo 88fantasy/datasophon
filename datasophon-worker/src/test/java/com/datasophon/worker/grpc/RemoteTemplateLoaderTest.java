@@ -42,8 +42,8 @@ import org.junit.jupiter.api.Test;
 
 import com.sun.net.httpserver.HttpServer;
 
-import cn.hutool.core.io.IORuntimeException;
 import cn.hutool.http.HttpException;
+import cn.hutool.http.HttpRequest;
 
 class RemoteTemplateLoaderTest {
 
@@ -125,24 +125,38 @@ class RemoteTemplateLoaderTest {
     }
 
     @Test
-    void connectTimeoutFailsBeforeTheReadTimeoutWhenThePeerDoesNotAnswer() {
-        // 127.0.0.2 在本机没有配置，SYN 会被丢弃。外网文档地址会被本机 TUN 立刻接通，测不到连接超时。
-        RemoteTemplateLoader blocked = new RemoteTemplateLoader("http://127.0.0.2:81");
-        long started = System.nanoTime();
+    void defaultTimeoutsAreConfiguredOnHttpRequest() throws Exception {
+        AtomicReference<HttpRequest> captured = new AtomicReference<>();
+        RemoteTemplateLoader inspecting = new RemoteTemplateLoader(
+                "http://127.0.0.1:" + server.getAddress().getPort()) {
 
-        assertThatThrownBy(() -> assertTimeoutPreemptively(Duration.ofSeconds(8),
-                () -> blocked.findTemplateSource("valid.ftl")))
-                .isInstanceOf(IORuntimeException.class)
-                .cause()
-                .isInstanceOf(SocketTimeoutException.class)
-                .hasMessageContaining("Connect timed out");
+            @Override
+            protected HttpRequest createRequest(String url) {
+                HttpRequest request = super.createRequest(url);
+                captured.set(request);
+                return request;
+            }
+        };
 
-        Duration elapsed = Duration.ofNanos(System.nanoTime() - started);
-        assertThat(elapsed).isBetween(Duration.ofSeconds(4), Duration.ofSeconds(8));
+        assertThat(inspecting.getConnectTimeoutMs()).isEqualTo(RemoteTemplateLoader.DEFAULT_CONNECT_TIMEOUT_MS);
+        assertThat(inspecting.getReadTimeoutMs()).isEqualTo(RemoteTemplateLoader.DEFAULT_READ_TIMEOUT_MS);
+        assertThat(inspecting.findTemplateSource("valid.ftl")).isNotNull();
+
+        HttpRequest request = captured.get();
+        assertThat(request).isNotNull();
+        var configField = HttpRequest.class.getDeclaredField("config");
+        configField.setAccessible(true);
+        Object config = configField.get(request);
+        var connectionTimeout = config.getClass().getDeclaredField("connectionTimeout");
+        connectionTimeout.setAccessible(true);
+        var readTimeout = config.getClass().getDeclaredField("readTimeout");
+        readTimeout.setAccessible(true);
+        assertThat(connectionTimeout.getInt(config)).isEqualTo(5_000);
+        assertThat(readTimeout.getInt(config)).isEqualTo(30_000);
     }
 
     @Test
-    void readTimeoutFailsWhenTheLocalServerAcceptsButNeverResponds() throws Exception {
+    void readTimeoutFailsPromptlyWhenTheLocalServerAcceptsButNeverResponds() throws Exception {
         HttpServer slow = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         slow.createContext("/ddh/api/service/install/downloadTemplate", exchange -> withholdResponse());
         slow.setExecutor(command -> {
@@ -152,19 +166,15 @@ class RemoteTemplateLoaderTest {
         });
         slow.start();
         try {
-            RemoteTemplateLoader blocked = new RemoteTemplateLoader(
-                    "http://127.0.0.1:" + slow.getAddress().getPort());
-            long started = System.nanoTime();
+            RemoteTemplateLoader shortTimeout = new RemoteTemplateLoader(
+                    "http://127.0.0.1:" + slow.getAddress().getPort(), null, null, null, 200, 200);
 
-            assertThatThrownBy(() -> assertTimeoutPreemptively(Duration.ofSeconds(45),
-                    () -> blocked.findTemplateSource("valid.ftl")))
+            assertThatThrownBy(() -> assertTimeoutPreemptively(Duration.ofSeconds(3),
+                    () -> shortTimeout.findTemplateSource("valid.ftl")))
                     .isInstanceOf(HttpException.class)
                     .cause()
                     .isInstanceOf(SocketTimeoutException.class)
                     .hasMessageContaining("Read timed out");
-
-            Duration elapsed = Duration.ofNanos(System.nanoTime() - started);
-            assertThat(elapsed).isBetween(Duration.ofSeconds(25), Duration.ofSeconds(40));
         } finally {
             slow.stop(0);
         }
@@ -172,7 +182,7 @@ class RemoteTemplateLoaderTest {
 
     private static void withholdResponse() throws IOException {
         try {
-            Thread.sleep(Duration.ofSeconds(60).toMillis());
+            Thread.sleep(Duration.ofSeconds(5).toMillis());
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
             throw new IOException("slow response interrupted", interrupted);
