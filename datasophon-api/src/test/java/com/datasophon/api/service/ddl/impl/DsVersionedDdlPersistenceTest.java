@@ -28,6 +28,7 @@ import static org.mockito.Mockito.*;
 
 import com.datasophon.api.exceptions.BusinessHintException;
 import com.datasophon.api.load.GlobalVariables;
+import com.datasophon.api.load.ServiceConfigFileMap;
 import com.datasophon.api.load.ServiceConfigMap;
 import com.datasophon.api.load.ServiceInfoMap;
 import com.datasophon.api.load.ServiceRoleMap;
@@ -247,7 +248,7 @@ class DsVersionedDdlPersistenceTest {
     }
 
     @Test
-    void deletingVersionedDefinitionProtectsSharedPackagesAndSiblingMeta() {
+    void deletingVersionedDefinitionProtectsSharedPackagesAndSiblingMeta() throws Exception {
         String ddlV1 = targetDdl.replace("\"DS\"", "\"APISIX\"").replace("3.4.3", "3.8.0");
         String ddlV2 = targetDdl.replace("\"DS\"", "\"APISIX\"").replace("3.4.3", "3.11.0")
                 .replace("apache-dolphinscheduler-3.4.3-bin.tar.gz", "apisix-3.11.0.tar.gz")
@@ -270,6 +271,7 @@ class DsVersionedDdlPersistenceTest {
         }).when(mapper).deleteById(eq(v2.getId()));
 
         MetaStorage metaStorage = mock(MetaStorage.class);
+        when(metaStorage.getServiceDdL(any())).thenReturn(ddlV2);
         PackageStorage packageStorage = mock(PackageStorage.class);
         try (var storageUtils = mockStatic(StorageUtils.class)) {
             storageUtils.when(StorageUtils::getMetaStorage).thenReturn(metaStorage);
@@ -477,6 +479,7 @@ class DsVersionedDdlPersistenceTest {
             ServiceInfoMap.remove(infoKey);
             ServiceRoleMap.removeByService(isolated.getFrameCode(), "DS");
             ServiceConfigMap.remove(infoKey + "_config");
+            ServiceConfigFileMap.remove(infoKey + "_config_file");
             PackageUtils.removeServicePackageName(isolated.getFrameCode(), "DS");
         }
     }
@@ -551,6 +554,7 @@ class DsVersionedDdlPersistenceTest {
             ServiceInfoMap.remove(infoKey);
             ServiceRoleMap.removeByService(frame.getFrameCode(), "DS");
             ServiceConfigMap.remove(infoKey + "_config");
+            ServiceConfigFileMap.remove(infoKey + "_config_file");
             ServiceConfigMap.remove(clusterConfigKey);
             PackageUtils.removeServicePackageName(frame.getFrameCode(), "DS");
         }
@@ -608,6 +612,126 @@ class DsVersionedDdlPersistenceTest {
             assertTrue(error.getMessage().contains("平铺"));
             verify(metaStorage, never()).saveServiceDdl(any(), anyString());
         }
+    }
+
+    @Test
+    void removingVersionedDefinitionSkipsNexusDeleteWhenConcurrentlyReloadedOrRemoteVersionChanged() throws Exception {
+        FrameServiceEntity v343 = loader.loadServicePhysicalDdl(List.of(), frame, "DS", targetDdl, "3.4.3");
+        stubDefinitionDeletion(v343.getId());
+        doAnswer(inv -> {
+            services.remove(inv.getArgument(0));
+            return 1;
+        }).when(mapper).deleteById(eq(v343.getId()));
+
+        // Case 1: remote metaPath already holds another version -> skip Nexus deletion
+        MetaStorage metaStorage = mock(MetaStorage.class);
+        when(metaStorage.getServiceDdL(any())).thenReturn(targetDdl.replace("3.4.3", "3.4.4"));
+        PackageStorage packageStorage = mock(PackageStorage.class);
+        try (var storageUtils = mockStatic(StorageUtils.class)) {
+            storageUtils.when(StorageUtils::getMetaStorage).thenReturn(metaStorage);
+            storageUtils.when(StorageUtils::getPackageStorage).thenReturn(packageStorage);
+            assertTrue(service.removeById(v343.getId()));
+            verify(metaStorage, never()).removeMetaByPath(anyString(), anyString(), any());
+        }
+
+        // Case 2: concurrently reloaded same version/path before afterCommit -> skip Nexus deletion
+        FrameServiceEntity v343Again = loader.loadServicePhysicalDdl(List.of(), frame, "DS", targetDdl, "3.4.3");
+        stubDefinitionDeletion(v343Again.getId());
+        doAnswer(inv -> {
+            services.remove(inv.getArgument(0));
+            return 1;
+        }).when(mapper).deleteById(eq(v343Again.getId()));
+        MetaStorage metaStorageReload = mock(MetaStorage.class);
+        when(metaStorageReload.getServiceDdL(any())).thenReturn(targetDdl);
+        TransactionSynchronizationManager.initSynchronization();
+        try (var storageUtils = mockStatic(StorageUtils.class)) {
+            storageUtils.when(StorageUtils::getMetaStorage).thenReturn(metaStorageReload);
+            storageUtils.when(StorageUtils::getPackageStorage).thenReturn(packageStorage);
+            assertTrue(service.removeById(v343Again.getId()));
+            // Simulate concurrent reload inserting a new row for the same version & metaPath before afterCommit
+            FrameServiceEntity reloaded = new FrameServiceEntity()
+                    .setId(9988)
+                    .setFrameId(frame.getId())
+                    .setFrameCode(frame.getFrameCode())
+                    .setServiceName("DS")
+                    .setServiceVersion("3.4.3")
+                    .setMetaPath("3.4.3");
+            services.put(reloaded.getId(), reloaded);
+
+            TransactionSynchronizationManager.getSynchronizations().forEach(TransactionSynchronization::afterCommit);
+            verify(metaStorageReload, never()).removeMetaByPath(anyString(), anyString(), any());
+        } finally {
+            TransactionSynchronizationManager.clearSynchronization();
+        }
+    }
+
+    @Test
+    void staleAfterCommitDoesNotOverwriteUninstalledGlobalVariables() {
+        ClusterInfoEntity cluster = new ClusterInfoEntity();
+        cluster.setId(79);
+        cluster.setClusterFrame(frame.getFrameCode());
+        TransactionSynchronizationManager.initSynchronization();
+        try {
+            loader.loadServicePhysicalDdl(List.of(cluster), frame, "DS", targetDdl.replace("3.4.3", "3.4.1"), "3.4.1");
+            List<TransactionSynchronization> staleSyncs = List.copyOf(TransactionSynchronizationManager.getSynchronizations());
+            TransactionSynchronizationManager.clearSynchronization();
+
+            // Higher version commits first and publishes 3.4.3 path
+            loader.loadServicePhysicalDdl(List.of(cluster), frame, "DS", targetDdl, "3.4.3");
+            String newestPath = GlobalVariables.getValue(79, "ROOT.DS.INSTALL_PATH");
+            assertTrue(newestPath != null && newestPath.contains("3.4.3"));
+
+            // Delayed afterCommit of older 3.4.1 must not downgrade GlobalVariables for uninstalled cluster
+            staleSyncs.forEach(TransactionSynchronization::afterCommit);
+            assertEquals(newestPath, GlobalVariables.getValue(79, "ROOT.DS.INSTALL_PATH"));
+        } finally {
+            if (TransactionSynchronizationManager.isSynchronizationActive()) {
+                TransactionSynchronizationManager.clearSynchronization();
+            }
+            GlobalVariables.removeValue(79, "ROOT.DS.INSTALL_PATH");
+            String infoKey = frame.getFrameCode() + "_DS";
+            ServiceInfoMap.remove(infoKey);
+            ServiceRoleMap.removeByService(frame.getFrameCode(), "DS");
+            ServiceConfigMap.remove(infoKey + "_config");
+            ServiceConfigFileMap.remove(infoKey + "_config_file");
+            PackageUtils.removeServicePackageName(frame.getFrameCode(), "DS");
+        }
+    }
+
+    @Test
+    void basicFrameServiceListDeduplicatesMultiVersionOtelCollector() {
+        ClusterInfoEntity cluster = new ClusterInfoEntity();
+        cluster.setId(80);
+        cluster.setClusterFrame(frame.getFrameCode());
+        ClusterInfoMapper clusterInfos = mock(ClusterInfoMapper.class);
+        when(clusterInfos.selectById(80)).thenReturn(cluster);
+        FrameInfoMapper frameInfos = mock(FrameInfoMapper.class);
+        when(frameInfos.getFrameInfoByFrameCode(frame.getFrameCode())).thenReturn(frame);
+        ReflectionTestUtils.setField(service, "clusterInfoMapper", clusterInfos);
+        ReflectionTestUtils.setField(service, "frameInfoMapper", frameInfos);
+        ReflectionTestUtils.setField(service, "serviceInstanceService", instances);
+        when(instances.getServiceInstanceByClusterId(80)).thenReturn(List.of());
+
+        FrameServiceEntity v156 = new FrameServiceEntity()
+                .setId(501)
+                .setFrameId(frame.getId())
+                .setFrameCode(frame.getFrameCode())
+                .setServiceName("OTELCOLLECTOR")
+                .setServiceVersion("0.156.0");
+        FrameServiceEntity v157 = new FrameServiceEntity()
+                .setId(502)
+                .setFrameId(frame.getId())
+                .setFrameCode(frame.getFrameCode())
+                .setServiceName("OTELCOLLECTOR")
+                .setServiceVersion("0.157.0");
+        services.put(v156.getId(), v156);
+        services.put(v157.getId(), v157);
+        when(mapper.selectList(any())).thenReturn(List.of(v156, v157));
+
+        List<FrameServiceEntity> basic = service.getBasicFrameServiceList(80);
+        assertEquals(1, basic.size());
+        assertEquals("0.157.0", basic.get(0).getServiceVersion());
+        assertEquals(2, basic.get(0).getAvailableVersions().size());
     }
 
     @SuppressWarnings("unchecked")

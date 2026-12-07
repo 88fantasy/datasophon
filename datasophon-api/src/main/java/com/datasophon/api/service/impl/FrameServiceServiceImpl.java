@@ -384,18 +384,39 @@ public class FrameServiceServiceImpl extends ServiceImpl<FrameServiceMapper, Fra
             log.debug("MetaStorage unavailable when removing frame service {}: {}", removedEntity.getId(), e.getMessage());
             return;
         }
-        boolean hasSiblingVersions = remaining.stream()
-                .anyMatch(other -> Objects.equals(removedEntity.getFrameCode(), other.getFrameCode())
-                        && Objects.equals(removedEntity.getServiceName(), other.getServiceName()));
+        List<FrameServiceEntity> sameServiceRemaining = remaining.stream()
+                .filter(other -> Objects.equals(removedEntity.getFrameCode(), other.getFrameCode())
+                        && Objects.equals(removedEntity.getServiceName(), other.getServiceName()))
+                .toList();
+        String normalizedRemovedPath = ServiceMetaItem.normalizeVersionPath(removedEntity.getMetaPath());
+        boolean reloadedSameVersionOrPath = sameServiceRemaining.stream()
+                .anyMatch(other -> Objects.equals(removedEntity.getServiceVersion(), other.getServiceVersion())
+                        || (StringUtils.isNotEmpty(normalizedRemovedPath)
+                                && Objects.equals(normalizedRemovedPath,
+                                        ServiceMetaItem.normalizeVersionPath(other.getMetaPath()))));
+        if (reloadedSameVersionOrPath) {
+            log.info("服务 {} ({}, path={}) 已被重新加载，跳过远端元数据清理",
+                    removedEntity.getServiceName(), removedEntity.getServiceVersion(), normalizedRemovedPath);
+            return;
+        }
+        boolean hasSiblingVersions = !sameServiceRemaining.isEmpty();
         try {
-            if (hasSiblingVersions && StringUtils.isEmpty(removedEntity.getMetaPath())) {
+            if (hasSiblingVersions && StringUtils.isEmpty(normalizedRemovedPath)) {
                 // 历史上平铺 DDL 曾被原地改版本号，多行可共用空路径；只有平铺文件里存的正是被删版本时才删
-                String flatVersion = readFlatDdlVersion(metaStorage, removedEntity);
+                String flatVersion = readRemoteDdlVersion(metaStorage, removedEntity, "");
                 if (Objects.equals(flatVersion, removedEntity.getServiceVersion())) {
                     metaStorage.removeFlatPhysicalDdl(removedEntity.getFrameCode(), removedEntity.getServiceName());
                 } else {
                     log.info("服务 {} 平铺 DDL 当前为版本 {}，与被删版本 {} 不符，保留",
                             removedEntity.getServiceName(), flatVersion, removedEntity.getServiceVersion());
+                }
+            } else if (StringUtils.isNotEmpty(normalizedRemovedPath)) {
+                String remoteVersion = readRemoteDdlVersion(metaStorage, removedEntity, normalizedRemovedPath);
+                if (Objects.equals(remoteVersion, removedEntity.getServiceVersion())) {
+                    metaStorage.removeMetaByPath(removedEntity.getFrameCode(), removedEntity.getServiceName(), removedEntity.getMetaPath());
+                } else {
+                    log.info("服务 {} 路径 {} 远端 DDL 当前为版本 {}，与被删版本 {} 不符，保留",
+                            removedEntity.getServiceName(), normalizedRemovedPath, remoteVersion, removedEntity.getServiceVersion());
                 }
             } else {
                 metaStorage.removeMetaByPath(removedEntity.getFrameCode(), removedEntity.getServiceName(), removedEntity.getMetaPath());
@@ -406,15 +427,20 @@ public class FrameServiceServiceImpl extends ServiceImpl<FrameServiceMapper, Fra
         }
     }
 
-    /** @return 平铺 DDL 中声明的版本；文件不存在时返回 null */
-    private String readFlatDdlVersion(MetaStorage metaStorage, FrameServiceEntity entity) {
-        ServiceMetaItem flatItem = new ServiceMetaItem();
-        flatItem.setType(MetaStorage.PHYSICAL);
-        flatItem.setFramework(entity.getFrameCode());
-        flatItem.setServiceName(entity.getServiceName());
-        flatItem.setVersionPath("");
+    /** @return 远端指定路径 DDL 中声明的版本；文件不存在或内容无效时返回 null */
+    private String readRemoteDdlVersion(MetaStorage metaStorage, FrameServiceEntity entity, String versionPath) {
+        ServiceMetaItem item = new ServiceMetaItem();
+        item.setType(MetaStorage.PHYSICAL);
+        item.setFramework(entity.getFrameCode());
+        item.setServiceName(entity.getServiceName());
+        item.setVersionPath(versionPath);
         try {
-            return JSON.parseObject(metaStorage.getServiceDdL(flatItem)).getString("version");
+            String raw = metaStorage.getServiceDdL(item);
+            if (StringUtils.isBlank(raw)) {
+                return null;
+            }
+            var ddl = JSON.parseObject(raw);
+            return ddl == null ? null : ddl.getString("version");
         } catch (FileNotFoundException e) {
             return null;
         }

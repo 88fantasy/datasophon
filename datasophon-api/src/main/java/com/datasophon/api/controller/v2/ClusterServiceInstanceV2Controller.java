@@ -73,7 +73,7 @@ public class ClusterServiceInstanceV2Controller extends ApiController {
     public ApiResponse<List<ServiceInstanceResponse>> list(
                                                            @PathVariable Integer clusterId,
                                                            @RequestAttribute(value = Constants.SESSION_USER, required = false) UserInfoEntity user) {
-        requireClusterAccess(clusterId, user);
+        requireAuthenticated(clusterId, user);
         return ApiResponse.ok(clusterServiceInstanceService.listResponses(clusterId));
     }
 
@@ -85,7 +85,7 @@ public class ClusterServiceInstanceV2Controller extends ApiController {
                                                      @PathVariable Integer clusterId,
                                                      @PathVariable Integer instanceId,
                                                      @RequestAttribute(value = Constants.SESSION_USER, required = false) UserInfoEntity user) {
-        requireClusterAccess(clusterId, user);
+        requireAuthenticated(clusterId, user);
         ServiceInstanceResponse response = clusterServiceInstanceService.infoResponse(clusterId, instanceId);
         if (response == null) {
             return ApiResponse.fail(404, "服务实例不存在");
@@ -104,7 +104,7 @@ public class ClusterServiceInstanceV2Controller extends ApiController {
                                     @PathVariable Integer clusterId,
                                     @PathVariable Integer instanceId,
                                     @RequestAttribute(value = Constants.SESSION_USER, required = false) UserInfoEntity user) {
-        requireClusterAccess(clusterId, user);
+        requireClusterManager(clusterId, user);
         ClusterServiceInstanceEntity entity = clusterServiceInstanceService.getById(instanceId);
         if (entity == null || !Objects.equals(clusterId, entity.getClusterId())) {
             return ApiResponse.fail(404, "服务实例不存在");
@@ -117,14 +117,23 @@ public class ClusterServiceInstanceV2Controller extends ApiController {
     }
 
     /**
-     * Cluster membership in this codebase is the cluster-manager grant. System admins pass as well.
+     * Read-only cluster service listing/detail is open to any authenticated user (matching the cluster layout UI).
+     */
+    private void requireAuthenticated(Integer clusterId, UserInfoEntity user) {
+        if (clusterId == null || user == null || user.getId() == null) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, Status.USER_NO_OPERATION_PERM.getMsg());
+        }
+    }
+
+    /**
+     * Destructive cluster mutations require system-admin or cluster-manager grant.
      * {@code @UserPermission} is not used: it only reads the {@code clusterId} query parameter.
      */
-    private void requireClusterAccess(Integer clusterId, UserInfoEntity user) {
-        if (clusterId == null || user == null || user.getId() == null
-                || (!SecurityUtils.isAdmin(user)
-                        && (clusterRoleUserService == null
-                                || !clusterRoleUserService.isClusterManager(user.getId(), String.valueOf(clusterId))))) {
+    private void requireClusterManager(Integer clusterId, UserInfoEntity user) {
+        requireAuthenticated(clusterId, user);
+        if (!SecurityUtils.isAdmin(user)
+                && (clusterRoleUserService == null
+                        || !clusterRoleUserService.isClusterManager(user.getId(), String.valueOf(clusterId)))) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, Status.USER_NO_OPERATION_PERM.getMsg());
         }
     }

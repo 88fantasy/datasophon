@@ -268,6 +268,7 @@ public class DdlMetaServiceImpl implements DdlMetaService {
             ClusterServiceInstanceEntity instance = serviceInstanceService
                     .getServiceInstanceByClusterIdAndServiceName(clusterId, serviceName);
             String installedPackage = null;
+            boolean installedBound = false;
             if (instance != null && instance.getFrameServiceId() != null) {
                 FrameServiceEntity installed = frameServiceService.getById(instance.getFrameServiceId());
                 if (installed == null || !serviceName.equalsIgnoreCase(installed.getServiceName())
@@ -275,6 +276,7 @@ public class DdlMetaServiceImpl implements DdlMetaService {
                     throw new BusinessException(serviceName + " 实例的源版本定义缺失或不匹配，拒绝更新安装目录变量");
                 }
                 installedPackage = installed.getDecompressPackageName();
+                installedBound = true;
             } else if (latestVersion || StringUtils.isBlank(GlobalVariables.getValue(clusterId, "ROOT." + serviceName + ".INSTALL_PATH"))) {
                 installedPackage = decompressPackageName;
             }
@@ -282,9 +284,9 @@ public class DdlMetaServiceImpl implements DdlMetaService {
                 continue;
             }
             String installPath = Constants.INSTALL_PATH + Constants.SLASH + installedPackage;
-            writes.add(new HomeWrite(clusterId, "ROOT." + serviceName + ".INSTALL_PATH", installPath));
+            writes.add(new HomeWrite(clusterId, "ROOT." + serviceName + ".INSTALL_PATH", installPath, installedBound));
             if (HDFS.equals(serviceName)) {
-                writes.add(new HomeWrite(clusterId, HADOOP + "_HOME", installPath));
+                writes.add(new HomeWrite(clusterId, HADOOP + "_HOME", installPath, installedBound));
             }
         }
         return writes;
@@ -719,10 +721,13 @@ public class DdlMetaServiceImpl implements DdlMetaService {
         String frameCode = frameInfo.getFrameCode();
         ServiceDefinitionMutex.lock(frameCode, serviceName);
         try {
-            if (stillLatest(frameInfo, serviceName, serviceInfo.getVersion())) {
+            boolean latest = stillLatest(frameInfo, serviceName, serviceInfo.getVersion());
+            if (latest) {
                 writeLatestCaches(frameCode, serviceName, serviceInfo, representativeDcp, configFileMap);
+                applyHomeWrites(homeWrites);
+            } else if (homeWrites != null) {
+                applyHomeWrites(homeWrites.stream().filter(HomeWrite::installedBound).toList());
             }
-            applyHomeWrites(homeWrites);
         } finally {
             ServiceDefinitionMutex.unlock(frameCode, serviceName);
         }
@@ -732,6 +737,8 @@ public class DdlMetaServiceImpl implements DdlMetaService {
                                    String representativeDcp, Map<Generators, List<ServiceConfig>> configFileMap) {
         if (StringUtils.isNotBlank(representativeDcp)) {
             PackageUtils.putServicePackageName(frameCode, serviceName, representativeDcp);
+        } else {
+            PackageUtils.removeServicePackageName(frameCode, serviceName);
         }
         ServiceRoleMap.removeByService(frameCode, serviceName);
         List<ServiceRoleInfo> roles = serviceInfo.getRoles();
@@ -743,7 +750,8 @@ public class DdlMetaServiceImpl implements DdlMetaService {
             }
         }
         ServiceInfoMap.put(frameCode + Constants.UNDERLINE + serviceName, serviceInfo);
-        ServiceConfigMap.put(frameCode + Constants.UNDERLINE + serviceName + Constants.CONFIG, serviceInfo.getParameters());
+        ServiceConfigMap.put(frameCode + Constants.UNDERLINE + serviceName + Constants.CONFIG,
+                serviceInfo.getParameters() == null ? List.of() : serviceInfo.getParameters());
         ServiceConfigFileMap.put(frameCode + Constants.UNDERLINE + serviceName + Constants.CONFIG_FILE, configFileMap);
     }
 
@@ -793,7 +801,7 @@ public class DdlMetaServiceImpl implements DdlMetaService {
         });
     }
 
-    private record HomeWrite(Integer clusterId, String key, String value) {
+    private record HomeWrite(Integer clusterId, String key, String value, boolean installedBound) {
     }
 
     @Override

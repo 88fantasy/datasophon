@@ -250,11 +250,18 @@ class ClusterServiceInstanceV2ControllerTest {
     }
 
     @Test
-    void anonymousListIsForbidden() throws Exception {
-        when(service.listResponses(5)).thenReturn(List.of());
-        MockMvcBuilders.standaloneSetup(controller).build()
-                .perform(get("/v2/cluster/5/service/instance/list"))
-                .andExpect(status().isForbidden());
+    void anonymousListAndInfoAreForbidden() throws Exception {
+        var mvc = MockMvcBuilders.standaloneSetup(controller)
+                .setControllerAdvice(new com.datasophon.api.controller.v2.V2ApiExceptionHandler())
+                .build();
+        mvc.perform(get("/v2/cluster/5/service/instance/list"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.errorCode").value("403"));
+        mvc.perform(get("/v2/cluster/5/service/instance/9"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.errorCode").value("403"));
         verifyNoInteractions(service);
     }
 
@@ -268,28 +275,53 @@ class ClusterServiceInstanceV2ControllerTest {
     }
 
     @Test
-    void clusterManagerCanListAndStrangerIsForbidden() throws Exception {
+    void authenticatedNonManagerCanReadListAndInfo() throws Exception {
+        ServiceInstanceResponse detail = new ServiceInstanceResponse();
+        detail.setId(9);
+        detail.setServiceName("DS");
         when(service.listResponses(5)).thenReturn(List.of());
-        when(managers.isClusterManager(7, "5")).thenReturn(true);
+        when(service.infoResponse(5, 9)).thenReturn(detail);
         when(managers.isClusterManager(8, "5")).thenReturn(false);
         var mvc = MockMvcBuilders.standaloneSetup(controller).build();
 
-        mvc.perform(get("/v2/cluster/5/service/instance/list").requestAttr(Constants.SESSION_USER, user(7)))
-                .andExpect(status().isOk());
         mvc.perform(get("/v2/cluster/5/service/instance/list").requestAttr(Constants.SESSION_USER, user(8)))
-                .andExpect(status().isForbidden());
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success").value(true));
+        mvc.perform(get("/v2/cluster/5/service/instance/9").requestAttr(Constants.SESSION_USER, user(8)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.id").value(9));
 
         verify(service).listResponses(5);
+        verify(service).infoResponse(5, 9);
     }
 
     @Test
     void strangerCannotDeleteEvenWhenTheInstanceExists() throws Exception {
         when(managers.isClusterManager(8, "1")).thenReturn(false);
-        MockMvcBuilders.standaloneSetup(controller).build()
+        MockMvcBuilders.standaloneSetup(controller)
+                .setControllerAdvice(new com.datasophon.api.controller.v2.V2ApiExceptionHandler())
+                .build()
                 .perform(delete("/v2/cluster/1/service/instance/9").requestAttr(Constants.SESSION_USER, user(8)))
-                .andExpect(status().isForbidden());
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.errorCode").value("403"));
         verify(service, never()).getById(9);
         verify(service, never()).delServiceInstance(9);
+    }
+
+    @Test
+    void clusterManagerCanDeleteInstance() throws Exception {
+        when(managers.isClusterManager(7, "1")).thenReturn(true);
+        ClusterServiceInstanceEntity entity = new ClusterServiceInstanceEntity();
+        entity.setId(9);
+        entity.setClusterId(1);
+        when(service.getById(9)).thenReturn(entity);
+        when(service.delServiceInstance(9)).thenReturn(com.datasophon.common.utils.Result.success());
+
+        MockMvcBuilders.standaloneSetup(controller).build()
+                .perform(delete("/v2/cluster/1/service/instance/9").requestAttr(Constants.SESSION_USER, user(7)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success").value(true));
+        verify(service).delServiceInstance(9);
     }
 
     @Test
