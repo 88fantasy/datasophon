@@ -32,4 +32,8 @@ public class ServiceUpgradeConfirmationRequest {
     private Boolean confirmed;
 
     private String backupReference;
+
+    private Boolean cleanupConfirmed;
+
+    private String cleanupReason;
 }

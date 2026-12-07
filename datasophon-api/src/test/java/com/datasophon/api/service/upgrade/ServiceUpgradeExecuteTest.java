@@ -267,6 +267,9 @@ class ServiceUpgradeExecuteTest {
         var installedRole = new ClusterServiceRoleInstanceEntity();
         installedRole.setServiceRoleName("OtelCollector");
         installedRole.setHostname("phase6-worker");
+        ClusterHostDO host = new ClusterHostDO();
+        host.setCpuArchitecture("x86_64");
+        when(hosts.getClusterHostByHostname("phase6-worker")).thenReturn(host);
         when(roleInstances.getServiceRoleInstanceListByServiceId(30)).thenReturn(new ArrayList<>(List.of(installedRole)));
 
         var roleDef = new FrameServiceRoleEntity();
@@ -351,7 +354,7 @@ class ServiceUpgradeExecuteTest {
     }
 
     @Test
-    void candidatesAndPrepareRejectRollingAndStatefulServicesWithoutAdapter() {
+    void candidatesRejectRollingButAllowDeclaredFullStopWithoutSchemaAdapter() {
         Candidate rolling = candidate("KAFKA", "3.4.0", "3.6.0", """
                 {"name":"KAFKA","version":"3.6.0","upgradePolicy":{"mode":"ROLLING_STATEFUL","packageSha256":"%s"}}
                 """.formatted(OTHER_SHA));
@@ -361,14 +364,11 @@ class ServiceUpgradeExecuteTest {
 
         assertThat(rolling.isCompatible()).isFalse();
         assertThat(rolling.getIncompatibleReason()).isEqualTo("当前平台尚未实现 ROLLING_STATEFUL 滚动升级策略");
-        assertThat(hive.isCompatible()).isFalse();
-        assertThat(hive.getIncompatibleReason()).isEqualTo("目标有状态服务尚未注册对应的迁移适配器，暂不支持自动升级");
+        assertThat(hive.isCompatible()).isTrue();
 
-        assertThatThrownBy(() -> prepare("HIVE", "3.1.3", "4.0.0", """
+        assertThat(prepare("HIVE", "3.1.3", "4.0.0", """
                 {"name":"HIVE","version":"4.0.0","upgradePolicy":{"mode":"STATEFUL_FULL_STOP","packageSha256":"%s"}}
-                """.formatted(OTHER_SHA), true, null, false))
-                .isInstanceOf(BusinessException.class)
-                .hasMessage("目标有状态服务尚未注册对应的迁移适配器，暂不支持自动升级");
+                """.formatted(OTHER_SHA), true, null, true).getPhase()).isEqualTo("PREPARED");
     }
 
     @Test
@@ -410,6 +410,11 @@ class ServiceUpgradeExecuteTest {
                 + "\",\"version\":\"" + currentVersion + "\"}");
         FrameServiceEntity target = definition(23, serviceName, targetVersion, targetJson);
         when(frameServices.getById(11)).thenReturn(current);
+        target.setArch(arch(targetVersion));
+        var host = new ClusterHostDO();
+        host.setHostname("node-1");
+        host.setCpuArchitecture("x86_64");
+        when(hosts.getHostListByClusterId(5)).thenReturn(List.of(host));
         stubVersions(current, target);
         return admission.candidates(5, 17).getCandidates().get(0);
     }
@@ -427,7 +432,7 @@ class ServiceUpgradeExecuteTest {
         instance.setServiceName(serviceName);
         instance.setFrameServiceId(11);
         instance.setServiceState(ServiceState.RUNNING);
-        when(attempts.lockServiceInstance(17)).thenReturn(instance);
+        when(serviceInstances.getById(17)).thenReturn(instance);
         when(attempts.hasPendingCommand(17)).thenReturn(false);
         when(attempts.findActive(17)).thenReturn(null);
         if (reachInstall) {

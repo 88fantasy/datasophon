@@ -90,6 +90,7 @@ import com.datasophon.dao.entity.cmd.ClusterServiceCommandHostCommandEntity;
 import com.datasophon.dao.entity.cmd.ClusterServiceCommandHostEntity;
 import com.datasophon.dao.entity.dag.NodeDefinitionEntity;
 import com.datasophon.dao.enums.ClusterArchType;
+import com.datasophon.dao.enums.ClusterState;
 import com.datasophon.dao.enums.CommandState;
 import com.datasophon.dao.enums.ServiceState;
 import com.datasophon.grpc.api.DsSourceVersionRange;
@@ -113,7 +114,6 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
-import java.util.concurrent.CompletableFuture;
 
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
@@ -173,6 +173,7 @@ public class ServiceUpgradeAdmissionServiceImpl implements ServiceUpgradeAdmissi
                 .list();
 
         List<Candidate> candidateList = new ArrayList<>();
+        List<ClusterHostDO> clusterHosts = hosts.getHostListByClusterId(clusterId);
         for (FrameServiceEntity target : versions) {
             if (Objects.equals(target.getId(), current.getId())) {
                 continue;
@@ -181,9 +182,11 @@ public class ServiceUpgradeAdmissionServiceImpl implements ServiceUpgradeAdmissi
             ServiceUpgradePolicy.UpgradeMode mode = effectiveMode(target.getServiceName(), policy);
             boolean requiresBackup = mode == ServiceUpgradePolicy.UpgradeMode.STATEFUL_FULL_STOP
                     || (policy != null && policy.isRequiresBackup());
-            boolean requiresAcceptance = policy == null || policy.isRequiresAcceptance()
-                    || mode == ServiceUpgradePolicy.UpgradeMode.STATEFUL_FULL_STOP;
+            boolean requiresAcceptance = policy == null || policy.isRequiresAcceptance();
             String incompatibleReason = checkCompatibilityReason(current.getServiceVersion(), target, policy);
+            if (incompatibleReason == null) {
+                incompatibleReason = checkClusterArchitecture(target, clusterHosts);
+            }
             candidateList.add(new Candidate(
                     target.getId(),
                     target.getServiceVersion(),
@@ -200,6 +203,24 @@ public class ServiceUpgradeAdmissionServiceImpl implements ServiceUpgradeAdmissi
                 current.getId(),
                 current.getServiceVersion(),
                 candidateList);
+    }
+
+    private String checkClusterArchitecture(FrameServiceEntity target, List<ClusterHostDO> clusterHosts) {
+        if (clusterHosts == null || clusterHosts.isEmpty()) {
+            return "集群缺少可核验的主机架构信息";
+        }
+        ServiceRoleInfo packageRole = new ServiceRoleInfo();
+        packageRole.setArchInfoMap(ServicePkgNameUtils.getArchInfo(target));
+        for (ClusterHostDO host : clusterHosts) {
+            if (StringUtils.isBlank(host.getCpuArchitecture())) {
+                return "主机 " + host.getHostname() + " 缺少 CPU 架构信息";
+            }
+            ArchInfo arch = ServicePkgNameUtils.getArchInfo(packageRole, host.getCpuArchitecture());
+            if (arch == null || StringUtils.isAnyBlank(arch.getPackageName(), arch.getDecompressPackageName())) {
+                return "目标版本缺少主机 " + host.getHostname() + " 的 " + host.getCpuArchitecture() + " 架构安装包";
+            }
+        }
+        return null;
     }
 
     @Override
@@ -219,18 +240,15 @@ public class ServiceUpgradeAdmissionServiceImpl implements ServiceUpgradeAdmissi
         if (!Boolean.TRUE.equals(request.getSchedulingDrained()) || StringUtils.isBlank(username)) {
             throw new BusinessException("升级准备必须确认业务调度已排空并提供操作人");
         }
-        requirePhysicalCluster(clusterId);
+        requireClusterInstance(clusterId, request.getServiceInstanceId());
         return attempts.withExecutionLock(request.getServiceInstanceId(), () -> prepareUnderLock(clusterId, request, username));
     }
 
     private ServiceUpgradeStatusResponse prepareUnderLock(Integer clusterId,
                                                           ServiceUpgradePrepareRequest request,
                                                           String username) {
-        ClusterServiceInstanceEntity instance = attempts.lockServiceInstance(request.getServiceInstanceId());
-        if (instance == null || !Objects.equals(instance.getClusterId(), clusterId)) {
-            throw new BusinessException("服务实例不存在或不属于指定集群");
-        }
-        requirePhysicalCluster(clusterId);
+        ClusterServiceInstanceEntity instance = requireClusterInstance(clusterId, request.getServiceInstanceId());
+        ClusterInfoEntity cluster = requirePhysicalCluster(clusterId);
         if (ServiceState.WAIT_INSTALL.equals(instance.getServiceState())) {
             throw new BusinessException("未完成首次安装的服务不能发起升级");
         }
@@ -241,7 +259,6 @@ public class ServiceUpgradeAdmissionServiceImpl implements ServiceUpgradeAdmissi
             throw new BusinessException("服务实例已有未收口升级尝试");
         }
 
-        ClusterInfoEntity cluster = requirePhysicalCluster(clusterId);
         FrameServiceEntity source = requireMatchingDefinition(cluster, instance.getServiceName(),
                 instance.getFrameServiceId(), "源");
         FrameServiceEntity target = requireMatchingDefinition(cluster, instance.getServiceName(),
@@ -1043,7 +1060,15 @@ public class ServiceUpgradeAdmissionServiceImpl implements ServiceUpgradeAdmissi
                     .setServiceInstanceId(attempt.getServiceInstanceId())
                     .setTargetPackageSha256(attempt.getTargetPackageSha256())
                     .build();
-            DsUpgradeReply reply = workerCalls.executeDsUpgrade(hostname, request, 30);
+            DsUpgradeReply reply;
+            try {
+                reply = workerCalls.executeDsUpgrade(hostname, request, 30);
+            } catch (io.grpc.StatusRuntimeException e) {
+                if (e.getStatus().getCode() == io.grpc.Status.Code.UNIMPLEMENTED) {
+                    throw new BusinessException("Worker 不支持命令围栏协议，请先升级 Worker：" + hostname, e);
+                }
+                throw e;
+            }
             if (reply == null || reply.getResult() != DsUpgradeResult.COMMAND_FENCE_READY
                     || !Objects.equals(reply.getCommandId(), commandId)
                     || !Objects.equals(reply.getUpgradeId(), attempt.getUpgradeId())
@@ -1197,16 +1222,22 @@ public class ServiceUpgradeAdmissionServiceImpl implements ServiceUpgradeAdmissi
     }
 
     private void dispatchDagExecution(String dagId, String commandId) {
-        CompletableFuture.runAsync(() -> {
-            try {
-                DAGExecCommand execCmd = new DAGExecCommand();
-                execCmd.setDagId(dagId);
-                execCmd.setRestart(false);
-                dagExecutor.execDAG(execCmd);
-            } catch (Exception e) {
-                log.error("execute upgrade dagId: {} commandId: {} fail: {}", dagId, commandId, e.getMessage(), e);
+        DAGExecCommand execCmd = new DAGExecCommand();
+        execCmd.setDagId(dagId);
+        execCmd.setRestart(false);
+        try {
+            dagExecutor.execDAG(execCmd);
+        } catch (org.springframework.core.task.TaskRejectedException e) {
+            boolean failed = commandService.update(null, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<ClusterServiceCommandEntity>()
+                    .eq(ClusterServiceCommandEntity::getCommandId, commandId)
+                    .in(ClusterServiceCommandEntity::getCommandState, CommandState.WAIT, CommandState.RUNNING)
+                    .set(ClusterServiceCommandEntity::getCommandState, CommandState.FAILED)
+                    .set(ClusterServiceCommandEntity::getEndTime, new Date()));
+            if (!failed) {
+                throw new BusinessException("调度线程池拒绝升级任务，命令失败状态写回未成功：" + commandId, e);
             }
-        });
+            throw new BusinessException("调度线程池拒绝升级任务，命令已标记失败，可核对中断状态后重试：" + commandId, e);
+        }
     }
 
     @SuppressWarnings("unchecked")
@@ -1242,6 +1273,9 @@ public class ServiceUpgradeAdmissionServiceImpl implements ServiceUpgradeAdmissi
         ClusterInfoEntity cluster = clusters.getById(clusterId);
         if (cluster == null || cluster.getArchType() != ClusterArchType.physical) {
             throw new BusinessException("服务升级仅支持物理集群");
+        }
+        if (cluster.getClusterState() == ClusterState.DELETING) {
+            throw new BusinessException("集群正在删除，拒绝升级操作");
         }
         return cluster;
     }
@@ -1311,10 +1345,6 @@ public class ServiceUpgradeAdmissionServiceImpl implements ServiceUpgradeAdmissi
         ServiceUpgradePolicy.UpgradeMode mode = policy.getMode();
         if (mode == ServiceUpgradePolicy.UpgradeMode.ROLLING_STATEFUL) {
             return "当前平台尚未实现 ROLLING_STATEFUL 滚动升级策略";
-        }
-        if (mode == ServiceUpgradePolicy.UpgradeMode.STATEFUL_FULL_STOP
-                && resolveMigrationAdapter(target.getServiceName(), policy) == null) {
-            return "目标有状态服务尚未注册对应的迁移适配器，暂不支持自动升级";
         }
         if (StringUtils.isNotBlank(policy.getMinSourceVersion())
                 && compareVersionsSafe(currentVersion, policy.getMinSourceVersion()) < 0) {
@@ -1449,15 +1479,13 @@ public class ServiceUpgradeAdmissionServiceImpl implements ServiceUpgradeAdmissi
 
     private PackageRef packageFor(FrameServiceEntity service, ServiceRoleInfo role, String hostname) {
         ClusterHostDO host = hosts.getClusterHostByHostname(hostname);
+        if (host == null || StringUtils.isBlank(host.getCpuArchitecture())) {
+            throw new BusinessException("服务主机缺少 CPU 架构信息：" + hostname);
+        }
         Map<String, ArchInfo> serviceArchInfo = ServicePkgNameUtils.getArchInfo(service);
-        ArchInfo archInfo = host != null && StringUtils.isNotBlank(host.getCpuArchitecture())
-                ? serviceArchInfo.get(host.getCpuArchitecture())
-                : null;
+        ArchInfo archInfo = serviceArchInfo.get(host.getCpuArchitecture());
         if (archInfo == null) {
             archInfo = serviceArchInfo.get(ServicePkgNameUtils.COMMON_ARCH);
-        }
-        if (archInfo == null && serviceArchInfo.size() == 1) {
-            archInfo = serviceArchInfo.values().iterator().next();
         }
         if (archInfo == null || StringUtils.isAnyBlank(archInfo.getPackageName(), archInfo.getDecompressPackageName())) {
             throw new BusinessException("服务 DDL 缺少主机架构对应的包名或解压目录：" + hostname);

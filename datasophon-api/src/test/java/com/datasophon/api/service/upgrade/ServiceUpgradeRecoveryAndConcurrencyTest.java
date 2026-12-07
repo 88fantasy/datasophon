@@ -148,6 +148,10 @@ import com.baomidou.mybatisplus.core.MybatisSqlSessionFactoryBuilder;
  */
 class ServiceUpgradeRecoveryAndConcurrencyTest {
 
+    static {
+        System.setProperty("commonPropertiesLocation", Path.of("..", "conf", "api.properties").toAbsolutePath().toString());
+    }
+
     private static final int CLUSTER_ID = 5;
     private static final int INSTANCE_ID = 17;
     private static final int SOURCE_FRAME_ID = 10;
@@ -609,6 +613,21 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
     }
 
     @Test
+    void rejectedDagDispatchIsVisibleAndLeavesTheCommittedCommandFailed() throws Exception {
+        try (Fixture f = new Fixture(true)) {
+            StatelessFixture stateless = new StatelessFixture(f);
+            String upgradeId = stateless.prepare();
+            org.mockito.Mockito.doThrow(new org.springframework.core.task.TaskRejectedException("executor full"))
+                    .when(stateless.executor).execDAG(any());
+            assertThatThrownBy(() -> stateless.admission.executeUpgrade(CLUSTER_ID, upgradeId, "admin"))
+                    .isInstanceOf(BusinessException.class).hasMessageContaining("调度线程池拒绝");
+            var command = f.commandMapper.selectList(null).getFirst();
+            assertThat(command.getCommandState()).isEqualTo(CommandState.FAILED);
+            assertThat(f.store.findActive(INSTANCE_ID).getUpgradeId()).isEqualTo(upgradeId);
+        }
+    }
+
+    @Test
     void closesFailedInstallWithoutSideEffectsSoRetryCanProceed() throws Exception {
         try (Fixture f = new Fixture()) {
             f.instance.setServiceState(ServiceState.WAIT_INSTALL);
@@ -668,6 +687,63 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
                 assertThat(f.store.findActive(INSTANCE_ID)).isNull();
                 return null;
             });
+        }
+    }
+
+    @Test
+    void failedInstallCanCloseAfterExplicitCleanupAndVerifiedHostRevocation() throws Exception {
+        for (CommandState commandState : List.of(CommandState.FAILED, CommandState.CANCEL)) {
+            try (Fixture f = new Fixture(true)) {
+                f.instance.setServiceState(ServiceState.WAIT_INSTALL);
+                f.instanceMapper.updateById(f.instance);
+                String upgradeId = "install-cleanup";
+                String commandId = "cmd-cleanup";
+                var attempt = f.attempt(upgradeId, "INSTALL", ServiceUpgradePhase.PREPARED, commandId, nodePlan("fixture-node"));
+                f.insertCommand(commandId, CommandType.INSTALL_SERVICE, commandState);
+                var tx = new TransactionTemplate(new DataSourceTransactionManager(f.db));
+                tx.executeWithoutResult(status -> f.store.createInstallAfterAdmission(attempt));
+                f.store.withExecutionLock(INSTANCE_ID, () -> {
+                    tx.executeWithoutResult(status -> f.store.pinCommandFenceReady(upgradeId, commandId,
+                            attempt.getNodePlanJson(), List.of("fixture-node")));
+                    f.store.stopWithFailure(upgradeId, true, "INSTALL_TARGET", "interrupted install");
+                    return null;
+                });
+                assertThatThrownBy(() -> f.recovery.closeFailedInstall(CLUSTER_ID, upgradeId, true, "admin"))
+                        .hasMessageContaining("清理");
+                f.insertCommand("cleanup-busy", CommandType.START_SERVICE, CommandState.RUNNING);
+                assertThatThrownBy(() -> f.recovery.closeFailedInstall(CLUSTER_ID, upgradeId, true, true, "cleaned", "admin"))
+                        .hasMessageContaining("在途命令");
+                f.commandMapper.deleteById("cleanup-busy");
+                verifyNoInteractions(f.workers);
+                ServiceRoleInfo target = rollbackRole("QuorumPeerMain", "fixture-node", 1);
+                when(f.admission.targetRoles(any())).thenReturn(List.of(target));
+                DsUpgradeReply goodReply = DsUpgradeReply.newBuilder().setResult(DsUpgradeResult.COMMAND_REVOKED_QUIESCENT)
+                        .setUpgradeId(upgradeId).setCommandId(commandId).setTargetPackageSha256(SHA256).build();
+                when(f.workers.executeDsUpgrade(eq("fixture-node"), any(), anyLong())).thenReturn(DsUpgradeReply.newBuilder()
+                        .setResult(DsUpgradeResult.COMMAND_REVOKED_QUIESCENT).setUpgradeId(upgradeId).setCommandId(commandId)
+                        .setTargetPackageSha256(SHA256).setUpgradeId("different-attempt").build(), goodReply, goodReply);
+                assertThatThrownBy(() -> f.recovery.closeFailedInstall(CLUSTER_ID, upgradeId, true, true, "cleaned", "admin"))
+                        .hasMessageContaining("未核实全部固定主机");
+                assertThat(f.store.findActive(INSTANCE_ID)).isNotNull();
+                AtomicBoolean roleRunning = new AtomicBoolean(true);
+                try (
+                        var statuses = mockConstruction(ServiceStatusHandler.class,
+                                (handler, context) -> when(handler.handlerRequest(any(ServiceRoleInfo.class), any(DsCommandIdentity.class)))
+                                        .thenAnswer(inv -> roleRunning.get() ? ExecResult.success() : ExecResult.error(ServiceRoleStopHelper.STOP_VERIFIED)))) {
+                    assertThatThrownBy(() -> f.recovery.closeFailedInstall(CLUSTER_ID, upgradeId, true, true, "cleaned", "admin"))
+                            .hasMessageContaining("角色仍在运行");
+                    assertThat(f.store.findActive(INSTANCE_ID)).isNotNull();
+                    roleRunning.set(false);
+                    var closed = f.recovery.closeFailedInstall(CLUSTER_ID, upgradeId, true, true,
+                            "isolated install directory and external database cleaned", "admin");
+                    assertThat(closed.getPhase()).isEqualTo("CANCELLED");
+                    assertThat(f.store.findActive(INSTANCE_ID)).isNull();
+                    assertThat(f.store.findByUpgradeId(upgradeId).getOperationHistoryJson())
+                            .contains("CONFIRM_FAILED_INSTALL_CLEANUP", "isolated install directory and external database cleaned");
+                }
+                verify(f.workers, times(3)).executeDsUpgrade(eq("fixture-node"), org.mockito.ArgumentMatchers.argThat(
+                        request -> request.getOperation() == DsUpgradeOperation.REVOKE_COMMAND), eq(30L));
+            }
         }
     }
 
@@ -861,7 +937,7 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
     }
 
     @Test
-    void verifyRollbackSourceFailureClosesToIndeterminateAndRetrySucceeds() throws Exception {
+    void verifyRollbackSourceFailureKeepsBackupConfirmationRetryable() throws Exception {
         String upgradeId = "upg-verify-fail";
         ServiceMigrationAdapter adapter = mock(ServiceMigrationAdapter.class);
         AtomicBoolean rejectSource = new AtomicBoolean(true);
@@ -904,12 +980,12 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
             assertThatThrownBy(() -> f.recovery.confirmBackupRestored(CLUSTER_ID, upgradeId, true, "backup-17", "operator"))
                     .isInstanceOf(BusinessException.class)
                     .hasMessageContaining("源库身份读回失败");
-            assertThat(f.store.findByUpgradeId(upgradeId).getPhase()).isEqualTo("INDETERMINATE");
+            assertThat(f.store.findByUpgradeId(upgradeId).getPhase()).isEqualTo("ROLLBACK_WAIT_BACKUP_RESTORE");
+            assertThat(f.store.findByUpgradeId(upgradeId).getLastError()).contains("源库身份读回失败");
+            assertThat(f.store.findByUpgradeId(upgradeId).getBackupRestoreConfirmedBy()).isNull();
             verifyNoInteractions(f.workers);
 
             rejectSource.set(false);
-            var waiting = f.recovery.confirmRollbackStop(CLUSTER_ID, upgradeId, true, "operator");
-            assertThat(waiting.getPhase()).isEqualTo("ROLLBACK_WAIT_BACKUP_RESTORE");
             var rolled = f.recovery.confirmBackupRestored(CLUSTER_ID, upgradeId, true, "backup-17", "operator");
             assertThat(rolled.getPhase()).isEqualTo("ROLLED_BACK");
             assertThat(starts.constructed()).isEmpty();
@@ -917,6 +993,82 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
             configs.verify(() -> ServiceConfigUtils.generateClusterVariable(any(), any(), any(), any()), atLeastOnce());
             commands.verify(() -> ServiceCommandUtils.updateServiceRoleState(any(), any(), any(), any(), any()),
                     atLeastOnce());
+        }
+    }
+
+    @Test
+    void nodeRestoreRetryKeepsTheStageAndSkipsHostsAlreadyRestored() throws Exception {
+        String upgradeId = "rollback-partial-nodes";
+        try (
+                Fixture f = new Fixture();
+                var configs = mockStatic(ServiceConfigUtils.class);
+                var commands = mockStatic(ServiceCommandUtils.class);
+                var statuses = mockConstruction(ServiceStatusHandler.class,
+                        (handler, context) -> when(handler.handlerRequest(any(ServiceRoleInfo.class))).thenReturn(ExecResult.success()));
+                var starts = mockConstruction(ServiceStartHandler.class)) {
+            var attempt = rollbackAttempt(f, upgradeId, ServiceUpgradePhase.ROLLBACK_RESTORING_NODES, "STATEFUL_FULL_STOP");
+            attempt.setNodePlanJson(nodePlan("node-1", "node-2"));
+            Map<String, Object> original = Map.of("nodeKind", "EXISTING", "currentInstallDir", "zk-3.6.3",
+                    "targetInstallDir", "zk-3.8.4", "stableLink", "zookeeper", "sourceExisted", true,
+                    "stableLinkExisted", true, "originalLinkTarget", "zk-3.6.3", "targetWasAbsent", true);
+            Map<String, Object> prepared = Map.of("_service", Map.of("PREPARE_NODE", "NODE_PREPARED", "nodeOriginalState", original));
+            attempt.setNodeStateJson(UpgradeJson.toJson(Map.of("node-1", prepared, "node-2", prepared)));
+            f.mapper.insert(attempt);
+            List<ServiceRoleInfo> roles = List.of(rollbackRole("Collector", "node-1", 1), rollbackRole("Collector", "node-2", 2));
+            when(f.admission.sourceRoles(any())).thenReturn(roles);
+            when(f.admission.targetRoles(any())).thenReturn(roles);
+            when(f.admission.nodeRequest(any(), eq(DsUpgradeOperation.RESTORE_NODE), any())).thenReturn(
+                    DsUpgradeRequest.newBuilder().setOperation(DsUpgradeOperation.RESTORE_NODE).setUpgradeId(upgradeId).build());
+            AtomicBoolean secondHostUnavailable = new AtomicBoolean(true);
+            when(f.workers.executeDsUpgrade(any(), any(), anyLong())).thenAnswer(inv -> {
+                if ("node-2".equals(inv.getArgument(0)) && secondHostUnavailable.get()) {
+                    throw io.grpc.Status.UNAVAILABLE.asRuntimeException();
+                }
+                return DsUpgradeReply.newBuilder().setUpgradeId(upgradeId).setTargetPackageSha256(SHA256)
+                        .setNodeKind(DsNodeKind.EXISTING).setNodeStateJson(UpgradeJson.toJson(original))
+                        .setResult(DsUpgradeResult.NODE_RESTORED).build();
+            });
+            assertThatThrownBy(() -> f.recovery.confirmBackupRestored(CLUSTER_ID, upgradeId, true, "backup-17", "operator"))
+                    .hasMessageContaining("RPC 结果不确定");
+            var interrupted = f.store.findByUpgradeId(upgradeId);
+            assertThat(interrupted.getPhase()).isEqualTo("ROLLBACK_RESTORING_NODES");
+            assertThat(interrupted.getNodeStateJson()).contains("NODE_RESTORED", "INDETERMINATE");
+            secondHostUnavailable.set(false);
+            assertThat(f.recovery.confirmBackupRestored(CLUSTER_ID, upgradeId, true, "backup-17", "operator").getPhase())
+                    .isEqualTo("ROLLED_BACK");
+            verify(f.workers, times(1)).executeDsUpgrade(eq("node-1"), any(), eq(60L));
+            verify(f.workers, times(2)).executeDsUpgrade(eq("node-2"), any(), eq(60L));
+            assertThat(starts.constructed()).isEmpty();
+        }
+    }
+
+    @Test
+    void startRetryReadsBackAStartedRoleWithoutRepeatingRestoreOrStart() throws Exception {
+        String upgradeId = "rollback-start-timeout";
+        AtomicBoolean running = new AtomicBoolean();
+        try (
+                Fixture f = new Fixture();
+                var configs = mockStatic(ServiceConfigUtils.class);
+                var commands = mockStatic(ServiceCommandUtils.class);
+                var statuses = mockConstruction(ServiceStatusHandler.class,
+                        (handler, context) -> when(handler.handlerRequest(any(ServiceRoleInfo.class)))
+                                .thenAnswer(inv -> running.get() ? ExecResult.success() : ExecResult.error(ServiceRoleStopHelper.STOP_VERIFIED)));
+                var starts = mockConstruction(ServiceStartHandler.class,
+                        (handler, context) -> when(handler.handlerRequest(any(ServiceRoleInfo.class))).thenAnswer(inv -> {
+                            running.set(true);
+                            throw io.grpc.Status.DEADLINE_EXCEEDED.asRuntimeException();
+                        }))) {
+            var attempt = rollbackAttempt(f, upgradeId, ServiceUpgradePhase.ROLLBACK_STARTING_OLD, "STATEFUL_FULL_STOP");
+            f.mapper.insert(attempt);
+            when(f.admission.sourceRoles(any())).thenReturn(List.of(rollbackRole("Collector", "node-1", 1)));
+            assertThatThrownBy(() -> f.recovery.confirmBackupRestored(CLUSTER_ID, upgradeId, true, "backup-17", "operator"))
+                    .hasMessageContaining("启动旧版角色 RPC 结果不确定");
+            assertThat(f.store.findByUpgradeId(upgradeId).getPhase()).isEqualTo("ROLLBACK_STARTING_OLD");
+            assertThat(f.recovery.confirmBackupRestored(CLUSTER_ID, upgradeId, true, "backup-17", "operator").getPhase())
+                    .isEqualTo("ROLLED_BACK");
+            assertThat(starts.constructed()).hasSize(1);
+            verifyNoInteractions(f.workers);
+            configs.verifyNoInteractions();
         }
     }
 
@@ -963,7 +1115,12 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
             var repeated = f.recovery.confirmBackupRestored(CLUSTER_ID, upgradeId, true, "backup-17", "second-operator");
             assertThat(repeated.getPhase()).isEqualTo("ROLLED_BACK");
             assertThat(f.store.findByUpgradeId(upgradeId).getLockVersion()).isEqualTo(lockVersion);
-            configs.verify(() -> ServiceConfigUtils.generateClusterVariable(any(), any(), any(), any()), atLeastOnce());
+            if (phase == ServiceUpgradePhase.ROLLBACK_STARTING_OLD) {
+                configs.verifyNoInteractions();
+                verifyNoInteractions(f.workers);
+            } else {
+                configs.verify(() -> ServiceConfigUtils.generateClusterVariable(any(), any(), any(), any()), atLeastOnce());
+            }
             commands.verify(() -> ServiceCommandUtils.updateServiceRoleState(any(), any(), any(), any(), any()),
                     atLeastOnce());
         }
@@ -1132,14 +1289,18 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
 
             ClusterServiceCommandService commands = mock(ClusterServiceCommandService.class);
             when(commands.save(any())).thenAnswer(call -> fixture.commandMapper.insert(call.<ClusterServiceCommandEntity>getArgument(0)) == 1);
+            when(commands.update(any(), any(com.baomidou.mybatisplus.core.conditions.Wrapper.class)))
+                    .thenAnswer(call -> fixture.commandMapper.update(call.getArgument(0), call.getArgument(1)) == 1);
             ClusterServiceCommandHostService commandHosts = mock(ClusterServiceCommandHostService.class);
             when(commandHosts.saveBatch(any())).thenReturn(true);
             ClusterServiceCommandHostCommandService hostCommands = mock(ClusterServiceCommandHostCommandService.class);
             when(hostCommands.saveBatch(any())).thenReturn(true);
             when(dag.saveDAG(eq(CLUSTER_ID), any())).thenReturn("upgrade-dag");
             var transactionManager = new DataSourceTransactionManager(fixture.db);
+            ClusterServiceInstanceService instances = mock(ClusterServiceInstanceService.class);
+            when(instances.getById(INSTANCE_ID)).thenAnswer(call -> fixture.instanceMapper.selectById(INSTANCE_ID));
             admission = new ServiceUpgradeAdmissionServiceImpl(fixture.store, clusters,
-                    mock(ClusterServiceInstanceService.class), roles, groups, mock(ClusterServiceRoleGroupConfigService.class),
+                    instances, roles, groups, mock(ClusterServiceRoleGroupConfigService.class),
                     frames, definitions, hosts, commands, commandHosts, hostCommands, dag,
                     transactionManager, executor, fixture.workers, List.of());
         }

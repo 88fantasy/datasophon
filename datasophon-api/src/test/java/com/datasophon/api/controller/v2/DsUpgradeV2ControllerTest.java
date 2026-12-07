@@ -172,7 +172,7 @@ class DsUpgradeV2ControllerTest {
         var upgrade = givenAttempt("upgrade-17");
         var install = givenAttempt("install-17");
         when(service.cancel(5, "upgrade-17", "cluster-manager")).thenReturn(upgrade);
-        when(service.closeFailedInstall(5, "install-17", true, "cluster-manager")).thenReturn(install);
+        when(service.closeFailedInstall(5, "install-17", true, null, null, "cluster-manager")).thenReturn(install);
         var mvc = MockMvcBuilders.standaloneSetup(controller).build();
         mvc.perform(post("/v2/cluster/5/ds-upgrade/upgrade-17/cancel")
                 .requestAttr(Constants.SESSION_USER, manager)).andExpect(status().isOk());
@@ -180,7 +180,24 @@ class DsUpgradeV2ControllerTest {
                 .requestAttr(Constants.SESSION_USER, manager).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"confirmed\":true}")).andExpect(status().isOk());
         verify(service).cancel(5, "upgrade-17", "cluster-manager");
-        verify(service).closeFailedInstall(5, "install-17", true, "cluster-manager");
+        verify(service).closeFailedInstall(5, "install-17", true, null, null, "cluster-manager");
+    }
+
+    @Test
+    void legacyFailedInstallCleanupPreservesConfirmationAndReason() throws Exception {
+        var attempt = givenAttempt("install-cleanup");
+        when(service.closeFailedInstall(5, "install-cleanup", true, true, "isolated cleanup complete", "admin"))
+                .thenReturn(attempt);
+        var admin = user(1);
+        admin.setUsername("admin");
+        MockMvcBuilders.standaloneSetup(controller).build()
+                .perform(post("/v2/cluster/5/ds-upgrade/install-cleanup/close-failed-install")
+                        .requestAttr(Constants.SESSION_USER, admin).contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"confirmed":true,"cleanupConfirmed":true,"cleanupReason":"isolated cleanup complete"}
+                                """))
+                .andExpect(status().isOk());
+        verify(service).closeFailedInstall(5, "install-cleanup", true, true, "isolated cleanup complete", "admin");
     }
 
     @Test

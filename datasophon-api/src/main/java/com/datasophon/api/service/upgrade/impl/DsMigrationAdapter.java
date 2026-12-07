@@ -29,9 +29,7 @@ import com.datasophon.api.service.upgrade.UpgradeJson;
 import com.datasophon.common.command.GenerateServiceConfigCommand;
 import com.datasophon.common.model.ServiceRoleInfo;
 import com.datasophon.common.model.ServiceUpgradePolicy;
-import com.datasophon.common.utils.SemanticVersionUtils;
 import com.datasophon.dao.entity.ServiceUpgradeAttemptEntity;
-import com.datasophon.grpc.api.DsSourceVersionRange;
 import com.datasophon.grpc.api.DsUpgradeOperation;
 import com.datasophon.grpc.api.DsUpgradeReply;
 import com.datasophon.grpc.api.DsUpgradeRequest;
@@ -116,44 +114,6 @@ public class DsMigrationAdapter implements ServiceMigrationAdapter {
                 attempt.getSourceSchemaVersion())) {
             throw new BusinessException("DS 迁移前源库版本或身份与准备记录不一致，拒绝停止旧服务");
         }
-    }
-
-    @Override
-    public DsUpgradeReply executeSchemaStep(String hostname, ServiceUpgradeAttemptEntity attempt,
-                                            DsUpgradeOperation operation, ServiceRoleInfo master,
-                                            ServiceUpgradePolicy policy) {
-        DsUpgradeRequest.Builder request = DsUpgradeRequest.newBuilder()
-                .setOperation(operation)
-                .setServiceName("DS")
-                .setUpgradeId(attempt.getUpgradeId())
-                .setClusterId(attempt.getClusterId())
-                .setServiceInstanceId(attempt.getServiceInstanceId())
-                .setTargetInstallDir(master != null && StringUtils.isNotBlank(attempt.getTargetInstallDir())
-                        ? attempt.getTargetInstallDir()
-                        : attempt.getTargetInstallDir())
-                .setTargetVersion(attempt.getTargetProgramVersion())
-                .setTargetPackageSha256(attempt.getTargetPackageSha256());
-        if (StringUtils.isNotBlank(attempt.getSchemaFingerprint())) {
-            request.setExpectedSchemaFingerprint(attempt.getSchemaFingerprint());
-        }
-        if (operation == DsUpgradeOperation.MIGRATE_SCHEMA) {
-            request.setCurrentInstallDir(attempt.getCurrentInstallDir())
-                    .setSourceProgramVersion(attempt.getSourceProgramVersion())
-                    .setSourceSchemaVersion(attempt.getSourceSchemaVersion());
-        }
-        if (policy != null) {
-            if (StringUtils.isNotBlank(policy.getMinSourceVersion())) {
-                request.setMinimumSourceVersion(policy.getMinSourceVersion());
-            }
-            if (policy.getBlockedSourceRanges() != null) {
-                policy.getBlockedSourceRanges().stream().map(range -> DsSourceVersionRange.newBuilder()
-                        .setMinimumInclusive(range.getMinimumInclusive())
-                        .setMaximumExclusive(range.getMaximumExclusive())
-                        .setReason(range.getReason())
-                        .build()).forEach(request::addBlockedSourceRanges);
-            }
-        }
-        return workerCalls.executeDsUpgrade(hostname, request.build(), 300);
     }
 
     @Override
@@ -250,30 +210,6 @@ public class DsMigrationAdapter implements ServiceMigrationAdapter {
         return inspectBeforeMutation(anchorRole.getHostname(), attempt.getUpgradeId(), attempt.getClusterId(),
                 attempt.getServiceInstanceId(), attempt.getCurrentInstallDir(), attempt.getSourceProgramVersion(),
                 attempt.getSchemaFingerprint(), policy);
-    }
-
-    public static void validateVersionRange(String sourceVersion, String targetVersion, ServiceUpgradePolicy policy) {
-        if (policy == null || !SemanticVersionUtils.isValid(sourceVersion) || !SemanticVersionUtils.isValid(targetVersion)) {
-            throw new BusinessException("升级策略或版本号非法");
-        }
-        if (SemanticVersionUtils.compare(sourceVersion, targetVersion) >= 0) {
-            throw new BusinessException("目标版本必须高于当前版本");
-        }
-        if (StringUtils.isNotBlank(policy.getMinSourceVersion())
-                && SemanticVersionUtils.compare(sourceVersion, policy.getMinSourceVersion()) < 0) {
-            throw new BusinessException("当前版本低于目标升级策略允许的最低版本 " + policy.getMinSourceVersion());
-        }
-        if (StringUtils.isNotBlank(policy.getMaxSourceVersionExclusive())
-                && SemanticVersionUtils.compare(sourceVersion, policy.getMaxSourceVersionExclusive()) >= 0) {
-            throw new BusinessException("当前版本超出目标升级策略允许的最高版本");
-        }
-        if (policy.getBlockedSourceRanges() != null) {
-            for (var range : policy.getBlockedSourceRanges()) {
-                if (SemanticVersionUtils.isInRange(sourceVersion, range.getMinimumInclusive(), range.getMaximumExclusive())) {
-                    throw new BusinessException("当前版本在受阻升级区间内：" + range.getReason());
-                }
-            }
-        }
     }
 
     private static boolean schemaReplyMatches(DsUpgradeReply reply, String upgradeId,

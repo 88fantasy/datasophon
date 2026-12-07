@@ -26,7 +26,6 @@ import com.datasophon.common.command.GenerateServiceConfigCommand;
 import com.datasophon.common.model.ServiceRoleInfo;
 import com.datasophon.common.model.ServiceUpgradePolicy;
 import com.datasophon.dao.entity.ServiceUpgradeAttemptEntity;
-import com.datasophon.grpc.api.DsUpgradeOperation;
 import com.datasophon.grpc.api.DsUpgradeReply;
 
 import java.util.List;
@@ -49,11 +48,6 @@ public interface ServiceMigrationAdapter {
     void verifySourceBeforeMutation(ServiceUpgradeAttemptEntity attempt, ServiceRoleInfo master,
                                     ServiceUpgradePolicy policy,
                                     OperationRecorder recorder);
-
-    /** Executes stateful schema initialization or migration under execution lock. */
-    DsUpgradeReply executeSchemaStep(String hostname, ServiceUpgradeAttemptEntity attempt,
-                                     DsUpgradeOperation operation, ServiceRoleInfo master,
-                                     ServiceUpgradePolicy policy);
 
     /** Verifies schema and quiescence invariants before L06 acceptance or rollback backup restore. */
     void verifyPostMigration(ServiceUpgradeAttemptEntity attempt, List<ServiceRoleInfo> targetRoles,

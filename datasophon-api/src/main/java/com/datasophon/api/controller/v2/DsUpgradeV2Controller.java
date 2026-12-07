@@ -120,7 +120,7 @@ public class DsUpgradeV2Controller extends ApiController {
         requireClusterManager(clusterId, user);
         requireDsAttempt(clusterId, upgradeId);
         return ApiResponse.ok(serviceUpgradeService.closeFailedInstall(clusterId, upgradeId,
-                request.getConfirmed(), user.getUsername()).toLegacyStatus());
+                request.getConfirmed(), request.getCleanupConfirmed(), request.getCleanupReason(), user.getUsername()).toLegacyStatus());
     }
 
     @ImportedReadOnly("确认停止新版 DS 角色")

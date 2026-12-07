@@ -131,6 +131,12 @@ public class ServiceUpgradeServiceImpl implements ServiceUpgradeService {
     }
 
     @Override
+    public ServiceUpgradeStatusResponse closeFailedInstall(Integer clusterId, String upgradeId, Boolean confirmed,
+                                                           Boolean cleanupConfirmed, String cleanupReason, String username) {
+        return recovery.closeFailedInstall(clusterId, upgradeId, confirmed, cleanupConfirmed, cleanupReason, username);
+    }
+
+    @Override
     public ServiceUpgradeReconcileResponse reconcileInterrupted(Integer clusterId, String upgradeId, String commandId,
                                                                 Boolean confirmed, String username) {
         return recovery.reconcileInterrupted(clusterId, upgradeId, commandId, confirmed, username);

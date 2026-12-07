@@ -502,7 +502,8 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
         }
         if (phase.isTerminal() || phase.name().startsWith("ROLLBACK_")
                 || (command.getCommandState() != CommandState.WAIT && command.getCommandState() != CommandState.RUNNING
-                        && command.getCommandState() != CommandState.FAILED)) {
+                        && command.getCommandState() != CommandState.FAILED
+                        && !("INSTALL".equals(attempt.getOperationKind()) && command.getCommandState() == CommandState.CANCEL))) {
             throw new BusinessException("命令或尝试已离开可核对状态");
         }
         verifyFenceRegistration(attempt, commandId, history);

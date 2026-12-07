@@ -123,12 +123,20 @@ class ServiceUpgradeV2ControllerTest {
                 .andExpect(status().isOk());
         postAs("/u/rollback/execute", "{\"confirmed\":false}", admin).andExpect(status().isOk());
         verify(service).cancel(5, "u", "operator");
-        verify(service).closeFailedInstall(5, "u", true, "operator");
+        verify(service).closeFailedInstall(5, "u", true, null, null, "operator");
         verify(service).reconcileInterrupted(5, "u", "cmd", true, "operator");
         verify(service).accept(5, "u", true, "operator");
         verify(service).confirmRollbackStop(5, "u", true, "operator");
         verify(service).confirmBackupRestored(5, "u", true, "backup", "operator");
         verify(service).rollbackStateless(5, "u", false, "operator");
+    }
+
+    @Test
+    void failedInstallCleanupConfirmationAndReasonReachTheAuthenticatedServiceCall() throws Exception {
+        postAs("/u/close-failed-install", """
+                {"confirmed":true,"cleanupConfirmed":true,"cleanupReason":"isolated files and database cleaned"}
+                """, user(1)).andExpect(status().isOk());
+        verify(service).closeFailedInstall(5, "u", true, true, "isolated files and database cleaned", "operator");
     }
 
     @Test

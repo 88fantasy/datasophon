@@ -139,7 +139,7 @@ public class ServiceUpgradeV2Controller extends ApiController {
                                                                         @RequestAttribute(Constants.SESSION_USER) UserInfoEntity user) {
         requireClusterManager(clusterId, user);
         return ApiResponse.ok(serviceUpgradeService.closeFailedInstall(clusterId, upgradeId,
-                request.getConfirmed(), user.getUsername()));
+                request.getConfirmed(), request.getCleanupConfirmed(), request.getCleanupReason(), user.getUsername()));
     }
 
     @ImportedReadOnly("确认停止新版服务角色")
