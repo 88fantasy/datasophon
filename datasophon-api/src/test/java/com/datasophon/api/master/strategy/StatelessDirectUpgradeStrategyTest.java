@@ -119,6 +119,11 @@ class StatelessDirectUpgradeStrategyTest {
         autoAcceptPolicy.setMode(ServiceUpgradePolicy.UpgradeMode.STATELESS_DIRECT);
         autoAcceptPolicy.setRequiresAcceptance(false);
         when(upgrades.resolveTargetPolicy(attempt)).thenReturn(autoAcceptPolicy);
+        java.util.concurrent.atomic.AtomicBoolean accepted = new java.util.concurrent.atomic.AtomicBoolean();
+        doAnswer(inv -> {
+            accepted.set(true);
+            return null;
+        }).when(upgrades).finalizeAutoAcceptance(UPGRADE_ID, "admin");
 
         DsUpgradeRequest prepareReq = DsUpgradeRequest.newBuilder()
                 .setOperation(DsUpgradeOperation.PREPARE_NODE)
@@ -157,6 +162,11 @@ class StatelessDirectUpgradeStrategyTest {
                 MockedConstruction<ServiceStatusHandler> statuses = mockConstruction(
                         ServiceStatusHandler.class, (h, c) -> when(h.handlerRequest(any())).thenReturn(ExecResult.success("ok")))) {
             lifecycle.when(() -> ServiceLifecycleUtils.stopService(oldRole)).thenReturn(ExecResult.success("stopped"));
+            commandUtils.when(() -> ServiceCommandUtils.handleCommandResult(targetRole.getHostCommandId(), true, "success"))
+                    .thenAnswer(inv -> {
+                        assertThat(accepted).as("台账自动验收必须先于主机命令完成").isTrue();
+                        return null;
+                    });
 
             strategy.execute(node);
 
@@ -164,6 +174,7 @@ class StatelessDirectUpgradeStrategyTest {
             assertThat(configures.constructed()).hasSize(1);
             assertThat(starts.constructed()).hasSize(1);
             assertThat(statuses.constructed()).hasSize(1);
+            commandUtils.verify(() -> ServiceCommandUtils.handleCommandResult(targetRole.getHostCommandId(), true, "success"));
         }
 
         verify(upgrades).finalizeAutoAcceptance(UPGRADE_ID, "admin");
@@ -287,6 +298,95 @@ class StatelessDirectUpgradeStrategyTest {
         verify(upgrades, never()).advance(UPGRADE_ID, ServiceUpgradePhase.PREPARED,
                 ServiceUpgradePhase.STOPPING_OLD_ROLES, "STOP_OLD_ROLES");
         verify(upgrades, never()).sourceRoles(any());
+    }
+
+    @Test
+    void unsupportedWorkerProtocolIsRejectedAndUnexpectedFailureAfterStopIsIndeterminate() throws Exception {
+        for (boolean unsupported : List.of(true, false)) {
+            ServiceUpgradeService upgrades = mock(ServiceUpgradeService.class);
+            DsServiceLifecycleStrategyTest.runInMockedInstanceLock(upgrades);
+            WorkerCallAdapter workers = mock(WorkerCallAdapter.class);
+            ServiceUpgradeAttemptEntity attempt = attempt();
+            when(upgrades.beginDeployment(COMMAND_ID)).thenReturn(attempt);
+            when(upgrades.findByCommandId(COMMAND_ID)).thenReturn(attempt);
+            ServiceRoleInfo oldRole = role("ZkServer", ServiceRoleType.MASTER, 1);
+            ServiceRoleInfo targetRole = role("ZkServer", ServiceRoleType.MASTER, 1);
+            when(upgrades.sourceRoles(attempt)).thenReturn(new ArrayList<>(List.of(oldRole)));
+            if (unsupported) {
+                when(upgrades.nodeRequest(attempt, DsUpgradeOperation.PREPARE_NODE, targetRole))
+                        .thenReturn(DsUpgradeRequest.getDefaultInstance());
+                when(workers.executeDsUpgrade(eq(HOST), any(), anyLong()))
+                        .thenThrow(io.grpc.Status.UNIMPLEMENTED.asRuntimeException());
+                doAnswer(inv -> {
+                    attempt.setPhase(ServiceUpgradePhase.FAILED.name());
+                    return null;
+                })
+                        .when(upgrades).stopWithFailure(UPGRADE_ID, false, "PREPARE_NODE", "UNIMPLEMENTED");
+            } else {
+                org.mockito.Mockito.doThrow(new IllegalStateException("transition write failed")).when(upgrades)
+                        .advance(UPGRADE_ID, ServiceUpgradePhase.STOPPING_OLD_ROLES, ServiceUpgradePhase.PREPARING_NODES, "PREPARE_NODES");
+            }
+            ServiceNode node = new ServiceNode();
+            node.setServiceName("ZOOKEEPER");
+            node.setCommandType(CommandType.UPGRADE_SERVICE);
+            node.setCommandId(COMMAND_ID);
+            node.setMasterRoles(List.of(targetRole));
+            StatelessDirectUpgradeStrategy strategy = new StatelessDirectUpgradeStrategy(upgrades, workers,
+                    mock(ServiceRoleExecutor.class), mock(ClusterServiceRoleGroupConfigService.class));
+            try (
+                    var lifecycle = mockStatic(ServiceLifecycleUtils.class);
+                    var commands = mockStatic(ServiceCommandUtils.class)) {
+                lifecycle.when(() -> ServiceLifecycleUtils.stopService(oldRole)).thenReturn(ExecResult.success("stopped"));
+                assertThatThrownBy(() -> strategy.execute(node)).hasMessageContaining(unsupported ? "请先升级 Worker" : "transition write failed");
+                commands.verify(() -> ServiceCommandUtils.handleCommandResult(any(), eq(true), anyString()), never());
+            }
+            verify(upgrades).stopWithFailure(UPGRADE_ID, !unsupported,
+                    unsupported ? "PREPARE_NODE" : "DEPLOYMENT", unsupported ? "UNIMPLEMENTED" : "transition write failed");
+            if (unsupported) {
+                verify(upgrades, never()).stopWithFailure(eq(UPGRADE_ID), eq(true), anyString(), anyString());
+            }
+        }
+    }
+
+    @Test
+    void configRenderFailureAfterStoppingOldRolesKeepsTheAttemptIndeterminate() throws Exception {
+        ServiceUpgradeService upgrades = mock(ServiceUpgradeService.class);
+        DsServiceLifecycleStrategyTest.runInMockedInstanceLock(upgrades);
+        WorkerCallAdapter workers = mock(WorkerCallAdapter.class);
+        ServiceUpgradeAttemptEntity attempt = attempt();
+        when(upgrades.beginDeployment(COMMAND_ID)).thenReturn(attempt);
+        when(upgrades.findByCommandId(COMMAND_ID)).thenReturn(attempt);
+        when(upgrades.targetConfigFileMap(eq(attempt), any())).thenReturn(Map.of())
+                .thenThrow(new BusinessException("target render failed"));
+        doAnswer(inv -> {
+            attempt.setPhase(ServiceUpgradePhase.INDETERMINATE.name());
+            return null;
+        }).when(upgrades)
+                .stopWithFailure(UPGRADE_ID, true, "INSTALL_TARGET_ROLE", "target render failed");
+        ServiceRoleInfo oldRole = role("ZkServer", ServiceRoleType.MASTER, 1);
+        ServiceRoleInfo targetRole = role("ZkServer", ServiceRoleType.MASTER, 1);
+        when(upgrades.sourceRoles(attempt)).thenReturn(new ArrayList<>(List.of(oldRole)));
+        when(upgrades.nodeRequest(attempt, DsUpgradeOperation.PREPARE_NODE, targetRole)).thenReturn(DsUpgradeRequest.getDefaultInstance());
+        when(workers.executeDsUpgrade(eq(HOST), any(), anyLong())).thenReturn(DsUpgradeReply.newBuilder()
+                .setUpgradeId(UPGRADE_ID).setTargetPackageSha256(SHA256).setResult(DsUpgradeResult.NODE_PREPARED).build());
+        when(upgrades.nodeReceiptMatches(eq(attempt), eq(HOST), eq(DsUpgradeOperation.PREPARE_NODE), any())).thenReturn(true);
+        ServiceNode node = new ServiceNode();
+        node.setServiceName("ZOOKEEPER");
+        node.setCommandId(COMMAND_ID);
+        node.setCommandType(CommandType.UPGRADE_SERVICE);
+        node.setMasterRoles(List.of(targetRole));
+        StatelessDirectUpgradeStrategy strategy = new StatelessDirectUpgradeStrategy(upgrades, workers,
+                mock(ServiceRoleExecutor.class), mock(ClusterServiceRoleGroupConfigService.class));
+        try (
+                var lifecycle = mockStatic(ServiceLifecycleUtils.class);
+                var commands = mockStatic(ServiceCommandUtils.class)) {
+            lifecycle.when(() -> ServiceLifecycleUtils.stopService(oldRole)).thenReturn(ExecResult.success("stopped"));
+            assertThatThrownBy(() -> strategy.execute(node)).hasMessageContaining("目标角色配置准备失败");
+            lifecycle.verify(() -> ServiceLifecycleUtils.stopService(oldRole));
+            commands.verify(() -> ServiceCommandUtils.handleCommandResult(any(), eq(true), anyString()), never());
+        }
+        verify(upgrades).stopWithFailure(UPGRADE_ID, true, "INSTALL_TARGET_ROLE", "target render failed");
+        assertThat(attempt.getPhase()).isEqualTo(ServiceUpgradePhase.INDETERMINATE.name());
     }
 
     private static ServiceUpgradeAttemptEntity attempt() {

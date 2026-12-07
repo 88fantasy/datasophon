@@ -272,6 +272,37 @@ class WorkerCommandClientTest {
     }
 
     @Test
+    void pinnedInstallsUseTheConfiguredUpgradeTimeoutForEveryService() {
+        InstallServiceRoleCommand ordinary = new InstallServiceRoleCommand();
+        ordinary.setServiceName("ZOOKEEPER");
+        client.installServiceRole(HOSTNAME, ordinary);
+        assertThat(fakeService.lastDeadlineSeconds).isBetween(175L, 180L);
+        InstallServiceRoleCommand pinned = new InstallServiceRoleCommand();
+        pinned.setServiceName("ZOOKEEPER");
+        pinned.setExpectedPackageSha256("a".repeat(64));
+        client.installServiceRole(HOSTNAME, pinned);
+        assertThat(fakeService.lastDeadlineSeconds).isBetween(895L, 900L);
+        org.springframework.test.util.ReflectionTestUtils.setField(client, "upgradeInstallTimeoutSeconds", 1200L);
+        InstallServiceRoleCommand owned = new InstallServiceRoleCommand();
+        owned.setServiceName("OTELCOLLECTOR");
+        owned.setUpgradeId("upgrade-timeout");
+        client.installServiceRole(HOSTNAME, owned);
+        assertThat(fakeService.lastDeadlineSeconds).isBetween(1195L, 1200L);
+    }
+
+    @Test
+    void schemaOperationsUseIndependentConfiguredTimeouts() {
+        org.springframework.test.util.ReflectionTestUtils.setField(client, "migrateSchemaTimeoutSeconds", 1234L);
+        org.springframework.test.util.ReflectionTestUtils.setField(client, "initializeSchemaTimeoutSeconds", 2345L);
+        client.executeDsUpgrade(HOSTNAME, DsUpgradeRequest.newBuilder().setOperation(DsUpgradeOperation.MIGRATE_SCHEMA).build(), 60);
+        assertThat(fakeService.lastDeadlineSeconds).isBetween(1229L, 1234L);
+        client.executeDsUpgrade(HOSTNAME, DsUpgradeRequest.newBuilder().setOperation(DsUpgradeOperation.INITIALIZE_SCHEMA).build(), 60);
+        assertThat(fakeService.lastDeadlineSeconds).isBetween(2340L, 2345L);
+        client.executeDsUpgrade(HOSTNAME, DsUpgradeRequest.newBuilder().setOperation(DsUpgradeOperation.PREPARE_NODE).build(), 17);
+        assertThat(fakeService.lastDeadlineSeconds).isBetween(12L, 17L);
+    }
+
+    @Test
     @DisplayName("executeDsUpgrade 保留操作回执和固定的实例/尝试标识")
     void executeDsUpgrade_sendsRequestAndReturnsReceipt() {
         DsUpgradeRequest request = DsUpgradeRequest.newBuilder()
@@ -687,6 +718,7 @@ class WorkerCommandClientTest {
         UnixUserRequest lastUnixUserRequest;
         FileOperateRequest lastFileOperateRequest;
         DsUpgradeRequest lastDsUpgradeRequest;
+        long lastDeadlineSeconds;
 
         @Override
         public void ping(PingRequest request, StreamObserver<ExecResultPb> obs) {
@@ -710,6 +742,7 @@ class WorkerCommandClientTest {
 
         @Override
         public void installServiceRole(ServiceRoleRequest request, StreamObserver<ExecResultPb> obs) {
+            lastDeadlineSeconds = io.grpc.Context.current().getDeadline().timeRemaining(TimeUnit.SECONDS);
             lastServiceRoleRequest = request;
             obs.onNext(serviceRoleResponse != null ? serviceRoleResponse : ExecResultPb.getDefaultInstance());
             obs.onCompleted();
@@ -759,6 +792,7 @@ class WorkerCommandClientTest {
 
         @Override
         public void executeDsUpgrade(DsUpgradeRequest request, StreamObserver<DsUpgradeReply> obs) {
+            lastDeadlineSeconds = io.grpc.Context.current().getDeadline().timeRemaining(TimeUnit.SECONDS);
             lastDsUpgradeRequest = request;
             obs.onNext(dsUpgradeReply != null ? dsUpgradeReply : DsUpgradeReply.getDefaultInstance());
             obs.onCompleted();

@@ -141,10 +141,6 @@ public class DAGExecutor {
 
             @Override
             public void onNodeCancel(NodeDefinition node, Throwable throwable) {
-                if (isExecutionLockFailure(throwable)) {
-                    logLockFailureRetained(node, throwable);
-                    return;
-                }
                 ServiceNode serviceNode = JSONObject.parseObject((String) node.getNodeConfig(), ServiceNode.class);
                 log.info("更新{}{}的状态为{}",
                         serviceNode.getCommandType().getCommandName(Constants.CN),
@@ -164,7 +160,7 @@ public class DAGExecutor {
 
     private static boolean isExecutionLockFailure(Throwable throwable) {
         return ExceptionUtils.indexOfType(throwable,
-                ServiceUpgradeAttemptStore.ExecutionLockException.class) >= 0;
+                ServiceUpgradeAttemptStore.ExecutionLockLostException.class) >= 0;
     }
 
     private void updateCmdState(ServiceNode serviceNode, CommandState commandState) {
@@ -172,10 +168,12 @@ public class DAGExecutor {
                 .eq(ClusterServiceCommandHostEntity::getCommandId, serviceNode.getCommandId())
                 .select(ClusterServiceCommandHostEntity::getCommandHostId).list().stream()
                 .map(ClusterServiceCommandHostEntity::getCommandHostId).toList();
-        hostCommandService.lambdaUpdate()
-                .in(ClusterServiceCommandHostCommandEntity::getCommandHostId, hostCmdIds)
-                .in(ClusterServiceCommandHostCommandEntity::getCommandState, Arrays.asList(CommandState.WAIT, CommandState.RUNNING))
-                .set(ClusterServiceCommandHostCommandEntity::getCommandState, commandState).update();
+        if (!hostCmdIds.isEmpty()) {
+            hostCommandService.lambdaUpdate()
+                    .in(ClusterServiceCommandHostCommandEntity::getCommandHostId, hostCmdIds)
+                    .in(ClusterServiceCommandHostCommandEntity::getCommandState, Arrays.asList(CommandState.WAIT, CommandState.RUNNING))
+                    .set(ClusterServiceCommandHostCommandEntity::getCommandState, commandState).update();
+        }
         commandHostService.lambdaUpdate()
                 .eq(ClusterServiceCommandHostEntity::getCommandId, serviceNode.getCommandId())
                 .in(ClusterServiceCommandHostEntity::getCommandState, Arrays.asList(CommandState.WAIT, CommandState.RUNNING))

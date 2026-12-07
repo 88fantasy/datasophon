@@ -30,7 +30,6 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.datasophon.api.dag.model.NodeDefinition;
@@ -43,8 +42,6 @@ import com.datasophon.api.service.cmd.ClusterServiceCommandHostService;
 import com.datasophon.api.service.cmd.ClusterServiceCommandService;
 import com.datasophon.api.service.dag.DAGService;
 import com.datasophon.api.service.upgrade.ServiceUpgradeAttemptStore;
-import com.datasophon.api.service.upgrade.ServiceUpgradeAttemptStore.ExecutionLockBusyException;
-import com.datasophon.api.service.upgrade.ServiceUpgradeAttemptStore.ExecutionLockException;
 import com.datasophon.common.command.dag.DAGExecCommand;
 import com.datasophon.common.enums.CommandType;
 import com.datasophon.common.model.ServiceNode;
@@ -130,30 +127,6 @@ class DAGExecutorLifecycleRoutingTest {
                 .isEqualTo(NodeStatus.FAILED);
         org.assertj.core.api.Assertions.assertThat(repository.getNodeById("1").getStatus())
                 .isEqualTo(NodeStatus.CANCEL);
-    }
-
-    @Test
-    void executionLockFailureLeavesCommandLedgerForTheOwnerOrReconciliation() throws Exception {
-        for (RuntimeException failure : List.of(new ExecutionLockBusyException(),
-                new ServiceRoleExecutor.ServiceRoleExecException("角色操作中断", new ExecutionLockException("DS 实例执行锁已失效")))) {
-            ServiceNode upgrading = node("DS", "upgrading", CommandType.UPGRADE_SERVICE);
-            ServiceNode dependent = node("HIVE", "dependent", CommandType.START_SERVICE);
-            SimpleDAGRepository repository = repository(List.of(upgrading, dependent), List.of(new int[]{0, 1}));
-            ServiceLifecycleStrategy strategy = strategy("DS");
-            doThrow(failure).when(strategy).execute(any(ServiceNode.class));
-            ServiceRoleExecutor roleExecutor = mock(ServiceRoleExecutor.class);
-            ClusterServiceCommandHostCommandService hostCommands = mock(ClusterServiceCommandHostCommandService.class);
-            ClusterServiceCommandHostService commandHosts = mock(ClusterServiceCommandHostService.class);
-            ClusterServiceCommandService commands = mock(ClusterServiceCommandService.class);
-            DAGExecutor executor = new DAGExecutor(dagService(repository), hostCommands, commandHosts, commands,
-                    mock(ServiceHookDispatcher.class), List.of(strategy), roleExecutor,
-                    mock(ServiceUpgradeAttemptStore.class));
-
-            executor.execDAG(command());
-
-            verify(strategy).execute(any(ServiceNode.class));
-            verifyNoInteractions(hostCommands, commandHosts, commands, roleExecutor);
-        }
     }
 
     @Test

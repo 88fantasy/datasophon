@@ -802,6 +802,22 @@ public class ServiceUpgradeAdmissionServiceImpl implements ServiceUpgradeAdmissi
     }
 
     @Override
+    public boolean requiresLifecycleGuard(Integer serviceInstanceId) {
+        if (attempts.findActive(serviceInstanceId) != null) {
+            return true;
+        }
+        ClusterServiceInstanceEntity instance = serviceInstances.getById(serviceInstanceId);
+        if (instance == null) {
+            throw new BusinessException("服务实例不存在");
+        }
+        FrameServiceEntity definition = frameServices.getById(instance.getFrameServiceId());
+        if (definition == null) {
+            throw new BusinessException("服务实例绑定版本定义不存在");
+        }
+        return resolvePolicy(definition) != null;
+    }
+
+    @Override
     public List<ServiceRoleInfo> targetRolesForOperatorStop(ServiceUpgradeAttemptEntity attempt,
                                                             List<String> selectedRoleHosts) {
         List<ServiceRoleInfo> target = targetRoles(attempt);

@@ -68,6 +68,8 @@ class ServiceLifecycleUtilsDsMetadataTest {
 
         assertThat(command.getValue().getPackageName()).isEqualTo("apisix-3.8.0.tar.gz");
         assertThat(command.getValue().getDecompressPackageName()).isEqualTo("apisix-3.8.0");
+        assertThat(command.getValue().getCreateDecompressDir()).isTrue();
+        assertThat(command.getValue().getRunAs().getOwner()).isEqualTo("apisix:apisix");
     }
 
     private FrameServiceEntity definition(String version) {
@@ -75,6 +77,9 @@ class ServiceLifecycleUtilsDsMetadataTest {
                 .setServiceName("APISIX")
                 .setFrameCode("datacluster-physical")
                 .setServiceVersion(version)
+                .setServiceJson("""
+                        {"createDecompressDir":true,"roles":[{"name":"Apisix","runAs":{"user":"apisix","group":"apisix"}}]}
+                        """)
                 .setArch("{\"amd64\":{\"packageName\":\"apisix-" + version
                         + ".tar.gz\",\"decompressPackageName\":\"apisix-" + version + "\"}}");
     }

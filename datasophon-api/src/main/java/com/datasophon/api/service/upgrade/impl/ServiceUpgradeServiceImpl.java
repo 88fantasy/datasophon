@@ -202,6 +202,11 @@ public class ServiceUpgradeServiceImpl implements ServiceUpgradeService {
     }
 
     @Override
+    public boolean requiresLifecycleGuard(Integer serviceInstanceId) {
+        return admission.requiresLifecycleGuard(serviceInstanceId);
+    }
+
+    @Override
     public List<ServiceRoleInfo> targetRolesForOperatorStop(ServiceUpgradeAttemptEntity attempt,
                                                             List<String> selectedRoleHosts) {
         return admission.targetRolesForOperatorStop(attempt, selectedRoleHosts);

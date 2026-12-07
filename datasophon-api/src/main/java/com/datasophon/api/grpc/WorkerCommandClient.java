@@ -50,6 +50,7 @@ import java.util.concurrent.TimeUnit;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
 
@@ -75,6 +76,12 @@ public class WorkerCommandClient {
 
     private final WorkerRegistry workerRegistry;
     private final ObjectMapper objectMapper;
+    @Value("${datasophon.upgrade.install-timeout-seconds:900}")
+    private long upgradeInstallTimeoutSeconds = 900;
+    @Value("${datasophon.upgrade.migrate-schema-timeout-seconds:900}")
+    private long migrateSchemaTimeoutSeconds = 900;
+    @Value("${datasophon.upgrade.initialize-schema-timeout-seconds:900}")
+    private long initializeSchemaTimeoutSeconds = 900;
     private final ConcurrentHashMap<String, ManagedChannel> channelCache = new ConcurrentHashMap<>();
 
     public WorkerCommandClient(WorkerRegistry workerRegistry, ObjectMapper objectMapper) {
@@ -143,9 +150,9 @@ public class WorkerCommandClient {
                     .setConfigMapJson(configMapJson)
                     .build();
             return getStub(hostname)
-                    .withDeadlineAfter("DS".equalsIgnoreCase(cmd.getServiceName())
-                            && org.apache.commons.lang3.StringUtils.isNotBlank(cmd.getExpectedPackageSha256())
-                                    ? 900
+                    .withDeadlineAfter(org.apache.commons.lang3.StringUtils.isNotBlank(cmd.getExpectedPackageSha256())
+                            || org.apache.commons.lang3.StringUtils.isNotBlank(cmd.getUpgradeId())
+                                    ? upgradeInstallTimeoutSeconds
                                     : 180,
                             TimeUnit.SECONDS)
                     .installServiceRole(req);
@@ -206,8 +213,13 @@ public class WorkerCommandClient {
 
     /** 执行 DS schema/节点升级操作；RPC 失败必须由调用方作为结果不确定处理。 */
     public DsUpgradeReply executeDsUpgrade(String hostname, DsUpgradeRequest request, long deadlineSeconds) {
+        long timeout = switch (request.getOperation()) {
+            case MIGRATE_SCHEMA -> migrateSchemaTimeoutSeconds;
+            case INITIALIZE_SCHEMA -> initializeSchemaTimeoutSeconds;
+            default -> deadlineSeconds;
+        };
         return getStub(hostname)
-                .withDeadlineAfter(deadlineSeconds, TimeUnit.SECONDS)
+                .withDeadlineAfter(timeout, TimeUnit.SECONDS)
                 .executeDsUpgrade(request);
     }
 

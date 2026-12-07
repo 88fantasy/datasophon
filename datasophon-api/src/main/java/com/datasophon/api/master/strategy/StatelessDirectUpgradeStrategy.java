@@ -27,6 +27,7 @@ import static com.datasophon.common.enums.CommandType.UPGRADE_SERVICE;
 import com.datasophon.api.exceptions.BusinessException;
 import com.datasophon.api.master.transport.WorkerCallAdapter;
 import com.datasophon.api.service.ClusterServiceRoleGroupConfigService;
+import com.datasophon.api.service.upgrade.ServiceUpgradeAttemptStore.ExecutionLockLostException;
 import com.datasophon.api.service.upgrade.ServiceUpgradePhase;
 import com.datasophon.api.service.upgrade.ServiceUpgradeService;
 import com.datasophon.common.model.ServiceNode;
@@ -78,61 +79,75 @@ public class StatelessDirectUpgradeStrategy implements ServiceLifecycleStrategy 
 
     private void executeUpgrade(ServiceNode serviceNode) {
         ServiceUpgradeAttemptEntity attempt = upgradeService.beginDeployment(serviceNode.getCommandId());
-        upgradeService.assertExecutionLockHeld(attempt.getServiceInstanceId());
-        if (!"UPGRADE".equals(attempt.getOperationKind())
-                || !UpgradeMode.STATELESS_DIRECT.name().equals(attempt.getUpgradeMode())) {
-            throw new BusinessException("无状态升级策略收到不匹配的升级尝试状态");
-        }
+        boolean sideEffectStarted = false;
+        boolean completed = false;
+        try {
+            upgradeService.assertExecutionLockHeld(attempt.getServiceInstanceId());
+            if (!"UPGRADE".equals(attempt.getOperationKind())
+                    || !UpgradeMode.STATELESS_DIRECT.name().equals(attempt.getUpgradeMode())) {
+                throw new BusinessException("无状态升级策略收到不匹配的升级尝试状态");
+            }
 
-        List<ServiceRoleInfo> targetRoles = UpgradeStrategySupport.orderedRoles(serviceNode, false);
-        if (targetRoles.isEmpty()) {
-            throw new BusinessException("无状态升级节点没有目标角色");
-        }
-        upgradeService.assertTargetRolesMatch(attempt, targetRoles);
-        upgradeService.pinNodePlan(attempt);
+            List<ServiceRoleInfo> targetRoles = UpgradeStrategySupport.orderedRoles(serviceNode, false);
+            if (targetRoles.isEmpty()) {
+                throw new BusinessException("无状态升级节点没有目标角色");
+            }
+            upgradeService.assertTargetRolesMatch(attempt, targetRoles);
+            upgradeService.pinNodePlan(attempt);
 
-        String upgradeId = attempt.getUpgradeId();
-        String digest = attempt.getTargetPackageSha256();
-        for (ServiceRoleInfo role : targetRoles) {
-            role.setExpectedPackageSha256(digest);
-            role.setUpgradeId(upgradeId);
-        }
+            String upgradeId = attempt.getUpgradeId();
+            String digest = attempt.getTargetPackageSha256();
+            for (ServiceRoleInfo role : targetRoles) {
+                role.setExpectedPackageSha256(digest);
+                role.setUpgradeId(upgradeId);
+            }
 
-        UpgradeStrategySupport.preflightTargetRoles(
-                upgradeService, serviceRoleExecutor, roleGroupConfigService, attempt, serviceNode, targetRoles);
-        upgradeService.openCommandFence(attempt, serviceNode.getCommandId());
-        upgradeService.advance(upgradeId, ServiceUpgradePhase.PREPARED,
-                ServiceUpgradePhase.STOPPING_OLD_ROLES, "STOP_OLD_ROLES");
-        UpgradeStrategySupport.stopOldRoles(upgradeService, attempt);
+            UpgradeStrategySupport.preflightTargetRoles(
+                    upgradeService, serviceRoleExecutor, roleGroupConfigService, attempt, serviceNode, targetRoles);
+            upgradeService.openCommandFence(attempt, serviceNode.getCommandId());
+            upgradeService.advance(upgradeId, ServiceUpgradePhase.PREPARED,
+                    ServiceUpgradePhase.STOPPING_OLD_ROLES, "STOP_OLD_ROLES");
+            sideEffectStarted = true;
+            UpgradeStrategySupport.stopOldRoles(upgradeService, attempt);
 
-        upgradeService.advance(upgradeId, ServiceUpgradePhase.STOPPING_OLD_ROLES,
-                ServiceUpgradePhase.PREPARING_NODES, "PREPARE_NODES");
-        UpgradeStrategySupport.prepareUpgradeNodes(upgradeService, workerCalls, attempt, targetRoles);
-        upgradeService.finish(upgradeId, ServiceUpgradePhase.PREPARING_NODES,
-                ServiceUpgradePhase.INSTALLING_TARGET, "PREPARE_NODES", "NODE_PREPARED");
+            upgradeService.advance(upgradeId, ServiceUpgradePhase.STOPPING_OLD_ROLES,
+                    ServiceUpgradePhase.PREPARING_NODES, "PREPARE_NODES");
+            UpgradeStrategySupport.prepareUpgradeNodes(upgradeService, workerCalls, attempt, targetRoles);
+            upgradeService.finish(upgradeId, ServiceUpgradePhase.PREPARING_NODES,
+                    ServiceUpgradePhase.INSTALLING_TARGET, "PREPARE_NODES", "NODE_PREPARED");
 
-        UpgradeStrategySupport.installTargetRoles(
-                upgradeService, serviceRoleExecutor, roleGroupConfigService, attempt, serviceNode, targetRoles);
-        upgradeService.finish(upgradeId, ServiceUpgradePhase.INSTALLING_TARGET,
-                ServiceUpgradePhase.CONFIGURING_TARGET, "INSTALL_TARGET", "SUCCEEDED");
+            UpgradeStrategySupport.installTargetRoles(
+                    upgradeService, serviceRoleExecutor, roleGroupConfigService, attempt, serviceNode, targetRoles);
+            upgradeService.finish(upgradeId, ServiceUpgradePhase.INSTALLING_TARGET,
+                    ServiceUpgradePhase.CONFIGURING_TARGET, "INSTALL_TARGET", "SUCCEEDED");
 
-        UpgradeStrategySupport.configureTargetRoles(
-                upgradeService, serviceRoleExecutor, roleGroupConfigService, attempt, serviceNode, targetRoles);
-        upgradeService.finish(upgradeId, ServiceUpgradePhase.CONFIGURING_TARGET,
-                ServiceUpgradePhase.STARTING_TARGET, "CONFIGURE_TARGET", "SUCCEEDED");
+            UpgradeStrategySupport.configureTargetRoles(
+                    upgradeService, serviceRoleExecutor, roleGroupConfigService, attempt, serviceNode, targetRoles);
+            upgradeService.finish(upgradeId, ServiceUpgradePhase.CONFIGURING_TARGET,
+                    ServiceUpgradePhase.STARTING_TARGET, "CONFIGURE_TARGET", "SUCCEEDED");
 
-        UpgradeStrategySupport.startTargetRoles(
-                upgradeService, serviceRoleExecutor, roleGroupConfigService, attempt, targetRoles);
-        UpgradeStrategySupport.persistTargetRoleMetadata(upgradeService, attempt, serviceNode, targetRoles);
+            UpgradeStrategySupport.startTargetRoles(
+                    upgradeService, serviceRoleExecutor, roleGroupConfigService, attempt, targetRoles);
+            UpgradeStrategySupport.persistTargetRoleMetadata(upgradeService, attempt, serviceNode, targetRoles);
 
-        ServiceUpgradePolicy policy = upgradeService.resolveTargetPolicy(attempt);
-        boolean requiresAcceptance = policy == null || policy.isRequiresAcceptance();
-        if (requiresAcceptance) {
-            upgradeService.finish(upgradeId, ServiceUpgradePhase.STARTING_TARGET,
-                    ServiceUpgradePhase.AWAITING_ACCEPTANCE, "START_TARGET", "AWAITING_ACCEPTANCE");
-        } else {
-            upgradeService.finalizeAutoAcceptance(upgradeId,
-                    StringUtils.defaultIfBlank(attempt.getPreparedBy(), "SYSTEM"));
+            ServiceUpgradePolicy policy = upgradeService.resolveTargetPolicy(attempt);
+            boolean requiresAcceptance = policy == null || policy.isRequiresAcceptance();
+            if (requiresAcceptance) {
+                upgradeService.finish(upgradeId, ServiceUpgradePhase.STARTING_TARGET,
+                        ServiceUpgradePhase.AWAITING_ACCEPTANCE, "START_TARGET", "AWAITING_ACCEPTANCE");
+            } else {
+                upgradeService.finalizeAutoAcceptance(upgradeId,
+                        StringUtils.defaultIfBlank(attempt.getPreparedBy(), "SYSTEM"));
+            }
+            completed = true;
+            UpgradeStrategySupport.completeTargetHostCommands(targetRoles);
+        } catch (ExecutionLockLostException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            if (!completed) {
+                UpgradeStrategySupport.stopUnfinishedAttempt(upgradeService, attempt, sideEffectStarted, e);
+            }
+            throw e;
         }
     }
 }

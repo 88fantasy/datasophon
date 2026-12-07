@@ -79,6 +79,8 @@ public interface ServiceUpgradeAdmissionService {
 
     ServiceUpgradeAttemptEntity operatorStopAttempt(Integer serviceInstanceId, String commandId);
 
+    boolean requiresLifecycleGuard(Integer serviceInstanceId);
+
     List<ServiceRoleInfo> targetRolesForOperatorStop(ServiceUpgradeAttemptEntity attempt,
                                                      List<String> selectedRoleHosts);
 

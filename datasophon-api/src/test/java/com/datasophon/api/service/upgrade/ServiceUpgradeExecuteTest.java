@@ -130,6 +130,24 @@ class ServiceUpgradeExecuteTest {
     private static final String OTHER_SHA = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
     @Test
+    void ordinaryLifecycleGuardFollowsTheActiveAttemptAndTheBoundDefinitionPolicy() {
+        when(attempts.findActive(17)).thenReturn(new ServiceUpgradeAttemptEntity());
+        assertThat(admission.requiresLifecycleGuard(17)).isTrue();
+        verifyNoInteractions(serviceInstances, frameServices);
+        when(attempts.findActive(17)).thenReturn(null);
+        ClusterServiceInstanceEntity instance = new ClusterServiceInstanceEntity();
+        instance.setFrameServiceId(23);
+        when(serviceInstances.getById(17)).thenReturn(instance);
+        FrameServiceEntity definition = new FrameServiceEntity();
+        definition.setServiceVersion("3.8.4");
+        definition.setServiceJson("{\"name\":\"ZOOKEEPER\",\"version\":\"3.8.4\",\"upgradePolicy\":{\"mode\":\"STATELESS_DIRECT\"}}");
+        when(frameServices.getById(23)).thenReturn(definition);
+        assertThat(admission.requiresLifecycleGuard(17)).isTrue();
+        definition.setServiceJson("{\"name\":\"ZOOKEEPER\",\"version\":\"3.8.4\"}");
+        assertThat(admission.requiresLifecycleGuard(17)).isFalse();
+    }
+
+    @Test
     void missingTopologyRollsBackCommandAndAttemptBindingWithoutDispatchingDag() {
         var cluster = new ClusterInfoEntity();
         cluster.setId(5);

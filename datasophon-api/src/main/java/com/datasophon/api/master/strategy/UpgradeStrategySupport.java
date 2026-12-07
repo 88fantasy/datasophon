@@ -33,13 +33,18 @@ import com.datasophon.api.master.transport.WorkerCallAdapter;
 import com.datasophon.api.service.ClusterServiceRoleGroupConfigService;
 import com.datasophon.api.service.upgrade.ServiceRoleStopHelper;
 import com.datasophon.api.service.upgrade.ServiceUpgradeAttemptStore;
+import com.datasophon.api.service.upgrade.ServiceUpgradeAttemptStore.ExecutionLockLostException;
+import com.datasophon.api.service.upgrade.ServiceUpgradePhase;
 import com.datasophon.api.service.upgrade.ServiceUpgradeService;
+import com.datasophon.api.service.upgrade.UpgradeJson;
 import com.datasophon.api.utils.ServiceCommandUtils;
 import com.datasophon.common.cache.CacheUtils;
 import com.datasophon.common.enums.CommandType;
 import com.datasophon.common.enums.ServiceRoleType;
 import com.datasophon.common.model.ServiceNode;
 import com.datasophon.common.model.ServiceRoleInfo;
+import com.datasophon.common.model.upgrade.RoleSnapshotPayload;
+import com.datasophon.common.model.upgrade.RoleSnapshotPayload.RoleSnapshotItem;
 import com.datasophon.common.utils.ExecResult;
 import com.datasophon.dao.entity.ClusterServiceRoleGroupConfig;
 import com.datasophon.dao.entity.ServiceUpgradeAttemptEntity;
@@ -49,11 +54,15 @@ import com.datasophon.grpc.api.DsUpgradeReply;
 import com.datasophon.grpc.api.DsUpgradeRequest;
 import com.datasophon.grpc.api.DsUpgradeResult;
 
+import org.apache.commons.lang3.exception.ExceptionUtils;
+
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.Callable;
+
+import io.grpc.Status;
 
 /**
  * Shared role execution, node preparation, stop verification, and metadata persistence helpers
@@ -147,7 +156,7 @@ final class UpgradeStrategySupport {
         for (ServiceRoleInfo role : roles) {
             role.setCommandType(node.getCommandType());
             prepareTargetRoleInfoGuarded(upgradeService, serviceRoleExecutor, roleGroupConfigService, attempt, role,
-                    "INSTALL_TARGET_ROLE");
+                    "INSTALL_TARGET_ROLE", true);
             executeRoleAction(upgradeService, attempt, role, "INSTALL_TARGET_ROLE",
                     () -> new ServiceUpgradeHandler().handlerRequest(role));
         }
@@ -162,7 +171,7 @@ final class UpgradeStrategySupport {
         for (ServiceRoleInfo role : roles) {
             role.setCommandType(node.getCommandType());
             prepareTargetRoleInfoGuarded(upgradeService, serviceRoleExecutor, roleGroupConfigService, attempt, role,
-                    "CONFIGURE_TARGET_ROLE");
+                    "CONFIGURE_TARGET_ROLE", true);
             executeRoleAction(upgradeService, attempt, role, "CONFIGURE_TARGET_ROLE",
                     () -> new ServiceConfigureHandler().handlerRequest(role));
         }
@@ -178,7 +187,7 @@ final class UpgradeStrategySupport {
             role.setUpgradeId("UPGRADE".equals(attempt.getOperationKind()) ? attempt.getUpgradeId() : null);
             role.setExpectedPackageSha256(attempt.getTargetPackageSha256());
             prepareTargetRoleInfoGuarded(upgradeService, serviceRoleExecutor, roleGroupConfigService, attempt, role,
-                    "START_TARGET_ROLE");
+                    "START_TARGET_ROLE", true);
             executeRoleAction(upgradeService, attempt, role, "START_TARGET_ROLE", () -> {
                 ExecResult started = new ServiceStartHandler().handlerRequest(role);
                 return started == null || !started.isSuccess()
@@ -199,6 +208,8 @@ final class UpgradeStrategySupport {
             boolean createsRoleRow;
             try {
                 createsRoleRow = upgradeService.beginTargetRoleMetadataSave(attempt, role);
+            } catch (ExecutionLockLostException e) {
+                throw e;
             } catch (RuntimeException e) {
                 upgradeService.stopWithFailure(upgradeId, true, "TARGET_ROLE_METADATA_CREATE", "INDETERMINATE");
                 throw e;
@@ -206,6 +217,8 @@ final class UpgradeStrategySupport {
             upgradeService.assertExecutionLockHeld(attempt.getServiceInstanceId());
             try {
                 ServiceCommandUtils.saveServiceInstallInfo(role);
+            } catch (ExecutionLockLostException e) {
+                throw e;
             } catch (RuntimeException e) {
                 if (createsRoleRow) {
                     upgradeService.markTargetRoleMetadataSaveUnknown(attempt, role);
@@ -222,6 +235,11 @@ final class UpgradeStrategySupport {
             ServiceCommandUtils.updateServiceRoleState(role.getCommandType(), role.getName(), role.getHostname(),
                     role.getClusterId(), ServiceRoleState.RUNNING);
             upgradeService.assertExecutionLockHeld(attempt.getServiceInstanceId());
+        }
+    }
+
+    static void completeTargetHostCommands(List<ServiceRoleInfo> targetRoles) {
+        for (ServiceRoleInfo role : targetRoles) {
             ServiceCommandUtils.handleCommandResult(role.getHostCommandId(), true, "success");
         }
     }
@@ -231,9 +249,27 @@ final class UpgradeStrategySupport {
                                       ClusterServiceRoleGroupConfigService roleGroupConfigService,
                                       ServiceUpgradeAttemptEntity attempt,
                                       ServiceRoleInfo role) {
-        upgradeService.restoreTargetRoleGroupCache(attempt);
-        serviceRoleExecutor.prepareRoleInfo(role);
-        Integer roleGroupId = (Integer) CacheUtils.get("UseRoleGroup_" + attempt.getServiceInstanceId());
+        serviceRoleExecutor.prepareRoleInfoWithoutConfig(role);
+        RoleSnapshotPayload snapshot = UpgradeJson.fromJson(attempt.getRoleSnapshotJson(), RoleSnapshotPayload.class);
+        Integer roleGroupId = null;
+        if (snapshot != null) {
+            List<RoleSnapshotItem> items = new ArrayList<>();
+            if (snapshot.target() != null) {
+                items.addAll(snapshot.target());
+            }
+            if (snapshot.source() != null) {
+                items.addAll(snapshot.source());
+            }
+            roleGroupId = items.stream()
+                    .filter(item -> Objects.equals(role.getName(), item.roleName())
+                            && Objects.equals(role.getHostname(), item.hostname()))
+                    .map(RoleSnapshotItem::roleGroupId)
+                    .filter(Objects::nonNull).findFirst().orElse(null);
+        }
+        if (roleGroupId == null) {
+            upgradeService.restoreTargetRoleGroupCache(attempt);
+            roleGroupId = (Integer) CacheUtils.get("UseRoleGroup_" + attempt.getServiceInstanceId());
+        }
         ClusterServiceRoleGroupConfig savedConfig = roleGroupId == null
                 ? null
                 : roleGroupConfigService.getConfigByRoleGroupId(roleGroupId);
@@ -270,7 +306,7 @@ final class UpgradeStrategySupport {
                                                      ClusterServiceRoleGroupConfigService roleGroupConfigService,
                                                      ServiceUpgradeAttemptEntity attempt,
                                                      ServiceRoleInfo role,
-                                                     String operation) {
+                                                     String operation, boolean indeterminateOnFail) {
         try {
             prepareTargetRoleInfo(upgradeService, serviceRoleExecutor, roleGroupConfigService, attempt, role);
         } catch (ServiceUpgradeAttemptStore.ExecutionLockException e) {
@@ -278,7 +314,7 @@ final class UpgradeStrategySupport {
         } catch (RuntimeException e) {
             upgradeService.recordOperation(attempt.getUpgradeId(), operation, role.getHostname(), role.getName(),
                     "FAILED", null);
-            upgradeService.stopWithFailure(attempt.getUpgradeId(), false, operation, e.getMessage());
+            upgradeService.stopWithFailure(attempt.getUpgradeId(), indeterminateOnFail, operation, e.getMessage());
             throw new BusinessException("目标角色配置准备失败，阻断后续阶段：" + role.getName() + "，" + e.getMessage());
         }
     }
@@ -299,7 +335,14 @@ final class UpgradeStrategySupport {
         DsUpgradeReply reply;
         try {
             reply = workerCalls.executeDsUpgrade(hostname, request, deadlineSeconds);
+        } catch (ExecutionLockLostException e) {
+            throw e;
         } catch (RuntimeException e) {
+            if (Status.fromThrowable(e).getCode() == Status.Code.UNIMPLEMENTED) {
+                upgradeService.recordOperation(attempt.getUpgradeId(), op, hostname, null, "REJECTED_UNTOUCHED", null);
+                upgradeService.stopWithFailure(attempt.getUpgradeId(), false, op, "UNIMPLEMENTED");
+                throw new BusinessException(op + " 被明确拒绝：Worker 不支持升级协议，请先升级 Worker");
+            }
             upgradeService.recordOperation(attempt.getUpgradeId(), op, hostname, null, "INDETERMINATE", null);
             upgradeService.stopWithFailure(attempt.getUpgradeId(), true, op, "INDETERMINATE");
             throw new BusinessException(op + " RPC 结果不确定，阻断后续阶段");
@@ -371,6 +414,29 @@ final class UpgradeStrategySupport {
                     "INDETERMINATE", null);
             upgradeService.stopWithFailure(attempt.getUpgradeId(), true, operation, "INDETERMINATE");
             throw new BusinessException("目标角色操作 RPC 结果不确定，阻断后续阶段：" + role.getName());
+        }
+    }
+
+    static void stopUnfinishedAttempt(ServiceUpgradeService upgradeService, ServiceUpgradeAttemptEntity attempt,
+                                      boolean sideEffectStarted, RuntimeException failure) {
+        if (ExceptionUtils.indexOfType(failure,
+                ExecutionLockLostException.class) >= 0) {
+            return;
+        }
+        try {
+            ServiceUpgradeAttemptEntity current = upgradeService.findByCommandId(attempt.getCommandId());
+            if (current == null || current.getPhase() == null) {
+                return;
+            }
+            ServiceUpgradePhase phase = ServiceUpgradePhase.valueOf(current.getPhase());
+            if (!phase.isTerminal() && phase != ServiceUpgradePhase.FAILED && phase != ServiceUpgradePhase.INDETERMINATE) {
+                upgradeService.stopWithFailure(attempt.getUpgradeId(), sideEffectStarted, "DEPLOYMENT", failure.getMessage());
+            }
+        } catch (ExecutionLockLostException lost) {
+            lost.addSuppressed(failure);
+            throw lost;
+        } catch (RuntimeException cleanup) {
+            failure.addSuppressed(cleanup);
         }
     }
 }

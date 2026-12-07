@@ -128,6 +128,7 @@ class DsUpgradeInstallLifecycleTest {
         doNothing().when(upgrades).assertCommandAllowed(any(), any(), any());
         doNothing().when(upgrades).assertTargetRolesMatch(eq(attempt), any());
         doNothing().when(upgrades).pinNodePlan(attempt);
+        doNothing().when(upgrades).restoreTargetRoleGroupCache(attempt);
         doNothing().when(upgrades).openCommandFence(attempt, COMMAND_ID);
         doReturn(FINGERPRINT).when(upgrades).inspectInstallDatabase(eq(attempt), any(), eq(COMMAND_ID));
         doReturn(java.util.Map.of()).when(upgrades).targetConfigFileMap(eq(attempt), nullable(ClusterServiceRoleGroupConfig.class));
@@ -194,6 +195,7 @@ class DsUpgradeInstallLifecycleTest {
         doNothing().when(upgrades).assertCommandAllowed(any(), any(), any());
         doNothing().when(upgrades).assertTargetRolesMatch(eq(attempt), any());
         doNothing().when(upgrades).pinNodePlan(attempt);
+        doNothing().when(upgrades).restoreTargetRoleGroupCache(attempt);
         doNothing().when(upgrades).openCommandFence(attempt, COMMAND_ID);
         doReturn(FINGERPRINT).when(upgrades).inspectInstallDatabase(eq(attempt), any(), eq(COMMAND_ID));
         doReturn(java.util.Map.of()).when(upgrades).targetConfigFileMap(eq(attempt), nullable(ClusterServiceRoleGroupConfig.class));
@@ -293,18 +295,20 @@ class DsUpgradeInstallLifecycleTest {
         private final WorkerCallAdapter workerCalls = mock(WorkerCallAdapter.class);
         private final FrameServiceService frameServices = mock(FrameServiceService.class);
         private final ClusterHostService hosts = mock(ClusterHostService.class);
+        private final ServiceMigrationAdapter migrationAdapter = mock(ServiceMigrationAdapter.class);
         private final ServiceUpgradeAdmissionService admission = new ServiceUpgradeAdmissionServiceImpl(
                 attempts, mock(ClusterInfoService.class), mock(ClusterServiceInstanceService.class),
                 mock(ClusterServiceRoleInstanceService.class), mock(ClusterServiceInstanceRoleGroupService.class),
                 mock(ClusterServiceRoleGroupConfigService.class), frameServices, mock(FrameServiceRoleService.class),
                 hosts, mock(ClusterServiceCommandService.class), mock(ClusterServiceCommandHostService.class),
                 mock(ClusterServiceCommandHostCommandService.class), mock(DAGService.class),
-                null, null, workerCalls, List.of());
+                null, null, workerCalls, List.of(migrationAdapter));
         private final ServiceUpgradeServiceImpl service = new ServiceUpgradeServiceImpl(attempts, admission,
                 mock(ServiceUpgradeRecoveryService.class), mock(ClusterServiceRoleInstanceService.class),
                 mock(ClusterServiceRoleInstanceWebuisService.class));
 
         private Fixture() {
+            when(migrationAdapter.supports("DS")).thenReturn(true);
             when(attempts.withExecutionLock(eq(SERVICE_INSTANCE_ID), any()))
                     .thenAnswer(invocation -> invocation.getArgument(1, Supplier.class).get());
             FrameServiceEntity target = new FrameServiceEntity()

@@ -67,10 +67,15 @@ class DsServiceLifecycleStrategyTest {
     private static final String FINGERPRINT = "b".repeat(64);
 
     @Test
-    void supportsOnlyFrozenDsLifecycleCommands() {
+    void supportsBoundDeploymentsAndServicesWithUpgradeLifecycleProtection() {
+        ServiceUpgradeService upgrades = mock(ServiceUpgradeService.class);
         StatefulFullStopUpgradeStrategy strategy = new StatefulFullStopUpgradeStrategy(
-                mock(ServiceUpgradeService.class), mock(WorkerCallAdapter.class), mock(ServiceRoleExecutor.class),
+                upgrades, mock(WorkerCallAdapter.class), mock(ServiceRoleExecutor.class),
                 mock(ClusterServiceRoleGroupConfigService.class));
+        when(upgrades.requiresLifecycleGuard(17)).thenReturn(true);
+        ServiceUpgradeAttemptEntity attempt = new ServiceUpgradeAttemptEntity();
+        attempt.setUpgradeMode("STATEFUL_FULL_STOP");
+        when(upgrades.findByCommandId(null)).thenReturn(attempt);
         for (CommandType type : List.of(CommandType.INSTALL_SERVICE, CommandType.UPGRADE_SERVICE,
                 CommandType.START_SERVICE, CommandType.STOP_SERVICE, CommandType.RESTART_SERVICE,
                 CommandType.START_WITH_CONFIG, CommandType.RESTART_WITH_CONFIG)) {
@@ -80,7 +85,10 @@ class DsServiceLifecycleStrategyTest {
         org.assertj.core.api.Assertions.assertThat(strategy.supports(node("DS", CommandType.CHECK_STATUS,
                 role("new-master", "MasterServer", CommandType.CHECK_STATUS)))).isFalse();
         org.assertj.core.api.Assertions.assertThat(strategy.supports(node("HIVE", CommandType.START_SERVICE,
-                role("hive-master", "MasterServer", CommandType.START_SERVICE)))).isFalse();
+                role("hive-master", "MasterServer", CommandType.START_SERVICE)))).isTrue();
+        when(upgrades.requiresLifecycleGuard(17)).thenReturn(false);
+        org.assertj.core.api.Assertions.assertThat(strategy.supports(node("DS", CommandType.START_SERVICE,
+                role("master", "MasterServer", CommandType.START_SERVICE)))).isFalse();
     }
 
     @Test
@@ -169,7 +177,7 @@ class DsServiceLifecycleStrategyTest {
         verify(workerCalls).executeDsUpgrade("old-master", migration, 900);
         verify(upgrades, never()).nodeRequest(eq(attempt), eq(DsUpgradeOperation.INITIALIZE_SCHEMA), any());
         // 仅停旧角色前的配置预检；迁移失败后未进入安装阶段
-        verify(roleExecutor, times(1)).prepareRoleInfo(any());
+        verify(roleExecutor, times(1)).prepareRoleInfoWithoutConfig(any());
         verify(workerCalls, never()).executeDsUpgrade(eq("new-master"), any(DsUpgradeRequest.class), anyLong());
     }
 
@@ -231,12 +239,86 @@ class DsServiceLifecycleStrategyTest {
         node.setCommandId("reserved-stop");
         when(upgrades.operatorStopAttempt(17, "reserved-stop")).thenReturn(new ServiceUpgradeAttemptEntity());
 
-        strategy.execute(node);
+        try (var commandUtils = mockStatic(ServiceCommandUtils.class)) {
+            strategy.execute(node);
+        }
 
         org.assertj.core.api.Assertions.assertThat(role.getUpgradeId()).isEqualTo(UPGRADE_ID);
         org.assertj.core.api.Assertions.assertThat(role.getExpectedPackageSha256()).isEqualTo(PACKAGE_SHA);
-        verify(roleExecutor).execute(eq(node), any(Runnable.class));
+        verify(roleExecutor).execute(eq(node), any(Runnable.class), eq(true));
         verify(upgrades).finishOperatorStop(17, "reserved-stop");
+    }
+
+    @Test
+    void operatorStopOpensFenceAndClosesAttemptBeforeHostCommandSuccess() throws Exception {
+        assertOperatorStopOrder(true);
+    }
+
+    @Test
+    void failedOperatorStopWritesAttemptBeforeDagCanFailTheCommand() throws Exception {
+        assertOperatorStopOrder(false);
+    }
+
+    private static void assertOperatorStopOrder(boolean success) throws Exception {
+        ServiceUpgradeService upgrades = mock(ServiceUpgradeService.class);
+        runInMockedInstanceLock(upgrades);
+        ServiceRoleExecutor executor = org.mockito.Mockito.spy(new ServiceRoleExecutor(
+                mock(com.datasophon.api.service.cmd.ClusterServiceCommandHostCommandService.class),
+                mock(com.datasophon.api.service.ClusterServiceRoleInstanceService.class),
+                mock(ClusterServiceRoleGroupConfigService.class)));
+        org.mockito.Mockito.doNothing().when(executor).prepareRoleInfo(any());
+        StatefulFullStopUpgradeStrategy strategy = new StatefulFullStopUpgradeStrategy(upgrades,
+                mock(WorkerCallAdapter.class), executor, mock(ClusterServiceRoleGroupConfigService.class));
+        ServiceRoleInfo role = role("master", "MasterServer", CommandType.STOP_SERVICE);
+        role.setRoleType(com.datasophon.common.enums.ServiceRoleType.MASTER);
+        role.setHostCommandId("stop-host-command");
+        role.setUpgradeId(UPGRADE_ID);
+        ServiceNode node = node("DS", CommandType.STOP_SERVICE, role);
+        node.setCommandId("reserved-stop");
+        ServiceUpgradeAttemptEntity attempt = new ServiceUpgradeAttemptEntity();
+        attempt.setUpgradeId(UPGRADE_ID);
+        attempt.setCommandId("original-upgrade");
+        attempt.setPhase(ServiceUpgradePhase.STOPPING_OPERATOR.name());
+        when(upgrades.findByCommandId("original-upgrade")).thenReturn(attempt);
+        when(upgrades.operatorStopAttempt(17, "reserved-stop")).thenReturn(attempt);
+        java.util.concurrent.atomic.AtomicBoolean fenceReady = new java.util.concurrent.atomic.AtomicBoolean();
+        java.util.concurrent.atomic.AtomicBoolean closed = new java.util.concurrent.atomic.AtomicBoolean();
+        doAnswer(inv -> {
+            fenceReady.set(true);
+            return null;
+        }).when(upgrades).openCommandFence(attempt, "reserved-stop");
+        doAnswer(inv -> {
+            closed.set(true);
+            return null;
+        }).when(upgrades).finishOperatorStop(17, "reserved-stop");
+        doAnswer(inv -> {
+            closed.set(true);
+            return null;
+        }).when(upgrades)
+                .stopWithFailure(eq(UPGRADE_ID), eq(true), eq("DEPLOYMENT"), anyString());
+        try (
+                var lifecycle = mockStatic(ServiceLifecycleUtils.class);
+                var commandUtils = mockStatic(ServiceCommandUtils.class)) {
+            lifecycle.when(() -> ServiceLifecycleUtils.stopService(role)).thenAnswer(inv -> {
+                org.assertj.core.api.Assertions.assertThat(fenceReady).as("停止角色前必须完成围栏握手").isTrue();
+                return success ? ExecResult.success("DS_STOP_VERIFIED") : ExecResult.error("stop outcome unknown");
+            });
+            commandUtils.when(() -> ServiceCommandUtils.handleCommandResult("stop-host-command", true, "success"))
+                    .thenAnswer(inv -> {
+                        org.assertj.core.api.Assertions.assertThat(closed).as("停止台账必须先于主机命令完成").isTrue();
+                        return null;
+                    });
+            if (success) {
+                strategy.execute(node);
+                commandUtils.verify(() -> ServiceCommandUtils.handleCommandResult("stop-host-command", true, "success"));
+            } else {
+                assertThatThrownBy(() -> strategy.execute(node)).isInstanceOf(BusinessException.class)
+                        .hasMessageContaining("待验收停止失败");
+                org.assertj.core.api.Assertions.assertThat(closed).isTrue();
+                commandUtils.verify(() -> ServiceCommandUtils.handleCommandResult(any(), any(), anyString()), never());
+                verify(upgrades, never()).finishOperatorStop(anyInt(), anyString());
+            }
+        }
     }
 
     private static ServiceNode node(String serviceName, CommandType commandType, ServiceRoleInfo role) {
@@ -245,6 +327,41 @@ class DsServiceLifecycleStrategyTest {
         node.setCommandType(commandType);
         node.setMasterRoles(List.of(role));
         return node;
+    }
+
+    @Test
+    void targetConfigPreflightUsesEachPinnedRoleGroupWithoutGeneratingOldConfig() {
+        ServiceUpgradeService upgrades = mock(ServiceUpgradeService.class);
+        runInMockedInstanceLock(upgrades);
+        ServiceRoleExecutor executor = mock(ServiceRoleExecutor.class);
+        ClusterServiceRoleGroupConfigService configs = mock(ClusterServiceRoleGroupConfigService.class);
+        ServiceUpgradeAttemptEntity attempt = new ServiceUpgradeAttemptEntity();
+        attempt.setUpgradeId(UPGRADE_ID);
+        attempt.setServiceInstanceId(17);
+        attempt.setServiceName("GENERIC");
+        attempt.setOperationKind("UPGRADE");
+        attempt.setRoleSnapshotJson("""
+                {"source":[{"roleGroupId":11,"roleName":"MasterServer","hostname":"master"},
+                           {"roleGroupId":12,"roleName":"WorkerServer","hostname":"worker"}],"target":[]}
+                """);
+        com.datasophon.dao.entity.ClusterServiceRoleGroupConfig masterConfig = new com.datasophon.dao.entity.ClusterServiceRoleGroupConfig();
+        com.datasophon.dao.entity.ClusterServiceRoleGroupConfig workerConfig = new com.datasophon.dao.entity.ClusterServiceRoleGroupConfig();
+        masterConfig.setRoleGroupId(11);
+        workerConfig.setRoleGroupId(12);
+        when(configs.getConfigByRoleGroupId(11)).thenReturn(masterConfig);
+        when(configs.getConfigByRoleGroupId(12)).thenReturn(workerConfig);
+        when(upgrades.beginDeployment("groups")).thenReturn(attempt);
+        doThrow(new BusinessException("围栏检查终止测试")).when(upgrades).openCommandFence(attempt, "groups");
+        ServiceNode node = node("GENERIC", CommandType.UPGRADE_SERVICE, role("master", "MasterServer", CommandType.UPGRADE_SERVICE));
+        node.setWorkerRoles(List.of(role("worker", "WorkerServer", CommandType.UPGRADE_SERVICE)));
+        node.setCommandId("groups");
+        StatefulFullStopUpgradeStrategy strategy = new StatefulFullStopUpgradeStrategy(upgrades,
+                mock(WorkerCallAdapter.class), executor, configs);
+        assertThatThrownBy(() -> strategy.execute(node)).hasMessageContaining("围栏检查");
+        verify(upgrades).targetConfigFileMap(attempt, masterConfig);
+        verify(upgrades).targetConfigFileMap(attempt, workerConfig);
+        verify(executor, never()).prepareRoleInfo(any());
+        verify(upgrades, never()).sourceRoles(any());
     }
 
     private static ServiceRoleInfo role(String hostname, String name, CommandType commandType) {
@@ -283,12 +400,14 @@ class DsServiceLifecycleStrategyTest {
         assertThatThrownBy(() -> strategy.execute(node)).hasMessageContaining("不支持撤销协议");
         verify(upgrades, never()).verifySourceBeforeMutation(any());
         verify(upgrades, never()).advance(anyString(), any(), any(), anyString());
-        verify(executor).prepareRoleInfo(role);
+        verify(executor).prepareRoleInfoWithoutConfig(role);
         org.mockito.Mockito.verifyNoMoreInteractions(executor);
         org.mockito.Mockito.verifyNoInteractions(worker);
     }
 
     static void runInMockedInstanceLock(ServiceUpgradeService upgrades) {
+        when(upgrades.resolveMigrationAdapter(eq("DS"), any())).thenReturn(
+                mock(com.datasophon.api.service.upgrade.ServiceMigrationAdapter.class));
         org.mockito.Mockito.doReturn("b".repeat(64)).when(upgrades).inspectInstallDatabase(
                 any(ServiceUpgradeAttemptEntity.class), any(ServiceRoleInfo.class), anyString());
         org.mockito.Mockito.doNothing().when(upgrades).openCommandFence(

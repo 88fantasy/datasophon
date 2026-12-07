@@ -32,6 +32,7 @@ import com.datasophon.common.command.GenerateServiceConfigCommand;
 import com.datasophon.common.model.ArchInfo;
 import com.datasophon.common.model.Generators;
 import com.datasophon.common.model.ServiceConfig;
+import com.datasophon.common.model.ServiceInfo;
 import com.datasophon.common.model.ServiceRoleInfo;
 import com.datasophon.common.utils.ExecResult;
 import com.datasophon.dao.entity.ClusterHostDO;
@@ -49,6 +50,8 @@ import java.util.Map;
 
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Component;
+
+import com.alibaba.fastjson2.JSON;
 
 /**
  * Constructor-injected dispatcher for pushing single-role configuration files using the
@@ -107,6 +110,16 @@ public class ServiceRoleConfigDispatcher {
         command.setServiceRoleName(roleInstanceEntity.getServiceRoleName());
         command.setPackageName(arch.getPackageName());
         command.setDecompressPackageName(arch.getDecompressPackageName());
+        ServiceInfo serviceInfo = JSON.parseObject(frameServiceEntity.getServiceJson(), ServiceInfo.class);
+        if (serviceInfo == null) {
+            throw new BusinessException("服务版本定义缺少元数据，拒绝下发配置");
+        }
+        command.setCreateDecompressDir(serviceInfo.getCreateDecompressDir());
+        if (serviceInfo.getRoles() != null) {
+            serviceInfo.getRoles().stream()
+                    .filter(role -> roleInstanceEntity.getServiceRoleName().equals(role.getName()))
+                    .findFirst().ifPresent(role -> command.setRunAs(role.getRunAs()));
+        }
         command.setCofigFileMap(copyConfigFileMap(configFileMap));
         return workerCallAdapter.configureServiceRole(roleInstanceEntity.getHostname(), command);
     }

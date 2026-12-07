@@ -93,6 +93,11 @@ public class ServiceRoleExecutor {
     }
 
     public void execute(ServiceNode serviceNode, Runnable executionCheck) {
+        execute(serviceNode, executionCheck, false);
+    }
+
+    /** 升级状态机收口前保留主机命令为在途状态，由调用方完成成功通知或交给 DAG 失败回调。 */
+    public void execute(ServiceNode serviceNode, Runnable executionCheck, boolean deferCommandResults) {
         List<Pair<String, List<ServiceRoleInfo>>> tasks = new ArrayList<>();
         if (STOP_SERVICE.equals(serviceNode.getCommandType())) {
             tasks.add(new Pair<>("worker", serviceNode.getWorkerRoles()));
@@ -115,17 +120,22 @@ public class ServiceRoleExecutor {
                         serviceNode.getCommandType().getCommandName(Constants.CN),
                         serviceNode.getServiceName(),
                         pair.getKey());
-                doExecServiceRoles(serviceNode, roles, executionCheck);
+                doExecServiceRoles(serviceNode, roles, executionCheck, deferCommandResults);
             }
         }
     }
 
     public void prepareRoleInfo(ServiceRoleInfo serviceRoleInfo) {
         serviceRoleInfo.setConfigFileMap(createConfigFileMap(serviceRoleInfo));
+        prepareRoleInfoWithoutConfig(serviceRoleInfo);
+    }
+
+    public void prepareRoleInfoWithoutConfig(ServiceRoleInfo serviceRoleInfo) {
         serviceRoleInfo.setEnableRangerPlugin(isEnableRangerPlugin(serviceRoleInfo));
     }
 
-    private void doExecServiceRoles(ServiceNode serviceNode, List<ServiceRoleInfo> roles, Runnable executionCheck) {
+    private void doExecServiceRoles(ServiceNode serviceNode, List<ServiceRoleInfo> roles, Runnable executionCheck,
+                                    boolean deferCommandResults) {
         ServiceRoleInfo currentRole = null;
         try {
             List<String> sortedRoles = getSortedRoleNames(serviceNode.getCommandType(), roles);
@@ -141,7 +151,7 @@ public class ServiceRoleExecutor {
                 int successCount = 0;
                 for (ServiceRoleInfo role : roleList) {
                     currentRole = role;
-                    result = execServiceRole(role, executionCheck);
+                    result = execServiceRole(role, executionCheck, deferCommandResults);
                     if (!result.isSuccess()) {
                         break;
                     }
@@ -172,8 +182,10 @@ public class ServiceRoleExecutor {
                             getCommandPostAction(role).run();
                         }
                         executionCheck.run();
-                        ServiceCommandUtils.handleCommandResult(role.getHostCommandId(),
-                                lastResult.getExecResult(), lastResult.getExecOut());
+                        if (!deferCommandResults) {
+                            ServiceCommandUtils.handleCommandResult(role.getHostCommandId(),
+                                    lastResult.getExecResult(), lastResult.getExecOut());
+                        }
                     }
                 }
                 if (firstError != null) {
@@ -243,7 +255,8 @@ public class ServiceRoleExecutor {
         return sortedRoles;
     }
 
-    private ExecResult execServiceRole(ServiceRoleInfo serviceRoleInfo, Runnable executionCheck) {
+    private ExecResult execServiceRole(ServiceRoleInfo serviceRoleInfo, Runnable executionCheck,
+                                       boolean deferCommandResults) {
         prepareRoleInfo(serviceRoleInfo);
         ClusterServiceRoleInstanceEntity serviceRoleInstance = roleInstanceService.getOneServiceRole(
                 serviceRoleInfo.getName(), serviceRoleInfo.getHostname(), serviceRoleInfo.getClusterId());
@@ -267,7 +280,7 @@ public class ServiceRoleExecutor {
                 () -> ServiceLifecycleUtils.restartService(serviceRoleInfo, true);
             case UPGRADE_SERVICE ->
                 () -> ServiceLifecycleUtils.upgradeService(serviceRoleInfo);
-            default -> throw new BusinessException(String.format("unknown cmd type: %s of srv %s in host %s{}",
+            default -> throw new BusinessException(String.format("unknown cmd type: %s of srv %s in host %s",
                     serviceRoleInfo.getCommandType().getCommandName(Constants.CN),
                     serviceRoleInfo.getName(), serviceRoleInfo.getHostname()));
         };
@@ -278,11 +291,12 @@ public class ServiceRoleExecutor {
                 execResult.isSuccess() ? "成功" : "失败", execResult.getExecOut());
 
         executionCheck.run();
-        boolean needTellResult = !execResult.isSuccess() || !DELAY_ACTION_COMMAND_TYPES.contains(type);
+        boolean needTellResult = !deferCommandResults
+                && (!execResult.isSuccess() || !DELAY_ACTION_COMMAND_TYPES.contains(type));
         if (needTellResult) {
             ServiceCommandUtils.handleCommandResult(serviceRoleInfo.getHostCommandId(),
                     execResult.getExecResult(), execResult.getExecOut());
-        } else {
+        } else if (!deferCommandResults) {
             ClusterServiceCommandHostCommandEntity hostCommand =
                     hostCommandService.getByHostCommandId(serviceRoleInfo.getHostCommandId());
             hostCommand.setCommandProgress(90);
@@ -368,7 +382,7 @@ public class ServiceRoleExecutor {
             case START_SERVICE, START_WITH_CONFIG, RESTART_SERVICE, RESTART_WITH_CONFIG ->
                 () -> updateServiceRoleState(serviceRoleInfo, ServiceRoleState.RUNNING);
             case STOP_SERVICE -> () -> updateServiceRoleState(serviceRoleInfo, ServiceRoleState.STOP);
-            default -> throw new BusinessException(String.format("unknown cmd type: %s of srv %s in host %s{}",
+            default -> throw new BusinessException(String.format("unknown cmd type: %s of srv %s in host %s",
                     serviceRoleInfo.getCommandType().getCommandName(Constants.CN),
                     serviceRoleInfo.getName(), serviceRoleInfo.getHostname()));
         };

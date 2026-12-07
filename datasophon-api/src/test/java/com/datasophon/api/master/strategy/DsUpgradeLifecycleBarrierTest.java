@@ -25,6 +25,7 @@ package com.datasophon.api.master.strategy;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
@@ -130,6 +131,18 @@ class DsUpgradeLifecycleBarrierTest {
                                 addRoleEvent(fixture.trace, "STATUS", invocation.getArgument(0));
                                 return ExecResult.success("running");
                             }))) {
+                java.util.concurrent.atomic.AtomicBoolean finished = new java.util.concurrent.atomic.AtomicBoolean();
+                doAnswer(inv -> {
+                    finished.set(true);
+                    return null;
+                }).when(fixture.upgrades).finish(
+                        UPGRADE_ID, ServiceUpgradePhase.STARTING_TARGET, ServiceUpgradePhase.AWAITING_ACCEPTANCE,
+                        "START_TARGET", "AWAITING_ACCEPTANCE");
+                commandUtils.when(() -> ServiceCommandUtils.handleCommandResult(anyString(), eq(true), eq("success")))
+                        .thenAnswer(inv -> {
+                            assertThat(finished).as("待验收台账必须先于命令完成").isTrue();
+                            return null;
+                        });
                 fixture.strategy.execute(fixture.node);
 
                 assertThat(installs.constructed()).hasSize(3);
@@ -302,7 +315,7 @@ class DsUpgradeLifecycleBarrierTest {
         verify(fixture.upgrades, never()).nodeRequest(eq(fixture.attempt),
                 eq(DsUpgradeOperation.INITIALIZE_SCHEMA), any(ServiceRoleInfo.class));
         // 仅停旧角色前的配置预检（3 个目标角色各一次）；未进入安装阶段
-        verify(fixture.roleExecutor, times(3)).prepareRoleInfo(any(ServiceRoleInfo.class));
+        verify(fixture.roleExecutor, times(3)).prepareRoleInfoWithoutConfig(any(ServiceRoleInfo.class));
         verify(fixture.upgrades, never()).finish(eq(UPGRADE_ID), eq(ServiceUpgradePhase.STARTING_TARGET),
                 eq(ServiceUpgradePhase.AWAITING_ACCEPTANCE), anyString(), anyString());
     }
@@ -509,6 +522,76 @@ class DsUpgradeLifecycleBarrierTest {
                 + "\"sourceExisted\":" + existing + ","
                 + "\"stableLinkExisted\":" + existing + ","
                 + "\"originalLinkTarget\":\"" + originalLinkTarget + "\"}";
+    }
+
+    @Test
+    void statefulPolicyWithoutSchemaAdapterSkipsSchemaAndAutoAcceptsBeforeCompletingCommands() throws Exception {
+        Fixture fixture = new Fixture(false);
+        com.datasophon.common.model.ServiceUpgradePolicy policy = new com.datasophon.common.model.ServiceUpgradePolicy();
+        policy.setMode(com.datasophon.common.model.ServiceUpgradePolicy.UpgradeMode.STATEFUL_FULL_STOP);
+        policy.setRequiresAcceptance(false);
+        when(fixture.upgrades.resolveTargetPolicy(fixture.attempt)).thenReturn(policy);
+        when(fixture.upgrades.resolveMigrationAdapter(eq("DS"), any())).thenReturn(null);
+        java.util.concurrent.atomic.AtomicBoolean accepted = new java.util.concurrent.atomic.AtomicBoolean();
+        doAnswer(inv -> {
+            accepted.set(true);
+            return null;
+        }).when(fixture.upgrades).finalizeAutoAcceptance(UPGRADE_ID, "SYSTEM");
+        try (
+                var lifecycle = mockStatic(ServiceLifecycleUtils.class);
+                var commands = mockStatic(ServiceCommandUtils.class);
+                var installs = mockConstruction(ServiceUpgradeHandler.class,
+                        (h, c) -> when(h.handlerRequest(any())).thenReturn(ExecResult.success("installed")));
+                var configures = mockConstruction(ServiceConfigureHandler.class,
+                        (h, c) -> when(h.handlerRequest(any())).thenReturn(ExecResult.success("configured")));
+                var starts = mockConstruction(ServiceStartHandler.class,
+                        (h, c) -> when(h.handlerRequest(any())).thenReturn(ExecResult.success("started")));
+                var statuses = mockConstruction(ServiceStatusHandler.class,
+                        (h, c) -> when(h.handlerRequest(any())).thenReturn(ExecResult.success("running")))) {
+            stubVerifiedStops(lifecycle, fixture.trace);
+            commands.when(() -> ServiceCommandUtils.handleCommandResult(anyString(), eq(true), eq("success")))
+                    .thenAnswer(inv -> {
+                        assertThat(accepted).isTrue();
+                        return null;
+                    });
+            fixture.strategy.execute(fixture.node);
+            commands.verify(() -> ServiceCommandUtils.handleCommandResult(anyString(), eq(true), eq("success")), times(3));
+        }
+        assertThat(fixture.trace).noneMatch(event -> event.startsWith("MIGRATE_SCHEMA:") || event.startsWith("VERIFY_SCHEMA:"));
+        assertThat(fixture.trace).filteredOn(event -> event.startsWith("PREPARE_NODE:")).hasSize(3);
+        verify(fixture.upgrades, never()).sourceMaster(any());
+        verify(fixture.upgrades, never()).inspectInstallDatabase(any(), any(), anyString());
+        verify(fixture.upgrades).finish(UPGRADE_ID, ServiceUpgradePhase.CONFIGURING_TARGET,
+                ServiceUpgradePhase.STARTING_TARGET, "CONFIGURE_TARGET", "SUCCEEDED");
+        verify(fixture.upgrades).finalizeAutoAcceptance(UPGRADE_ID, "SYSTEM");
+    }
+
+    @Test
+    void unexpectedFailureAfterInstallClosesTheAttemptButLostLockNeverWritesFailure() throws Exception {
+        for (boolean lostLock : List.of(false, true)) {
+            Fixture fixture = new Fixture(false);
+            fixture.attempt.setCommandId(COMMAND_ID);
+            when(fixture.upgrades.findByCommandId(COMMAND_ID)).thenReturn(fixture.attempt);
+            RuntimeException failure = lostLock
+                    ? new com.datasophon.api.service.upgrade.ServiceUpgradeAttemptStore.ExecutionLockLostException("session lost")
+                    : new IllegalStateException("metadata write failed");
+            doThrow(failure).when(fixture.upgrades).finish(UPGRADE_ID, ServiceUpgradePhase.INSTALLING_TARGET,
+                    ServiceUpgradePhase.CONFIGURING_TARGET, "INSTALL_TARGET", "SUCCEEDED");
+            try (
+                    var lifecycle = mockStatic(ServiceLifecycleUtils.class);
+                    var commands = mockStatic(ServiceCommandUtils.class);
+                    var installs = mockConstruction(ServiceUpgradeHandler.class,
+                            (h, c) -> when(h.handlerRequest(any())).thenReturn(ExecResult.success("installed")))) {
+                stubVerifiedStops(lifecycle, fixture.trace);
+                assertThatThrownBy(() -> fixture.strategy.execute(fixture.node)).isSameAs(failure);
+                commands.verify(() -> ServiceCommandUtils.handleCommandResult(anyString(), eq(true), anyString()), never());
+            }
+            if (lostLock) {
+                verify(fixture.upgrades, never()).stopWithFailure(anyString(), anyBoolean(), anyString(), anyString());
+            } else {
+                verify(fixture.upgrades).stopWithFailure(UPGRADE_ID, true, "DEPLOYMENT", "metadata write failed");
+            }
+        }
     }
 
     private static final class Fixture {
