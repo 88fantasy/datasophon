@@ -41,11 +41,13 @@ final class LinuxProcUtils {
     private LinuxProcUtils() {
     }
 
-    static Path executablePath(Path executable) throws IOException {
-        String path = Files.readSymbolicLink(executable).toString();
-        return Path.of(path.endsWith(DELETED_EXECUTABLE_SUFFIX)
-                ? path.substring(0, path.length() - DELETED_EXECUTABLE_SUFFIX.length())
-                : path);
+    record Executable(Path path, boolean deleted) {
+    }
+
+    static Executable executable(Path executable) throws IOException {
+        String raw = Files.readSymbolicLink(executable).toString();
+        boolean deleted = raw.endsWith(DELETED_EXECUTABLE_SUFFIX);
+        return new Executable(Path.of(deleted ? raw.substring(0, raw.length() - DELETED_EXECUTABLE_SUFFIX.length()) : raw), deleted);
     }
 
     static boolean foreignProcess(Path procRoot, Path processDirectory) {

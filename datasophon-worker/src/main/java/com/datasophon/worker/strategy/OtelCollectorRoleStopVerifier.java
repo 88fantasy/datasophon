@@ -30,9 +30,11 @@ import com.datasophon.grpc.api.DsRecoveryStage;
 import java.io.IOException;
 import java.nio.file.AccessDeniedException;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
@@ -99,7 +101,7 @@ public final class OtelCollectorRoleStopVerifier {
                 return ExecResult.error("Collector PID entry remains without a control script");
             }
             try {
-                if (hasTargetProcess(command, realTarget, link, grant.spec().targetInstallDir())) {
+                if (hasTargetProcess(command, root, realTarget, link, grant.spec().targetInstallDir(), key)) {
                     return ExecResult.error("Target Collector process is still running");
                 }
             } catch (IOException | SecurityException e) {
@@ -130,7 +132,8 @@ public final class OtelCollectorRoleStopVerifier {
                 && grant.spec().pinnedTargetRoles().contains(command.getServiceRoleName());
     }
 
-    private boolean hasTargetProcess(ServiceRoleOperateCommand command, Path target, Path stableLink, String directoryName) throws IOException {
+    private boolean hasTargetProcess(ServiceRoleOperateCommand command, Path root, Path target, Path stableLink,
+                                     String directoryName, String targetFileKey) throws IOException {
         if (!Files.isDirectory(procRoot)) {
             throw new IOException(UNAVAILABLE);
         }
@@ -159,10 +162,13 @@ public final class OtelCollectorRoleStopVerifier {
                     continue;
                 }
                 boolean pathCandidate = arguments.stream().anyMatch(arg -> refersToTarget(arg, target, stableLink, directoryName));
-                boolean candidate = pathCandidate || (!arguments.isEmpty() && collectorName(Path.of(arguments.getFirst())));
+                boolean candidate = pathCandidate || (!arguments.isEmpty() && collectorName(arguments.getFirst()));
                 Path executable;
+                boolean exeDeleted;
                 try {
-                    executable = directory.resolve(LinuxProcUtils.executablePath(directory.resolve("exe"))).normalize();
+                    var evidence = LinuxProcUtils.executable(directory.resolve("exe"));
+                    exeDeleted = evidence.deleted();
+                    executable = directory.resolve(evidence.path()).normalize();
                 } catch (AccessDeniedException e) {
                     if (candidate || (command.getRunAs() != null && command.getRunAs().getUser() != null
                             && !command.getRunAs().getUser().isBlank())) {
@@ -185,17 +191,50 @@ public final class OtelCollectorRoleStopVerifier {
                 if (executable.startsWith(target)) {
                     return true;
                 }
-                if (candidate || collectorName(executable)) {
-                    Path cwd;
+                Path realExe = null;
+                if (!exeDeleted) {
                     try {
-                        cwd = directory.resolve(Files.readSymbolicLink(directory.resolve("cwd"))).toRealPath();
+                        realExe = executable.toRealPath();
                     } catch (NoSuchFileException e) {
-                        if (alive(pid)) {
+                        if (!alive(pid)) {
+                            continue;
+                        }
+                        if (candidate || collectorName(executable)) {
                             throw e;
                         }
-                        continue;
+                    } catch (IOException e) {
+                        if (candidate || collectorName(executable)) {
+                            throw e;
+                        }
                     }
-                    if (cwd.startsWith(target) || pathCandidate) {
+                    if (realExe != null && realExe.startsWith(target)) {
+                        return true;
+                    }
+                }
+                if (!candidate && !collectorName(executable)) {
+                    continue;
+                }
+                Path cwd;
+                try {
+                    cwd = directory.resolve(Files.readSymbolicLink(directory.resolve("cwd"))).toRealPath();
+                } catch (NoSuchFileException e) {
+                    if (alive(pid)) {
+                        throw e;
+                    }
+                    continue;
+                }
+                if (cwd.startsWith(target) || (cwd.equals(root) && arguments.stream()
+                        .anyMatch(arg -> matchesSegment(arg, stableLink.getFileName().toString())))) {
+                    return true;
+                }
+                Path otherDir = independentCollectorDirectory(realExe, exeDeleted, cwd, target, targetFileKey);
+                for (int index = 0; index < arguments.size(); index++) {
+                    String argument = arguments.get(index);
+                    if (argument.contains(target.toString()) || argument.contains(stableLink.toString())) {
+                        return true;
+                    }
+                    if (matchesSegment(argument, directoryName)
+                            && !independentArgument(argument, index, realExe, otherDir, target)) {
                         return true;
                     }
                 }
@@ -209,12 +248,64 @@ public final class OtelCollectorRoleStopVerifier {
     }
 
     private static boolean collectorName(Path executable) {
-        return executable.getFileName() != null && executable.getFileName().toString().toLowerCase(Locale.ROOT).contains("otelcol");
+        return executable.getFileName() != null && collectorName(executable.getFileName().toString());
+    }
+
+    private static boolean collectorName(String argument) {
+        return argument.substring(argument.lastIndexOf('/') + 1).toLowerCase(Locale.ROOT).contains("otelcol");
     }
 
     private static boolean refersToTarget(String argument, Path target, Path stableLink, String directoryName) {
-        return argument.contains(target.toString()) || argument.contains(stableLink.toString())
-                || Pattern.compile("(?:^|[/=])" + Pattern.quote(directoryName) + "(?:/|$)").matcher(argument).find();
+        return argument.contains(target.toString()) || argument.contains(stableLink.toString()) || matchesSegment(argument, directoryName);
+    }
+
+    private static boolean matchesSegment(String argument, String name) {
+        return Pattern.compile("(?:^|[/=])" + Pattern.quote(name) + "(?:/|$)").matcher(argument).find();
+    }
+
+    private static Path independentCollectorDirectory(Path realExe, boolean deleted, Path cwd, Path target, String targetFileKey) throws IOException {
+        if (deleted || realExe == null || !Files.isRegularFile(realExe, LinkOption.NOFOLLOW_LINKS) || !collectorName(realExe)) {
+            return null;
+        }
+        Path other = realExe.getParent();
+        if (other == null || other.getParent() == null || !Files.isDirectory(other, LinkOption.NOFOLLOW_LINKS)
+                || other.startsWith(target) || target.startsWith(other) || !cwd.startsWith(other)) {
+            return null;
+        }
+        Object key = Files.readAttributes(other, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS).fileKey();
+        return key != null && !targetFileKey.equals(key.toString()) ? other : null;
+    }
+
+    private static boolean independentArgument(String argument, int index, Path realExe, Path other, Path target) {
+        if (other == null) {
+            return false;
+        }
+        String raw;
+        if (argument.startsWith("/")) {
+            raw = argument;
+        } else {
+            var option = Pattern.compile("^--[A-Za-z0-9][A-Za-z0-9._-]*=(/.+)$").matcher(argument);
+            if (!option.matches()) {
+                return false;
+            }
+            raw = option.group(1);
+        }
+        if (raw.chars().anyMatch(c -> Character.isWhitespace(c) || Character.isSpaceChar(c) || Character.isISOControl(c)
+                || c == ':' || c == ',' || c == ';')) {
+            return false;
+        }
+        try {
+            Path parsed = Path.of(raw);
+            for (Path part : parsed) {
+                if (part.toString().equals(".") || part.toString().equals("..")) {
+                    return false;
+                }
+            }
+            Path real = parsed.toRealPath();
+            return !real.startsWith(target) && (index == 0 ? real.equals(realExe) : real.startsWith(other));
+        } catch (IOException | InvalidPathException e) {
+            return false;
+        }
     }
 
     private static boolean kernelOrZombie(Path directory) throws IOException {
