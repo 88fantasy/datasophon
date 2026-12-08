@@ -51,6 +51,7 @@ export interface UpgradeStatus extends Omit<
   upgradeMode: UpgradeCandidate['upgradeMode'];
   commandId?: string;
   operatorStopCommandId?: string;
+  recoveryCommandId?: string;
   backupReference?: string;
   schemaFingerprint?: string;
   lastError?: string;

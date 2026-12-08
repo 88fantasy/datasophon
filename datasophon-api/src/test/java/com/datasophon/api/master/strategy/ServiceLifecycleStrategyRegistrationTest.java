@@ -33,6 +33,7 @@ import com.datasophon.api.service.cmd.ClusterServiceCommandHostCommandService;
 import com.datasophon.api.service.upgrade.ServiceUpgradeService;
 import com.datasophon.common.enums.CommandType;
 import com.datasophon.common.model.ServiceNode;
+import com.datasophon.common.model.ServiceRoleInfo;
 import com.datasophon.dao.entity.ServiceUpgradeAttemptEntity;
 
 import java.util.List;
@@ -66,6 +67,12 @@ class ServiceLifecycleStrategyRegistrationTest {
             ServiceNode dsNode = new ServiceNode();
             dsNode.setServiceName("DS");
             dsNode.setCommandType(CommandType.START_SERVICE);
+            assertThat(strategies.stream().filter(s -> s.supports(dsNode)).toList()).isEmpty();
+            ServiceRoleInfo dsRole = new ServiceRoleInfo();
+            dsRole.setServiceInstanceId(17);
+            dsNode.setMasterRoles(List.of(dsRole));
+            assertThat(strategies.stream().filter(s -> s.supports(dsNode)).toList()).isEmpty();
+            when(upgradeService.requiresLifecycleGuard(17)).thenReturn(true);
             assertThat(strategies.stream().filter(s -> s.supports(dsNode)).toList())
                     .singleElement().isInstanceOf(StatefulFullStopUpgradeStrategy.class);
 

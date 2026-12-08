@@ -41,6 +41,7 @@ export default {
   'upgrade.noAttempt': '当前没有升级记录',
   'upgrade.stage': '阶段：{phase}',
   'upgrade.command': '命令：{id}',
+  'upgrade.recoveryCommand': '恢复命令：{id}',
   'upgrade.dag': '查看 DAG 进度',
   'upgrade.commandHistory': '查看命令历史',
   'upgrade.nodeProgress': '节点进度',

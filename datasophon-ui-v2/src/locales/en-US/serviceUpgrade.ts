@@ -43,6 +43,7 @@ export default {
   'upgrade.noAttempt': 'No upgrade record for this service',
   'upgrade.stage': 'Phase: {phase}',
   'upgrade.command': 'Command: {id}',
+  'upgrade.recoveryCommand': 'Recovery command: {id}',
   'upgrade.dag': 'View DAG progress',
   'upgrade.commandHistory': 'View command history',
   'upgrade.nodeProgress': 'Node progress',

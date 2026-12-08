@@ -531,6 +531,11 @@ function UpgradeControls({ service, onRefresh }: Props) {
                       </Button>
                     </Space>
                   )}
+                  {status.recoveryCommandId && (
+                    <p className="break-all">
+                      {t('recoveryCommand', { id: status.recoveryCommandId })}
+                    </p>
+                  )}
                   <Space wrap>
                     {availableActions(status).map((item) => (
                       <Button

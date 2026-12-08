@@ -396,6 +396,49 @@ describe('service upgrade controls', () => {
     );
   });
 
+  it.each([
+    ['FAILED', 'cmd'],
+    ['STOPPING_OPERATOR', 'operator-stop'],
+  ])('shows recovery identity read-only while reconciling %s with its lifecycle command', async (phase, commandId) => {
+    const current = {
+      ...waiting,
+      phase,
+      operatorStopCommandId: 'operator-stop',
+      recoveryCommandId: 'recovery-only',
+    };
+    api.current.mockResolvedValue(current);
+    api.reconcile.mockResolvedValue({
+      attempt: current,
+      reconciled: true,
+      commandId,
+      checks: [],
+    });
+    render(view());
+    const reconcile = await progress('核对中断状态');
+    expect(
+      await screen.findByText('恢复命令：recovery-only'),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: /recovery-only/ }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('textbox', { name: /恢复命令/ }),
+    ).not.toBeInTheDocument();
+    fireEvent.click(reconcile);
+    check(/已确认该命令已中断/);
+    click('确认');
+    await waitFor(() =>
+      expect(api.reconcile).toHaveBeenCalledExactlyOnceWith('u', commandId),
+    );
+  });
+
+  it('omits recovery diagnostics when no recovery identity was allocated', async () => {
+    api.current.mockResolvedValue(waiting);
+    render(view());
+    await progress('确认验收');
+    expect(screen.queryByText(/恢复命令/)).not.toBeInTheDocument();
+  });
+
   it('drops a dialog error when the dialog is cancelled and keeps an incomplete reconcile until the drawer closes', async () => {
     api.current.mockResolvedValue(waiting);
     api.action.mockRejectedValue(new Error('验收校验未通过'));
