@@ -584,8 +584,8 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
                 commandFenceHosts(attempt, commandId, history));
     }
 
-    private static List<String> commandFenceHosts(ServiceUpgradeAttemptEntity attempt, String commandId,
-                                                  List<Map<String, Object>> history) {
+    static List<String> commandFenceHosts(ServiceUpgradeAttemptEntity attempt, String commandId,
+                                          List<Map<String, Object>> history) {
         Map<String, Object> ready = null;
         for (Map<String, Object> event : history) {
             if (isCommandFenceEvent(event, attempt, commandId, "COMMAND_FENCE_V1_READY")) {
@@ -968,6 +968,9 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
         event.put("result", result);
         event.put("recordedAt", new Date());
         if (reply != null) {
+            event.put("commandId", reply.getCommandId());
+            event.put("originalCommandId", reply.getOriginalCommandId());
+            event.put("recoveryStage", reply.getRecoveryStage().name());
             event.put("schemaVersion", reply.getSchemaVersion());
             event.put("schemaFingerprint", reply.getSchemaFingerprint());
             event.put("packageSha256", reply.getTargetPackageSha256());
@@ -1136,6 +1139,8 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
         Map<String, Object> receipt = new LinkedHashMap<>();
         receipt.put("upgradeId", reply.getUpgradeId());
         receipt.put("commandId", reply.getCommandId());
+        receipt.put("originalCommandId", reply.getOriginalCommandId());
+        receipt.put("recoveryStage", reply.getRecoveryStage().name());
         receipt.put("result", reply.getResult().name());
         receipt.put("schemaVersion", reply.getSchemaVersion());
         receipt.put("schemaFingerprint", reply.getSchemaFingerprint());

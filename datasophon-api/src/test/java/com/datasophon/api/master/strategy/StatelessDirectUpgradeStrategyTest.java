@@ -203,6 +203,11 @@ class StatelessDirectUpgradeStrategyTest {
                 "targetInstallDir", "zk-3.8.4",
                 "stableLink", "zookeeper"))));
 
+        attempt.setOperationHistoryJson(UpgradeJson.toJson(List.of(Map.of("operation", "COMMAND_FENCE_V1_READY",
+                "protocolVersion", 1, "upgradeId", UPGRADE_ID, "commandId", COMMAND_ID,
+                "clusterId", 1, "serviceInstanceId", 33, "hosts", List.of(HOST)),
+                Map.of("operation", "INSTALL_TARGET_ROLE", "hostname", HOST))));
+        when(store.ensureRecoveryCommandId(UPGRADE_ID)).thenReturn("recovery-command");
         when(admission.requireAttempt(UPGRADE_ID)).thenReturn(attempt);
         when(store.withExecutionLock(eq(33), any())).thenAnswer(inv -> inv.getArgument(1, Supplier.class).get());
         doAnswer(inv -> {
@@ -223,7 +228,7 @@ class StatelessDirectUpgradeStrategyTest {
 
         DsUpgradeRequest restoreReq = DsUpgradeRequest.newBuilder()
                 .setOperation(DsUpgradeOperation.RESTORE_NODE)
-                .setUpgradeId(UPGRADE_ID)
+                .setUpgradeId(UPGRADE_ID).setCommandId("recovery-command")
                 .setNodeKind(DsNodeKind.EXISTING)
                 .build();
         when(admission.nodeRequest(eq(attempt), eq(DsUpgradeOperation.RESTORE_NODE), any())).thenReturn(restoreReq);
@@ -235,6 +240,17 @@ class StatelessDirectUpgradeStrategyTest {
         when(store.nodeReceiptMatches(eq(UPGRADE_ID), eq(HOST), eq(DsUpgradeOperation.RESTORE_NODE), any()))
                 .thenReturn(true);
 
+        when(workers.executeDsUpgrade(eq(HOST), org.mockito.ArgumentMatchers.argThat(r -> r != null
+                && r.getOperation() != DsUpgradeOperation.RESTORE_NODE), anyLong())).thenAnswer(inv -> {
+                    DsUpgradeRequest r = inv.getArgument(1);
+                    return DsUpgradeReply.newBuilder().setUpgradeId(r.getUpgradeId()).setCommandId(r.getCommandId())
+                            .setOriginalCommandId(r.getOriginalCommandId()).setTargetPackageSha256(r.getTargetPackageSha256())
+                            .setRecoveryStage(r.getRecoveryStage()).setResult(switch (r.getOperation()) {
+                                case REVOKE_COMMAND -> DsUpgradeResult.COMMAND_REVOKED_QUIESCENT;
+                                case CLOSE_RECOVERY -> DsUpgradeResult.RECOVERY_CLOSED;
+                                default -> DsUpgradeResult.RECOVERY_FENCE_READY;
+                            }).build();
+                });
         List<String> startedOrder = new ArrayList<>();
         AtomicInteger statusCalls = new AtomicInteger();
         try (
@@ -247,9 +263,13 @@ class StatelessDirectUpgradeStrategyTest {
                             return ExecResult.success("started");
                         }));
                 MockedConstruction<ServiceStatusHandler> statuses = mockConstruction(
-                        ServiceStatusHandler.class, (h, c) -> when(h.handlerRequest(any())).thenAnswer(inv -> statusCalls.incrementAndGet() % 2 == 1
-                                ? ExecResult.error("stopped")
-                                : ExecResult.success("ok")))) {
+                        ServiceStatusHandler.class, (h, c) -> {
+                            when(h.handlerRequest(any(), any(com.datasophon.common.model.DsCommandIdentity.class)))
+                                    .thenReturn(ExecResult.error("stopped"));
+                            when(h.handlerRequest(any())).thenAnswer(inv -> statusCalls.incrementAndGet() % 2 == 1
+                                    ? ExecResult.error("stopped")
+                                    : ExecResult.success("ok"));
+                        })) {
             lifecycle.when(() -> ServiceLifecycleUtils.stopService(any())).thenReturn(ExecResult.success("stopped"));
 
             recovery.rollbackStateless(1, UPGRADE_ID, true, "admin");

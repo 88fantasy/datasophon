@@ -86,7 +86,65 @@ class DsCommandDispatchContextTest {
         assertThat(role.getUpgradeId()).isNull();
         verify(client).stopServiceRole("host", role);
         adapter.startServiceRole("host", role);
-        assertThat(role.getDsCommandIdentity()).isNull();
+        assertThat(role.getDsCommandIdentity()).isEqualTo(identity);
+    }
+
+    @Test
+    void recoveryQuiescenceRequestContainsPinnedNodeScope() {
+        var client = mock(WorkerCommandClient.class);
+        var adapter = new com.datasophon.api.service.upgrade.impl.DsMigrationAdapter(new GrpcWorkerCallAdapter(client));
+        var attempt = new com.datasophon.dao.entity.ServiceUpgradeAttemptEntity();
+        attempt.setClusterId(5);
+        attempt.setServiceInstanceId(17);
+        attempt.setServiceName("DS");
+        attempt.setUpgradeId("upgrade");
+        attempt.setCommandId("command");
+        attempt.setRecoveryCommandId("recovery");
+        attempt.setCurrentInstallDir("ds-3.4.1");
+        attempt.setTargetInstallDir("ds-3.4.3");
+        attempt.setSourceProgramVersion("3.4.1");
+        attempt.setTargetPackageSha256("a".repeat(64));
+        attempt.setSchemaFingerprint("fingerprint");
+        attempt.setNodePlanJson("{\"host\":{\"nodeKind\":\"EXISTING\",\"currentInstallDir\":\"ds-3.4.1\","
+                + "\"targetInstallDir\":\"ds-3.4.3\",\"stableLink\":\"ds\"}}");
+        var anchor = new ServiceRoleInfo();
+        anchor.setHostname("host");
+        DsCommandDispatchContext.runRecovery(new DsCommandIdentity(5, 17, "upgrade", "recovery"),
+                () -> adapter.verifyQuiescence(attempt, anchor, null));
+        var captured = ArgumentCaptor.forClass(DsUpgradeRequest.class);
+        verify(client).executeDsUpgrade(eq("host"), captured.capture(), anyLong());
+        var request = captured.getValue();
+        assertThat(request.getCommandId()).isEqualTo("recovery");
+        assertThat(request.getNodeKind()).isEqualTo(com.datasophon.grpc.api.DsNodeKind.EXISTING);
+        assertThat(request.getCurrentInstallDir()).isEqualTo("ds-3.4.1");
+        assertThat(request.getTargetInstallDir()).isEqualTo("ds-3.4.3");
+        assertThat(request.getStableLink()).isEqualTo("ds");
+        assertThat(request.getServiceName()).isEqualTo("DS");
+    }
+
+    @Test
+    void recoveryScopePreservesExplicitControlIdsAndRestoresDagContext() {
+        var recovery = new DsCommandIdentity(5, 17, "upgrade", "recovery");
+        DsCommandDispatchContext.run(identity, () -> {
+            DsCommandDispatchContext.runRecovery(recovery, () -> {
+                assertThat(DsCommandDispatchContext.current()).isNull();
+                assertThat(DsCommandDispatchContext.currentForWorker()).isEqualTo(recovery);
+                for (var op : List.of(DsUpgradeOperation.OPEN_RECOVERY, DsUpgradeOperation.ADVANCE_RECOVERY,
+                        DsUpgradeOperation.CLOSE_RECOVERY, DsUpgradeOperation.REVOKE_COMMAND)) {
+                    assertThat(DsCommandDispatchContext.attach(request(op).toBuilder().setCommandId("explicit").build())
+                            .getCommandId()).isEqualTo("explicit");
+                }
+                assertThat(DsCommandDispatchContext.attach(request(DsUpgradeOperation.RESTORE_NODE)).getCommandId())
+                        .isEqualTo("recovery");
+            });
+            assertThat(DsCommandDispatchContext.current()).isEqualTo(identity);
+        });
+        var explicit = role();
+        explicit.setDsCommandIdentity(recovery);
+        DsCommandDispatchContext.attach(explicit);
+        assertThat(explicit.getDsCommandIdentity()).isEqualTo(recovery);
+        explicit.setClusterId(99);
+        assertThatThrownBy(() -> DsCommandDispatchContext.attach(explicit)).isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test

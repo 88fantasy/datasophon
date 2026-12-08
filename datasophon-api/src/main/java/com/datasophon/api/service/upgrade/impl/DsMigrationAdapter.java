@@ -23,13 +23,16 @@
 package com.datasophon.api.service.upgrade.impl;
 
 import com.datasophon.api.exceptions.BusinessException;
+import com.datasophon.api.master.transport.DsCommandDispatchContext;
 import com.datasophon.api.master.transport.WorkerCallAdapter;
 import com.datasophon.api.service.upgrade.ServiceMigrationAdapter;
 import com.datasophon.api.service.upgrade.UpgradeJson;
 import com.datasophon.common.command.GenerateServiceConfigCommand;
 import com.datasophon.common.model.ServiceRoleInfo;
 import com.datasophon.common.model.ServiceUpgradePolicy;
+import com.datasophon.common.model.upgrade.NodePlanEntry;
 import com.datasophon.dao.entity.ServiceUpgradeAttemptEntity;
+import com.datasophon.grpc.api.DsNodeKind;
 import com.datasophon.grpc.api.DsUpgradeOperation;
 import com.datasophon.grpc.api.DsUpgradeReply;
 import com.datasophon.grpc.api.DsUpgradeRequest;
@@ -42,6 +45,8 @@ import java.util.Map;
 import java.util.Objects;
 
 import org.springframework.stereotype.Component;
+
+import com.fasterxml.jackson.core.type.TypeReference;
 
 import lombok.RequiredArgsConstructor;
 
@@ -164,7 +169,19 @@ public class DsMigrationAdapter implements ServiceMigrationAdapter {
                 .setExpectedSchemaFingerprint(attempt.getSchemaFingerprint())
                 .setTargetPackageSha256(attempt.getTargetPackageSha256())
                 .setSchemaMutationDispatched(migrationMayHaveRun(attempt, anchorRole.getHostname()));
-        if (StringUtils.isNotBlank(attempt.getCommandId())) {
+        var identity = DsCommandDispatchContext.currentForWorker();
+        if (identity != null && identity.commandId().equals(attempt.getRecoveryCommandId())) {
+            Map<String, NodePlanEntry> plan = UpgradeJson.fromJson(attempt.getNodePlanJson(), new TypeReference<>() {
+            });
+            NodePlanEntry entry = plan == null ? null : plan.get(anchorRole.getHostname());
+            if (entry == null) {
+                throw new BusinessException("迁移静默检查主机缺少固定恢复节点计划");
+            }
+            request.setCommandId(identity.commandId()).setNodeKind("ADDED".equals(entry.nodeKind()) ? DsNodeKind.ADDED : DsNodeKind.EXISTING)
+                    .setCurrentInstallDir(StringUtils.defaultString(entry.currentInstallDir()))
+                    .setTargetInstallDir(StringUtils.defaultString(entry.targetInstallDir()))
+                    .setStableLink(StringUtils.defaultString(entry.stableLink()));
+        } else if (StringUtils.isNotBlank(attempt.getCommandId())) {
             request.setCommandId(attempt.getCommandId());
         }
         return workerCalls.executeDsUpgrade(anchorRole.getHostname(), request.build(), 60);

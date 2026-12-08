@@ -30,18 +30,35 @@ import com.datasophon.grpc.api.DsUpgradeRequest;
 
 import java.util.Objects;
 
-/** Scoped to the same synchronous DAG thread that owns the DS instance execution lock. */
+/** Scoped to the synchronous execution thread that owns the service instance execution lock. */
 public final class DsCommandDispatchContext {
-    private static final ThreadLocal<DsCommandIdentity> CURRENT = new ThreadLocal<>();
+    private enum Kind {
+        DAG, RECOVERY
+    }
+
+    private record Scope(DsCommandIdentity identity, Kind kind) {
+    }
+
+    private static final ThreadLocal<Scope> CURRENT = new ThreadLocal<>();
+
     private DsCommandDispatchContext() {
     }
 
     public static void run(DsCommandIdentity identity, Runnable execution) {
-        DsCommandIdentity previous = CURRENT.get();
+        run(identity, Kind.DAG, execution);
+    }
+
+    public static void runRecovery(DsCommandIdentity identity, Runnable execution) {
+        Objects.requireNonNull(identity, "recoveryIdentity");
+        run(identity, Kind.RECOVERY, execution);
+    }
+
+    private static void run(DsCommandIdentity identity, Kind kind, Runnable execution) {
+        Scope previous = CURRENT.get();
         if (identity == null) {
             CURRENT.remove();
         } else {
-            CURRENT.set(identity);
+            CURRENT.set(new Scope(identity, kind));
         }
         try {
             execution.run();
@@ -55,26 +72,46 @@ public final class DsCommandDispatchContext {
     }
 
     public static DsCommandIdentity current() {
-        return CURRENT.get();
+        Scope scope = CURRENT.get();
+        return scope != null && scope.kind() == Kind.DAG ? scope.identity() : null;
+    }
+
+    public static DsCommandIdentity currentForWorker() {
+        Scope scope = CURRENT.get();
+        return scope == null ? null : scope.identity();
     }
 
     static void attach(BaseCommand command) {
-        validateRole(command.getServiceName(), command.getClusterId());
-        command.setDsCommandIdentity(CURRENT.get());
+        DsCommandIdentity identity = currentForWorker();
+        if (identity == null) {
+            identity = command.getDsCommandIdentity();
+        }
+        validateRole(command.getServiceName(), command.getClusterId(), identity);
+        command.setDsCommandIdentity(identity);
     }
 
     static void attach(GenerateServiceConfigCommand command) {
-        validateRole(command.getServiceName(), command.getClusterId());
-        command.setDsCommandIdentity(CURRENT.get());
+        DsCommandIdentity identity = currentForWorker();
+        if (identity == null) {
+            identity = command.getDsCommandIdentity();
+        }
+        validateRole(command.getServiceName(), command.getClusterId(), identity);
+        command.setDsCommandIdentity(identity);
     }
 
     static DsUpgradeRequest attach(DsUpgradeRequest request) {
-        DsCommandIdentity identity = CURRENT.get();
+        Scope scope = CURRENT.get();
         DsUpgradeOperation operation = request.getOperation();
-        if (identity == null || (operation != DsUpgradeOperation.INITIALIZE_SCHEMA && operation != DsUpgradeOperation.MIGRATE_SCHEMA
-                && operation != DsUpgradeOperation.PREPARE_NODE && operation != DsUpgradeOperation.RESTORE_NODE)) {
+        boolean attach = scope != null && (scope.kind() == Kind.DAG
+                ? operation == DsUpgradeOperation.INITIALIZE_SCHEMA || operation == DsUpgradeOperation.MIGRATE_SCHEMA
+                        || operation == DsUpgradeOperation.PREPARE_NODE || operation == DsUpgradeOperation.RESTORE_NODE
+                : operation == DsUpgradeOperation.RESTORE_NODE || operation == DsUpgradeOperation.INSPECT_NODE
+                        || operation == DsUpgradeOperation.INSPECT_SCHEMA || operation == DsUpgradeOperation.VERIFY_SCHEMA
+                        || operation == DsUpgradeOperation.VERIFY_MIGRATION_QUIESCENCE);
+        if (!attach) {
             return request;
         }
+        DsCommandIdentity identity = scope.identity();
         if (request.getClusterId() != identity.clusterId() || request.getServiceInstanceId() != identity.serviceInstanceId()
                 || !Objects.equals(request.getUpgradeId(), identity.upgradeId())) {
             throw new IllegalArgumentException("DS mutation request does not match its command execution context");
@@ -82,8 +119,7 @@ public final class DsCommandDispatchContext {
         return request.toBuilder().setCommandId(identity.commandId()).build();
     }
 
-    private static void validateRole(String serviceName, Integer clusterId) {
-        DsCommandIdentity identity = CURRENT.get();
+    private static void validateRole(String serviceName, Integer clusterId, DsCommandIdentity identity) {
         if (identity != null && (serviceName == null || serviceName.isBlank() || !Objects.equals(clusterId, identity.clusterId()))) {
             throw new IllegalArgumentException("Service role request does not match its command execution context");
         }

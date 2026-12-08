@@ -30,6 +30,7 @@ import com.datasophon.api.load.GlobalVariables;
 import com.datasophon.api.master.handler.service.ServiceStartHandler;
 import com.datasophon.api.master.handler.service.ServiceStatusHandler;
 import com.datasophon.api.master.strategy.ServiceRoleExecutor;
+import com.datasophon.api.master.transport.DsCommandDispatchContext;
 import com.datasophon.api.master.transport.WorkerCallAdapter;
 import com.datasophon.api.service.ClusterServiceRoleInstanceService;
 import com.datasophon.api.service.ClusterServiceRoleInstanceWebuisService;
@@ -57,6 +58,8 @@ import com.datasophon.dao.entity.ClusterServiceRoleInstanceEntity;
 import com.datasophon.dao.entity.ClusterServiceRoleInstanceWebuis;
 import com.datasophon.dao.entity.ServiceUpgradeAttemptEntity;
 import com.datasophon.dao.enums.ServiceRoleState;
+import com.datasophon.grpc.api.DsNodeKind;
+import com.datasophon.grpc.api.DsRecoveryStage;
 import com.datasophon.grpc.api.DsUpgradeOperation;
 import com.datasophon.grpc.api.DsUpgradeReply;
 import com.datasophon.grpc.api.DsUpgradeRequest;
@@ -277,43 +280,43 @@ public class ServiceUpgradeRecoveryServiceImpl implements ServiceUpgradeRecovery
         return attempts.withExecutionLock(initial.getServiceInstanceId(), () -> {
             ServiceUpgradeAttemptEntity current = admission.requireAttempt(upgradeId);
             assertRollbackScopeInitialized(current);
+            String recoveryId = prepareRecoveryGrant(current, DsRecoveryStage.RECOVERY_STOP);
             attempts.beginRollbackAfterAdmission(upgradeId, STATEFUL_FIRST_STEP_RESUME);
             ServiceUpgradeAttemptEntity locked = admission.requireAttempt(upgradeId);
-            if (ServiceUpgradePhase.valueOf(locked.getPhase()) == ServiceUpgradePhase.ROLLBACK_WAIT_BACKUP_RESTORE) {
-                return ServiceUpgradeStatusResponse.from(locked);
-            }
-            RollbackTargetPlan rollbackPlan = resolveRollbackTargetPlan(locked, "ROLLBACK_STOP_TARGET");
-            List<ServiceRoleInfo> targetsToStop = rollbackPlan.targetsToStop();
-            stopRolesAndEnsureQuiescent(locked, targetsToStop, "ROLLBACK_STOP_TARGET");
-            List<ServiceRoleInfo> sourceRoles = ensureSourceRolesStopped(locked, rollbackPlan.preparedHosts());
+            DsCommandDispatchContext.runRecovery(recoveryIdentity(locked, recoveryId), () -> {
+                RollbackTargetPlan rollbackPlan = resolveRollbackTargetPlan(locked, "ROLLBACK_STOP_TARGET");
+                List<ServiceRoleInfo> targetsToStop = rollbackPlan.targetsToStop();
+                stopRolesAndEnsureQuiescent(locked, targetsToStop, "ROLLBACK_STOP_TARGET");
+                List<ServiceRoleInfo> sourceRoles = ensureSourceRolesStopped(locked, rollbackPlan.preparedHosts());
 
-            ServiceUpgradePolicy policy = admission.resolveTargetPolicy(locked);
-            ServiceMigrationAdapter adapter = admission.resolveMigrationAdapter(locked.getServiceName(), policy);
-            if (adapter != null) {
-                ServiceRoleInfo anchor = admission.sourceMaster(locked);
-                DsUpgradeReply schema;
-                try {
-                    schema = adapter.verifyQuiescence(locked, anchor, policy);
-                } catch (RuntimeException e) {
+                ServiceUpgradePolicy policy = admission.resolveTargetPolicy(locked);
+                ServiceMigrationAdapter adapter = admission.resolveMigrationAdapter(locked.getServiceName(), policy);
+                if (adapter != null) {
+                    ServiceRoleInfo anchor = admission.sourceMaster(locked);
+                    DsUpgradeReply schema;
+                    try {
+                        schema = adapter.verifyQuiescence(locked, anchor, policy);
+                    } catch (RuntimeException e) {
+                        attempts.recordOperation(locked.getUpgradeId(), "ROLLBACK_VERIFY_QUIESCENCE", anchor.getHostname(),
+                                null, "INDETERMINATE", null);
+                        attempts.stopWithFailure(locked.getUpgradeId(), true, "ROLLBACK_VERIFY_QUIESCENCE", "INDETERMINATE");
+                        throw new BusinessException("数据库迁移静默检查结果不确定，禁止进入备份恢复");
+                    }
+                    boolean quiet = schema != null && schema.getResult() == DsUpgradeResult.MIGRATION_QUIESCENT
+                            && locked.getUpgradeId().equals(schema.getUpgradeId())
+                            && StringUtils.equalsIgnoreCase(locked.getSchemaFingerprint(), schema.getSchemaFingerprint())
+                            && StringUtils.equalsIgnoreCase(locked.getTargetPackageSha256(), schema.getTargetPackageSha256());
                     attempts.recordOperation(locked.getUpgradeId(), "ROLLBACK_VERIFY_QUIESCENCE", anchor.getHostname(),
-                            null, "INDETERMINATE", null);
-                    attempts.stopWithFailure(locked.getUpgradeId(), true, "ROLLBACK_VERIFY_QUIESCENCE", "INDETERMINATE");
-                    throw new BusinessException("数据库迁移静默检查结果不确定，禁止进入备份恢复");
+                            null, schema == null ? "INDETERMINATE" : schema.getResult().name(), schema);
+                    if (!quiet) {
+                        attempts.stopWithFailure(locked.getUpgradeId(), true, "ROLLBACK_STOP_TARGET", "INDETERMINATE");
+                        throw new BusinessException("数据库迁移活动尚未完全停止，禁止进入备份恢复");
+                    }
                 }
-                boolean quiet = schema != null && schema.getResult() == DsUpgradeResult.MIGRATION_QUIESCENT
-                        && locked.getUpgradeId().equals(schema.getUpgradeId())
-                        && StringUtils.equalsIgnoreCase(locked.getSchemaFingerprint(), schema.getSchemaFingerprint())
-                        && StringUtils.equalsIgnoreCase(locked.getTargetPackageSha256(), schema.getTargetPackageSha256());
-                attempts.recordOperation(locked.getUpgradeId(), "ROLLBACK_VERIFY_QUIESCENCE", anchor.getHostname(),
-                        null, schema == null ? "INDETERMINATE" : schema.getResult().name(), schema);
-                if (!quiet) {
-                    attempts.stopWithFailure(locked.getUpgradeId(), true, "ROLLBACK_STOP_TARGET", "INDETERMINATE");
-                    throw new BusinessException("数据库迁移活动尚未完全停止，禁止进入备份恢复");
-                }
-            }
-            markRoleInstancesStopped(locked, mergeUniqueRoles(targetsToStop, sourceRoles));
-            attempts.finishRollbackStop(locked.getUpgradeId(), username.trim(), new Date(),
-                    "ROLLBACK_STOP_TARGET", targetsToStop.isEmpty() ? "NO_TARGET_DEPLOYED" : "STOPPED");
+                markRoleInstancesStopped(locked, mergeUniqueRoles(targetsToStop, sourceRoles));
+                attempts.finishRollbackStop(locked.getUpgradeId(), username.trim(), new Date(),
+                        "ROLLBACK_STOP_TARGET", targetsToStop.isEmpty() ? "NO_TARGET_DEPLOYED" : "STOPPED");
+            });
             return ServiceUpgradeStatusResponse.from(admission.requireAttempt(upgradeId));
         });
     }
@@ -364,8 +367,13 @@ public class ServiceUpgradeRecoveryServiceImpl implements ServiceUpgradeRecovery
                 }
                 attempts.beginBackupRestore(upgradeId, username.trim(), new Date());
                 attempt = admission.requireAttempt(upgradeId);
-                restoreNodesMetadataAndStartOldRoles(attempt);
-                attempts.finishRollback(upgradeId);
+                if (!closeHealthyRollback(attempt)) {
+                    String recoveryId = prepareRecoveryGrant(attempt, DsRecoveryStage.RECOVERY_RESTORE_AND_START);
+                    ServiceUpgradeAttemptEntity ready = admission.requireAttempt(upgradeId);
+                    DsCommandDispatchContext.runRecovery(recoveryIdentity(ready, recoveryId),
+                            () -> restoreNodesMetadataAndStartOldRoles(ready));
+                    closeRecoveryAndFinish(admission.requireAttempt(upgradeId));
+                }
                 return ServiceUpgradeStatusResponse.from(admission.requireAttempt(upgradeId));
             } catch (RuntimeException e) {
                 closeOpenRollback(upgradeId, "ROLLBACK_BACKUP_RESTORE", e);
@@ -390,32 +398,182 @@ public class ServiceUpgradeRecoveryServiceImpl implements ServiceUpgradeRecovery
                 return ServiceUpgradeStatusResponse.from(attempt);
             }
             assertRollbackScopeInitialized(attempt);
-            attempts.beginRollbackAfterAdmission(upgradeId, STATELESS_ROLLBACK_RESUME);
             try {
+                if (ServiceUpgradePhase.ROLLBACK_STARTING_OLD.name().equals(attempt.getPhase())) {
+                    attempts.beginRollbackAfterAdmission(upgradeId, STATELESS_ROLLBACK_RESUME);
+                }
+                if (closeHealthyRollback(attempt)) {
+                    return ServiceUpgradeStatusResponse.from(admission.requireAttempt(upgradeId));
+                }
+                ServiceUpgradePhase phase = ServiceUpgradePhase.valueOf(attempt.getPhase());
+                if (!STATELESS_ROLLBACK_RESUME.contains(phase) || phase == ServiceUpgradePhase.ROLLBACK_STOPPING_TARGET) {
+                    prepareRecoveryGrant(attempt, DsRecoveryStage.RECOVERY_STOP);
+                }
+                attempts.beginRollbackAfterAdmission(upgradeId, STATELESS_ROLLBACK_RESUME);
                 ServiceUpgradeAttemptEntity locked = admission.requireAttempt(upgradeId);
                 if (ServiceUpgradePhase.ROLLBACK_STOPPING_TARGET.name().equals(locked.getPhase())) {
-                    RollbackTargetPlan rollbackPlan = resolveRollbackTargetPlan(locked, "STATELESS_ROLLBACK_STOP");
-                    List<ServiceRoleInfo> targetsToStop = rollbackPlan.targetsToStop();
-                    stopRolesAndEnsureQuiescent(locked, targetsToStop, "STATELESS_ROLLBACK_STOP");
-                    List<ServiceRoleInfo> unpreparedSources = admission.sourceRoles(locked).stream()
-                            .filter(role -> !rollbackPlan.preparedHosts().contains(role.getHostname()))
-                            .toList();
-                    if (!unpreparedSources.isEmpty()) {
-                        stopSourceRoles(locked, unpreparedSources, "STATELESS_ROLLBACK_ENSURE_SOURCE_STOPPED");
-                    }
-                    markRoleInstancesStopped(locked, mergeUniqueRoles(targetsToStop, unpreparedSources));
-                    attempts.transition(upgradeId, ServiceUpgradePhase.ROLLBACK_STOPPING_TARGET,
-                            ServiceUpgradePhase.ROLLBACK_RESTORING_NODES, "STATELESS_ROLLBACK", "RESTORING", "");
-                    locked = admission.requireAttempt(upgradeId);
+                    DsCommandDispatchContext.runRecovery(recoveryIdentity(locked, locked.getRecoveryCommandId()), () -> {
+                        RollbackTargetPlan rollbackPlan = resolveRollbackTargetPlan(locked, "STATELESS_ROLLBACK_STOP");
+                        List<ServiceRoleInfo> targetsToStop = rollbackPlan.targetsToStop();
+                        stopRolesAndEnsureQuiescent(locked, targetsToStop, "STATELESS_ROLLBACK_STOP");
+                        List<ServiceRoleInfo> sources = ensureSourceRolesStopped(locked, rollbackPlan.preparedHosts());
+                        markRoleInstancesStopped(locked, mergeUniqueRoles(targetsToStop, sources));
+                        attempts.transition(upgradeId, ServiceUpgradePhase.ROLLBACK_STOPPING_TARGET,
+                                ServiceUpgradePhase.ROLLBACK_RESTORING_NODES, "STATELESS_ROLLBACK", "RESTORING", "");
+                    });
                 }
-                restoreNodesMetadataAndStartOldRoles(locked);
-                attempts.finishRollback(upgradeId);
+                ServiceUpgradeAttemptEntity restoring = admission.requireAttempt(upgradeId);
+                String recoveryId = prepareRecoveryGrant(restoring, DsRecoveryStage.RECOVERY_RESTORE_AND_START);
+                DsCommandDispatchContext.runRecovery(recoveryIdentity(restoring, recoveryId),
+                        () -> restoreNodesMetadataAndStartOldRoles(restoring));
+                closeRecoveryAndFinish(admission.requireAttempt(upgradeId));
                 return ServiceUpgradeStatusResponse.from(admission.requireAttempt(upgradeId));
             } catch (RuntimeException e) {
                 closeOpenRollback(upgradeId, "STATELESS_ROLLBACK", e);
                 throw e;
             }
         });
+    }
+
+    private DsCommandIdentity recoveryIdentity(ServiceUpgradeAttemptEntity attempt, String commandId) {
+        return new DsCommandIdentity(attempt.getClusterId(), attempt.getServiceInstanceId(), attempt.getUpgradeId(), commandId);
+    }
+
+    private DsUpgradeRequest recoveryNodeRequest(ServiceUpgradeAttemptEntity attempt, DsUpgradeOperation operation,
+                                                 ServiceRoleInfo role) {
+        return admission.nodeRequest(attempt, operation, role).toBuilder()
+                .setCommandId(attempt.getRecoveryCommandId()).build();
+    }
+
+    private String prepareRecoveryGrant(ServiceUpgradeAttemptEntity attempt, DsRecoveryStage targetStage) {
+        attempts.assertExecutionLockHeld(attempt.getServiceInstanceId());
+        List<String> hosts = ServiceUpgradeAttemptStoreImpl.commandFenceHosts(attempt, attempt.getCommandId(),
+                UpgradeJson.parseObjectList(attempt.getOperationHistoryJson()));
+        if (attempts.hasPendingCommand(attempt.getServiceInstanceId())) {
+            throw new BusinessException("仍有等待或执行中的命令，暂不能授权恢复");
+        }
+        List<Check> checks = new ArrayList<>();
+        revokeCommand(attempt, attempt.getCommandId(), hosts, checks);
+        if (StringUtils.isNotBlank(attempt.getOperatorStopCommandId())) {
+            revokeCommand(attempt, attempt.getOperatorStopCommandId(), hosts, checks);
+        }
+        for (Check check : checks) {
+            attempts.recordOperation(attempt.getUpgradeId(), "RECOVERY_REVOKE_COMMAND", check.hostname(), null,
+                    check.verified() ? "COMMAND_REVOKED_QUIESCENT" : "INDETERMINATE", null);
+        }
+        if (checks.stream().anyMatch(check -> !check.verified())) {
+            throw new BusinessException("未核实全部固定主机的原命令均已撤销且静默，保留实例占位，不发放恢复授权");
+        }
+        String recoveryId = attempts.ensureRecoveryCommandId(attempt.getUpgradeId());
+        attempt.setRecoveryCommandId(recoveryId);
+        Map<String, NodePlanEntry> plan = UpgradeJson.fromJson(attempt.getNodePlanJson(), new TypeReference<>() {
+        });
+        Map<String, NodePlanEntry> canonical = new java.util.TreeMap<>();
+        plan.forEach((host, entry) -> canonical.put(host, new NodePlanEntry(entry.nodeKind(), entry.currentInstallDir(),
+                entry.targetInstallDir(), entry.stableLink(), sortedRoles(entry.sourceRoleNames()), sortedRoles(entry.targetRoleNames()))));
+        String digest = org.apache.commons.codec.digest.DigestUtils.sha256Hex(UpgradeJson.toJson(canonical));
+        List<ServiceRoleInfo> sources = admission.sourceRoles(attempt);
+        List<ServiceRoleInfo> targets = admission.targetRoles(attempt);
+        Map<String, DsUpgradeRequest> requests = new java.util.LinkedHashMap<>();
+        for (String host : hosts) {
+            NodePlanEntry entry = plan.get(host);
+            DsUpgradeRequest request = DsUpgradeRequest.newBuilder()
+                    .setOperation(DsUpgradeOperation.OPEN_RECOVERY).setRecoveryStage(DsRecoveryStage.RECOVERY_STOP)
+                    .setClusterId(attempt.getClusterId()).setServiceInstanceId(attempt.getServiceInstanceId())
+                    .setServiceName(attempt.getServiceName()).setUpgradeId(attempt.getUpgradeId()).setCommandId(recoveryId)
+                    .setOriginalCommandId(attempt.getCommandId())
+                    .setOperatorStopCommandId(StringUtils.defaultString(attempt.getOperatorStopCommandId()))
+                    .setTargetPackageSha256(attempt.getTargetPackageSha256()).setNodePlanDigest(digest)
+                    .setNodeKind("ADDED".equals(entry.nodeKind()) ? DsNodeKind.ADDED : DsNodeKind.EXISTING)
+                    .setCurrentInstallDir(StringUtils.defaultString(entry.currentInstallDir()))
+                    .setTargetInstallDir(StringUtils.defaultString(entry.targetInstallDir()))
+                    .setStableLink(StringUtils.defaultString(entry.stableLink()))
+                    .addAllPinnedSourceRoles(rolesOnHost(sources, host)).addAllPinnedTargetRoles(rolesOnHost(targets, host)).build();
+            requests.put(host, request);
+            recoveryControl(host, request, targetStage == DsRecoveryStage.RECOVERY_RESTORE_AND_START);
+        }
+        if (targetStage == DsRecoveryStage.RECOVERY_RESTORE_AND_START) {
+            for (String host : hosts) {
+                DsUpgradeRequest request = requests.get(host).toBuilder()
+                        .setOperation(DsUpgradeOperation.ADVANCE_RECOVERY).setRecoveryStage(targetStage).build();
+                recoveryControl(host, request, false);
+            }
+        }
+        return recoveryId;
+    }
+
+    private static List<String> sortedRoles(List<String> roles) {
+        return roles == null ? List.of() : roles.stream().sorted().distinct().toList();
+    }
+
+    private static List<String> rolesOnHost(List<ServiceRoleInfo> roles, String host) {
+        return roles.stream().filter(role -> host.equals(role.getHostname())).map(ServiceRoleInfo::getName).sorted().distinct().toList();
+    }
+
+    private void recoveryControl(String host, DsUpgradeRequest request, boolean allowAdvanced) {
+        attempts.assertExecutionLockHeld(request.getServiceInstanceId());
+        DsUpgradeReply reply;
+        try {
+            reply = workerCalls.executeDsUpgrade(host, request, 30);
+        } catch (ServiceUpgradeAttemptStore.ExecutionLockException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            attempts.recordOperation(request.getUpgradeId(), request.getOperation().name(), host, null, "INDETERMINATE", null);
+            throw new BusinessException("恢复授权 RPC 结果不确定，保留实例占位：" + host, e);
+        }
+        boolean closing = request.getOperation() == DsUpgradeOperation.CLOSE_RECOVERY;
+        boolean matched = reply != null && reply.getResult() == (closing ? DsUpgradeResult.RECOVERY_CLOSED : DsUpgradeResult.RECOVERY_FENCE_READY)
+                && request.getUpgradeId().equals(reply.getUpgradeId()) && request.getCommandId().equals(reply.getCommandId())
+                && request.getOriginalCommandId().equals(reply.getOriginalCommandId())
+                && request.getTargetPackageSha256().equalsIgnoreCase(reply.getTargetPackageSha256())
+                && (reply.getRecoveryStage() == request.getRecoveryStage()
+                        || allowAdvanced && reply.getRecoveryStage() == DsRecoveryStage.RECOVERY_RESTORE_AND_START);
+        attempts.recordOperation(request.getUpgradeId(), request.getOperation().name(), host, null,
+                matched ? (closing ? "RECOVERY_CLOSED" : "RECOVERY_FENCE_READY") : "INDETERMINATE", reply);
+        if (!matched) {
+            throw new BusinessException("恢复授权回执不匹配或 Worker 不支持恢复协议，保留实例占位：" + host);
+        }
+    }
+
+    private boolean closeHealthyRollback(ServiceUpgradeAttemptEntity attempt) {
+        if (!ServiceUpgradePhase.ROLLBACK_STARTING_OLD.name().equals(attempt.getPhase())
+                || StringUtils.isBlank(attempt.getRecoveryCommandId())) {
+            return false;
+        }
+        List<ServiceRoleInfo> sources = admission.sourceRoles(attempt);
+        if (sources.isEmpty()) {
+            throw new BusinessException("升级尝试缺少源角色快照，保留实例占位");
+        }
+        for (ServiceRoleInfo role : sources.stream().sorted(Comparator.comparing(ServiceRoleInfo::getSortNum,
+                Comparator.nullsLast(Comparator.naturalOrder()))).toList()) {
+            role.setUpgradeId(null);
+            role.setExpectedPackageSha256(null);
+            serviceRoleExecutor.prepareRoleInfo(role);
+            if (role.getRoleType() != ServiceRoleType.CLIENT && !oldRoleAlreadyRunning(attempt.getUpgradeId(), role)) {
+                return false;
+            }
+        }
+        for (ServiceRoleInfo role : sources) {
+            attempts.recordOperation(attempt.getUpgradeId(), "ROLLBACK_START_OLD_ROLE", role.getHostname(), role.getName(), "RUNNING", null);
+            ServiceCommandUtils.updateServiceRoleState(CommandType.START_SERVICE, role.getName(), role.getHostname(),
+                    role.getClusterId(), ServiceRoleState.RUNNING);
+        }
+        closeRecoveryAndFinish(attempt);
+        return true;
+    }
+
+    private void closeRecoveryAndFinish(ServiceUpgradeAttemptEntity attempt) {
+        List<String> hosts = ServiceUpgradeAttemptStoreImpl.commandFenceHosts(attempt, attempt.getCommandId(),
+                UpgradeJson.parseObjectList(attempt.getOperationHistoryJson()));
+        for (String host : hosts) {
+            recoveryControl(host, DsUpgradeRequest.newBuilder().setOperation(DsUpgradeOperation.CLOSE_RECOVERY)
+                    .setClusterId(attempt.getClusterId()).setServiceInstanceId(attempt.getServiceInstanceId())
+                    .setUpgradeId(attempt.getUpgradeId()).setServiceName(attempt.getServiceName())
+                    .setCommandId(attempt.getRecoveryCommandId()).setOriginalCommandId(attempt.getCommandId())
+                    .setTargetPackageSha256(attempt.getTargetPackageSha256())
+                    .setRecoveryStage(DsRecoveryStage.RECOVERY_STAGE_CLOSED).build(), false);
+        }
+        attempts.finishRollback(attempt.getUpgradeId());
     }
 
     private void closeOpenRollback(String upgradeId, String operation, RuntimeException error) {
@@ -472,7 +630,7 @@ public class ServiceUpgradeRecoveryServiceImpl implements ServiceUpgradeRecovery
                             .findFirst().orElseThrow());
             boolean prepareTouched = hasNodePrepareEvidence(nodeStates, hostname);
             DsUpgradeOperation op = prepareTouched ? DsUpgradeOperation.RESTORE_NODE : DsUpgradeOperation.INSPECT_NODE;
-            DsUpgradeRequest request = admission.nodeRequest(attempt, op, anyRole);
+            DsUpgradeRequest request = recoveryNodeRequest(attempt, op, anyRole);
             attempts.recordOperation(upgradeId, op.name(), hostname, null, "IN_PROGRESS", null);
             DsUpgradeReply reply;
             try {
@@ -497,8 +655,7 @@ public class ServiceUpgradeRecoveryServiceImpl implements ServiceUpgradeRecovery
                         matched ? "NODE_UNTOUCHED" : "INDETERMINATE", reply);
             }
             if (!matched) {
-                attempts.stopWithFailure(upgradeId, true, op.name(), "INDETERMINATE");
-                throw new BusinessException("节点目录恢复回执与原状不一致：" + hostname);
+                throw new BusinessException("节点目录恢复回执与原状不一致，可在当前阶段重试：" + hostname);
             }
         }
 
@@ -795,7 +952,7 @@ public class ServiceUpgradeRecoveryServiceImpl implements ServiceUpgradeRecovery
         boolean strictDs = "DS".equalsIgnoreCase(attempt.getServiceName());
         String verifiedState = strictDs ? ServiceRoleStopHelper.DS_STOP_VERIFIED : ServiceRoleStopHelper.STOP_VERIFIED;
         DsCommandIdentity identity = new DsCommandIdentity(attempt.getClusterId(), attempt.getServiceInstanceId(),
-                attempt.getUpgradeId(), StringUtils.defaultString(attempt.getCommandId()));
+                attempt.getUpgradeId(), attempt.getRecoveryCommandId());
         List<ServiceRoleInfo> ordered = roles.stream()
                 .sorted(Comparator.comparing(ServiceRoleInfo::getSortNum,
                         Comparator.nullsLast(Comparator.reverseOrder())))
@@ -876,11 +1033,14 @@ public class ServiceUpgradeRecoveryServiceImpl implements ServiceUpgradeRecovery
         List<Map<String, Object>> history = UpgradeJson.parseObjectList(attempt.getOperationHistoryJson());
         Set<String> preparedHosts = new HashSet<>();
         Set<String> reservedHosts = new HashSet<>();
+        Set<String> restoredHosts = new HashSet<>();
         for (String hostname : plan.keySet().stream().sorted().toList()) {
             boolean prepared = hasNodePrepareEvidence(nodeStates, hostname);
             boolean noTargetDispatch = targetRoles.stream().anyMatch(role -> hostname.equals(role.getHostname()))
                     && noTargetRoleDispatch(attempt, history, hostname);
-            if (prepared && !noTargetDispatch) {
+            boolean restoreTouched = nodeStates.get(hostname) instanceof Map<?, ?> hostState
+                    && hostState.get("_service") instanceof Map<?, ?> serviceState && serviceState.containsKey("RESTORE_NODE");
+            if (prepared && !noTargetDispatch && !restoreTouched) {
                 preparedHosts.add(hostname);
                 continue;
             }
@@ -893,7 +1053,7 @@ public class ServiceUpgradeRecoveryServiceImpl implements ServiceUpgradeRecovery
                                 placeholder.setHostname(hostname);
                                 return placeholder;
                             }));
-            DsUpgradeRequest request = admission.nodeRequest(attempt, DsUpgradeOperation.INSPECT_NODE, anchorRole);
+            DsUpgradeRequest request = recoveryNodeRequest(attempt, DsUpgradeOperation.INSPECT_NODE, anchorRole);
             DsUpgradeReply reply;
             try {
                 reply = workerCalls.executeDsUpgrade(hostname, request, 30);
@@ -905,8 +1065,15 @@ public class ServiceUpgradeRecoveryServiceImpl implements ServiceUpgradeRecovery
             boolean identityMatches = reply != null
                     && upgradeId.equals(reply.getUpgradeId())
                     && (StringUtils.isBlank(attempt.getCommandId())
-                            || Objects.equals(attempt.getCommandId(), reply.getCommandId()))
+                            || Objects.equals(attempt.getRecoveryCommandId(), reply.getCommandId()))
                     && StringUtils.equalsIgnoreCase(attempt.getTargetPackageSha256(), reply.getTargetPackageSha256());
+            if (identityMatches && reply.getResult() == DsUpgradeResult.NODE_RESTORED
+                    && attempts.nodeReceiptMatches(upgradeId, hostname, DsUpgradeOperation.RESTORE_NODE, reply)) {
+                attempts.recordOperation(upgradeId, DsUpgradeOperation.RESTORE_NODE.name(), hostname, null, "NODE_RESTORED", reply);
+                restoredHosts.add(hostname);
+                preparedHosts.add(hostname);
+                continue;
+            }
             if (identityMatches && !prepared && reply.getResult() == DsUpgradeResult.NODE_UNTOUCHED) {
                 attempts.recordOperation(upgradeId, "ROLLBACK_INSPECT_NODE", hostname, null, "NODE_UNTOUCHED", reply);
                 continue;
@@ -928,7 +1095,8 @@ public class ServiceUpgradeRecoveryServiceImpl implements ServiceUpgradeRecovery
             throw new BusinessException("未获得新版节点未变更的明确回执：" + hostname);
         }
         List<ServiceRoleInfo> targetsToStop = targetRoles.stream()
-                .filter(role -> preparedHosts.contains(role.getHostname()) && !reservedHosts.contains(role.getHostname()))
+                .filter(role -> preparedHosts.contains(role.getHostname()) && !reservedHosts.contains(role.getHostname())
+                        && !restoredHosts.contains(role.getHostname()))
                 .toList();
         return new RollbackTargetPlan(targetsToStop, Set.copyOf(preparedHosts));
     }

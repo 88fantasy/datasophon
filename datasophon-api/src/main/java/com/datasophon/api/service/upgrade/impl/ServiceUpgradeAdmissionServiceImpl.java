@@ -1143,7 +1143,9 @@ public class ServiceUpgradeAdmissionServiceImpl implements ServiceUpgradeAdmissi
                 .setNodeKind("ADDED".equalsIgnoreCase(entry.nodeKind())
                         ? com.datasophon.grpc.api.DsNodeKind.ADDED
                         : com.datasophon.grpc.api.DsNodeKind.EXISTING);
-        if (StringUtils.isNotBlank(attempt.getCommandId())) {
+        if (operation == DsUpgradeOperation.RESTORE_NODE && StringUtils.isNotBlank(attempt.getRecoveryCommandId())) {
+            builder.setCommandId(attempt.getRecoveryCommandId());
+        } else if (StringUtils.isNotBlank(attempt.getCommandId())) {
             builder.setCommandId(attempt.getCommandId());
         }
         FrameServiceEntity target = attempt.getTargetFrameServiceId() == null
