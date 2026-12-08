@@ -22,6 +22,24 @@ interface ResponseStructure {
   showType?: ErrorShowType;
 }
 
+function extractResponseErrorMessage(data: unknown): string | undefined {
+  if (typeof data !== 'object' || data === null || Array.isArray(data)) {
+    return undefined;
+  }
+  const prototype = Object.getPrototypeOf(data);
+  if (prototype !== Object.prototype && prototype !== null) {
+    return undefined;
+  }
+  const body = data as Record<string, unknown>;
+  for (const field of ['errorMessage', 'msg']) {
+    const value = body[field];
+    if (typeof value === 'string' && value.trim()) {
+      return value.trim();
+    }
+  }
+  return undefined;
+}
+
 /**
  * @name 错误处理
  * pro 自带的错误处理， 可以在这里做自己的改动
@@ -87,7 +105,10 @@ export const errorConfig: RequestConfig = {
       } else if (error.response) {
         // Axios 的错误
         // 请求成功发出且服务器也响应了状态码，但状态代码超出了 2xx 的范围
-        message.error(`Response status:${error.response.status}`);
+        const serverMessage = extractResponseErrorMessage(error.response.data);
+        message.error(
+          serverMessage ?? `Response status:${error.response.status}`,
+        );
       } else if (typeof navigator !== 'undefined' && !navigator.onLine) {
         message.error(
           getIntl().formatMessage({
