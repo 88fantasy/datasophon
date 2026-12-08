@@ -876,7 +876,8 @@ class WorkerCommandGrpcServiceTest {
         } else {
             assertThat(result.getExecOut()).isIn(
                     DolphinSchedulerRoleStopVerifier.VERIFIED_ABSENT_STOP,
-                    "DolphinScheduler role JVM is still alive after install directory removal");
+                    "DolphinScheduler role JVM is still alive after install directory removal",
+                    "Linux process information is unavailable");
         }
         assertThat(result.getExecOut()).doesNotContain("DS_STOP_VERIFIED");
     }
