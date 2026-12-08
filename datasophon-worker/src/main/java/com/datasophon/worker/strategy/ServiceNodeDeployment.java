@@ -380,6 +380,57 @@ public class ServiceNodeDeployment {
                 DolphinSchedulerRoleStopVerifier.supports(command), checkedOwnerAction(root, command, action));
     }
 
+    /** Only the authorized recovery-stop caller may admit a reserved Collector target. */
+    public <T> T withRecoveryUpgradeStopOwnership(com.datasophon.common.command.ServiceRoleOperateCommand command,
+                                                  boolean allowOtelReserved, Callable<T> action) throws Exception {
+        if (command == null) {
+            throw new IllegalArgumentException("服务角色命令不能为空");
+        }
+        return withCommandOwnership(installRoot, command.getServiceName(), command.getUpgradeId(),
+                command.getExpectedPackageSha256(), command.getDecompressPackageName(),
+                DolphinSchedulerRoleStopVerifier.supports(command) || (allowOtelReserved && OtelCollectorRoleStopVerifier.supports(command)),
+                checkedOwnerAction(installRoot, command, action));
+    }
+
+    public boolean isReservedUpgradeTarget(com.datasophon.common.command.ServiceRoleOperateCommand command) throws IOException {
+        return isReservedUpgradeTarget(installRoot, command);
+    }
+
+    /** Read-only, strict six-dimensional ownership and inode proof for the reserved recovery target. */
+    String verifyReservedRecoveryTarget(DsCommandExecutionJournal.RecoveryGrant grant) throws IOException {
+        Path target = child(grant.spec().targetInstallDir());
+        Path marker = target.resolve(OWNER_MARKER);
+        if (Files.isSymbolicLink(target) || !Files.isDirectory(target, LinkOption.NOFOLLOW_LINKS)
+                || Files.isSymbolicLink(marker) || !Files.isRegularFile(marker, LinkOption.NOFOLLOW_LINKS)) {
+            throw new IOException("恢复目标目录或归属标记无效");
+        }
+        Properties owner = readOwner(target);
+        if (!RESERVED.equals(owner.getProperty(STATE_KEY))
+                || !grant.identity().upgradeId().equals(owner.getProperty("upgradeId"))
+                || !grant.spec().targetPackageSha256().equals(owner.getProperty("targetPackageSha256"))
+                || !grant.spec().serviceName().equals(owner.getProperty("serviceName"))
+                || !Integer.toString(grant.identity().clusterId()).equals(owner.getProperty("clusterId"))
+                || !Integer.toString(grant.identity().serviceInstanceId()).equals(owner.getProperty("serviceInstanceId"))
+                || !grant.spec().targetInstallDir().equals(owner.getProperty("targetInstallDir"))) {
+            throw new IOException("恢复目标归属与固定授权不一致");
+        }
+        Path states = installRoot.resolve(STATE_DIRECTORY);
+        Path state = states.resolve(grant.identity().upgradeId() + ".properties");
+        if (Files.isSymbolicLink(states) || Files.isSymbolicLink(state) || !Files.isRegularFile(state, LinkOption.NOFOLLOW_LINKS)) {
+            throw new IOException("恢复目标缺少可信节点部署日志");
+        }
+        Record record = readRecord(state);
+        String key = fileKey(target);
+        if (!("PREPARED".equals(record.phase) || "TARGET_RESERVED".equals(record.phase))
+                || !record.upgradeId.equals(grant.identity().upgradeId()) || !record.sha256.equals(grant.spec().targetPackageSha256())
+                || !record.serviceName.equals(grant.spec().serviceName()) || record.clusterId != grant.identity().clusterId()
+                || record.serviceInstanceId != grant.identity().serviceInstanceId() || !record.targetInstallDir.equals(grant.spec().targetInstallDir())
+                || record.targetFileKey == null || record.targetFileKey.isBlank() || key.isBlank() || !record.targetFileKey.equals(key)) {
+            throw new IOException("恢复目标节点状态或目录inode不一致");
+        }
+        return key;
+    }
+
     public static <T> T withUpgradeOwnership(InstallServiceRoleCommand command, Callable<T> action) throws Exception {
         if (command == null) {
             throw new IllegalArgumentException("安装命令不能为空");

@@ -57,6 +57,7 @@ import com.datasophon.worker.hook.HookContext;
 import com.datasophon.worker.hook.HookUtils;
 import com.datasophon.worker.strategy.DsCommandExecutionJournal;
 import com.datasophon.worker.strategy.DsSchemaMigration;
+import com.datasophon.worker.strategy.OtelCollectorRoleStopVerifier;
 import com.datasophon.worker.strategy.ServiceNodeDeployment;
 import com.datasophon.worker.strategy.ServiceRoleStrategy;
 import com.datasophon.worker.strategy.ServiceRoleStrategyContext;
@@ -130,6 +131,7 @@ public class WorkerCommandGrpcService extends WorkerCommandServiceGrpc.WorkerCom
     private final DsSchemaMigration dsSchemaMigration;
     private final DsCommandExecutionJournal commandJournal;
     private final ServiceNodeDeployment serviceNodeDeployment;
+    private final OtelCollectorRoleStopVerifier otelCollectorRoleStopVerifier;
     private static final ServiceRoleStrategy DEFAULT_ROLE_STRATEGY = new ServiceRoleStrategy() {
     };
     private final ThreadPoolExecutor dsMutationExecutor = new ThreadPoolExecutor(0, 1, 30, TimeUnit.SECONDS,
@@ -154,9 +156,15 @@ public class WorkerCommandGrpcService extends WorkerCommandServiceGrpc.WorkerCom
 
     WorkerCommandGrpcService(DsSchemaMigration dsSchemaMigration, DsCommandExecutionJournal commandJournal,
                              ServiceNodeDeployment serviceNodeDeployment) {
+        this(dsSchemaMigration, commandJournal, serviceNodeDeployment, new OtelCollectorRoleStopVerifier());
+    }
+
+    WorkerCommandGrpcService(DsSchemaMigration dsSchemaMigration, DsCommandExecutionJournal commandJournal,
+                             ServiceNodeDeployment serviceNodeDeployment, OtelCollectorRoleStopVerifier otelCollectorRoleStopVerifier) {
         this.dsSchemaMigration = dsSchemaMigration;
         this.commandJournal = commandJournal;
         this.serviceNodeDeployment = serviceNodeDeployment;
+        this.otelCollectorRoleStopVerifier = otelCollectorRoleStopVerifier;
     }
 
     // ─── Phase 1: Ping ────────────────────────────────────────────────────────
@@ -744,11 +752,22 @@ public class WorkerCommandGrpcService extends WorkerCommandServiceGrpc.WorkerCom
 
     private ExecResult recoveryStop(ServiceRoleOperateCommand command) throws Exception {
         var grant = commandJournal.recoveryGrant(command.getDsCommandIdentity());
+        DsCommandExecutionJournal.RecoveryGrant[] verifiedGrant = new DsCommandExecutionJournal.RecoveryGrant[1];
         Callable<ExecResult> action = () -> commandJournal.executeRecovery(command.getDsCommandIdentity(),
-                actual -> verifyRecoveryStop(command, actual), () -> roleStrategy(command).stop(command), value -> value != null && value.isSuccess());
+                actual -> {
+                    verifyRecoveryStop(command, actual);
+                    verifiedGrant[0] = actual;
+                }, () -> {
+                    if (StrUtil.isNotBlank(command.getUpgradeId()) && OtelCollectorRoleStopVerifier.supports(command)
+                            && serviceNodeDeployment.isReservedUpgradeTarget(command)) {
+                        return otelCollectorRoleStopVerifier.verifyReservedStop(command, verifiedGrant[0],
+                                () -> roleStrategy(command).stop(command), log);
+                    }
+                    return roleStrategy(command).stop(command);
+                }, value -> value != null && value.isSuccess());
         return StrUtil.isBlank(command.getUpgradeId())
                 ? serviceNodeDeployment.withUnpreparedRecoverySource(grant, action)
-                : ServiceNodeDeployment.withUpgradeStopOwnership(command, action);
+                : serviceNodeDeployment.withRecoveryUpgradeStopOwnership(command, OtelCollectorRoleStopVerifier.supports(command), action);
     }
 
     private Callable<ExecResult> cancellableUpgradeAction(String upgradeId, String serviceName, Integer clusterId,

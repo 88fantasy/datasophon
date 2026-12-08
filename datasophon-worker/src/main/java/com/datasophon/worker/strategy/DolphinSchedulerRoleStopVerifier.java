@@ -37,7 +37,6 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
-import java.nio.file.attribute.UserPrincipal;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -59,7 +58,7 @@ public final class DolphinSchedulerRoleStopVerifier {
 
     private static final Pattern ANSI_ESCAPE = Pattern.compile("\\u001B\\[[;\\d]*m");
 
-    private static final Pattern PID = Pattern.compile("[1-9][0-9]{0,18}");
+    private static final Pattern PID = LinuxProcUtils.PID;
 
     private static final long ROLE_EXIT_TIMEOUT_SECONDS = 60L;
 
@@ -68,8 +67,6 @@ public final class DolphinSchedulerRoleStopVerifier {
     private static final String DAEMON = "bin/dolphinscheduler-daemon.sh";
 
     private static final String CONTROL = "bin/control_ds.sh";
-
-    private static final String DELETED_EXECUTABLE_SUFFIX = " (deleted)";
 
     private final CommandRunner commandRunner;
 
@@ -593,48 +590,15 @@ public final class DolphinSchedulerRoleStopVerifier {
     }
 
     private static boolean foreignProcess(Path procRoot, Path processDirectory) {
-        Path self = procRoot.resolve("self");
-        try {
-            if (!Files.exists(self)) {
-                return false;
-            }
-            UserPrincipal processOwner = Files.getOwner(processDirectory);
-            UserPrincipal selfOwner = Files.getOwner(self);
-            return processOwner != null && selfOwner != null && !processOwner.equals(selfOwner);
-        } catch (NoSuchFileException e) {
-            return false;
-        } catch (IOException e) {
-            return false;
-        }
+        return LinuxProcUtils.foreignProcess(procRoot, processDirectory);
     }
 
     private static String executableName(Path executable) throws IOException {
-        // /proc/<pid>/exe still identifies the executable after its directory entry is deleted.
-        String name = Files.readSymbolicLink(executable).getFileName().toString();
-        return name.endsWith(DELETED_EXECUTABLE_SUFFIX)
-                ? name.substring(0, name.length() - DELETED_EXECUTABLE_SUFFIX.length())
-                : name;
+        return LinuxProcUtils.executableName(executable);
     }
 
     private static List<String> commandArguments(Path cmdline) throws IOException {
-        byte[] bytes = Files.readAllBytes(cmdline);
-        if (bytes.length == 0) {
-            return List.of();
-        }
-        List<String> args = new ArrayList<>();
-        int start = 0;
-        for (int index = 0; index < bytes.length; index++) {
-            if (bytes[index] == 0) {
-                if (index > start) {
-                    args.add(new String(bytes, start, index - start, StandardCharsets.UTF_8));
-                }
-                start = index + 1;
-            }
-        }
-        if (start < bytes.length) {
-            args.add(new String(bytes, start, bytes.length - start, StandardCharsets.UTF_8));
-        }
-        return args;
+        return LinuxProcUtils.commandArguments(cmdline);
     }
 
     private static Long readPidFile(RoleContext context) throws IOException {

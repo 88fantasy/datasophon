@@ -86,6 +86,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.mockito.MockedStatic;
+import org.slf4j.Logger;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -419,6 +420,105 @@ class WorkerCommandGrpcServiceTest {
             Files.deleteIfExists(link);
             Files.deleteIfExists(source);
             Files.deleteIfExists(root.resolve(".datasophon-node-deployments").resolve(upgradeId + ".properties"));
+        }
+    }
+
+    @Test
+    void recoveryStopsReservedOtelTargetWithoutControlScript(@TempDir Path root) throws Exception {
+        var ctor = ServiceNodeDeployment.class.getDeclaredConstructor(Path.class);
+        ctor.setAccessible(true);
+        ServiceNodeDeployment deployment = ctor.newInstance(root);
+        Files.createDirectory(root.resolve("otel-0.156.0"));
+        Files.createSymbolicLink(root.resolve("otelcollector"), Path.of("otel-0.156.0"));
+        var plan = recoveryRequest().toBuilder().setServiceName("OTELCOLLECTOR").setCurrentInstallDir("otel-0.156.0")
+                .setTargetInstallDir("otel-0.157.0").setStableLink("otelcollector").setSourceProgramVersion("0.156.0")
+                .clearPinnedSourceRoles().addPinnedSourceRoles("OtelCollector")
+                .clearPinnedTargetRoles().addPinnedTargetRoles("OtelCollector").build();
+        assertThat(deployment.execute(plan.toBuilder().setOperation(DsUpgradeOperation.PREPARE_NODE).build()).getResult())
+                .isEqualTo(DsUpgradeResult.NODE_PREPARED);
+        Files.createSymbolicLink(root.resolve("otelcollector"), Path.of("otel-0.157.0"));
+        String name = "reserved-otel-stop";
+        Server localServer = InProcessServerBuilder.forName(name).directExecutor()
+                .addService(new WorkerCommandGrpcService(schemaMigration, new DsCommandExecutionJournal(commandJournalDirectory), deployment,
+                        new com.datasophon.worker.strategy.OtelCollectorRoleStopVerifier(root, Files.createDirectory(root.resolve("proc")))))
+                .build().start();
+        ManagedChannel localChannel = InProcessChannelBuilder.forName(name).directExecutor().build();
+        var local = WorkerCommandServiceGrpc.newBlockingStub(localChannel);
+        try {
+            local.executeDsUpgrade(commandRequest(DsUpgradeOperation.OPEN_COMMAND));
+            assertThat(local.executeDsUpgrade(plan).getResult()).isEqualTo(DsUpgradeResult.RECOVERY_FENCE_READY);
+            var cmd = new ServiceRoleOperateCommand();
+            cmd.setClusterId(5);
+            cmd.setServiceName("OTELCOLLECTOR");
+            cmd.setServiceRoleName("OtelCollector");
+            cmd.setCommandType(CommandType.STOP_SERVICE);
+            cmd.setDecompressPackageName("otel-0.157.0");
+            cmd.setUpgradeId("upgrade");
+            cmd.setExpectedPackageSha256("a".repeat(64));
+            cmd.setDsCommandIdentity(new DsCommandIdentity(5, 17, "upgrade", "recovery"));
+            var stopped = local.stopServiceRole(roleRequest(cmd));
+            assertThat(stopped.getExecResult()).isTrue();
+            assertThat(stopped.getExecOut()).isEqualTo("OTEL_RESERVED_STOP_VERIFIED");
+            assertThat(root.resolve("otel-0.157.0/control.sh")).doesNotExist();
+            assertThat(local.serviceRoleStatus(roleRequest(cmd)).getExecResult()).isFalse();
+            var hook = new com.datasophon.common.model.HookConfig();
+            hook.setType(com.datasophon.common.enums.HookType.PRE_STOP);
+            hook.setAction("execShell");
+            cmd.setHooks(List.of(hook));
+            assertThat(local.stopServiceRole(roleRequest(cmd)).getExecResult()).isFalse();
+            cmd.setHooks(List.of());
+            assertThat(local.executeDsUpgrade(plan.toBuilder().setOperation(DsUpgradeOperation.OPEN_COMMAND).setCommandId("ordinary").build())
+                    .getResult()).isEqualTo(DsUpgradeResult.COMMAND_FENCE_READY);
+            cmd.setDsCommandIdentity(new DsCommandIdentity(5, 17, "upgrade", "ordinary"));
+            assertThat(local.stopServiceRole(roleRequest(cmd)).getExecResult()).isFalse();
+            cmd.setDsCommandIdentity(new DsCommandIdentity(5, 17, "upgrade", "recovery"));
+            assertThat(local.executeDsUpgrade(plan.toBuilder().setOperation(DsUpgradeOperation.ADVANCE_RECOVERY)
+                    .setRecoveryStage(com.datasophon.grpc.api.DsRecoveryStage.RECOVERY_RESTORE_AND_START).build()).getResult())
+                    .isEqualTo(DsUpgradeResult.RECOVERY_FENCE_READY);
+            assertThat(local.stopServiceRole(roleRequest(cmd)).getExecResult()).isFalse();
+        } finally {
+            localChannel.shutdownNow().awaitTermination(5, TimeUnit.SECONDS);
+            localServer.shutdownNow().awaitTermination(5, TimeUnit.SECONDS);
+        }
+    }
+
+    @Test
+    void reservedDsRecoveryStillUsesDsStopProof(@TempDir Path root) throws Exception {
+        var ctor = ServiceNodeDeployment.class.getDeclaredConstructor(Path.class);
+        ctor.setAccessible(true);
+        ServiceNodeDeployment deployment = ctor.newInstance(root);
+        Files.createDirectory(root.resolve("ds-3.4.1"));
+        Files.createSymbolicLink(root.resolve("ds"), Path.of("ds-3.4.1"));
+        var plan = recoveryRequest().toBuilder().setSourceProgramVersion("3.4.1").build();
+        assertThat(deployment.execute(plan.toBuilder().setOperation(DsUpgradeOperation.PREPARE_NODE).build()).getResult())
+                .isEqualTo(DsUpgradeResult.NODE_PREPARED);
+        String name = "reserved-ds-proof";
+        Server localServer = InProcessServerBuilder.forName(name).directExecutor()
+                .addService(new WorkerCommandGrpcService(schemaMigration, new DsCommandExecutionJournal(commandJournalDirectory), deployment,
+                        new com.datasophon.worker.strategy.OtelCollectorRoleStopVerifier(root, Files.createDirectory(root.resolve("proc")))))
+                .build().start();
+        ManagedChannel localChannel = InProcessChannelBuilder.forName(name).directExecutor().build();
+        var local = WorkerCommandServiceGrpc.newBlockingStub(localChannel);
+        try (var processes = mockStatic(DolphinSchedulerRoleStopVerifier.class, org.mockito.Mockito.CALLS_REAL_METHODS)) {
+            processes.when(() -> DolphinSchedulerRoleStopVerifier.stop(any(ServiceRoleOperateCommand.class), any(Logger.class)))
+                    .thenReturn(ExecResult.success("DS_STOP_VERIFIED"));
+            local.executeDsUpgrade(commandRequest(DsUpgradeOperation.OPEN_COMMAND));
+            assertThat(local.executeDsUpgrade(plan).getResult()).isEqualTo(DsUpgradeResult.RECOVERY_FENCE_READY);
+            var command = new ServiceRoleOperateCommand();
+            command.setClusterId(5);
+            command.setServiceName("DS");
+            command.setServiceRoleName("AlertServer");
+            command.setCommandType(CommandType.STOP_SERVICE);
+            command.setUpgradeId("upgrade");
+            command.setExpectedPackageSha256("a".repeat(64));
+            command.setDecompressPackageName("ds-3.4.3");
+            command.setDsCommandIdentity(new DsCommandIdentity(5, 17, "upgrade", "recovery"));
+            var result = local.stopServiceRole(roleRequest(command));
+            assertThat(result.getExecResult()).isTrue();
+            assertThat(result.getExecOut()).isEqualTo("DS_STOP_VERIFIED");
+        } finally {
+            localChannel.shutdownNow().awaitTermination(5, TimeUnit.SECONDS);
+            localServer.shutdownNow().awaitTermination(5, TimeUnit.SECONDS);
         }
     }
 
