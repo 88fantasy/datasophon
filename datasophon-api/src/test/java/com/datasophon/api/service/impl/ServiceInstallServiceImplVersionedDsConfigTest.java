@@ -93,6 +93,8 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -206,6 +208,99 @@ class ServiceInstallServiceImplVersionedDsConfigTest {
                 .isInstanceOf(BusinessException.class)
                 .hasMessageContaining("已保存配置");
         verify(fixture.configs, never()).save(any());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"DS", "KAFKA"})
+    @SuppressWarnings("unchecked")
+    void addingANodeUsesTheSavedConfigurationWithoutChangingTheExistingInstance(String serviceName) {
+        Fixture fixture = new Fixture(serviceName);
+        fixture.instance.setServiceState(ServiceState.RUNNING);
+        fixture.instance.setNeedRestart(NeedRestart.NO);
+        FrameServiceEntity selected = fixture.definitions.getById(4).setMetaPath("3.4.1")
+                .setServiceJson("{}").setArch("{\"common\":{\"packageName\":\"source.tar.gz\"}}");
+        when(fixture.definitions.getFrameServiceList(1)).thenReturn(List.of(selected, fixture.target));
+        when(fixture.mutationGuard.lockDeploymentWrite(1, 29, selected, "修改部署配置")).thenReturn(fixture.instance);
+        ClusterServiceRoleGroupConfig saved = new ClusterServiceRoleGroupConfig();
+        saved.setConfigVersion(7);
+        saved.setConfigJson(JSON.toJSONString(List.of(config("production-custom"))));
+        saved.setConfigFileJson(JSON.toJSONString(Map.of(generator("source.conf"), List.of(config("production-custom")))));
+        AtomicReference<ClusterServiceRoleGroupConfig> current = new AtomicReference<>(saved);
+        when(fixture.configs.getOne(any())).thenAnswer(call -> current.get());
+        when(fixture.configs.getConfigByRoleGroupId(40)).thenAnswer(call -> current.get());
+        doAnswer(call -> {
+            current.set(call.getArgument(0));
+            return true;
+        }).when(fixture.configs).save(any());
+
+        FrameServiceRoleService roles = mock(FrameServiceRoleService.class);
+        FrameServiceRoleEntity role = new FrameServiceRoleEntity().setServiceRoleName("FixtureMaster")
+                .setServiceRoleJson("{\"name\":\"FixtureMaster\",\"roleType\":\"MASTER\"}");
+        when(roles.getServiceRoleList(1, List.of(4), null)).thenReturn(new java.util.ArrayList<>(List.of(role)));
+        when(roles.getAllServiceRoleList(4)).thenReturn(List.of(role));
+        ClusterServiceRoleInstanceService roleInstances = mock(ClusterServiceRoleInstanceService.class);
+        var installed = new com.datasophon.dao.entity.ClusterServiceRoleInstanceEntity();
+        installed.setHostname("existing-node");
+        installed.setServiceRoleName("FixtureMaster");
+        when(roleInstances.getServiceRoleInstanceListByServiceId(29)).thenReturn(List.of(installed));
+        ClusterServiceCommandHostCommandService hostCommands = mock(ClusterServiceCommandHostCommandService.class);
+        ClusterServiceCommandService commands = mock(ClusterServiceCommandService.class);
+        LambdaQueryChainWrapper<ClusterServiceCommandEntity> commandQuery = mock(LambdaQueryChainWrapper.class);
+        LambdaQueryChainWrapper<ClusterServiceCommandHostCommandEntity> hostQuery = mock(LambdaQueryChainWrapper.class);
+        when(commandQuery.in(any(com.baomidou.mybatisplus.core.toolkit.support.SFunction.class), anyCollection())).thenReturn(commandQuery);
+        when(hostQuery.in(any(com.baomidou.mybatisplus.core.toolkit.support.SFunction.class), anyCollection())).thenReturn(hostQuery);
+        when(commands.lambdaQuery()).thenReturn(commandQuery);
+        when(hostCommands.lambdaQuery()).thenReturn(hostQuery);
+        doAnswer(call -> {
+            ClusterServiceCommandEntity command = call.getArgument(0);
+            when(commandQuery.list()).thenReturn(List.of(command));
+            return true;
+        }).when(commands).save(any());
+        doAnswer(call -> {
+            when(hostQuery.list()).thenReturn(new java.util.ArrayList<>(call.<List<ClusterServiceCommandHostCommandEntity>>getArgument(0)));
+            return true;
+        }).when(hostCommands).saveBatch(anyList());
+        ServiceUpgradeService upgrade = mock(ServiceUpgradeService.class);
+        when(upgrade.lockInstanceForCommand(fixture.instance)).thenReturn(fixture.instance);
+        PhysicalProductInstallServiceImpl install = new PhysicalProductInstallServiceImpl(fixture.service, fixture.instances,
+                roles, mock(ClusterServiceCommandHostService.class), hostCommands, commands, fixture.instances,
+                roleInstances, mock(ClusterHostService.class), fixture.definitions, upgrade, mock(DAGExecutor.class));
+        ReflectionTestUtils.setField(install, "clusterInfoService", fixture.clusters);
+        DAGService dag = mock(DAGService.class);
+        when(dag.saveDAG(eq(1), any())).thenReturn("dag-add-node");
+        ReflectionTestUtils.setField(install, "dagService", dag);
+        String mappingKey = Namespace.of("versioned-config-test-cluster", Constants.SERVICE_ROLE_HOST_MAPPING).toString();
+        CacheUtils.put(mappingKey, Map.of("FixtureMaster", List.of("new-node")));
+        String location = System.getProperty("commonPropertiesLocation");
+        System.setProperty("commonPropertiesLocation", java.nio.file.Path.of("..", "conf", "api.properties").toAbsolutePath().toString());
+        try {
+            fixture.service.saveDeploymentServiceConfig(1, serviceName, 4);
+            assertThat(install.generateGenericInstallCommand(1, List.of(serviceName))).isEqualTo("dag-add-node");
+
+            ArgumentCaptor<List<NodeDefinitionEntity>> nodes = ArgumentCaptor.forClass(List.class);
+            verify(dag).saveNodes(eq("dag-add-node"), nodes.capture());
+            ServiceNode node = JSON.parseObject(nodes.getValue().getFirst().getNodeConfig(), ServiceNode.class);
+            assertThat(node.getMasterRoles()).singleElement().satisfies(info -> {
+                assertThat(info.getHostname()).isEqualTo("new-node");
+                assertThat(info.getFrameServiceId()).isEqualTo(4);
+                assertThat(info.getCommandType()).isEqualTo(CommandType.INSTALL_SERVICE);
+            });
+            assertThat(fixture.service.getServiceConfigOption(1, serviceName)).singleElement()
+                    .extracting(ServiceConfig::getValue).isEqualTo("production-custom");
+            assertThat(current.get().getConfigVersion()).isEqualTo(7);
+            assertThat(current.get().getConfigFileJson()).isEqualTo(saved.getConfigFileJson());
+            assertThat(fixture.instance.getFrameServiceId()).isEqualTo(4);
+            assertThat(fixture.instance.getNeedRestart()).isEqualTo(NeedRestart.NO);
+            assertThat(installed.getHostname()).isEqualTo("existing-node");
+        } finally {
+            CacheUtils.removeKey(mappingKey);
+            CacheUtils.removeKey("UseRoleGroup_29");
+            if (location == null) {
+                System.clearProperty("commonPropertiesLocation");
+            } else {
+                System.setProperty("commonPropertiesLocation", location);
+            }
+        }
     }
 
     @Test
