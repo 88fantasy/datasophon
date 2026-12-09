@@ -132,6 +132,7 @@ public class WorkerCommandGrpcService extends WorkerCommandServiceGrpc.WorkerCom
     private final DsCommandExecutionJournal commandJournal;
     private final ServiceNodeDeployment serviceNodeDeployment;
     private final OtelCollectorRoleStopVerifier otelCollectorRoleStopVerifier;
+    private final long stableHealthIntervalMillis;
     private static final ServiceRoleStrategy DEFAULT_ROLE_STRATEGY = new ServiceRoleStrategy() {
     };
     private final ThreadPoolExecutor dsMutationExecutor = new ThreadPoolExecutor(0, 1, 30, TimeUnit.SECONDS,
@@ -161,10 +162,17 @@ public class WorkerCommandGrpcService extends WorkerCommandServiceGrpc.WorkerCom
 
     WorkerCommandGrpcService(DsSchemaMigration dsSchemaMigration, DsCommandExecutionJournal commandJournal,
                              ServiceNodeDeployment serviceNodeDeployment, OtelCollectorRoleStopVerifier otelCollectorRoleStopVerifier) {
+        this(dsSchemaMigration, commandJournal, serviceNodeDeployment, otelCollectorRoleStopVerifier, 1000L);
+    }
+
+    WorkerCommandGrpcService(DsSchemaMigration dsSchemaMigration, DsCommandExecutionJournal commandJournal,
+                             ServiceNodeDeployment serviceNodeDeployment, OtelCollectorRoleStopVerifier otelCollectorRoleStopVerifier,
+                             long stableHealthIntervalMillis) {
         this.dsSchemaMigration = dsSchemaMigration;
         this.commandJournal = commandJournal;
         this.serviceNodeDeployment = serviceNodeDeployment;
         this.otelCollectorRoleStopVerifier = otelCollectorRoleStopVerifier;
+        this.stableHealthIntervalMillis = stableHealthIntervalMillis;
     }
 
     // ─── Phase 1: Ping ────────────────────────────────────────────────────────
@@ -425,16 +433,56 @@ public class WorkerCommandGrpcService extends WorkerCommandServiceGrpc.WorkerCom
                 if (Context.current().isCancelled()) {
                     return ExecResult.error("Role status inspection was cancelled");
                 }
-                return roleStrategy(cmd).status(cmd);
+                ServiceRoleStrategy strategy = roleStrategy(cmd);
+                ExecResult initial = strategy.status(cmd);
+                return initial == null || !initial.isSuccess() || !cmd.isVerifyStableHealth()
+                        ? initial
+                        : confirmStableHealth(strategy, cmd, initial);
             });
+            if (result == null) {
+                result = ExecResult.error("Role status inspection returned no result");
+            }
+            boolean interrupted = cmd.isVerifyStableHealth() && Thread.currentThread().isInterrupted();
             log.info("gRPC serviceRoleStatus {} {} {}", cmd.getServiceName(), cmd.getServiceRoleName(),
                     result.getExecResult() ? "running" : "stopped");
+            if (interrupted) {
+                Thread.currentThread().interrupt();
+            }
         } catch (Exception e) {
             log.error("gRPC serviceRoleStatus failed: {}", e.getMessage(), e);
             result = ExecResult.error("检查服务状态失败: " + e.getMessage());
         }
         obs.onNext(toProto(result));
         obs.onCompleted();
+    }
+
+    private ExecResult confirmStableHealth(ServiceRoleStrategy strategy, ServiceRoleOperateCommand command, ExecResult initial) {
+        long nextProbe = System.nanoTime();
+        for (int check = 0; check < 3; check++) {
+            if (Context.current().isCancelled() || Thread.currentThread().isInterrupted()) {
+                return ExecResult.error("Role stability check was cancelled");
+            }
+            nextProbe += TimeUnit.MILLISECONDS.toNanos(stableHealthIntervalMillis);
+            try {
+                long remaining;
+                while ((remaining = nextProbe - System.nanoTime()) > 0) {
+                    TimeUnit.NANOSECONDS.sleep(remaining);
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return ExecResult.error("Role stability check was interrupted");
+            }
+            if (Context.current().isCancelled() || Thread.currentThread().isInterrupted()) {
+                return ExecResult.error("Role stability check was cancelled");
+            }
+            ExecResult probe = strategy.statusOnce(command);
+            if (probe == null || !probe.isSuccess()) {
+                return ExecResult.error("Role did not remain healthy during stability check");
+            }
+        }
+        return Context.current().isCancelled() || Thread.currentThread().isInterrupted()
+                ? ExecResult.error("Role stability check was cancelled")
+                : initial;
     }
 
     @Override

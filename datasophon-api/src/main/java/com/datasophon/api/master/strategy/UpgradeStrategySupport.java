@@ -190,9 +190,11 @@ final class UpgradeStrategySupport {
                     "START_TARGET_ROLE", true);
             executeRoleAction(upgradeService, attempt, role, "START_TARGET_ROLE", () -> {
                 ExecResult started = new ServiceStartHandler().handlerRequest(role);
+                ServiceStatusHandler health = new ServiceStatusHandler();
+                health.setVerifyStableHealth(true);
                 return started == null || !started.isSuccess()
                         ? started
-                        : new ServiceStatusHandler().handlerRequest(role);
+                        : health.handlerRequest(role);
             });
         }
     }

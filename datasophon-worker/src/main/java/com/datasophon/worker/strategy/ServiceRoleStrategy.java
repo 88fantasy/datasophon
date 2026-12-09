@@ -48,21 +48,22 @@ public interface ServiceRoleStrategy {
     }
 
     default ExecResult status(ServiceRoleOperateCommand command) {
-        ServiceHandler serviceHandler = new ServiceHandler(command.getServiceName(), command.getServiceRoleName());
         int times = command.getTimes() == null ? PropertyUtils.getInt("times") : Math.max(command.getTimes(), 1);
         ExecResult result = new ExecResult();
         int count = 0;
         while (count < times) {
             count++;
-            result = serviceHandler.status(command.getStatusRunner(), command);
+            result = statusOnce(command);
             if (result.getExecResult()) {
                 break;
             }
-            try {
-                Thread.sleep(5_000L);
-            } catch (InterruptedException ie) {
-                Thread.currentThread().interrupt();
-                break;
+            if (count < times) {
+                try {
+                    Thread.sleep(5_000L);
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
             }
         }
         if (count == times && !result.getExecResult()) {
@@ -71,5 +72,10 @@ public interface ServiceRoleStrategy {
                     command.getServiceRoleName(), times));
         }
         return result;
+    }
+
+    default ExecResult statusOnce(ServiceRoleOperateCommand command) {
+        ServiceHandler serviceHandler = new ServiceHandler(command.getServiceName(), command.getServiceRoleName());
+        return serviceHandler.status(command.getStatusRunner(), command);
     }
 }

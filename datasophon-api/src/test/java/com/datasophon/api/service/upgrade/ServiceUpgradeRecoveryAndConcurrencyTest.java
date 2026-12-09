@@ -134,6 +134,8 @@ import javax.sql.DataSource;
 
 import org.h2.jdbcx.JdbcDataSource;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mybatis.spring.SqlSessionTemplate;
 import org.mybatis.spring.transaction.SpringManagedTransactionFactory;
@@ -160,6 +162,155 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
     private static final int SOURCE_FRAME_ID = 10;
     private static final int TARGET_FRAME_ID = 20;
     private static final String SHA256 = "a".repeat(64);
+
+    @Test
+    void stableRollbackRetainsOccupancyUntilSourcesAreHealthyAndClosesIdempotently() throws Exception {
+        try (
+                Fixture f = new Fixture();
+                var application = mockStatic(com.datasophon.api.load.Application.class);
+                var configs = mockStatic(ServiceConfigUtils.class);
+                var commands = mockStatic(ServiceCommandUtils.class)) {
+            String id = "upg-stable-health";
+            var attempt = recoveryAttempt(f, id, ServiceUpgradePhase.ROLLBACK_RESTORING_NODES, "node-a", "node-b");
+            attempt.setRecoveryCommandId("cmd-recovery");
+            f.mapper.insert(attempt);
+            f.insertCommand("cmd-original", CommandType.UPGRADE_SERVICE, CommandState.FAILED);
+            var sources = List.of(healthRole("node-a"), healthRole("node-b"));
+            stubUntouchedRestore(f, id, sources);
+            var hosts = mock(ClusterHostService.class);
+            var host = new com.datasophon.dao.entity.ClusterHostDO();
+            host.setCpuArchitecture("x86_64");
+            when(hosts.getClusterHostByHostname(any())).thenReturn(host);
+            application.when(() -> com.datasophon.api.load.Application.getBean(ClusterHostService.class)).thenReturn(hosts);
+            application.when(() -> com.datasophon.api.load.Application.getBean(WorkerCallAdapter.class)).thenReturn(f.workers);
+            Set<String> running = new java.util.HashSet<>();
+            AtomicBoolean healthy = new AtomicBoolean();
+            List<Boolean> flags = new ArrayList<>();
+            List<DsUpgradeOperation> operations = new ArrayList<>();
+            when(f.workers.startServiceRole(any(), any())).thenAnswer(call -> {
+                running.add(call.getArgument(0));
+                return ExecResult.success("script returned success");
+            });
+            when(f.workers.serviceRoleStatus(any(), any())).thenAnswer(call -> {
+                com.datasophon.common.command.ServiceRoleOperateCommand command = call.getArgument(1);
+                flags.add(command.isVerifyStableHealth());
+                return running.contains(call.getArgument(0)) && (!command.isVerifyStableHealth() || healthy.get())
+                        ? ExecResult.success()
+                        : ExecResult.error("process did not remain alive");
+            });
+            AtomicBoolean loseClose = new AtomicBoolean(true);
+            doAnswer(call -> {
+                DsUpgradeRequest request = call.getArgument(1);
+                operations.add(request.getOperation());
+                if (request.getOperation() == DsUpgradeOperation.CLOSE_RECOVERY) {
+                    assertThat(healthy).isTrue();
+                    assertThat(f.store.findActive(INSTANCE_ID).getPhase()).isEqualTo("ROLLBACK_STARTING_OLD");
+                    if ("node-b".equals(call.getArgument(0)) && loseClose.getAndSet(false)) {
+                        throw io.grpc.Status.DEADLINE_EXCEEDED.asRuntimeException();
+                    }
+                }
+                return isRecoveryControl(request) ? recoveryProtocolReply(request) : recoveryReply(request, DsUpgradeResult.NODE_UNTOUCHED);
+            }).when(f.workers).executeDsUpgrade(any(), any(), anyLong());
+
+            assertThatThrownBy(() -> f.recovery.confirmBackupRestored(CLUSTER_ID, id, true, "backup-17", "admin"))
+                    .isInstanceOf(BusinessException.class).hasMessageContaining("回滚启动旧版角色失败");
+            assertThat(f.store.findActive(INSTANCE_ID).getPhase()).isEqualTo("ROLLBACK_STARTING_OLD");
+            assertThat(operations).doesNotContain(DsUpgradeOperation.CLOSE_RECOVERY);
+            assertThat(flags).isNotEmpty().containsOnly(true);
+
+            healthy.set(true);
+            assertThatThrownBy(() -> f.recovery.confirmBackupRestored(CLUSTER_ID, id, true, "backup-17", "admin"))
+                    .isInstanceOf(BusinessException.class);
+            assertThat(f.store.findActive(INSTANCE_ID).getPhase()).isEqualTo("ROLLBACK_STARTING_OLD");
+            operations.clear();
+            flags.clear();
+            assertThat(f.recovery.confirmBackupRestored(CLUSTER_ID, id, true, "backup-17", "admin").getPhase()).isEqualTo("ROLLED_BACK");
+            assertThat(f.store.findActive(INSTANCE_ID)).isNull();
+            assertThat(flags).hasSize(2).containsOnly(true);
+            assertThat(operations).containsExactly(DsUpgradeOperation.CLOSE_RECOVERY, DsUpgradeOperation.CLOSE_RECOVERY);
+        }
+    }
+
+    private static ServiceRoleInfo healthRole(String hostname) {
+        ServiceRoleInfo role = rollbackRole("Collector", hostname, 1);
+        role.setParentName("ZOOKEEPER");
+        role.setServiceInstanceId(INSTANCE_ID);
+        var arch = new com.datasophon.common.model.ArchInfo();
+        arch.setPackageName("zk-3.6.3.tar.gz");
+        arch.setDecompressPackageName("zk-3.6.3");
+        role.setArchInfoMap(Map.of("common", arch));
+        return role;
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void acceptanceSeparatesStoppedSourcesFromStableHealthyTargets(boolean sourceRunning) throws Exception {
+        try (Fixture f = new Fixture(true); var application = mockStatic(com.datasophon.api.load.Application.class)) {
+            String id = "accept-stable-health";
+            f.mapper.insert(f.attempt(id, "UPGRADE", ServiceUpgradePhase.AWAITING_ACCEPTANCE, "cmd-accept", nodePlan("node-a")));
+            var role = healthRole("node-a");
+            when(f.admission.sourceRoles(any())).thenReturn(sourceRunning ? List.of(role) : List.of());
+            when(f.admission.targetRoles(any())).thenReturn(sourceRunning ? List.of() : List.of(role));
+            var hosts = mock(ClusterHostService.class);
+            var host = new com.datasophon.dao.entity.ClusterHostDO();
+            host.setCpuArchitecture("x86_64");
+            when(hosts.getClusterHostByHostname(any())).thenReturn(host);
+            application.when(() -> com.datasophon.api.load.Application.getBean(ClusterHostService.class)).thenReturn(hosts);
+            application.when(() -> com.datasophon.api.load.Application.getBean(WorkerCallAdapter.class)).thenReturn(f.workers);
+            List<Boolean> flags = new ArrayList<>();
+            when(f.workers.serviceRoleStatus(any(), any())).thenAnswer(call -> {
+                com.datasophon.common.command.ServiceRoleOperateCommand command = call.getArgument(1);
+                flags.add(command.isVerifyStableHealth());
+                return command.isVerifyStableHealth() ? ExecResult.error("did not remain healthy") : ExecResult.success("instantaneously running");
+            });
+            assertThatThrownBy(() -> f.recovery.accept(CLUSTER_ID, id, true, "admin"))
+                    .isInstanceOf(BusinessException.class)
+                    .hasMessageContaining(sourceRunning ? "旧版本角色仍在运行" : "目标版本角色未健康运行");
+            assertThat(flags).containsExactly(!sourceRunning);
+            assertThat(f.store.findActive(INSTANCE_ID).getPhase()).isEqualTo("AWAITING_ACCEPTANCE");
+        }
+    }
+
+    @Test
+    void preparedSourceStopInspectionDoesNotTurnAnUnstableRunningRoleIntoStopped() throws Exception {
+        try (Fixture f = new Fixture(); var application = mockStatic(com.datasophon.api.load.Application.class)) {
+            String id = "prepared-stop-single-status";
+            var attempt = recoveryAttempt(f, id, ServiceUpgradePhase.FAILED, "node-a");
+            Map<String, Object> original = Map.of("nodeKind", "EXISTING", "currentInstallDir", "zk-3.6.3",
+                    "targetInstallDir", "zk-3.8.4", "stableLink", "zookeeper", "sourceExisted", true,
+                    "stableLinkExisted", true, "originalLinkTarget", "zk-3.6.3", "targetWasAbsent", true);
+            attempt.setNodeStateJson(UpgradeJson.toJson(Map.of("node-a", Map.of("_service",
+                    Map.of("PREPARE_NODE", "NODE_PREPARED", "nodeOriginalState", original)))));
+            f.mapper.insert(attempt);
+            f.insertCommand("cmd-original", CommandType.UPGRADE_SERVICE, CommandState.FAILED);
+            when(f.admission.sourceRoles(any())).thenReturn(List.of(healthRole("node-a")));
+            when(f.admission.targetRoles(any())).thenReturn(List.of());
+            stubRecoveryNodeRequests(f);
+            when(f.workers.executeDsUpgrade(any(), any(), anyLong())).thenAnswer(call -> {
+                DsUpgradeRequest request = call.getArgument(1);
+                return isRecoveryControl(request) ? recoveryProtocolReply(request)
+                        : recoveryReply(request, DsUpgradeResult.NODE_PREPARED).toBuilder()
+                                .setNodeKind(DsNodeKind.EXISTING).setNodeStateJson(UpgradeJson.toJson(original)).build();
+            });
+            var hosts = mock(ClusterHostService.class);
+            var host = new com.datasophon.dao.entity.ClusterHostDO();
+            host.setCpuArchitecture("x86_64");
+            when(hosts.getClusterHostByHostname(any())).thenReturn(host);
+            application.when(() -> com.datasophon.api.load.Application.getBean(ClusterHostService.class)).thenReturn(hosts);
+            application.when(() -> com.datasophon.api.load.Application.getBean(WorkerCallAdapter.class)).thenReturn(f.workers);
+            List<Boolean> flags = new ArrayList<>();
+            when(f.workers.serviceRoleStatus(any(), any())).thenAnswer(call -> {
+                com.datasophon.common.command.ServiceRoleOperateCommand command = call.getArgument(1);
+                flags.add(command.isVerifyStableHealth());
+                return command.isVerifyStableHealth() ? ExecResult.error("not stable") : ExecResult.success("still running");
+            });
+            assertThatThrownBy(() -> f.recovery.confirmRollbackStop(CLUSTER_ID, id, true, "admin"))
+                    .isInstanceOf(BusinessException.class).hasMessageContaining("旧版本角色仍在运行");
+            assertThat(flags).containsExactly(false);
+            assertThat(f.store.findActive(INSTANCE_ID)).isNotNull();
+            verify(f.workers, never()).executeDsUpgrade(any(), org.mockito.ArgumentMatchers.argThat(request -> request.getOperation() == DsUpgradeOperation.ADVANCE_RECOVERY), anyLong());
+        }
+    }
 
     @Test
     void statelessRollbackPersistsTheFullRecoveryProtocolWithoutSchemaMigration() throws Exception {
@@ -1476,6 +1627,10 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
             try (var statuses = statusResult(ExecResult.error("DS_ABSENT_STOP_VERIFIED"))) {
                 ServiceUpgradeReconcileResponse response = f.recovery.reconcileInterrupted(
                         CLUSTER_ID, upgradeId, commandId, true, "admin");
+                assertThat(statuses.constructed()).isNotEmpty();
+                for (ServiceStatusHandler handler : statuses.constructed()) {
+                    verify(handler, never()).setVerifyStableHealth(true);
+                }
                 assertThat(response.reconciled()).isFalse();
             }
             assertThat(f.store.findActive(INSTANCE_ID).getPhase()).isEqualTo("INSTALLING_TARGET");

@@ -97,6 +97,40 @@ class StatelessDirectUpgradeStrategyTest {
     private static final String HOST = "zk-node-1";
 
     @Test
+    void targetStartupRejectsTransientSuccessBeforeTheUpgradeCanAdvance() throws Exception {
+        ServiceUpgradeService upgrades = mock(ServiceUpgradeService.class);
+        WorkerCallAdapter workers = mock(WorkerCallAdapter.class);
+        ServiceRoleExecutor executor = mock(ServiceRoleExecutor.class);
+        ClusterServiceRoleGroupConfigService configs = mock(ClusterServiceRoleGroupConfigService.class);
+        var attempt = attempt();
+        var target = role("ZkServer", ServiceRoleType.MASTER, 1);
+        target.setParentName("ZOOKEEPER");
+        var arch = new com.datasophon.common.model.ArchInfo();
+        arch.setPackageName("zk-3.8.4.tar.gz");
+        arch.setDecompressPackageName("zk-3.8.4");
+        target.setArchInfoMap(Map.of("common", arch));
+        var hosts = mock(com.datasophon.api.service.host.ClusterHostService.class);
+        var host = new com.datasophon.dao.entity.ClusterHostDO();
+        host.setCpuArchitecture("x86_64");
+        when(hosts.getClusterHostByHostname(any())).thenReturn(host);
+        when(workers.startServiceRole(any(), any())).thenReturn(ExecResult.success("script returned success"));
+        when(workers.serviceRoleStatus(any(), any())).thenAnswer(call -> {
+            com.datasophon.common.command.ServiceRoleOperateCommand command = call.getArgument(1);
+            return command.isVerifyStableHealth() ? ExecResult.error("process exited") : ExecResult.success();
+        });
+        try (var application = mockStatic(com.datasophon.api.load.Application.class)) {
+            application.when(() -> com.datasophon.api.load.Application.getBean(WorkerCallAdapter.class)).thenReturn(workers);
+            application.when(() -> com.datasophon.api.load.Application.getBean(com.datasophon.api.service.host.ClusterHostService.class)).thenReturn(hosts);
+            assertThatThrownBy(() -> UpgradeStrategySupport.startTargetRoles(upgrades, executor, configs, attempt, List.of(target)))
+                    .isInstanceOf(BusinessException.class).hasMessageContaining("目标角色操作结果不确定");
+            verify(upgrades).stopWithFailure(UPGRADE_ID, true, "START_TARGET_ROLE", "INDETERMINATE");
+            ArgumentCaptor<com.datasophon.common.command.ServiceRoleOperateCommand> sent = ArgumentCaptor.forClass(com.datasophon.common.command.ServiceRoleOperateCommand.class);
+            verify(workers).serviceRoleStatus(eq(HOST), sent.capture());
+            assertThat(sent.getValue().isVerifyStableHealth()).isTrue();
+        }
+    }
+
+    @Test
     void executesStatelessUpgradeThroughNodePrepareInstallConfigureStartAndAutoAccept() throws Exception {
         ServiceUpgradeService upgrades = mock(ServiceUpgradeService.class);
         WorkerCallAdapter workers = mock(WorkerCallAdapter.class);

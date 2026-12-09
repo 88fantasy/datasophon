@@ -98,6 +98,13 @@ public abstract class AbstractDolphinSchedulerRoleStrategy extends AbstractHandl
         }
     }
 
+    @Override
+    public ExecResult statusOnce(ServiceRoleOperateCommand command) {
+        return DolphinSchedulerRoleStopVerifier.supports(command)
+                ? status(command)
+                : ServiceRoleStrategy.super.statusOnce(command);
+    }
+
     private ExecResult verifyInstalledSchema(ServiceRoleOperateCommand command) {
         String workPath = PkgInstallPathUtils.getInstallHome(command);
         return schemaMigration.verifyInstalledSchema(new File(workPath), getLogger());

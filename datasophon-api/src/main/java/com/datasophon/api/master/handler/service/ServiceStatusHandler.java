@@ -48,6 +48,7 @@ public class ServiceStatusHandler extends ServiceHandler {
     private static final Logger logger = LoggerFactory.getLogger(ServiceStatusHandler.class);
 
     private boolean quickCheck = false;
+    private boolean verifyStableHealth;
     @Override
     public ExecResult handlerRequest(ServiceRoleInfo serviceRoleInfo) throws Exception {
         return handlerRequest(serviceRoleInfo, null);
@@ -59,6 +60,7 @@ public class ServiceStatusHandler extends ServiceHandler {
         Map<String, String> globalVariables = GlobalVariables.getVariables(serviceRoleInfo.getClusterId());
         ServiceRoleOperateCommand cmd = new ServiceRoleOperateCommand();
         cmd.setClusterId(serviceRoleInfo.getClusterId());
+        cmd.setVerifyStableHealth(verifyStableHealth);
         cmd.setDsCommandIdentity(identity);
         cmd.setServiceName(serviceRoleInfo.getParentName());
         cmd.setServiceRoleName(serviceRoleInfo.getName());

@@ -685,8 +685,10 @@ public class ServiceUpgradeRecoveryServiceImpl implements ServiceUpgradeRecovery
             boolean ok;
             try {
                 ExecResult started = new ServiceStartHandler().handlerRequest(role);
+                ServiceStatusHandler health = new ServiceStatusHandler();
+                health.setVerifyStableHealth(true);
                 ExecResult checked = started != null && started.isSuccess()
-                        ? new ServiceStatusHandler().handlerRequest(role)
+                        ? health.handlerRequest(role)
                         : started;
                 ok = checked != null && checked.isSuccess();
             } catch (ServiceUpgradeAttemptStore.ExecutionLockException e) {
@@ -708,7 +710,9 @@ public class ServiceUpgradeRecoveryServiceImpl implements ServiceUpgradeRecovery
 
     private boolean oldRoleAlreadyRunning(String upgradeId, ServiceRoleInfo role) {
         try {
-            ExecResult status = new ServiceStatusHandler().handlerRequest(role);
+            ServiceStatusHandler health = new ServiceStatusHandler();
+            health.setVerifyStableHealth(true);
+            ExecResult status = health.handlerRequest(role);
             return status != null && status.isSuccess();
         } catch (ServiceUpgradeAttemptStore.ExecutionLockException e) {
             throw e;
@@ -879,9 +883,11 @@ public class ServiceUpgradeRecoveryServiceImpl implements ServiceUpgradeRecovery
                         ? new DsCommandIdentity(attempt.getClusterId(), attempt.getServiceInstanceId(),
                                 attempt.getUpgradeId(), attempt.getCommandId())
                         : null;
+                ServiceStatusHandler health = new ServiceStatusHandler();
+                health.setVerifyStableHealth(!expectStopped);
                 ExecResult status = identity != null
-                        ? new ServiceStatusHandler().handlerRequest(role, identity)
-                        : new ServiceStatusHandler().handlerRequest(role);
+                        ? health.handlerRequest(role, identity)
+                        : health.handlerRequest(role);
                 if (expectStopped) {
                     boolean stopped = status != null && !status.isSuccess()
                             && (!strictDs || ServiceRoleStopHelper.DS_STOP_VERIFIED.equals(status.getExecOut()));

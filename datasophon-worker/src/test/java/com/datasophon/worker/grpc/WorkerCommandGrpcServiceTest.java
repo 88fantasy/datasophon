@@ -79,12 +79,18 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.MockedStatic;
 import org.slf4j.Logger;
 
@@ -110,6 +116,302 @@ import io.grpc.inprocess.InProcessServerBuilder;
  */
 class WorkerCommandGrpcServiceTest {
 
+    @ParameterizedTest
+    @ValueSource(ints = {1, 2, 3})
+    void stableHealthRejectsTheFirstFailedSingleProbe(int failedProbe) throws Exception {
+        AtomicInteger initial = new AtomicInteger();
+        AtomicInteger probes = new AtomicInteger();
+        ServiceRoleStrategy strategy = new ServiceRoleStrategy() {
+            @Override
+            public ExecResult status(ServiceRoleOperateCommand command) {
+                initial.incrementAndGet();
+                return ExecResult.success("initial running");
+            }
+
+            public ExecResult statusOnce(ServiceRoleOperateCommand command) {
+                return probes.incrementAndGet() == failedProbe ? ExecResult.error("exited") : ExecResult.success();
+            }
+        };
+        ExecResultPb result = stableStatus(stableHealthService(0), strategy, true);
+        assertThat(result.getExecResult()).isFalse();
+        assertThat(initial).hasValue(1);
+        assertThat(probes).hasValue(failedProbe);
+    }
+
+    @Test
+    void stableHealthChecksExactlyThreeTimesAfterInitialSuccess() throws Exception {
+        ServiceRoleStrategy strategy = mock(ServiceRoleStrategy.class);
+        when(strategy.status(any())).thenReturn(ExecResult.success("initial"));
+        when(strategy.statusOnce(any())).thenReturn(ExecResult.success());
+        assertThat(stableStatus(stableHealthService(0), strategy, true).getExecResult()).isTrue();
+        verify(strategy, times(1)).status(any());
+        verify(strategy, times(3)).statusOnce(any());
+    }
+
+    @Test
+    void stableHealthUsesTheExistingDolphinSchedulerSingleProbe() throws Exception {
+        var strategy = new DSAlertHandlerStrategy("DS", "AlertServer");
+        try (var verifier = mockStatic(DolphinSchedulerRoleStopVerifier.class, org.mockito.Mockito.CALLS_REAL_METHODS)) {
+            verifier.when(() -> DolphinSchedulerRoleStopVerifier.status(any(), any())).thenReturn(ExecResult.success("DS_RUNNING_VERIFIED"));
+            verifier.clearInvocations();
+            assertThat(stableStatus(stableHealthService(0), strategy, stableRequest(true, "DS", "AlertServer")).getExecResult()).isTrue();
+            verifier.verify(() -> DolphinSchedulerRoleStopVerifier.status(any(), any()), times(4));
+        }
+    }
+
+    @Test
+    void ordinaryStatusAndInitialFailuresNeverEnterTheStabilityWindow() throws Exception {
+        ServiceRoleStrategy strategy = mock(ServiceRoleStrategy.class);
+        when(strategy.status(any())).thenReturn(ExecResult.success(), ExecResult.error("stopped"), null);
+        assertThat(stableStatus(stableHealthService(0), strategy, false).getExecResult()).isTrue();
+        assertThat(stableStatus(stableHealthService(0), strategy, true).getExecResult()).isFalse();
+        assertThat(stableStatus(stableHealthService(0), strategy, true).getExecResult()).isFalse();
+        verify(strategy, times(3)).status(any());
+        verify(strategy, org.mockito.Mockito.never()).statusOnce(any());
+        assertThat(new ObjectMapper().readValue("{}", ServiceRoleOperateCommand.class).isVerifyStableHealth()).isFalse();
+    }
+
+    @Test
+    void stableHealthRejectsAMissingProbeAndCancellationDuringTheFinalProbe() throws Exception {
+        ServiceRoleStrategy strategy = mock(ServiceRoleStrategy.class);
+        when(strategy.status(any())).thenReturn(ExecResult.success());
+        assertThat(stableStatus(stableHealthService(0), strategy, true).getExecResult()).isFalse();
+        verify(strategy, times(1)).statusOnce(any());
+        var context = io.grpc.Context.current().withCancellation();
+        AtomicInteger probes = new AtomicInteger();
+        when(strategy.statusOnce(any())).thenAnswer(call -> {
+            if (probes.incrementAndGet() == 3) {
+                context.cancel(null);
+            }
+            return ExecResult.success();
+        });
+        var previous = context.attach();
+        try {
+            assertThat(stableStatus(stableHealthService(0), strategy, true).getExecResult()).isFalse();
+            assertThat(probes).hasValue(3);
+        } finally {
+            context.detach(previous);
+            context.cancel(null);
+        }
+    }
+
+    @Test
+    void cancellationDuringStabilityWaitStopsBeforeTheNextProbe() throws Exception {
+        ServiceRoleStrategy strategy = mock(ServiceRoleStrategy.class);
+        CountDownLatch started = new CountDownLatch(1);
+        when(strategy.status(any())).thenAnswer(call -> {
+            started.countDown();
+            return ExecResult.success();
+        });
+        var context = io.grpc.Context.current().withCancellation();
+        var scheduler = java.util.concurrent.Executors.newSingleThreadExecutor();
+        try {
+            var cancelled = scheduler.submit(() -> {
+                assertThat(started.await(1, TimeUnit.SECONDS)).isTrue();
+                Thread.sleep(10);
+                context.cancel(null);
+                return true;
+            });
+            var previous = context.attach();
+            try {
+                assertThat(stableStatus(stableHealthService(100), strategy, true).getExecResult()).isFalse();
+            } finally {
+                context.detach(previous);
+            }
+            assertThat(cancelled.get(1, TimeUnit.SECONDS)).isTrue();
+            verify(strategy, org.mockito.Mockito.never()).statusOnce(any());
+        } finally {
+            context.cancel(null);
+            scheduler.shutdownNow();
+        }
+    }
+
+    @Test
+    void interruptionDuringStabilityWaitPreservesTheInterruptedFlag() throws Exception {
+        AtomicReference<ExecResultPb> result = new AtomicReference<>();
+        AtomicBoolean interrupted = new AtomicBoolean();
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        CountDownLatch started = new CountDownLatch(1);
+        ServiceRoleStrategy strategy = new ServiceRoleStrategy() {
+            @Override
+            public ExecResult status(ServiceRoleOperateCommand command) {
+                started.countDown();
+                return ExecResult.success();
+            }
+        };
+        Thread thread = new Thread(() -> {
+            try {
+                result.set(stableStatus(stableHealthService(1000), strategy, true));
+                interrupted.set(interruptedDuringStatusReply.get());
+            } catch (Throwable error) {
+                failure.set(error);
+            }
+        });
+        thread.start();
+        try {
+            assertThat(started.await(1, TimeUnit.SECONDS)).isTrue();
+            thread.interrupt();
+            thread.join(1000);
+            assertThat(thread.isAlive()).isFalse();
+            assertThat(failure.get()).isNull();
+            assertThat(result.get().getExecResult()).isFalse();
+            assertThat(result.get().getExecOut()).contains("stability check");
+            assertThat(interrupted).isTrue();
+        } finally {
+            thread.interrupt();
+            thread.join(1000);
+        }
+    }
+
+    @Test
+    void lastFailedStatusAttemptDoesNotSleepForFiveSeconds() {
+        ServiceRoleStrategy strategy = new ServiceRoleStrategy() {
+            @Override
+            public ExecResult statusOnce(ServiceRoleOperateCommand command) {
+                return ExecResult.error("stopped");
+            }
+        };
+        ServiceRoleOperateCommand command = new ServiceRoleOperateCommand();
+        command.setTimes(1);
+        org.junit.jupiter.api.Assertions.assertTimeoutPreemptively(java.time.Duration.ofSeconds(1),
+                () -> assertThat(strategy.status(command).isSuccess()).isFalse());
+    }
+
+    @Test
+    void dolphinSchedulerStrategyRetainsItsGenericFallbackWithoutRecursiveStatusCalls() {
+        var command = new ServiceRoleOperateCommand();
+        command.setServiceName("FIXTURE");
+        command.setServiceRoleName("FixtureRole");
+        command.setTimes(1);
+        var runner = new com.datasophon.common.model.ServiceRoleRunner();
+        runner.setProgram("control.sh");
+        runner.setArgs(List.of("status"));
+        runner.setTimeout("3");
+        command.setStatusRunner(runner);
+        try (var shell = mockStatic(ShellUtils.class)) {
+            shell.when(() -> ShellUtils.execWithStatus(anyString(), any(), anyLong(), any())).thenReturn(ExecResult.error("stopped"));
+            assertThat(new DSAlertHandlerStrategy("DS", "AlertServer").status(command).isSuccess()).isFalse();
+            shell.verify(() -> ShellUtils.execWithStatus(anyString(), any(), anyLong(), any()), times(1));
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    @EnabledOnOs(OS.LINUX)
+    void realOtelControlScriptDistinguishesTransientAndStableProcesses(boolean stable) throws Exception {
+        Path root = Files.createDirectory(Path.of(Constants.INSTALL_PATH, "pr54-health-" + java.util.UUID.randomUUID()));
+        String officialScripts = System.getenv("DS_OFFICIAL343_SCRIPTS");
+        Path control = officialScripts == null
+                ? Path.of("..", "package", "raw", "meta", "datacluster-physical", "OTELCOLLECTOR", "0.156.0", "script", "control.sh")
+                : Path.of(officialScripts, "otel-control.sh");
+        ProcessHandle collector = null;
+        try {
+            Files.copy(control, root.resolve("control.sh"));
+            Path binary = root.resolve("otelcol-contrib");
+            Files.writeString(binary, "#!/usr/bin/python3\nimport pathlib,time\nroot=pathlib.Path(__file__).parent\nwhile not (root/'release').exists(): time.sleep(.005)\ntime.sleep(.2)\n");
+            Files.setPosixFilePermissions(binary, java.nio.file.attribute.PosixFilePermissions.fromString("rwx------"));
+            assertThat(new ProcessBuilder("/bin/sh", "control.sh", "start").directory(root.toFile())
+                    .redirectOutput(root.resolve("start.out").toFile()).redirectErrorStream(true).start().waitFor()).isZero();
+            long pid = Long.parseLong(Files.readString(root.resolve("pid/otelcol.pid")).trim());
+            collector = ProcessHandle.of(pid).orElseThrow();
+            assertThat(collector.isAlive()).isTrue();
+            assertThat(new ProcessBuilder("/bin/sh", "control.sh", "status").directory(root.toFile())
+                    .redirectOutput(root.resolve("initial-status.out").toFile()).redirectErrorStream(true).start().waitFor()).isZero();
+            var command = new ServiceRoleOperateCommand();
+            command.setClusterId(5);
+            command.setServiceName("OTELCOLLECTOR");
+            command.setServiceRoleName("OtelCollector");
+            command.setDecompressPackageName(root.getFileName().toString());
+            command.setDsCommandIdentity(new DsCommandIdentity(5, 17, "health-fixture", "health-command"));
+            command.setTimes(1);
+            command.setVerifyStableHealth(true);
+            var runner = new com.datasophon.common.model.ServiceRoleRunner();
+            runner.setProgram("control.sh");
+            runner.setArgs(List.of("status"));
+            runner.setTimeout("3");
+            command.setStatusRunner(runner);
+            AtomicInteger initial = new AtomicInteger();
+            AtomicInteger probes = new AtomicInteger();
+            ServiceRoleStrategy strategy = new ServiceRoleStrategy() {
+                @Override
+                public ExecResult status(ServiceRoleOperateCommand cmd) {
+                    initial.incrementAndGet();
+                    ExecResult result = ServiceRoleStrategy.super.status(cmd);
+                    assertThat(result.isSuccess()).isTrue();
+                    if (!stable) {
+                        try {
+                            Files.createFile(root.resolve("release"));
+                        } catch (IOException e) {
+                            throw new java.io.UncheckedIOException(e);
+                        }
+                    }
+                    return result;
+                }
+
+                @Override
+                public ExecResult statusOnce(ServiceRoleOperateCommand cmd) {
+                    probes.incrementAndGet();
+                    return ServiceRoleStrategy.super.statusOnce(cmd);
+                }
+            };
+            long start = System.nanoTime();
+            var result = stableStatus(new WorkerCommandGrpcService(schemaMigration, new DsCommandExecutionJournal(commandJournalDirectory)),
+                    strategy, roleRequest(command));
+            long elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+            assertThat(result.getExecResult()).isEqualTo(stable);
+            assertThat(initial).hasValue(1);
+            assertThat(probes).hasValue(stable ? 4 : 2);
+            assertThat(elapsed).isBetween(stable ? 2900L : 900L, stable ? 4900L : 2900L);
+            assertThat(collector.isAlive()).isEqualTo(stable);
+        } finally {
+            if (collector != null && collector.isAlive()) {
+                collector.destroy();
+                collector.onExit().get(3, TimeUnit.SECONDS);
+            }
+            try (var paths = Files.walk(root)) {
+                for (Path path : paths.sorted(java.util.Comparator.reverseOrder()).toList()) {
+                    Files.deleteIfExists(path);
+                }
+            }
+        }
+    }
+
+    private WorkerCommandGrpcService stableHealthService(long intervalMillis) {
+        return new WorkerCommandGrpcService(schemaMigration, new DsCommandExecutionJournal(commandJournalDirectory),
+                new ServiceNodeDeployment(), new com.datasophon.worker.strategy.OtelCollectorRoleStopVerifier(), intervalMillis);
+    }
+
+    private static ServiceRoleRequest stableRequest(boolean enabled, String service, String role) {
+        return ServiceRoleRequest.newBuilder().setJsonPayload("{\"serviceName\":\"" + service
+                + "\",\"serviceRoleName\":\"" + role + "\",\"verifyStableHealth\":" + enabled + "}").build();
+    }
+
+    private ExecResultPb stableStatus(WorkerCommandGrpcService service, ServiceRoleStrategy strategy, boolean enabled) throws Exception {
+        return stableStatus(service, strategy, stableRequest(enabled, "FIXTURE", "FixtureRole"));
+    }
+
+    private ExecResultPb stableStatus(WorkerCommandGrpcService service, ServiceRoleStrategy strategy, ServiceRoleRequest request) throws Exception {
+        AtomicReference<ExecResultPb> result = new AtomicReference<>();
+        try (var strategies = mockStatic(ServiceRoleStrategyContext.class)) {
+            String role = new ObjectMapper().readTree(request.getJsonPayload()).get("serviceRoleName").asText();
+            strategies.when(() -> ServiceRoleStrategyContext.getServiceRoleHandler(role)).thenReturn(strategy);
+            service.serviceRoleStatus(request, new io.grpc.stub.StreamObserver<>() {
+                public void onNext(ExecResultPb value) {
+                    interruptedDuringStatusReply.set(Thread.currentThread().isInterrupted());
+                    result.set(value);
+                }
+
+                public void onError(Throwable error) {
+                    throw new AssertionError(error);
+                }
+
+                public void onCompleted() {
+                }
+            });
+        }
+        return result.get();
+    }
+
     // ─── PropertyUtils 预置（必须在任何测试运行前完成） ──────────────────────────
     static {
         URL url = WorkerCommandGrpcServiceTest.class.getClassLoader()
@@ -120,6 +422,8 @@ class WorkerCommandGrpcServiceTest {
     }
 
     private static final String SERVER_NAME = "test-worker-service";
+
+    private final AtomicBoolean interruptedDuringStatusReply = new AtomicBoolean();
 
     private Server server;
     private ManagedChannel channel;
