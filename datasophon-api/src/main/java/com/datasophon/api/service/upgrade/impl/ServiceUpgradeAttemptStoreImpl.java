@@ -77,7 +77,9 @@ import java.util.Properties;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.Semaphore;
+import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
@@ -441,20 +443,13 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
             throw new BusinessException("升级尝试已绑定其他部署命令");
         }
         if (attempt.getCommandId() == null) {
-            int version = lockVersionOf(attempt);
-            boolean updated = update(new LambdaUpdateWrapper<ServiceUpgradeAttemptEntity>()
-                    .eq(ServiceUpgradeAttemptEntity::getUpgradeId, upgradeId)
+            casUpdate(upgradeId, attempt, update -> update
                     .eq(ServiceUpgradeAttemptEntity::getPhase, ServiceUpgradePhase.PREPARED.name())
                     .eq(ServiceUpgradeAttemptEntity::getActiveServiceInstanceId, attempt.getServiceInstanceId())
                     .isNull(ServiceUpgradeAttemptEntity::getCommandId)
-                    .eq(ServiceUpgradeAttemptEntity::getLockVersion, version)
                     .set(ServiceUpgradeAttemptEntity::getCommandId, commandId)
-                    .set(ServiceUpgradeAttemptEntity::getOperationHistoryJson, enrollCommandFence(attempt, commandId))
-                    .set(ServiceUpgradeAttemptEntity::getLockVersion, version + 1)
-                    .set(ServiceUpgradeAttemptEntity::getUpdateTime, new Date()));
-            if (!updated) {
-                throw new BusinessException("升级尝试已被另一个部署命令认领或版本已变更");
-            }
+                    .set(ServiceUpgradeAttemptEntity::getOperationHistoryJson, enrollCommandFence(attempt, commandId)),
+                    "升级尝试已被另一个部署命令认领或版本已变更");
         }
     }
 
@@ -474,18 +469,12 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
             event.put("schemaFingerprint", reply.getSchemaFingerprint());
         }
         history.add(event);
-        int version = lockVersionOf(attempt);
-        if (!update(pendingDagWrite(new LambdaUpdateWrapper<ServiceUpgradeAttemptEntity>()
-                .eq(ServiceUpgradeAttemptEntity::getUpgradeId, upgradeId)
+        casUpdatePendingDag(upgradeId, attempt, update -> update
                 .eq(ServiceUpgradeAttemptEntity::getPhase, ServiceUpgradePhase.PREPARED.name())
-                .eq(ServiceUpgradeAttemptEntity::getLockVersion, version)
                 .set(ServiceUpgradeAttemptEntity::getOperationHistoryJson, UpgradeJson.toJson(history))
                 .set(ServiceUpgradeAttemptEntity::getLastOperation, "INSTALL_SCHEMA_PREFLIGHT")
-                .set(ServiceUpgradeAttemptEntity::getLastResult, String.valueOf(event.get("result")))
-                .set(ServiceUpgradeAttemptEntity::getLockVersion, version + 1)
-                .set(ServiceUpgradeAttemptEntity::getUpdateTime, new Date())))) {
-            throw new BusinessException("安装前检查记录写入失败");
-        }
+                .set(ServiceUpgradeAttemptEntity::getLastResult, String.valueOf(event.get("result"))),
+                "安装前检查记录写入失败");
     }
 
     @Override
@@ -631,24 +620,17 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
                 : Objects.equals(snapshot.commandId(), attempt.getOperatorStopCommandId())
                         ? ServiceUpgradePhase.STOPPED_OPERATOR.name()
                         : ServiceUpgradePhase.INDETERMINATE.name();
-        int version = lockVersionOf(attempt);
-        int attemptUpdated = baseMapper.update(null, new LambdaUpdateWrapper<ServiceUpgradeAttemptEntity>()
-                .eq(ServiceUpgradeAttemptEntity::getUpgradeId, attempt.getUpgradeId())
+        casUpdateExactlyOne(attempt.getUpgradeId(), attempt, update -> update
                 .eq(ServiceUpgradeAttemptEntity::getActiveServiceInstanceId, attempt.getServiceInstanceId())
                 .eq(ServiceUpgradeAttemptEntity::getPhase, attempt.getPhase())
-                .eq(ServiceUpgradeAttemptEntity::getLockVersion, version)
                 .set(ServiceUpgradeAttemptEntity::getNodeStateJson, UpgradeJson.toJson(nodes))
                 .set(ServiceUpgradeAttemptEntity::getOperationHistoryJson, UpgradeJson.toJson(history))
                 .set(ServiceUpgradeAttemptEntity::getPhase, phase)
                 .set(ServiceUpgradeAttemptEntity::getReconciledBy, operator)
                 .set(ServiceUpgradeAttemptEntity::getReconciledTime, now)
                 .set(ServiceUpgradeAttemptEntity::getLastOperation, "RECONCILE_INTERRUPTED")
-                .set(ServiceUpgradeAttemptEntity::getLastResult, "COMMAND_CLOSED_ATTEMPT_RETAINED")
-                .set(ServiceUpgradeAttemptEntity::getLockVersion, version + 1)
-                .set(ServiceUpgradeAttemptEntity::getUpdateTime, now));
-        if (attemptUpdated != 1) {
-            throw new BusinessException("核对期间尝试状态或版本号已改变，拒绝收口");
-        }
+                .set(ServiceUpgradeAttemptEntity::getLastResult, "COMMAND_CLOSED_ATTEMPT_RETAINED"),
+                now, "核对期间尝试状态或版本号已改变，拒绝收口");
         failBoundCommand(snapshot, now, "中断命令已核对收口，升级尝试仍保留");
         assertExecutionLockConnectionHealthy();
     }
@@ -876,45 +858,32 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
     public void transition(String upgradeId, ServiceUpgradePhase expected, ServiceUpgradePhase next,
                            String operation, String result, String error) {
         ServiceUpgradeAttemptEntity current = requireExecutionAttempt(upgradeId);
-        int version = lockVersionOf(current);
-        LambdaUpdateWrapper<ServiceUpgradeAttemptEntity> update = new LambdaUpdateWrapper<ServiceUpgradeAttemptEntity>()
-                .eq(ServiceUpgradeAttemptEntity::getUpgradeId, upgradeId)
-                .eq(ServiceUpgradeAttemptEntity::getPhase, expected.name())
-                .eq(ServiceUpgradeAttemptEntity::getLockVersion, version)
-                .set(ServiceUpgradeAttemptEntity::getPhase, next.name())
-                .set(ServiceUpgradeAttemptEntity::getLastOperation, operation)
-                .set(ServiceUpgradeAttemptEntity::getLastResult, result)
-                .set(ServiceUpgradeAttemptEntity::getLastError, error)
-                .set(ServiceUpgradeAttemptEntity::getLockVersion, version + 1)
-                .set(ServiceUpgradeAttemptEntity::getUpdateTime, new Date());
-        if (next.isTerminal()) {
-            update.set(ServiceUpgradeAttemptEntity::getActiveServiceInstanceId, null);
-        }
-        if (!update(pendingDagWrite(update))) {
-            throw new BusinessException("升级状态或乐观锁版本已改变，拒绝重复执行操作");
-        }
+        casUpdatePendingDag(upgradeId, current, update -> {
+            update
+                    .eq(ServiceUpgradeAttemptEntity::getPhase, expected.name())
+                    .set(ServiceUpgradeAttemptEntity::getPhase, next.name())
+                    .set(ServiceUpgradeAttemptEntity::getLastOperation, operation)
+                    .set(ServiceUpgradeAttemptEntity::getLastResult, result)
+                    .set(ServiceUpgradeAttemptEntity::getLastError, error);
+            if (next.isTerminal()) {
+                update.set(ServiceUpgradeAttemptEntity::getActiveServiceInstanceId, null);
+            }
+        }, "升级状态或乐观锁版本已改变，拒绝重复执行操作");
     }
 
     @Override
     public void updateReceipts(String upgradeId, String nodeStateJson, String operationHistoryJson,
                                String receiptJson, String operation, String result, String error) {
         ServiceUpgradeAttemptEntity current = requireExecutionAttempt(upgradeId);
-        int version = lockVersionOf(current);
-        boolean updated = update(pendingDagWrite(new LambdaUpdateWrapper<ServiceUpgradeAttemptEntity>()
-                .eq(ServiceUpgradeAttemptEntity::getUpgradeId, upgradeId)
+        casUpdatePendingDag(upgradeId, current, update -> update
                 .ne(ServiceUpgradeAttemptEntity::getPhase, ServiceUpgradePhase.CANCELLED.name())
-                .eq(ServiceUpgradeAttemptEntity::getLockVersion, version)
                 .set(ServiceUpgradeAttemptEntity::getNodeStateJson, nodeStateJson)
                 .set(ServiceUpgradeAttemptEntity::getOperationHistoryJson, operationHistoryJson)
                 .set(ServiceUpgradeAttemptEntity::getLastReceiptJson, receiptJson)
                 .set(ServiceUpgradeAttemptEntity::getLastOperation, operation)
                 .set(ServiceUpgradeAttemptEntity::getLastResult, result)
-                .set(ServiceUpgradeAttemptEntity::getLastError, error)
-                .set(ServiceUpgradeAttemptEntity::getLockVersion, version + 1)
-                .set(ServiceUpgradeAttemptEntity::getUpdateTime, new Date())));
-        if (!updated) {
-            throw new BusinessException("升级尝试状态记录写入失败（锁版本冲突）");
-        }
+                .set(ServiceUpgradeAttemptEntity::getLastError, error),
+                "升级尝试状态记录写入失败（锁版本冲突）");
     }
 
     @Override
@@ -988,20 +957,13 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
         ServiceUpgradePhase target = indeterminate
                 ? ServiceUpgradePhase.INDETERMINATE
                 : ServiceUpgradePhase.FAILED;
-        int version = lockVersionOf(current);
-        boolean updated = update(pendingDagWrite(new LambdaUpdateWrapper<ServiceUpgradeAttemptEntity>()
-                .eq(ServiceUpgradeAttemptEntity::getUpgradeId, upgradeId)
+        casUpdatePendingDag(upgradeId, current, update -> update
                 .eq(ServiceUpgradeAttemptEntity::getPhase, current.getPhase())
-                .eq(ServiceUpgradeAttemptEntity::getLockVersion, version)
                 .set(ServiceUpgradeAttemptEntity::getPhase, target.name())
                 .set(ServiceUpgradeAttemptEntity::getLastOperation, operation)
                 .set(ServiceUpgradeAttemptEntity::getLastResult, target.name())
-                .set(ServiceUpgradeAttemptEntity::getLastError, StringUtils.defaultString(error))
-                .set(ServiceUpgradeAttemptEntity::getLockVersion, version + 1)
-                .set(ServiceUpgradeAttemptEntity::getUpdateTime, new Date())));
-        if (!updated) {
-            throw new BusinessException("升级失败状态写回冲突");
-        }
+                .set(ServiceUpgradeAttemptEntity::getLastError, StringUtils.defaultString(error)),
+                "升级失败状态写回冲突");
     }
 
     @Override
@@ -1016,19 +978,12 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
             stopWithFailure(upgradeId, false, "DEPLOYMENT", error);
             return;
         }
-        int version = lockVersionOf(current);
-        boolean updated = update(pendingDagWrite(new LambdaUpdateWrapper<ServiceUpgradeAttemptEntity>()
-                .eq(ServiceUpgradeAttemptEntity::getUpgradeId, upgradeId)
+        casUpdatePendingDag(upgradeId, current, update -> update
                 .eq(ServiceUpgradeAttemptEntity::getPhase, ServiceUpgradePhase.PREPARED.name())
-                .eq(ServiceUpgradeAttemptEntity::getLockVersion, version)
                 .set(ServiceUpgradeAttemptEntity::getLastOperation, "DEPLOYMENT")
                 .set(ServiceUpgradeAttemptEntity::getLastResult, ServiceUpgradePhase.FAILED.name())
-                .set(ServiceUpgradeAttemptEntity::getLastError, StringUtils.defaultString(error))
-                .set(ServiceUpgradeAttemptEntity::getLockVersion, version + 1)
-                .set(ServiceUpgradeAttemptEntity::getUpdateTime, new Date())));
-        if (!updated) {
-            throw new BusinessException("升级失败状态写回冲突");
-        }
+                .set(ServiceUpgradeAttemptEntity::getLastError, StringUtils.defaultString(error)),
+                "升级失败状态写回冲突");
         failActiveInstallCommand(current);
     }
 
@@ -1127,16 +1082,9 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
     @Transactional(propagation = Propagation.MANDATORY, rollbackFor = Exception.class)
     public void updateRoleSnapshot(String upgradeId, String roleSnapshotJson) {
         ServiceUpgradeAttemptEntity current = requireExisting(upgradeId);
-        int version = lockVersionOf(current);
-        boolean updated = update(pendingDagWrite(new LambdaUpdateWrapper<ServiceUpgradeAttemptEntity>()
-                .eq(ServiceUpgradeAttemptEntity::getUpgradeId, upgradeId)
-                .eq(ServiceUpgradeAttemptEntity::getLockVersion, version)
-                .set(ServiceUpgradeAttemptEntity::getRoleSnapshotJson, roleSnapshotJson)
-                .set(ServiceUpgradeAttemptEntity::getLockVersion, version + 1)
-                .set(ServiceUpgradeAttemptEntity::getUpdateTime, new Date())));
-        if (!updated) {
-            throw new BusinessException("升级角色快照写入失败");
-        }
+        casUpdatePendingDag(upgradeId, current, update -> update
+                .set(ServiceUpgradeAttemptEntity::getRoleSnapshotJson, roleSnapshotJson),
+                "升级角色快照写入失败");
     }
 
     @Override
@@ -1145,18 +1093,12 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
             throw new BusinessException("升级节点计划不能为空");
         }
         ServiceUpgradeAttemptEntity current = requireExecutionAttempt(upgradeId);
-        int version = lockVersionOf(current);
-        if (!update(pendingDagWrite(new LambdaUpdateWrapper<ServiceUpgradeAttemptEntity>()
-                .eq(ServiceUpgradeAttemptEntity::getUpgradeId, upgradeId)
+        casUpdatePendingDag(upgradeId, current, update -> update
                 .eq(ServiceUpgradeAttemptEntity::getPhase, ServiceUpgradePhase.PREPARED.name())
-                .eq(ServiceUpgradeAttemptEntity::getLockVersion, version)
                 .and(condition -> condition.isNull(ServiceUpgradeAttemptEntity::getNodePlanJson)
                         .or().eq(ServiceUpgradeAttemptEntity::getNodePlanJson, nodePlanJson))
-                .set(ServiceUpgradeAttemptEntity::getNodePlanJson, nodePlanJson)
-                .set(ServiceUpgradeAttemptEntity::getLockVersion, version + 1)
-                .set(ServiceUpgradeAttemptEntity::getUpdateTime, new Date())))) {
-            throw new BusinessException("升级节点计划已固定或阶段已改变，拒绝覆盖");
-        }
+                .set(ServiceUpgradeAttemptEntity::getNodePlanJson, nodePlanJson),
+                "升级节点计划已固定或阶段已改变，拒绝覆盖");
     }
 
     @Override
@@ -1187,17 +1129,11 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
         event.put("hosts", hosts);
         history.add(event);
         assertExecutionLockConnectionHealthy();
-        int version = lockVersionOf(attempt);
-        if (!update(new LambdaUpdateWrapper<ServiceUpgradeAttemptEntity>()
-                .eq(ServiceUpgradeAttemptEntity::getUpgradeId, upgradeId)
+        casUpdate(upgradeId, attempt, update -> update
                 .eq(ServiceUpgradeAttemptEntity::getActiveServiceInstanceId, attempt.getServiceInstanceId())
                 .eq(ServiceUpgradeAttemptEntity::getPhase, attempt.getPhase())
-                .eq(ServiceUpgradeAttemptEntity::getLockVersion, version)
-                .set(ServiceUpgradeAttemptEntity::getOperationHistoryJson, UpgradeJson.toJson(history))
-                .set(ServiceUpgradeAttemptEntity::getLockVersion, version + 1)
-                .set(ServiceUpgradeAttemptEntity::getUpdateTime, new Date()))) {
-            throw new BusinessException("派发协议证明写入失败，拒绝服务变更");
-        }
+                .set(ServiceUpgradeAttemptEntity::getOperationHistoryJson, UpgradeJson.toJson(history)),
+                "派发协议证明写入失败，拒绝服务变更");
     }
 
     @Override
@@ -1261,18 +1197,13 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
         event.put("originalCommandId", attempt.getCommandId());
         event.put("recordedAt", new Date());
         history.add(event);
-        int version = lockVersionOf(attempt);
-        if (!update(new LambdaUpdateWrapper<ServiceUpgradeAttemptEntity>()
-                .eq(ServiceUpgradeAttemptEntity::getUpgradeId, upgradeId)
+        String allocatedRecoveryId = recoveryId;
+        casUpdate(upgradeId, attempt, update -> update
                 .eq(ServiceUpgradeAttemptEntity::getActiveServiceInstanceId, attempt.getServiceInstanceId())
-                .eq(ServiceUpgradeAttemptEntity::getLockVersion, version)
                 .isNull(ServiceUpgradeAttemptEntity::getRecoveryCommandId)
-                .set(ServiceUpgradeAttemptEntity::getRecoveryCommandId, recoveryId)
-                .set(ServiceUpgradeAttemptEntity::getOperationHistoryJson, UpgradeJson.toJson(history))
-                .set(ServiceUpgradeAttemptEntity::getLockVersion, version + 1)
-                .set(ServiceUpgradeAttemptEntity::getUpdateTime, new Date()))) {
-            throw new BusinessException("恢复身份分配失败（锁版本冲突）");
-        }
+                .set(ServiceUpgradeAttemptEntity::getRecoveryCommandId, allocatedRecoveryId)
+                .set(ServiceUpgradeAttemptEntity::getOperationHistoryJson, UpgradeJson.toJson(history)),
+                "恢复身份分配失败（锁版本冲突）");
         assertExecutionLockConnectionHealthy();
         return recoveryId;
     }
@@ -1298,79 +1229,52 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
         if (phase == ServiceUpgradePhase.PREPARED || phase.isTerminal() || phase.name().startsWith("ROLLBACK_")) {
             throw new BusinessException("该尝试已收口或进入回滚流程，禁止重复执行");
         }
-        int version = lockVersionOf(attempt);
-        if (!update(new LambdaUpdateWrapper<ServiceUpgradeAttemptEntity>()
-                .eq(ServiceUpgradeAttemptEntity::getUpgradeId, upgradeId)
+        casUpdate(upgradeId, attempt, update -> update
                 .eq(ServiceUpgradeAttemptEntity::getPhase, attempt.getPhase())
-                .eq(ServiceUpgradeAttemptEntity::getLockVersion, version)
                 .set(ServiceUpgradeAttemptEntity::getPhase, ServiceUpgradePhase.ROLLBACK_STOPPING_TARGET.name())
-                .set(ServiceUpgradeAttemptEntity::getActiveServiceInstanceId, attempt.getServiceInstanceId())
-                .set(ServiceUpgradeAttemptEntity::getLockVersion, version + 1)
-                .set(ServiceUpgradeAttemptEntity::getUpdateTime, new Date()))) {
-            throw new BusinessException("回滚尝试已被另一个操作认领或版本冲突");
-        }
+                .set(ServiceUpgradeAttemptEntity::getActiveServiceInstanceId, attempt.getServiceInstanceId()),
+                "回滚尝试已被另一个操作认领或版本冲突");
     }
 
     @Override
     @Transactional(propagation = Propagation.MANDATORY, rollbackFor = Exception.class)
     public void reserveOperatorStop(String upgradeId, Integer serviceInstanceId, String commandId) {
         ServiceUpgradeAttemptEntity attempt = requireExisting(upgradeId);
-        int version = lockVersionOf(attempt);
-        boolean updated = update(new LambdaUpdateWrapper<ServiceUpgradeAttemptEntity>()
-                .eq(ServiceUpgradeAttemptEntity::getUpgradeId, upgradeId)
+        casUpdate(upgradeId, attempt, update -> update
                 .eq(ServiceUpgradeAttemptEntity::getServiceInstanceId, serviceInstanceId)
                 .eq(ServiceUpgradeAttemptEntity::getActiveServiceInstanceId, serviceInstanceId)
                 .eq(ServiceUpgradeAttemptEntity::getPhase, ServiceUpgradePhase.AWAITING_ACCEPTANCE.name())
-                .eq(ServiceUpgradeAttemptEntity::getLockVersion, version)
                 .set(ServiceUpgradeAttemptEntity::getPhase, ServiceUpgradePhase.STOPPING_OPERATOR.name())
                 .set(ServiceUpgradeAttemptEntity::getOperatorStopCommandId, commandId)
                 .set(ServiceUpgradeAttemptEntity::getOperationHistoryJson, enrollCommandFence(attempt, commandId))
                 .set(ServiceUpgradeAttemptEntity::getLastOperation, "OPERATOR_STOP")
-                .set(ServiceUpgradeAttemptEntity::getLastResult, "IN_PROGRESS")
-                .set(ServiceUpgradeAttemptEntity::getLockVersion, version + 1)
-                .set(ServiceUpgradeAttemptEntity::getUpdateTime, new Date()));
-        if (!updated) {
-            throw new BusinessException("待验收停止已被其他操作认领");
-        }
+                .set(ServiceUpgradeAttemptEntity::getLastResult, "IN_PROGRESS"),
+                "待验收停止已被其他操作认领");
     }
 
     @Override
     public void finishOperatorStop(String upgradeId, String commandId) {
         ServiceUpgradeAttemptEntity current = requireExecutionAttempt(upgradeId);
-        int version = lockVersionOf(current);
-        boolean updated = update(new LambdaUpdateWrapper<ServiceUpgradeAttemptEntity>()
-                .eq(ServiceUpgradeAttemptEntity::getUpgradeId, upgradeId)
+        casUpdate(upgradeId, current, update -> update
                 .eq(ServiceUpgradeAttemptEntity::getPhase, ServiceUpgradePhase.STOPPING_OPERATOR.name())
                 .eq(ServiceUpgradeAttemptEntity::getOperatorStopCommandId, commandId)
-                .eq(ServiceUpgradeAttemptEntity::getLockVersion, version)
                 .set(ServiceUpgradeAttemptEntity::getPhase, ServiceUpgradePhase.STOPPED_OPERATOR.name())
-                .set(ServiceUpgradeAttemptEntity::getLastResult, "STOPPED")
-                .set(ServiceUpgradeAttemptEntity::getLockVersion, version + 1)
-                .set(ServiceUpgradeAttemptEntity::getUpdateTime, new Date()));
-        if (!updated) {
-            throw new BusinessException("普通停止完成状态写入失败");
-        }
+                .set(ServiceUpgradeAttemptEntity::getLastResult, "STOPPED"),
+                "普通停止完成状态写入失败");
     }
 
     @Override
     public void finishRollbackStop(String upgradeId, String user, Date confirmedAt, String operation, String result) {
         ServiceUpgradeAttemptEntity current = requireExecutionAttempt(upgradeId);
-        int version = lockVersionOf(current);
-        LambdaUpdateWrapper<ServiceUpgradeAttemptEntity> update = new LambdaUpdateWrapper<ServiceUpgradeAttemptEntity>()
-                .eq(ServiceUpgradeAttemptEntity::getUpgradeId, upgradeId)
+        casUpdate(upgradeId, current, update -> update
                 .eq(ServiceUpgradeAttemptEntity::getPhase, ServiceUpgradePhase.ROLLBACK_STOPPING_TARGET.name())
-                .eq(ServiceUpgradeAttemptEntity::getLockVersion, version)
                 .set(ServiceUpgradeAttemptEntity::getPhase, ServiceUpgradePhase.ROLLBACK_WAIT_BACKUP_RESTORE.name())
                 .set(ServiceUpgradeAttemptEntity::getRollbackStopConfirmedBy, user)
                 .set(ServiceUpgradeAttemptEntity::getRollbackStopConfirmedTime, confirmedAt)
                 .set(ServiceUpgradeAttemptEntity::getLastOperation, operation)
                 .set(ServiceUpgradeAttemptEntity::getLastResult, result)
-                .set(ServiceUpgradeAttemptEntity::getLastError, "")
-                .set(ServiceUpgradeAttemptEntity::getLockVersion, version + 1)
-                .set(ServiceUpgradeAttemptEntity::getUpdateTime, confirmedAt);
-        if (!update(update)) {
-            throw new BusinessException("第一次回滚确认状态写入失败");
-        }
+                .set(ServiceUpgradeAttemptEntity::getLastError, ""),
+                () -> confirmedAt, this::update, "第一次回滚确认状态写入失败");
     }
 
     @Override
@@ -1392,60 +1296,38 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
         if (phase != ServiceUpgradePhase.ROLLBACK_WAIT_BACKUP_RESTORE) {
             throw new BusinessException("第二次回滚确认阶段不正确或已被认领");
         }
-        int version = lockVersionOf(current);
-        LambdaUpdateWrapper<ServiceUpgradeAttemptEntity> update = new LambdaUpdateWrapper<ServiceUpgradeAttemptEntity>()
-                .eq(ServiceUpgradeAttemptEntity::getUpgradeId, upgradeId)
+        casUpdate(upgradeId, current, update -> update
                 .eq(ServiceUpgradeAttemptEntity::getPhase, ServiceUpgradePhase.ROLLBACK_WAIT_BACKUP_RESTORE.name())
-                .eq(ServiceUpgradeAttemptEntity::getLockVersion, version)
                 .set(ServiceUpgradeAttemptEntity::getPhase, ServiceUpgradePhase.ROLLBACK_RESTORING_NODES.name())
                 .set(ServiceUpgradeAttemptEntity::getBackupRestoreConfirmedBy, user)
-                .set(ServiceUpgradeAttemptEntity::getBackupRestoreConfirmedTime, confirmedAt)
-                .set(ServiceUpgradeAttemptEntity::getLockVersion, version + 1)
-                .set(ServiceUpgradeAttemptEntity::getUpdateTime, confirmedAt);
-        if (!update(update)) {
-            throw new BusinessException("第二次回滚确认阶段不正确或已被认领");
-        }
+                .set(ServiceUpgradeAttemptEntity::getBackupRestoreConfirmedTime, confirmedAt),
+                () -> confirmedAt, this::update, "第二次回滚确认阶段不正确或已被认领");
     }
 
     private void resumeRollbackInPlace(ServiceUpgradeAttemptEntity current) {
-        int version = lockVersionOf(current);
-        List<Map<String, Object>> history = UpgradeJson.fromJson(current.getOperationHistoryJson(), new TypeReference<>() {
+        List<Map<String, Object>> previousHistory = UpgradeJson.fromJson(current.getOperationHistoryJson(), new TypeReference<>() {
         });
-        if (history == null) {
-            history = new java.util.ArrayList<>();
-        }
+        List<Map<String, Object>> history = previousHistory == null ? new java.util.ArrayList<>() : previousHistory;
         Map<String, Object> event = new LinkedHashMap<>();
         event.put("operation", "ROLLBACK_RESUME");
         event.put("result", "RESUMED");
         event.put("recordedAt", new Date());
         history.add(event);
-        if (!update(new LambdaUpdateWrapper<ServiceUpgradeAttemptEntity>()
-                .eq(ServiceUpgradeAttemptEntity::getUpgradeId, current.getUpgradeId())
+        casUpdate(current.getUpgradeId(), current, update -> update
                 .eq(ServiceUpgradeAttemptEntity::getPhase, current.getPhase())
-                .eq(ServiceUpgradeAttemptEntity::getLockVersion, version)
                 .set(ServiceUpgradeAttemptEntity::getOperationHistoryJson, UpgradeJson.toJson(history))
                 .set(ServiceUpgradeAttemptEntity::getLastOperation, "ROLLBACK_RESUME")
-                .set(ServiceUpgradeAttemptEntity::getLastResult, "RESUMED")
-                .set(ServiceUpgradeAttemptEntity::getLockVersion, version + 1)
-                .set(ServiceUpgradeAttemptEntity::getUpdateTime, new Date()))) {
-            throw new BusinessException("回滚尝试已被另一个操作认领或版本冲突");
-        }
+                .set(ServiceUpgradeAttemptEntity::getLastResult, "RESUMED"),
+                "回滚尝试已被另一个操作认领或版本冲突");
     }
 
     @Override
     public void updateSchemaIdentity(String upgradeId, String schemaVersion, String schemaFingerprint) {
         ServiceUpgradeAttemptEntity current = requireExecutionAttempt(upgradeId);
-        int version = lockVersionOf(current);
-        boolean updated = update(pendingDagWrite(new LambdaUpdateWrapper<ServiceUpgradeAttemptEntity>()
-                .eq(ServiceUpgradeAttemptEntity::getUpgradeId, upgradeId)
-                .eq(ServiceUpgradeAttemptEntity::getLockVersion, version)
+        casUpdatePendingDag(upgradeId, current, update -> update
                 .set(ServiceUpgradeAttemptEntity::getObservedSchemaVersion, schemaVersion)
-                .set(ServiceUpgradeAttemptEntity::getSchemaFingerprint, schemaFingerprint)
-                .set(ServiceUpgradeAttemptEntity::getLockVersion, version + 1)
-                .set(ServiceUpgradeAttemptEntity::getUpdateTime, new Date())));
-        if (!updated) {
-            throw new BusinessException("Schema 身份回写失败");
-        }
+                .set(ServiceUpgradeAttemptEntity::getSchemaFingerprint, schemaFingerprint),
+                "Schema 身份回写失败");
     }
 
     @Override
@@ -1479,25 +1361,18 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
             throw new BusinessException("服务实例版本定义已变化，拒绝验收写回");
         }
 
-        int version = lockVersionOf(attempt);
-        int attemptUpdated = baseMapper.update(null, new LambdaUpdateWrapper<ServiceUpgradeAttemptEntity>()
-                .eq(ServiceUpgradeAttemptEntity::getUpgradeId, upgradeId)
+        casUpdateExactlyOne(upgradeId, attempt, update -> update
                 .eq(ServiceUpgradeAttemptEntity::getOperationKind, "UPGRADE")
                 .eq(ServiceUpgradeAttemptEntity::getPhase, ServiceUpgradePhase.AWAITING_ACCEPTANCE.name())
                 .eq(ServiceUpgradeAttemptEntity::getActiveServiceInstanceId, attempt.getServiceInstanceId())
-                .eq(ServiceUpgradeAttemptEntity::getLockVersion, version)
                 .set(ServiceUpgradeAttemptEntity::getPhase, ServiceUpgradePhase.SUCCEEDED.name())
                 .set(ServiceUpgradeAttemptEntity::getActiveServiceInstanceId, null)
                 .set(ServiceUpgradeAttemptEntity::getAcceptedBy, username)
                 .set(ServiceUpgradeAttemptEntity::getAcceptedTime, acceptedAt)
                 .set(ServiceUpgradeAttemptEntity::getLastOperation, "MANUAL_ACCEPTANCE")
                 .set(ServiceUpgradeAttemptEntity::getLastResult, "ACCEPTED")
-                .set(ServiceUpgradeAttemptEntity::getLastError, "")
-                .set(ServiceUpgradeAttemptEntity::getLockVersion, version + 1)
-                .set(ServiceUpgradeAttemptEntity::getUpdateTime, acceptedAt));
-        if (attemptUpdated != 1) {
-            throw new BusinessException("验收状态或乐观锁版本已改变，拒绝重复写回");
-        }
+                .set(ServiceUpgradeAttemptEntity::getLastError, ""),
+                acceptedAt, "验收状态或乐观锁版本已改变，拒绝重复写回");
         assertExecutionLockConnectionHealthy();
     }
 
@@ -1525,46 +1400,32 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
             throw new BusinessException("服务实例版本定义已变化，拒绝自动验收写回");
         }
 
-        int version = lockVersionOf(attempt);
-        int attemptUpdated = baseMapper.update(null, new LambdaUpdateWrapper<ServiceUpgradeAttemptEntity>()
-                .eq(ServiceUpgradeAttemptEntity::getUpgradeId, upgradeId)
+        casUpdateExactlyOne(upgradeId, attempt, update -> update
                 .eq(ServiceUpgradeAttemptEntity::getOperationKind, "UPGRADE")
                 .eq(ServiceUpgradeAttemptEntity::getPhase, ServiceUpgradePhase.STARTING_TARGET.name())
                 .eq(ServiceUpgradeAttemptEntity::getActiveServiceInstanceId, attempt.getServiceInstanceId())
-                .eq(ServiceUpgradeAttemptEntity::getLockVersion, version)
                 .set(ServiceUpgradeAttemptEntity::getPhase, ServiceUpgradePhase.SUCCEEDED.name())
                 .set(ServiceUpgradeAttemptEntity::getActiveServiceInstanceId, null)
                 .set(ServiceUpgradeAttemptEntity::getAcceptedBy, username)
                 .set(ServiceUpgradeAttemptEntity::getAcceptedTime, acceptedAt)
                 .set(ServiceUpgradeAttemptEntity::getLastOperation, "AUTO_ACCEPTANCE")
                 .set(ServiceUpgradeAttemptEntity::getLastResult, "SUCCEEDED")
-                .set(ServiceUpgradeAttemptEntity::getLastError, "")
-                .set(ServiceUpgradeAttemptEntity::getLockVersion, version + 1)
-                .set(ServiceUpgradeAttemptEntity::getUpdateTime, acceptedAt));
-        if (attemptUpdated != 1) {
-            throw new BusinessException("自动验收状态或乐观锁版本已改变");
-        }
+                .set(ServiceUpgradeAttemptEntity::getLastError, ""),
+                acceptedAt, "自动验收状态或乐观锁版本已改变");
         assertExecutionLockConnectionHealthy();
     }
 
     @Override
     public void finishRollback(String upgradeId) {
         ServiceUpgradeAttemptEntity current = requireExecutionAttempt(upgradeId);
-        int version = lockVersionOf(current);
-        LambdaUpdateWrapper<ServiceUpgradeAttemptEntity> update = new LambdaUpdateWrapper<ServiceUpgradeAttemptEntity>()
-                .eq(ServiceUpgradeAttemptEntity::getUpgradeId, upgradeId)
+        casUpdate(upgradeId, current, update -> update
                 .eq(ServiceUpgradeAttemptEntity::getPhase, ServiceUpgradePhase.ROLLBACK_STARTING_OLD.name())
-                .eq(ServiceUpgradeAttemptEntity::getLockVersion, version)
                 .set(ServiceUpgradeAttemptEntity::getPhase, ServiceUpgradePhase.ROLLED_BACK.name())
                 .set(ServiceUpgradeAttemptEntity::getActiveServiceInstanceId, null)
                 .set(ServiceUpgradeAttemptEntity::getLastOperation, "ROLLBACK_START_OLD")
                 .set(ServiceUpgradeAttemptEntity::getLastResult, "SUCCEEDED")
-                .set(ServiceUpgradeAttemptEntity::getLastError, "")
-                .set(ServiceUpgradeAttemptEntity::getLockVersion, version + 1)
-                .set(ServiceUpgradeAttemptEntity::getUpdateTime, new Date());
-        if (!update(update)) {
-            throw new BusinessException("回滚完成状态写入失败");
-        }
+                .set(ServiceUpgradeAttemptEntity::getLastError, ""),
+                "回滚完成状态写入失败");
     }
 
     @Override
@@ -1791,12 +1652,9 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
         history.add(event);
 
         String commandId = attempt.getCommandId();
-        int version = lockVersionOf(attempt);
-        int updated = baseMapper.update(null, new LambdaUpdateWrapper<ServiceUpgradeAttemptEntity>()
-                .eq(ServiceUpgradeAttemptEntity::getUpgradeId, attempt.getUpgradeId())
+        casUpdateExactlyOne(attempt.getUpgradeId(), attempt, update -> update
                 .eq(ServiceUpgradeAttemptEntity::getActiveServiceInstanceId, attempt.getServiceInstanceId())
                 .eq(ServiceUpgradeAttemptEntity::getPhase, attempt.getPhase())
-                .eq(ServiceUpgradeAttemptEntity::getLockVersion, version)
                 .isNull(commandId == null, ServiceUpgradeAttemptEntity::getCommandId)
                 .eq(commandId != null, ServiceUpgradeAttemptEntity::getCommandId, commandId)
                 .set(ServiceUpgradeAttemptEntity::getPhase, ServiceUpgradePhase.CANCELLED.name())
@@ -1806,13 +1664,41 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
                 .set(ServiceUpgradeAttemptEntity::getLastOperation, operation)
                 .set(ServiceUpgradeAttemptEntity::getLastResult, result)
                 .set(ServiceUpgradeAttemptEntity::getLastError, error)
-                .set(ServiceUpgradeAttemptEntity::getOperationHistoryJson, UpgradeJson.toJson(history))
-                .set(ServiceUpgradeAttemptEntity::getLockVersion, version + 1)
-                .set(ServiceUpgradeAttemptEntity::getUpdateTime, now));
-        if (updated != 1) {
-            throw new BusinessException("收口前尝试状态或版本号已变化，拒绝释放实例占位");
-        }
+                .set(ServiceUpgradeAttemptEntity::getOperationHistoryJson, UpgradeJson.toJson(history)),
+                now, "收口前尝试状态或版本号已变化，拒绝释放实例占位");
         return findByUpgradeId(attempt.getUpgradeId());
+    }
+
+    private void casUpdate(String upgradeId, ServiceUpgradeAttemptEntity current,
+                           Consumer<LambdaUpdateWrapper<ServiceUpgradeAttemptEntity>> changes, String failureMessage) {
+        casUpdate(upgradeId, current, changes, Date::new, this::update, failureMessage);
+    }
+
+    private void casUpdatePendingDag(String upgradeId, ServiceUpgradeAttemptEntity current,
+                                     Consumer<LambdaUpdateWrapper<ServiceUpgradeAttemptEntity>> changes, String failureMessage) {
+        casUpdate(upgradeId, current, changes, Date::new, wrapper -> update(pendingDagWrite(wrapper)), failureMessage);
+    }
+
+    private void casUpdateExactlyOne(String upgradeId, ServiceUpgradeAttemptEntity current,
+                                     Consumer<LambdaUpdateWrapper<ServiceUpgradeAttemptEntity>> changes,
+                                     Date updateTime, String failureMessage) {
+        casUpdate(upgradeId, current, changes, () -> updateTime,
+                wrapper -> baseMapper.update(null, wrapper) == 1, failureMessage);
+    }
+
+    private void casUpdate(String upgradeId, ServiceUpgradeAttemptEntity current,
+                           Consumer<LambdaUpdateWrapper<ServiceUpgradeAttemptEntity>> changes, Supplier<Date> updateTime,
+                           Predicate<LambdaUpdateWrapper<ServiceUpgradeAttemptEntity>> write, String failureMessage) {
+        int version = lockVersionOf(current);
+        var wrapper = new LambdaUpdateWrapper<ServiceUpgradeAttemptEntity>()
+                .eq(ServiceUpgradeAttemptEntity::getUpgradeId, upgradeId)
+                .eq(ServiceUpgradeAttemptEntity::getLockVersion, version);
+        changes.accept(wrapper);
+        wrapper.set(ServiceUpgradeAttemptEntity::getLockVersion, version + 1)
+                .set(ServiceUpgradeAttemptEntity::getUpdateTime, updateTime.get());
+        if (!write.test(wrapper)) {
+            throw new BusinessException(failureMessage);
+        }
     }
 
     private <T> LambdaUpdateWrapper<T> pendingDagWrite(LambdaUpdateWrapper<T> update) {
