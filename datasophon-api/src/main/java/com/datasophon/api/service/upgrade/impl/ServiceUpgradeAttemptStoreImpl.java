@@ -35,7 +35,6 @@ import com.datasophon.dao.entity.ClusterServiceInstanceEntity;
 import com.datasophon.dao.entity.ClusterServiceInstanceRoleGroup;
 import com.datasophon.dao.entity.ClusterServiceRoleGroupConfig;
 import com.datasophon.dao.entity.ClusterServiceRoleInstanceEntity;
-import com.datasophon.dao.entity.DsUpgradeAttemptEntity;
 import com.datasophon.dao.entity.FrameServiceEntity;
 import com.datasophon.dao.entity.ServiceUpgradeAttemptEntity;
 import com.datasophon.dao.entity.cmd.ClusterServiceCommandEntity;
@@ -50,7 +49,6 @@ import com.datasophon.dao.mapper.ClusterServiceInstanceMapper;
 import com.datasophon.dao.mapper.ClusterServiceInstanceRoleGroupMapper;
 import com.datasophon.dao.mapper.ClusterServiceRoleGroupConfigMapper;
 import com.datasophon.dao.mapper.ClusterServiceRoleInstanceMapper;
-import com.datasophon.dao.mapper.DsUpgradeAttemptMapper;
 import com.datasophon.dao.mapper.FrameServiceMapper;
 import com.datasophon.dao.mapper.ServiceUpgradeAttemptMapper;
 import com.datasophon.dao.mapper.cmd.ClusterServiceCommandHostCommandMapper;
@@ -130,10 +128,6 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
 
     @Autowired
     private ClusterServiceInstanceRoleGroupMapper roleGroupMapper;
-
-    /** Optional so fixtures that never migrated the legacy DS table can construct the store. */
-    @Autowired(required = false)
-    private DsUpgradeAttemptMapper legacyDsUpgradeAttemptMapper;
 
     @Autowired
     private ClusterServiceRoleGroupConfigMapper roleGroupConfigMapper;
@@ -288,30 +282,7 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
                 }
             }
         }
-        if (legacyDsUpgradeAttemptMapper != null) {
-            List<DsUpgradeAttemptEntity> legacyRows = legacyDsUpgradeAttemptMapper.selectList(
-                    Wrappers.<DsUpgradeAttemptEntity>lambdaQuery()
-                            .select(DsUpgradeAttemptEntity::getActiveServiceInstanceId)
-                            .isNotNull(DsUpgradeAttemptEntity::getActiveServiceInstanceId));
-            if (legacyRows != null) {
-                for (DsUpgradeAttemptEntity row : legacyRows) {
-                    if (row != null && row.getActiveServiceInstanceId() != null) {
-                        ids.add(row.getActiveServiceInstanceId());
-                    }
-                }
-            }
-        }
         return Set.copyOf(ids);
-    }
-
-    @Override
-    public boolean hasLegacyActiveAttempt(Integer serviceInstanceId) {
-        if (serviceInstanceId == null || legacyDsUpgradeAttemptMapper == null) {
-            return false;
-        }
-        Long count = legacyDsUpgradeAttemptMapper.selectCount(Wrappers.<DsUpgradeAttemptEntity>lambdaQuery()
-                .eq(DsUpgradeAttemptEntity::getActiveServiceInstanceId, serviceInstanceId));
-        return count != null && count > 0;
     }
 
     @Override

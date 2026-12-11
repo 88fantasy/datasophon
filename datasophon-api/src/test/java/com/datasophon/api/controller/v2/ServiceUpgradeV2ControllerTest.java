@@ -35,6 +35,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.datasophon.api.dto.upgrade.ServiceUpgradeExecuteResponse;
+import com.datasophon.api.dto.upgrade.ServiceUpgradeReconcileResponse;
 import com.datasophon.api.dto.upgrade.ServiceUpgradeStatusResponse;
 import com.datasophon.api.exceptions.BusinessException;
 import com.datasophon.api.interceptor.ImportedClusterGuardInterceptor;
@@ -44,6 +45,8 @@ import com.datasophon.api.service.upgrade.ServiceUpgradeService;
 import com.datasophon.common.Constants;
 import com.datasophon.dao.entity.ServiceUpgradeAttemptEntity;
 import com.datasophon.dao.entity.UserInfoEntity;
+
+import java.util.List;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.http.MediaType;
@@ -68,12 +71,14 @@ class ServiceUpgradeV2ControllerTest {
                 .andExpect(status().isOk());
         postAs("/instances/17/config-preview", "{\"targetFrameServiceId\":23}", admin).andExpect(status().isOk());
         postAs("/prepare", """
-                {"serviceInstanceId":17,"targetFrameServiceId":23,"schedulingDrained":true,"configOverrides":{"workers":4}}
+                {"serviceInstanceId":17,"targetFrameServiceId":23,"schedulingDrained":true,
+                 "backupRecoverabilityConfirmed":true,"backupReference":"backup","configOverrides":{"workers":4}}
                 """, admin).andExpect(status().isOk());
         verify(service).candidates(5, 17);
         verify(service).configPreview(5, 17, 23);
         verify(service).prepare(eq(5), argThat(request -> request.getServiceInstanceId() == 17
                 && request.getTargetFrameServiceId() == 23 && request.getSchedulingDrained()
+                && request.getBackupRecoverabilityConfirmed() && "backup".equals(request.getBackupReference())
                 && Integer.valueOf(4).equals(request.getConfigOverrides().get("workers"))), eq("operator"));
     }
 
@@ -113,15 +118,23 @@ class ServiceUpgradeV2ControllerTest {
 
     @Test
     void recoveryRoutesUseTheAuthenticatedActorAndExactConfirmation() throws Exception {
-        var admin = user(1);
-        postAs("/u/cancel", null, admin).andExpect(status().isOk());
-        postAs("/u/close-failed-install", CONFIRMED, admin).andExpect(status().isOk());
-        postAs("/u/reconcile-interrupted", "{\"confirmed\":true,\"commandId\":\"cmd\"}", admin).andExpect(status().isOk());
-        postAs("/u/acceptance-confirmation", CONFIRMED, admin).andExpect(status().isOk());
-        postAs("/u/rollback/stop-confirmation", CONFIRMED, admin).andExpect(status().isOk());
-        postAs("/u/rollback/restore-confirmation", "{\"confirmed\":true,\"backupReference\":\"backup\"}", admin)
+        when(managers.isClusterManager(7, "5")).thenReturn(true);
+        var manager = user(7);
+        when(service.reconcileInterrupted(5, "u", "cmd", true, "operator"))
+                .thenReturn(new ServiceUpgradeReconcileResponse(false, "cmd", null,
+                        List.of(new ServiceUpgradeReconcileResponse.Check("COMMAND", "ddh-01", false, "UNKNOWN"))));
+        postAs("/u/cancel", null, manager).andExpect(status().isOk());
+        postAs("/u/close-failed-install", CONFIRMED, manager).andExpect(status().isOk());
+        postAs("/u/reconcile-interrupted", "{\"confirmed\":true,\"commandId\":\"cmd\"}", manager)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.commandId").value("cmd"))
+                .andExpect(jsonPath("$.data.checks[0].hostname").value("ddh-01"))
+                .andExpect(jsonPath("$.data.reconciled").value(false));
+        postAs("/u/acceptance-confirmation", CONFIRMED, manager).andExpect(status().isOk());
+        postAs("/u/rollback/stop-confirmation", CONFIRMED, manager).andExpect(status().isOk());
+        postAs("/u/rollback/restore-confirmation", "{\"confirmed\":true,\"backupReference\":\"backup\"}", manager)
                 .andExpect(status().isOk());
-        postAs("/u/rollback/execute", "{\"confirmed\":false}", admin).andExpect(status().isOk());
+        postAs("/u/rollback/execute", "{\"confirmed\":false}", manager).andExpect(status().isOk());
         verify(service).cancel(5, "u", "operator");
         verify(service).closeFailedInstall(5, "u", true, null, null, "operator");
         verify(service).reconcileInterrupted(5, "u", "cmd", true, "operator");
@@ -150,6 +163,33 @@ class ServiceUpgradeV2ControllerTest {
         withAdvice.perform(post(BASE + "/u/execute").requestAttr(Constants.SESSION_USER, user(7)))
                 .andExpect(jsonPath("$.errorMessage").value("只有系统管理员或该集群管理员可以操作服务升级状态"))
                 .andExpect(jsonPath("$.errorCode").value(500));
+        verifyNoInteractions(service);
+    }
+
+    @Test
+    void clusterManagerCanReadCurrentWhenNoAttemptExists() throws Exception {
+        when(managers.isClusterManager(7, "5")).thenReturn(true);
+        mvc.perform(get(BASE + "/instances/17/current").requestAttr(Constants.SESSION_USER, user(7)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success").value(true))
+                .andExpect(jsonPath("$.data").doesNotExist());
+        verify(service).current(5, 17);
+    }
+
+    @Test
+    void unrelatedManagerAndOrdinaryUserCannotReadCurrentOrMutateAttempts() throws Exception {
+        when(managers.isClusterManager(7, "6")).thenReturn(true);
+        var withAdvice = MockMvcBuilders.standaloneSetup(controller).setControllerAdvice(new V2ApiExceptionHandler()).build();
+        for (var user : List.of(user(7), user(9))) {
+            withAdvice.perform(get(BASE + "/instances/17/current").requestAttr(Constants.SESSION_USER, user))
+                    .andExpect(jsonPath("$.errorCode").value(500));
+            for (String action : List.of("cancel", "close-failed-install", "acceptance-confirmation", "reconcile-interrupted")) {
+                withAdvice.perform(post(BASE + "/u/" + action).requestAttr(Constants.SESSION_USER, user)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"confirmed\":true,\"commandId\":\"cmd\"}"))
+                        .andExpect(jsonPath("$.errorMessage").value("只有系统管理员或该集群管理员可以操作服务升级状态"))
+                        .andExpect(jsonPath("$.errorCode").value(500));
+            }
+        }
         verifyNoInteractions(service);
     }
 

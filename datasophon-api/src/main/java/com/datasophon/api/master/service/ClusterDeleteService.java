@@ -46,12 +46,10 @@ import com.datasophon.dao.entity.ClusterInfoEntity;
 import com.datasophon.dao.entity.ClusterServiceInstanceEntity;
 import com.datasophon.dao.entity.ClusterServiceRoleGroupConfig;
 import com.datasophon.dao.entity.ClusterServiceRoleInstanceEntity;
-import com.datasophon.dao.entity.DsUpgradeAttemptEntity;
 import com.datasophon.dao.entity.ServiceUpgradeAttemptEntity;
 import com.datasophon.dao.entity.cluster.K8sClusterConfig;
 import com.datasophon.dao.enums.ClusterArchType;
 import com.datasophon.dao.enums.ManageMode;
-import com.datasophon.dao.mapper.DsUpgradeAttemptMapper;
 import com.datasophon.dao.mapper.ServiceUpgradeAttemptMapper;
 
 import java.util.ArrayList;
@@ -95,7 +93,6 @@ public class ClusterDeleteService {
     private final OtelDorisReaderFactory otelDorisReaderFactory;
     private final ServiceRoleConfigDispatcher serviceRoleConfigDispatcher;
     private final ServiceUpgradeAttemptMapper serviceUpgradeAttemptMapper;
-    private final DsUpgradeAttemptMapper legacyDsUpgradeAttemptMapper;
 
     public ClusterDeleteService(ClusterInfoService clusterInfoService,
                                 ClusterServiceRoleInstanceService roleInstanceService,
@@ -112,7 +109,7 @@ public class ClusterDeleteService {
         this(clusterInfoService, roleInstanceService, roleGroupConfigService, serviceInstanceService,
                 hostService, k8sClusterConfigService, k8sServiceInstanceService,
                 k8sServiceInstanceValuesService, k8sClusterNamespaceService, k8sService,
-                clusterVariableService, otelDorisReaderFactory, null, null, null);
+                clusterVariableService, otelDorisReaderFactory, null, null);
     }
 
     public ClusterDeleteService(ClusterInfoService clusterInfoService,
@@ -131,7 +128,7 @@ public class ClusterDeleteService {
         this(clusterInfoService, roleInstanceService, roleGroupConfigService, serviceInstanceService,
                 hostService, k8sClusterConfigService, k8sServiceInstanceService,
                 k8sServiceInstanceValuesService, k8sClusterNamespaceService, k8sService,
-                clusterVariableService, otelDorisReaderFactory, serviceRoleConfigDispatcher, null, null);
+                clusterVariableService, otelDorisReaderFactory, serviceRoleConfigDispatcher, null);
     }
 
     @Autowired
@@ -148,8 +145,7 @@ public class ClusterDeleteService {
                                 ClusterVariableService clusterVariableService,
                                 OtelDorisReaderFactory otelDorisReaderFactory,
                                 ServiceRoleConfigDispatcher serviceRoleConfigDispatcher,
-                                ServiceUpgradeAttemptMapper serviceUpgradeAttemptMapper,
-                                DsUpgradeAttemptMapper legacyDsUpgradeAttemptMapper) {
+                                ServiceUpgradeAttemptMapper serviceUpgradeAttemptMapper) {
         this.clusterInfoService = clusterInfoService;
         this.roleInstanceService = roleInstanceService;
         this.roleGroupConfigService = roleGroupConfigService;
@@ -164,7 +160,6 @@ public class ClusterDeleteService {
         this.otelDorisReaderFactory = otelDorisReaderFactory;
         this.serviceRoleConfigDispatcher = serviceRoleConfigDispatcher;
         this.serviceUpgradeAttemptMapper = serviceUpgradeAttemptMapper;
-        this.legacyDsUpgradeAttemptMapper = legacyDsUpgradeAttemptMapper;
     }
 
     /**
@@ -329,11 +324,6 @@ public class ClusterDeleteService {
             serviceUpgradeAttemptMapper.delete(Wrappers.<ServiceUpgradeAttemptEntity>lambdaQuery()
                     .eq(ServiceUpgradeAttemptEntity::getClusterId, clusterId)
                     .isNull(ServiceUpgradeAttemptEntity::getActiveServiceInstanceId));
-        }
-        if (legacyDsUpgradeAttemptMapper != null) {
-            legacyDsUpgradeAttemptMapper.delete(Wrappers.<DsUpgradeAttemptEntity>lambdaQuery()
-                    .eq(DsUpgradeAttemptEntity::getClusterId, clusterId)
-                    .isNull(DsUpgradeAttemptEntity::getActiveServiceInstanceId));
         }
     }
 }

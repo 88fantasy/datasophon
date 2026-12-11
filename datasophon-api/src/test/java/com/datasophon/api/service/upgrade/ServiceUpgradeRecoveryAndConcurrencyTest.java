@@ -841,7 +841,6 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
             assertThat(repeated).isEqualTo(id);
             var response = com.datasophon.api.dto.upgrade.ServiceUpgradeStatusResponse.from(f.store.findByUpgradeId(attempt.getUpgradeId()));
             assertThat(response.getRecoveryCommandId()).isEqualTo(id);
-            assertThat(response.toLegacyStatus().getRecoveryCommandId()).isEqualTo(id);
             assertThat(f.store.findByUpgradeId(attempt.getUpgradeId()).getOperationHistoryJson())
                     .containsOnlyOnce("RECOVERY_COMMAND_ALLOCATED").contains(id);
             f.insertCommand("cmd-pending", CommandType.START_SERVICE, CommandState.RUNNING);

@@ -64,7 +64,6 @@ import com.datasophon.dao.enums.ServiceState;
 import com.datasophon.dao.mapper.ClusterInfoMapper;
 import com.datasophon.dao.mapper.ClusterServiceInstanceMapper;
 import com.datasophon.dao.mapper.ClusterServiceRoleInstanceMapper;
-import com.datasophon.dao.mapper.DsUpgradeAttemptMapper;
 import com.datasophon.dao.mapper.ServiceUpgradeAttemptMapper;
 
 import org.apache.ibatis.builder.MapperBuilderAssistant;
@@ -184,15 +183,12 @@ class ServiceUpgradeMutationGuardTest {
                 .isInstanceOf(BusinessException.class).hasMessageContaining("ZOOKEEPER");
 
         FrameServiceServiceImpl frameServiceImpl = new FrameServiceServiceImpl();
-        DsUpgradeAttemptMapper legacyDsMapper = mock(DsUpgradeAttemptMapper.class);
-        ReflectionTestUtils.setField(frameServiceImpl, "upgradeAttemptMapper", legacyDsMapper);
         ReflectionTestUtils.setField(frameServiceImpl, "serviceUpgradeAttemptMapper", serviceAttempts);
         ServiceUpgradeAttemptEntity ref = new ServiceUpgradeAttemptEntity();
         ref.setId(1L);
         when(serviceAttempts.selectList(any())).thenReturn(List.of(ref));
 
         assertThat(frameServiceImpl.isReferencedByActiveUpgrade(FRAME_SERVICE_ID)).isTrue();
-        verify(legacyDsMapper, never()).selectList(any());
     }
 
     @Test

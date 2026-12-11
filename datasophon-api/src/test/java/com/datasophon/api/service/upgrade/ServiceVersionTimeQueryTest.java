@@ -32,7 +32,7 @@ import com.datasophon.api.service.impl.ClusterServiceInstanceServiceImpl;
 import com.datasophon.dao.entity.FrameServiceEntity;
 import com.datasophon.dao.entity.ServiceUpgradeAttemptEntity;
 import com.datasophon.dao.entity.cmd.ClusterServiceCommandEntity;
-import com.datasophon.dao.mapper.DsUpgradeAttemptMapper;
+import com.datasophon.dao.mapper.ServiceUpgradeAttemptMapper;
 import com.datasophon.dao.mapper.cmd.ClusterServiceCommandMapper;
 
 import org.apache.ibatis.mapping.Environment;
@@ -77,14 +77,14 @@ class ServiceVersionTimeQueryTest {
     }
 
     @Test
-    void dsTimeComesFromAcceptedCurrentTargetRegardlessOfLaterAttempt() throws Exception {
+    void timeComesFromAcceptedCurrentTargetRegardlessOfLaterAttempt() throws Exception {
         var db = database();
         try (var connection = db.getConnection(); var sql = connection.createStatement()) {
             sql.execute("CREATE TABLE t_ddh_cluster_service_instance (id INT, cluster_id INT, frame_service_id INT)");
             sql.execute(
-                    "CREATE TABLE t_ddh_ds_upgrade_attempt (service_instance_id INT, cluster_id INT, target_frame_service_id INT, operation_kind VARCHAR(20), phase VARCHAR(40), accepted_time TIMESTAMP)");
+                    "CREATE TABLE t_ddh_service_upgrade_attempt (service_instance_id INT, cluster_id INT, target_frame_service_id INT, operation_kind VARCHAR(20), phase VARCHAR(40), accepted_time TIMESTAMP)");
             sql.execute("INSERT INTO t_ddh_cluster_service_instance VALUES (17,5,21),(18,5,21),(19,6,21)");
-            sql.execute("INSERT INTO t_ddh_ds_upgrade_attempt VALUES "
+            sql.execute("INSERT INTO t_ddh_service_upgrade_attempt VALUES "
                     + "(17,5,21,'UPGRADE','SUCCEEDED','2026-01-01 10:00:00'),"
                     + "(17,5,21,'UPGRADE','SUCCEEDED','2026-02-01 10:00:00'),"
                     + "(17,5,22,'UPGRADE','SUCCEEDED','2026-03-01 10:00:00'),"
@@ -98,7 +98,7 @@ class ServiceVersionTimeQueryTest {
                     + "(17,5,21,'INSTALL','SUCCEEDED','2026-03-01 10:00:00')");
         }
         try (var session = factory(db).openSession()) {
-            var results = session.getMapper(DsUpgradeAttemptMapper.class).selectAcceptedVersionTimes(5, List.of(17, 19));
+            var results = session.getMapper(ServiceUpgradeAttemptMapper.class).selectAcceptedVersionTimes(5, List.of(17, 19));
             assertThat(results).hasSize(1);
             assertThat(results.getFirst().getServiceInstanceId()).isEqualTo(17);
             assertThat(results.getFirst().getAcceptedTime()).isEqualTo(Timestamp.valueOf("2026-02-01 10:00:00"));
@@ -181,7 +181,7 @@ class ServiceVersionTimeQueryTest {
     private static org.apache.ibatis.session.SqlSessionFactory factory(JdbcDataSource db) {
         var config = new MybatisConfiguration();
         config.setEnvironment(new Environment("test", new JdbcTransactionFactory(), db));
-        config.addMapper(DsUpgradeAttemptMapper.class);
+        config.addMapper(ServiceUpgradeAttemptMapper.class);
         config.addMapper(ClusterServiceCommandMapper.class);
         return new MybatisSqlSessionFactoryBuilder().build(config);
     }

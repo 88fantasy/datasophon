@@ -136,7 +136,7 @@ function UpgradeControls({ service, onRefresh }: Props) {
   const cleanupReasonId = useId();
   const { id: instanceId, clusterId } = service;
   const api = useMemo(() => serviceUpgradeApi(clusterId), [clusterId]);
-  const summary = service.serviceUpgrade ?? service.dsUpgrade;
+  const summary = service.serviceUpgrade;
   const [status, setStatus] = useState<UpgradeStatus | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [wizard, setWizard] = useState(false);

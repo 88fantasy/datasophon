@@ -24,7 +24,7 @@ package com.datasophon.api.service.upgrade;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.datasophon.api.dto.dsupgrade.DsUpgradePrepareRequest;
+import com.datasophon.api.dto.upgrade.ServiceUpgradePrepareRequest;
 import com.datasophon.grpc.api.DsNodeKind;
 import com.datasophon.grpc.api.DsUpgradeReply;
 import com.datasophon.grpc.api.DsUpgradeRequest;
@@ -38,9 +38,9 @@ class DsRevisionContractTest {
     @Test
     void missingConfirmationRemainsUnconfirmedInJson() throws Exception {
         ObjectMapper mapper = new ObjectMapper();
-        DsUpgradePrepareRequest absent = mapper.readValue("{\"backupReference\":\"proof\"}", DsUpgradePrepareRequest.class);
+        ServiceUpgradePrepareRequest absent = mapper.readValue("{\"backupReference\":\"proof\"}", ServiceUpgradePrepareRequest.class);
         assertThat(absent.getBackupRecoverabilityConfirmed()).isNull();
-        DsUpgradePrepareRequest denied = mapper.readValue("{\"backupRecoverabilityConfirmed\":false}", DsUpgradePrepareRequest.class);
+        ServiceUpgradePrepareRequest denied = mapper.readValue("{\"backupRecoverabilityConfirmed\":false}", ServiceUpgradePrepareRequest.class);
         assertThat(denied.getBackupRecoverabilityConfirmed()).isFalse();
     }
 

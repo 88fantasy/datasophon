@@ -53,7 +53,6 @@ import com.datasophon.dao.entity.ClusterServiceInstanceRoleGroup;
 import com.datasophon.dao.entity.ClusterServiceRoleGroupConfig;
 import com.datasophon.dao.entity.ClusterServiceRoleInstanceEntity;
 import com.datasophon.dao.entity.ClusterVariable;
-import com.datasophon.dao.entity.DsUpgradeAttemptEntity;
 import com.datasophon.dao.entity.FrameServiceEntity;
 import com.datasophon.dao.entity.FrameServiceRoleEntity;
 import com.datasophon.dao.entity.ServiceUpgradeAttemptEntity;
@@ -65,7 +64,6 @@ import com.datasophon.dao.enums.ServiceState;
 import com.datasophon.dao.mapper.ClusterAlertHistoryMapper;
 import com.datasophon.dao.mapper.ClusterServiceInstanceMapper;
 import com.datasophon.dao.mapper.ClusterServiceRoleInstanceMapper;
-import com.datasophon.dao.mapper.DsUpgradeAttemptMapper;
 import com.datasophon.dao.mapper.ServiceUpgradeAttemptMapper;
 import com.datasophon.dao.mapper.cmd.ClusterServiceCommandMapper;
 
@@ -136,9 +134,6 @@ public class ClusterServiceInstanceServiceImpl extends ServiceImpl<ClusterServic
 
     @Autowired(required = false)
     private ServiceUpgradeAttemptMapper serviceUpgradeAttemptMapper;
-
-    @Autowired(required = false)
-    private DsUpgradeAttemptMapper legacyDsUpgradeAttemptMapper;
 
     @Override
     public ClusterServiceInstanceEntity getServiceInstanceByClusterIdAndServiceName(Integer clusterId,
@@ -310,9 +305,6 @@ public class ClusterServiceInstanceServiceImpl extends ServiceImpl<ClusterServic
                 var instance = byInstance.get(id);
                 ServiceUpgradeAttemptEntity summary = summaries.get(id);
                 instance.setServiceUpgrade(ServiceInstanceResponse.ServiceUpgradeSummary.from(summary));
-                if ("DS".equalsIgnoreCase(instance.getServiceName())) {
-                    instance.setDsUpgrade(ServiceInstanceResponse.DsUpgradeSummary.from(summary));
-                }
                 if (accepted.containsKey(id)) {
                     setLatestVersionTime(instance, accepted.get(id).getAcceptedTime(), "UPGRADE");
                 }
@@ -475,11 +467,6 @@ public class ClusterServiceInstanceServiceImpl extends ServiceImpl<ClusterServic
             serviceUpgradeAttemptMapper.delete(Wrappers.<ServiceUpgradeAttemptEntity>lambdaQuery()
                     .eq(ServiceUpgradeAttemptEntity::getServiceInstanceId, serviceInstanceId)
                     .isNull(ServiceUpgradeAttemptEntity::getActiveServiceInstanceId));
-        }
-        if (legacyDsUpgradeAttemptMapper != null) {
-            legacyDsUpgradeAttemptMapper.delete(Wrappers.<DsUpgradeAttemptEntity>lambdaQuery()
-                    .eq(DsUpgradeAttemptEntity::getServiceInstanceId, serviceInstanceId)
-                    .isNull(DsUpgradeAttemptEntity::getActiveServiceInstanceId));
         }
     }
 

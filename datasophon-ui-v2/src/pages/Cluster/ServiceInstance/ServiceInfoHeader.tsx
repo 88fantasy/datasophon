@@ -12,7 +12,7 @@ export default function ServiceInfoHeader({
 }) {
   const t = useUpgradeText();
   const runtime = serviceStatePresentation(service.serviceStateCode);
-  const summary = service.serviceUpgrade ?? service.dsUpgrade;
+  const summary = service.serviceUpgrade;
   const timeLabel =
     service.versionTimeType === 'UPGRADE'
       ? 'upgradeTime'

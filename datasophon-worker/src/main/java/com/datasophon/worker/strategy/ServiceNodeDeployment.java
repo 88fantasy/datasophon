@@ -73,10 +73,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 /** Performs bounded program-directory transitions for one physical-service upgrade attempt. */
 public class ServiceNodeDeployment {
 
-    public static final String OWNER_MARKER = ".datasophon-upgrade-owner";
-    static final String LEGACY_OWNER_MARKER = ".datasophon-ds-upgrade-owner";
+    public static final String OWNER_MARKER = ".datasophon-service-upgrade-owner";
     static final String STATE_DIRECTORY = ".datasophon-node-deployments";
-    static final String LEGACY_STATE_DIRECTORY = ".ds-node-deployments";
 
     private static final String DEFAULT_SERVICE_NAME = "DS";
     private static final ObjectMapper NODE_STATE_MAPPER = new ObjectMapper();
@@ -1195,20 +1193,12 @@ public class ServiceNodeDeployment {
 
     private Path existingStateFile(String upgradeId) {
         Path primary = stateFile(upgradeId);
-        if (Files.exists(primary, LinkOption.NOFOLLOW_LINKS)) {
-            return primary;
-        }
-        Path legacy = installRoot.resolve(LEGACY_STATE_DIRECTORY).resolve(upgradeId + ".properties");
-        return Files.exists(legacy, LinkOption.NOFOLLOW_LINKS) ? legacy : null;
+        return Files.exists(primary, LinkOption.NOFOLLOW_LINKS) ? primary : null;
     }
 
     private static boolean usableStateDirectoryExists(Path root) {
         Path primary = root.resolve(STATE_DIRECTORY);
-        if (Files.isDirectory(primary) && !Files.isSymbolicLink(primary)) {
-            return true;
-        }
-        Path legacy = root.resolve(LEGACY_STATE_DIRECTORY);
-        return Files.isDirectory(legacy) && !Files.isSymbolicLink(legacy);
+        return Files.isDirectory(primary) && !Files.isSymbolicLink(primary);
     }
 
     private Path resolveLinkTarget(Path link, Path target) {
@@ -1285,14 +1275,7 @@ public class ServiceNodeDeployment {
 
     private static Path resolveExistingOwnerMarker(Path directory) {
         Path primary = directory.resolve(OWNER_MARKER);
-        if (Files.isRegularFile(primary, LinkOption.NOFOLLOW_LINKS)) {
-            return primary;
-        }
-        Path legacy = directory.resolve(LEGACY_OWNER_MARKER);
-        if (Files.isRegularFile(legacy, LinkOption.NOFOLLOW_LINKS)) {
-            return legacy;
-        }
-        return null;
+        return Files.isRegularFile(primary, LinkOption.NOFOLLOW_LINKS) ? primary : null;
     }
 
     private void writeOwner(Path directory, Record record, String state) throws IOException {
@@ -1491,11 +1474,10 @@ public class ServiceNodeDeployment {
 
     private void deleteContentsKeepingOwnerMarker(Path directory) throws IOException {
         Path marker = directory.resolve(OWNER_MARKER);
-        Path legacyMarker = directory.resolve(LEGACY_OWNER_MARKER);
         Files.walkFileTree(directory, new SimpleFileVisitor<>() {
             @Override
             public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) throws IOException {
-                if (!file.equals(marker) && !file.equals(legacyMarker)) {
+                if (!file.equals(marker)) {
                     Files.delete(file);
                 }
                 return FileVisitResult.CONTINUE;
@@ -1513,7 +1495,6 @@ public class ServiceNodeDeployment {
             }
         });
         Files.deleteIfExists(marker);
-        Files.deleteIfExists(legacyMarker);
         Files.delete(directory);
     }
 

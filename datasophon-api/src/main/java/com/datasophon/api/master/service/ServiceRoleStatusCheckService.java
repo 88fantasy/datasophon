@@ -129,7 +129,7 @@ public class ServiceRoleStatusCheckService {
     }
 
     /**
-     * An upgrade can start during the 30s worker probe. Re-check both attempt tables before writing.
+     * An upgrade can start during the 30s worker probe. Re-check the active attempt before writing.
      */
     private boolean inspectionOwnedByUpgrade(ClusterServiceRoleInstanceEntity roleInstanceEntity) {
         ServiceUpgradeAttemptEntity active = upgradeAttemptStore.findActive(roleInstanceEntity.getServiceId());
@@ -140,13 +140,6 @@ public class ServiceRoleStatusCheckService {
                     roleInstanceEntity.getServiceId(),
                     active.getUpgradeId(),
                     active.getPhase());
-            return true;
-        }
-        if (upgradeAttemptStore.hasLegacyActiveAttempt(roleInstanceEntity.getServiceId())) {
-            logger.debug(
-                    "服务 {} 实例 {} 存在旧表活动升级尝试，周期巡检交由升级生命周期负责",
-                    roleInstanceEntity.getServiceName(),
-                    roleInstanceEntity.getServiceId());
             return true;
         }
         return false;

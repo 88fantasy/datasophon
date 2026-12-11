@@ -18,13 +18,14 @@ declare namespace DATASOPHON {
     versionTimeType?: 'INSTALL' | 'UPGRADE' | null;
     latestAvailableVersion?: string;
     upgradeAvailable?: boolean;
-    serviceUpgrade?: (DsUpgradeSummary & { upgradeId: string; upgradeMode: string }) | null;
-    dsUpgrade?: DsUpgradeSummary | null;
+    serviceUpgrade?: ServiceUpgradeSummary | null;
     createTime?: string;
     updateTime?: string;
   }
 
-  interface DsUpgradeSummary {
+  interface ServiceUpgradeSummary {
+    upgradeId: string;
+    upgradeMode: string;
     operationKind: string;
     phase: string;
     sourceProgramVersion?: string;

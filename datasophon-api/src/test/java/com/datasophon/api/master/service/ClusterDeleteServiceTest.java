@@ -45,11 +45,9 @@ import com.datasophon.api.service.k8s.K8sService;
 import com.datasophon.common.utils.Result;
 import com.datasophon.dao.entity.ClusterInfoEntity;
 import com.datasophon.dao.entity.ClusterServiceInstanceEntity;
-import com.datasophon.dao.entity.DsUpgradeAttemptEntity;
 import com.datasophon.dao.entity.ServiceUpgradeAttemptEntity;
 import com.datasophon.dao.enums.ClusterArchType;
 import com.datasophon.dao.enums.ManageMode;
-import com.datasophon.dao.mapper.DsUpgradeAttemptMapper;
 import com.datasophon.dao.mapper.ServiceUpgradeAttemptMapper;
 
 import org.apache.ibatis.builder.MapperBuilderAssistant;
@@ -72,7 +70,6 @@ class ClusterDeleteServiceTest {
     static void initAttemptTables() {
         MapperBuilderAssistant assistant = new MapperBuilderAssistant(new MybatisConfiguration(), "s7-cluster-delete");
         TableInfoHelper.initTableInfo(assistant, ServiceUpgradeAttemptEntity.class);
-        TableInfoHelper.initTableInfo(assistant, DsUpgradeAttemptEntity.class);
     }
 
     @Test
@@ -123,7 +120,6 @@ class ClusterDeleteServiceTest {
         ClusterVariableService variables = mock(ClusterVariableService.class);
         OtelDorisReaderFactory readerFactory = mock(OtelDorisReaderFactory.class);
         ServiceUpgradeAttemptMapper attempts = mock(ServiceUpgradeAttemptMapper.class);
-        DsUpgradeAttemptMapper legacy = mock(DsUpgradeAttemptMapper.class);
         ClusterInfoEntity cluster = physical(4);
         when(clusterInfoService.getById(4)).thenReturn(cluster);
         when(roles.getServiceRoleInstanceListByClusterId(4)).thenReturn(List.of());
@@ -136,7 +132,7 @@ class ClusterDeleteServiceTest {
                 clusterInfoService, roles, mock(ClusterServiceRoleGroupConfigService.class), instances, hosts,
                 mock(K8sClusterConfigService.class), mock(K8sServiceInstanceService.class),
                 mock(K8sServiceInstanceValuesService.class), mock(K8sClusterNamespaceService.class),
-                mock(K8sService.class), variables, readerFactory, null, attempts, legacy);
+                mock(K8sService.class), variables, readerFactory, null, attempts);
 
         service.deleteCluster(4);
 
@@ -148,7 +144,6 @@ class ClusterDeleteServiceTest {
         verify(variables, never()).removeByClusterId(4);
         verify(readerFactory, never()).invalidate(4);
         verify(attempts, never()).delete(any());
-        verify(legacy, never()).delete(any());
     }
 
     @Test
@@ -158,7 +153,6 @@ class ClusterDeleteServiceTest {
         ClusterServiceRoleInstanceService roles = mock(ClusterServiceRoleInstanceService.class);
         ClusterHostService hosts = mock(ClusterHostService.class);
         ServiceUpgradeAttemptMapper attempts = mock(ServiceUpgradeAttemptMapper.class);
-        DsUpgradeAttemptMapper legacy = mock(DsUpgradeAttemptMapper.class);
         when(clusterInfoService.getById(4)).thenReturn(physical(4));
         when(roles.getServiceRoleInstanceListByClusterId(4)).thenReturn(List.of());
         when(instances.listAll(4)).thenReturn(List.of(instance(7, "HDFS")));
@@ -168,24 +162,19 @@ class ClusterDeleteServiceTest {
                 mock(K8sClusterConfigService.class), mock(K8sServiceInstanceService.class),
                 mock(K8sServiceInstanceValuesService.class), mock(K8sClusterNamespaceService.class),
                 mock(K8sService.class), mock(ClusterVariableService.class), mock(OtelDorisReaderFactory.class),
-                null, attempts, legacy);
+                null, attempts);
 
         service.deleteCluster(4);
 
         assertTerminalClusterDelete(attempts, 4);
-        assertTerminalClusterDelete(legacy, 4);
         verify(hosts).removeHostByClusterId(4);
         verify(clusterInfoService).removeById(4);
     }
 
     @SuppressWarnings({"unchecked", "rawtypes"})
-    private static void assertTerminalClusterDelete(Object mapper, int clusterId) {
+    private static void assertTerminalClusterDelete(ServiceUpgradeAttemptMapper attempts, int clusterId) {
         ArgumentCaptor captor = ArgumentCaptor.forClass(Wrapper.class);
-        if (mapper instanceof ServiceUpgradeAttemptMapper attempts) {
-            verify(attempts).delete((Wrapper) captor.capture());
-        } else {
-            verify((DsUpgradeAttemptMapper) mapper).delete((Wrapper) captor.capture());
-        }
+        verify(attempts).delete((Wrapper) captor.capture());
         Wrapper wrapper = (Wrapper) captor.getValue();
         String sql = wrapper.getSqlSegment().toLowerCase();
         assertThat(sql).contains("cluster_id").contains("is null");

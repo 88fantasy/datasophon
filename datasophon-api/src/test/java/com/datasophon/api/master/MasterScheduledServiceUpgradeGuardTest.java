@@ -60,13 +60,11 @@ import com.datasophon.common.utils.ExecResult;
 import com.datasophon.common.utils.Result;
 import com.datasophon.dao.entity.ClusterServiceInstanceEntity;
 import com.datasophon.dao.entity.ClusterServiceRoleInstanceEntity;
-import com.datasophon.dao.entity.DsUpgradeAttemptEntity;
 import com.datasophon.dao.entity.ServiceUpgradeAttemptEntity;
 import com.datasophon.dao.enums.ServiceRoleState;
 import com.datasophon.dao.enums.ServiceState;
 import com.datasophon.dao.mapper.ClusterServiceInstanceMapper;
 import com.datasophon.dao.mapper.ClusterServiceRoleInstanceMapper;
-import com.datasophon.dao.mapper.DsUpgradeAttemptMapper;
 import com.datasophon.dao.mapper.FrameServiceMapper;
 import com.datasophon.dao.mapper.ServiceUpgradeAttemptMapper;
 import com.datasophon.dao.mapper.cmd.ClusterServiceCommandMapper;
@@ -108,7 +106,6 @@ class MasterScheduledServiceUpgradeGuardTest {
     static void initAttemptTables() {
         MapperBuilderAssistant assistant = new MapperBuilderAssistant(new MybatisConfiguration(), "s7-upgrade-guard");
         TableInfoHelper.initTableInfo(assistant, ServiceUpgradeAttemptEntity.class);
-        TableInfoHelper.initTableInfo(assistant, DsUpgradeAttemptEntity.class);
     }
 
     @Test
@@ -175,9 +172,12 @@ class MasterScheduledServiceUpgradeGuardTest {
     }
 
     @Test
-    void legacyActiveAttemptSkipsInspectionAndLogsAtDebug() {
+    void activeAttemptSkipsInspectionAndLogsAtDebug() {
         Fixture fixture = new Fixture();
-        when(fixture.attempts.hasLegacyActiveAttempt(29)).thenReturn(true);
+        var active = new ServiceUpgradeAttemptEntity();
+        active.setUpgradeId("upg-active");
+        active.setPhase("INSTALLING_TARGET");
+        when(fixture.attempts.findActive(29)).thenReturn(active);
         Logger logger = (Logger) LoggerFactory.getLogger(ServiceRoleStatusCheckService.class);
         Level previous = logger.getLevel();
         logger.setLevel(Level.DEBUG);
@@ -193,7 +193,7 @@ class MasterScheduledServiceUpgradeGuardTest {
 
         verify(fixture.worker, never()).executeCmd(anyString(), any(), anyLong());
         assertThat(appender.list).anyMatch(event -> event.getLevel() == Level.DEBUG
-                && event.getFormattedMessage().contains("旧表活动升级尝试"));
+                && event.getFormattedMessage().contains("活动升级尝试 upg-active"));
         assertThat(appender.list).noneMatch(event -> event.getLevel() == Level.INFO);
     }
 
@@ -229,37 +229,26 @@ class MasterScheduledServiceUpgradeGuardTest {
     }
 
     @Test
-    void activeIdsComeFromBothAttemptTablesAndIgnoreClosedRows() {
+    void activeIdsComeFromTheAttemptTableAndIgnoreClosedRows() {
         ServiceUpgradeAttemptMapper attempts = mock(ServiceUpgradeAttemptMapper.class);
-        DsUpgradeAttemptMapper legacy = mock(DsUpgradeAttemptMapper.class);
         when(attempts.selectList(any())).thenAnswer(invocation -> {
             Wrapper<?> wrapper = invocation.getArgument(0);
             assertThat(wrapper.getSqlSegment().toLowerCase()).contains("is not null");
             ServiceUpgradeAttemptEntity row = new ServiceUpgradeAttemptEntity();
             row.setActiveServiceInstanceId(3);
-            return List.of(row);
-        });
-        when(legacy.selectList(any())).thenAnswer(invocation -> {
-            Wrapper<?> wrapper = invocation.getArgument(0);
-            assertThat(wrapper.getSqlSegment().toLowerCase()).contains("is not null");
-            DsUpgradeAttemptEntity active = new DsUpgradeAttemptEntity();
+            ServiceUpgradeAttemptEntity active = new ServiceUpgradeAttemptEntity();
             active.setActiveServiceInstanceId(9);
-            DsUpgradeAttemptEntity closed = new DsUpgradeAttemptEntity();
+            ServiceUpgradeAttemptEntity closed = new ServiceUpgradeAttemptEntity();
             closed.setServiceInstanceId(4);
             closed.setActiveServiceInstanceId(null);
-            return List.of(active, closed);
+            return List.of(row, active, closed);
         });
         ServiceUpgradeAttemptStoreImpl store = new ServiceUpgradeAttemptStoreImpl(
                 mock(ClusterServiceInstanceMapper.class), mock(ClusterServiceCommandMapper.class),
                 mock(ClusterServiceRoleInstanceMapper.class), mock(FrameServiceMapper.class), mock(DataSource.class));
         ReflectionTestUtils.setField(store, "baseMapper", attempts);
-        ReflectionTestUtils.setField(store, "legacyDsUpgradeAttemptMapper", legacy);
 
         assertThat(store.findActiveServiceInstanceIds()).containsExactlyInAnyOrder(3, 9);
-
-        ReflectionTestUtils.setField(store, "legacyDsUpgradeAttemptMapper", null);
-        assertThat(store.findActiveServiceInstanceIds()).containsExactly(3);
-        assertThat(store.hasLegacyActiveAttempt(9)).isFalse();
     }
 
     @Test
@@ -270,13 +259,11 @@ class MasterScheduledServiceUpgradeGuardTest {
         ClusterServiceInstanceRoleGroupService groups = mock(ClusterServiceInstanceRoleGroupService.class);
         ClusterServiceRoleInstanceWebuisService webuis = mock(ClusterServiceRoleInstanceWebuisService.class);
         ServiceUpgradeAttemptMapper attempts = mock(ServiceUpgradeAttemptMapper.class);
-        DsUpgradeAttemptMapper legacy = mock(DsUpgradeAttemptMapper.class);
         ReflectionTestUtils.setField(subject, "serviceUpgradeMutationGuard", guard);
         ReflectionTestUtils.setField(subject, "roleInstanceMapper", roles);
         ReflectionTestUtils.setField(subject, "roleGroupService", groups);
         ReflectionTestUtils.setField(subject, "webuisService", webuis);
         ReflectionTestUtils.setField(subject, "serviceUpgradeAttemptMapper", attempts);
-        ReflectionTestUtils.setField(subject, "legacyDsUpgradeAttemptMapper", legacy);
         when(guard.lockMutableInstance(8, "删除服务实例")).thenReturn(new ClusterServiceInstanceEntity());
         when(roles.getRunningServiceRoleInstanceListByServiceId(8)).thenReturn(List.of());
         when(groups.listRoleGroupByServiceInstanceId(8)).thenReturn(List.of());
@@ -295,7 +282,6 @@ class MasterScheduledServiceUpgradeGuardTest {
                     .hasMessageContaining("仍有运行角色");
             verify(subject, never()).removeById(any(Serializable.class));
             verify(attempts, never()).delete(any());
-            verify(legacy, never()).delete(any());
         } finally {
             ReflectionTestUtils.setField(Application.class, "context", null);
         }
@@ -304,18 +290,13 @@ class MasterScheduledServiceUpgradeGuardTest {
         doReturn(true).when(subject).removeById(any(Serializable.class));
         assertThat(subject.delServiceInstance(8).isSuccess()).isTrue();
         assertTerminalDelete(attempts, 8);
-        assertTerminalDelete(legacy, 8);
         verify(webuis).removeByServiceInsId(8);
     }
 
     @SuppressWarnings({"unchecked", "rawtypes"})
-    private static void assertTerminalDelete(Object mapper, int serviceInstanceId) {
+    private static void assertTerminalDelete(ServiceUpgradeAttemptMapper attempts, int serviceInstanceId) {
         ArgumentCaptor captor = ArgumentCaptor.forClass(Wrapper.class);
-        if (mapper instanceof ServiceUpgradeAttemptMapper attempts) {
-            verify(attempts).delete((Wrapper) captor.capture());
-        } else {
-            verify((DsUpgradeAttemptMapper) mapper).delete((Wrapper) captor.capture());
-        }
+        verify(attempts).delete((Wrapper) captor.capture());
         Wrapper wrapper = (Wrapper) captor.getValue();
         String sql = wrapper.getSqlSegment().toLowerCase();
         assertThat(sql).contains("service_instance_id").contains("is null");

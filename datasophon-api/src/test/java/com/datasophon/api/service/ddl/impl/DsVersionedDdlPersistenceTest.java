@@ -45,9 +45,9 @@ import com.datasophon.common.storage.PackageStorage;
 import com.datasophon.common.storage.StorageUtils;
 import com.datasophon.dao.entity.*;
 import com.datasophon.dao.mapper.ClusterInfoMapper;
-import com.datasophon.dao.mapper.DsUpgradeAttemptMapper;
 import com.datasophon.dao.mapper.FrameInfoMapper;
 import com.datasophon.dao.mapper.FrameServiceMapper;
+import com.datasophon.dao.mapper.ServiceUpgradeAttemptMapper;
 
 import org.apache.ibatis.builder.MapperBuilderAssistant;
 
@@ -80,7 +80,7 @@ class DsVersionedDdlPersistenceTest {
     private final Map<Integer, FrameServiceEntity> services = new LinkedHashMap<>();
     private final Map<String, FrameServiceRoleEntity> roles = new LinkedHashMap<>();
     private final FrameServiceMapper mapper = mock(FrameServiceMapper.class, CALLS_REAL_METHODS);
-    private final DsUpgradeAttemptMapper attempts = mock(DsUpgradeAttemptMapper.class);
+    private final ServiceUpgradeAttemptMapper attempts = mock(ServiceUpgradeAttemptMapper.class);
     private final FrameServiceRoleService roleService = mock(FrameServiceRoleService.class);
     private final ClusterServiceInstanceService instances = mock(ClusterServiceInstanceService.class);
     private final ClusterInfoService clusters = mock(ClusterInfoService.class);
@@ -101,7 +101,7 @@ class DsVersionedDdlPersistenceTest {
     @SuppressWarnings("unchecked")
     void setup() throws Exception {
         TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new MybatisConfiguration(), "test"), FrameServiceEntity.class);
-        TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new MybatisConfiguration(), "test"), DsUpgradeAttemptEntity.class);
+        TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new MybatisConfiguration(), "test"), ServiceUpgradeAttemptEntity.class);
         service = new FrameServiceServiceImpl() {
             @Override
             public Class<FrameServiceEntity> getEntityClass() {
@@ -109,7 +109,7 @@ class DsVersionedDdlPersistenceTest {
             }
         };
         ReflectionTestUtils.setField(service, "baseMapper", mapper);
-        ReflectionTestUtils.setField(service, "upgradeAttemptMapper", attempts);
+        ReflectionTestUtils.setField(service, "serviceUpgradeAttemptMapper", attempts);
         ReflectionTestUtils.setField(service, "clusterServiceInstanceService", instances);
         ReflectionTestUtils.setField(service, "frameServiceRoleService", roleService);
         when(mapper.selectList(any(Wrapper.class))).thenAnswer(inv -> {
@@ -383,13 +383,15 @@ class DsVersionedDdlPersistenceTest {
     }
 
     @Test
-    void activeTargetCannotBeDeletedOrEditedDirectly() {
+    void activeSourceAndTargetCannotBeDeletedAndTargetCannotBeEdited() {
         FrameServiceEntity source = loader.loadServicePhysicalDdl(List.of(), frame, "DS", targetDdl.replace("3.4.3", "3.4.1"));
         FrameServiceEntity target = loader.loadServicePhysicalDdl(List.of(), frame, "DS", targetDdl);
         pinActiveUpgrade(source, target);
+        stubDefinitionDeletion(source.getId());
         stubDefinitionDeletion(target.getId());
         clearInvocations(mapper, roleService);
 
+        assertThrows(BusinessHintException.class, () -> service.removeById(source.getId()));
         assertThrows(BusinessHintException.class, () -> service.removeById(target.getId()));
         assertThrows(BusinessHintException.class, () -> loader.updateServicePhysicalDdl(target.getId(), targetDdl));
 
@@ -754,7 +756,8 @@ class DsVersionedDdlPersistenceTest {
 
     @SuppressWarnings("unchecked")
     private void pinActiveUpgrade(FrameServiceEntity source, FrameServiceEntity target) {
-        var attempt = new DsUpgradeAttemptEntity();
+        var attempt = new ServiceUpgradeAttemptEntity();
+        attempt.setActiveServiceInstanceId(17);
         attempt.setSourceFrameServiceId(source.getId());
         attempt.setTargetFrameServiceId(target.getId());
         when(attempts.selectList(any(Wrapper.class))).thenAnswer(inv -> {

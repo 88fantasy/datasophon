@@ -249,7 +249,7 @@ vi.mock('./ServiceUpgradePanel', () => ({
 }));
 vi.mock('./ServiceInfoHeader', () => ({
   default: ({ service }: { service: DATASOPHON.ServiceInstanceInfo }) => (
-    <div>详情阶段：{service.dsUpgrade?.phase ?? '无升级'}</div>
+    <div>详情阶段：{service.serviceUpgrade?.phase ?? '无升级'}</div>
   ),
 }));
 vi.mock('./Instance', () => ({ default: () => <div>instances</div> }));
@@ -990,7 +990,7 @@ describe('DS summary and acceptance refresh integration', () => {
         id: 9,
         clusterId: 7,
         serviceName: 'DS',
-        dsUpgrade: { phase: 'AWAITING_ACCEPTANCE' },
+        serviceUpgrade: { phase: 'AWAITING_ACCEPTANCE' },
       },
     } as never);
     vi.mocked(getServiceWebUis).mockResolvedValue({
@@ -1008,7 +1008,7 @@ describe('DS summary and acceptance refresh integration', () => {
           id: 9,
           clusterId: 7,
           serviceName: 'DS',
-          dsUpgrade: { phase: 'FAILED' },
+          serviceUpgrade: { phase: 'FAILED' },
         },
       ],
       refreshServices,
@@ -1032,7 +1032,7 @@ describe('DS summary and acceptance refresh integration', () => {
                 id: 9,
                 clusterId: 7,
                 serviceName: 'DS',
-                dsUpgrade: { phase: 'SUCCEEDED' },
+                serviceUpgrade: { phase: 'SUCCEEDED' },
               },
             ],
           } as never

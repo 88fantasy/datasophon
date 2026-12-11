@@ -127,7 +127,7 @@ interface ServiceMenuItemProps {
 const ServiceMenuItem: React.FC<ServiceMenuItemProps> = ({ service }) => {
   const t = useUpgradeText();
   const badgeStatus = STATE_BADGE_COLOR[service.serviceStateCode] ?? 'default';
-  const attempt = service.serviceUpgrade ?? service.dsUpgrade;
+  const attempt = service.serviceUpgrade;
   const summary = !isAcceptedUpgrade(attempt) ? attempt : null;
   const runtime = serviceStatePresentation(service.serviceStateCode);
   const tooltip = t('sidebarTooltip', {
@@ -485,8 +485,7 @@ const ClusterLayout: React.FC = () => {
           label: <ServiceMenuItem service={s} />,
           className:
             s.upgradeAvailable ||
-            ((s.serviceUpgrade ?? s.dsUpgrade) &&
-              !isAcceptedUpgrade(s.serviceUpgrade ?? s.dsUpgrade))
+            (s.serviceUpgrade && !isAcceptedUpgrade(s.serviceUpgrade))
               ? '!h-auto !min-h-[60px] !py-1 !leading-5'
               : undefined,
         })),

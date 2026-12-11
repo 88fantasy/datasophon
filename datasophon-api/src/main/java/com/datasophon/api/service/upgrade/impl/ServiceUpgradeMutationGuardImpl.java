@@ -26,19 +26,16 @@ import com.datasophon.api.exceptions.BusinessException;
 import com.datasophon.api.service.upgrade.ServiceUpgradeMutationGuard;
 import com.datasophon.api.service.upgrade.ServiceUpgradePhase;
 import com.datasophon.dao.entity.ClusterServiceInstanceEntity;
-import com.datasophon.dao.entity.DsUpgradeAttemptEntity;
 import com.datasophon.dao.entity.FrameServiceEntity;
 import com.datasophon.dao.entity.ServiceUpgradeAttemptEntity;
 import com.datasophon.dao.enums.ServiceState;
 import com.datasophon.dao.mapper.ClusterServiceInstanceMapper;
-import com.datasophon.dao.mapper.DsUpgradeAttemptMapper;
 import com.datasophon.dao.mapper.ServiceUpgradeAttemptMapper;
 
 import org.apache.commons.lang3.StringUtils;
 
 import java.util.Objects;
 
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -52,20 +49,10 @@ public class ServiceUpgradeMutationGuardImpl implements ServiceUpgradeMutationGu
 
     private final ClusterServiceInstanceMapper serviceInstances;
     private final ServiceUpgradeAttemptMapper serviceAttempts;
-    private final DsUpgradeAttemptMapper legacyDsAttempts;
-
     public ServiceUpgradeMutationGuardImpl(ClusterServiceInstanceMapper serviceInstances,
                                            ServiceUpgradeAttemptMapper serviceAttempts) {
-        this(serviceInstances, serviceAttempts, null);
-    }
-
-    @Autowired
-    public ServiceUpgradeMutationGuardImpl(ClusterServiceInstanceMapper serviceInstances,
-                                           ServiceUpgradeAttemptMapper serviceAttempts,
-                                           DsUpgradeAttemptMapper legacyDsAttempts) {
         this.serviceInstances = serviceInstances;
         this.serviceAttempts = serviceAttempts;
-        this.legacyDsAttempts = legacyDsAttempts;
     }
 
     @Override
@@ -77,12 +64,6 @@ public class ServiceUpgradeMutationGuardImpl implements ServiceUpgradeMutationGu
         ServiceUpgradeAttemptEntity active = readActiveAttempt(instanceId);
         if (active != null) {
             throw rejected(active.getServiceName(), active.getPhase(), operation);
-        }
-        if (legacyDsAttempts != null && "DS".equalsIgnoreCase(instance.getServiceName())) {
-            DsUpgradeAttemptEntity legacyActive = readLegacyActiveAttempt(instanceId);
-            if (legacyActive != null) {
-                throw rejected("DS", legacyActive.getPhase(), operation);
-            }
         }
         return instance;
     }
@@ -141,16 +122,6 @@ public class ServiceUpgradeMutationGuardImpl implements ServiceUpgradeMutationGu
                         ServiceUpgradeAttemptEntity::getTargetProgramVersion,
                         ServiceUpgradeAttemptEntity::getTargetDdlMd5)
                 .eq(ServiceUpgradeAttemptEntity::getActiveServiceInstanceId, instanceId)
-                .last("FOR UPDATE"));
-    }
-
-    private DsUpgradeAttemptEntity readLegacyActiveAttempt(Integer instanceId) {
-        return legacyDsAttempts.selectOne(Wrappers.<DsUpgradeAttemptEntity>lambdaQuery()
-                .select(DsUpgradeAttemptEntity::getClusterId, DsUpgradeAttemptEntity::getServiceInstanceId,
-                        DsUpgradeAttemptEntity::getOperationKind, DsUpgradeAttemptEntity::getPhase,
-                        DsUpgradeAttemptEntity::getCommandId, DsUpgradeAttemptEntity::getTargetFrameServiceId,
-                        DsUpgradeAttemptEntity::getTargetProgramVersion, DsUpgradeAttemptEntity::getTargetDdlMd5)
-                .eq(DsUpgradeAttemptEntity::getActiveServiceInstanceId, instanceId)
                 .last("FOR UPDATE"));
     }
 

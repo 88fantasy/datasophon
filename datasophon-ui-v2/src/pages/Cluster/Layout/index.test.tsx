@@ -593,7 +593,9 @@ describe('DS upgrade sidebar status', () => {
     catalog: 'APPLICATION',
     serviceStateCode: 2,
     alertNum: 3,
-    dsUpgrade: {
+    serviceUpgrade: {
+      upgradeId: 'upgrade-17',
+      upgradeMode: 'STATEFUL_FULL_STOP',
       operationKind: 'UPGRADE',
       phase: 'AWAITING_ACCEPTANCE',
       configRestricted: true,
@@ -659,8 +661,8 @@ describe('DS upgrade sidebar status', () => {
         data: [
           {
             ...ds,
-            dsUpgrade: {
-              ...ds.dsUpgrade,
+            serviceUpgrade: {
+              ...ds.serviceUpgrade,
               phase: 'SUCCEEDED',
               configRestricted: false,
             },

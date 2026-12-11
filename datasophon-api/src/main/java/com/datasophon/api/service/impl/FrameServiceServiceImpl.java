@@ -38,14 +38,12 @@ import com.datasophon.common.utils.Result;
 import com.datasophon.common.utils.SemanticVersionUtils;
 import com.datasophon.dao.entity.ClusterInfoEntity;
 import com.datasophon.dao.entity.ClusterServiceInstanceEntity;
-import com.datasophon.dao.entity.DsUpgradeAttemptEntity;
 import com.datasophon.dao.entity.FrameInfoEntity;
 import com.datasophon.dao.entity.FrameServiceEntity;
 import com.datasophon.dao.entity.FrameServiceRoleEntity;
 import com.datasophon.dao.entity.ServiceUpgradeAttemptEntity;
 import com.datasophon.dao.enums.ServiceState;
 import com.datasophon.dao.mapper.ClusterInfoMapper;
-import com.datasophon.dao.mapper.DsUpgradeAttemptMapper;
 import com.datasophon.dao.mapper.FrameInfoMapper;
 import com.datasophon.dao.mapper.FrameServiceMapper;
 import com.datasophon.dao.mapper.ServiceUpgradeAttemptMapper;
@@ -102,9 +100,6 @@ public class FrameServiceServiceImpl extends ServiceImpl<FrameServiceMapper, Fra
     private ClusterServiceInstanceService clusterServiceInstanceService;
     @Autowired
     private DdlMetaService ddlMetaService;
-
-    @Autowired(required = false)
-    private DsUpgradeAttemptMapper upgradeAttemptMapper;
 
     @Autowired
     private ServiceUpgradeAttemptMapper serviceUpgradeAttemptMapper;
@@ -259,25 +254,14 @@ public class FrameServiceServiceImpl extends ServiceImpl<FrameServiceMapper, Fra
     @Transactional(propagation = Propagation.MANDATORY)
     public boolean isReferencedByActiveUpgrade(Integer frameServiceId) {
         // Use a current read, since a refresh may have started with a consistent read before waiting for the definition lock.
-        if (serviceUpgradeAttemptMapper != null && !serviceUpgradeAttemptMapper.selectList(
+        return !serviceUpgradeAttemptMapper.selectList(
                 new LambdaQueryWrapper<ServiceUpgradeAttemptEntity>()
                         .select(ServiceUpgradeAttemptEntity::getId)
                         .isNotNull(ServiceUpgradeAttemptEntity::getActiveServiceInstanceId)
                         .and(query -> query.eq(ServiceUpgradeAttemptEntity::getSourceFrameServiceId, frameServiceId)
                                 .or().eq(ServiceUpgradeAttemptEntity::getTargetFrameServiceId, frameServiceId))
                         .last("LIMIT 1 FOR UPDATE"))
-                .isEmpty()) {
-            return true;
-        }
-        if (upgradeAttemptMapper == null) {
-            return false;
-        }
-        return !upgradeAttemptMapper.selectList(new LambdaQueryWrapper<DsUpgradeAttemptEntity>()
-                .select(DsUpgradeAttemptEntity::getId)
-                .isNotNull(DsUpgradeAttemptEntity::getActiveServiceInstanceId)
-                .and(query -> query.eq(DsUpgradeAttemptEntity::getSourceFrameServiceId, frameServiceId)
-                        .or().eq(DsUpgradeAttemptEntity::getTargetFrameServiceId, frameServiceId))
-                .last("LIMIT 1 FOR UPDATE")).isEmpty();
+                .isEmpty();
     }
 
     @Override

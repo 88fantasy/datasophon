@@ -12,21 +12,25 @@ vi.mock('@umijs/max', () => ({
   }),
 }));
 
+const upgradeSummary = {
+  upgradeId: 'upgrade-17',
+  upgradeMode: 'STATEFUL_FULL_STOP',
+  phase: 'AWAITING_ACCEPTANCE',
+  operationKind: 'UPGRADE',
+  sourceProgramVersion: '3.4.1',
+  targetProgramVersion: '3.4.3',
+  observedSchemaVersion: '3.4.3',
+  configRestricted: true,
+  updateTime: '2026-11-29 12:00:00',
+} satisfies DATASOPHON.ServiceUpgradeSummary;
+
 const service = {
   id: 17,
   clusterId: 5,
   serviceName: 'DS',
   serviceStateCode: 2,
   registeredProgramVersion: '3.4.1',
-  dsUpgrade: {
-    phase: 'AWAITING_ACCEPTANCE',
-    operationKind: 'UPGRADE',
-    sourceProgramVersion: '3.4.1',
-    targetProgramVersion: '3.4.3',
-    observedSchemaVersion: '3.4.3',
-    configRestricted: true,
-    updateTime: '2026-11-29 12:00:00',
-  },
+  serviceUpgrade: upgradeSummary,
 } as DATASOPHON.ServiceInstanceInfo;
 
 describe('service info header', () => {
@@ -62,7 +66,7 @@ describe('service info header', () => {
           serviceName: 'HDFS',
           label: 'HDFS',
           registeredProgramVersion: '3.3.6',
-          dsUpgrade: null,
+          serviceUpgrade: null,
         }}
       />,
     );
@@ -114,8 +118,8 @@ describe('service info header', () => {
           registeredProgramVersion: '3.4.3',
           versionTimeType: operationKind,
           versionTime: '2026-11-29 20:39:58',
-          dsUpgrade: {
-            ...service.dsUpgrade,
+          serviceUpgrade: {
+            ...upgradeSummary,
             operationKind,
             phase: 'SUCCEEDED',
             configRestricted: false,
@@ -150,8 +154,8 @@ describe('service info header', () => {
         service={{
           ...service,
           registeredProgramVersion: '3.4.3',
-          dsUpgrade: {
-            ...service.dsUpgrade,
+          serviceUpgrade: {
+            ...upgradeSummary,
             operationKind: 'UPGRADE',
             phase: 'SUCCEEDED',
             configRestricted: false,
@@ -171,7 +175,7 @@ describe('service info header', () => {
           ...service,
           serviceStateCode: 99,
           registeredProgramVersion: undefined,
-          dsUpgrade: null,
+          serviceUpgrade: null,
         }}
       />,
     );

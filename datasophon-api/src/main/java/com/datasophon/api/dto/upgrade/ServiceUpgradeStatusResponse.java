@@ -22,7 +22,6 @@
 
 package com.datasophon.api.dto.upgrade;
 
-import com.datasophon.api.dto.dsupgrade.DsUpgradeStatusResponse;
 import com.datasophon.api.service.upgrade.UpgradeJson;
 import com.datasophon.dao.entity.ServiceUpgradeAttemptEntity;
 
@@ -180,40 +179,5 @@ public class ServiceUpgradeStatusResponse {
             }
         });
         return progress;
-    }
-
-    public DsUpgradeStatusResponse toLegacyStatus() {
-        DsUpgradeStatusResponse response = new DsUpgradeStatusResponse();
-        response.setUpgradeId(upgradeId);
-        response.setClusterId(clusterId);
-        response.setServiceInstanceId(serviceInstanceId);
-        response.setOperationKind(operationKind);
-        response.setCommandId(commandId);
-        response.setOperatorStopCommandId(operatorStopCommandId);
-        response.setRecoveryCommandId(recoveryCommandId);
-        response.setPhase(phase);
-        response.setSourceProgramVersion(sourceProgramVersion);
-        response.setSourceSchemaVersion(sourceSchemaVersion);
-        response.setObservedSchemaVersion(observedSchemaVersion);
-        response.setTargetProgramVersion(targetProgramVersion);
-        response.setTargetPackageSha256(targetPackageSha256);
-        response.setSchemaFingerprint(schemaFingerprint);
-        response.setBackupReference(backupReference);
-        response.setBackupRecoverabilityConfirmed(backupRecoverabilityConfirmed);
-        response.setBackupConfirmedBy(backupConfirmedBy);
-        response.setBackupConfirmedTime(backupConfirmedTime);
-        response.setPreparedBy(preparedBy);
-        response.setPreparedTime(preparedTime);
-        response.setLastOperation(lastOperation);
-        response.setLastResult(lastResult);
-        response.setLastError(lastError);
-        response.setRollbackStopConfirmedBy(rollbackStopConfirmedBy);
-        response.setRollbackStopConfirmedTime(rollbackStopConfirmedTime);
-        response.setBackupRestoreConfirmedBy(backupRestoreConfirmedBy);
-        response.setBackupRestoreConfirmedTime(backupRestoreConfirmedTime);
-        response.setAcceptedBy(acceptedBy);
-        response.setAcceptedTime(acceptedTime);
-        response.setUpdateTime(updateTime);
-        return response;
     }
 }

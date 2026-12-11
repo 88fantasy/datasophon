@@ -41,7 +41,7 @@ export interface ConfigPreview {
 }
 
 export interface UpgradeStatus extends Omit<
-  DATASOPHON.DsUpgradeSummary,
+  DATASOPHON.ServiceUpgradeSummary,
   'configRestricted'
 > {
   configRestricted?: boolean;

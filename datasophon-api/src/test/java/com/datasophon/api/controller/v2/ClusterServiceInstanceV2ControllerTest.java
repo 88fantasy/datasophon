@@ -37,7 +37,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.datasophon.api.dto.ApiResponse;
 import com.datasophon.api.dto.v2.ServiceInstanceResponse;
-import com.datasophon.api.dto.v2.ServiceInstanceResponse.DsUpgradeSummary;
+import com.datasophon.api.dto.v2.ServiceInstanceResponse.ServiceUpgradeSummary;
 import com.datasophon.api.security.ImportedReadOnly;
 import com.datasophon.api.service.ClusterInfoService;
 import com.datasophon.api.service.ClusterRoleUserService;
@@ -180,13 +180,13 @@ class ClusterServiceInstanceV2ControllerTest {
         assertThat(responses.get(0).getRegisteredProgramVersion()).isEqualTo("3.4.1");
         assertThat(responses.get(0).getLatestAvailableVersion()).isEqualTo("3.4.3");
         assertThat(responses.get(0).getUpgradeAvailable()).isTrue();
-        assertThat(responses.get(0).getDsUpgrade().getPhase()).isEqualTo("AWAITING_ACCEPTANCE");
+        assertThat(responses.get(0).getServiceUpgrade().getPhase()).isEqualTo("AWAITING_ACCEPTANCE");
         assertThat(responses.get(0).getServiceUpgrade().getUpgradeId()).isEqualTo("upg-17");
         assertThat(responses.get(1).getUpgradeAvailable()).isFalse();
-        assertThat(responses.get(2).getDsUpgrade()).isNull();
+        assertThat(responses.get(2).getServiceUpgrade()).isNull();
 
         ServiceInstanceResponse single = serviceImpl.infoResponse(5, 17);
-        assertThat(single.getDsUpgrade().getPhase()).isEqualTo("AWAITING_ACCEPTANCE");
+        assertThat(single.getServiceUpgrade().getPhase()).isEqualTo("AWAITING_ACCEPTANCE");
         assertThat(single.getLatestAvailableVersion()).isEqualTo("3.4.3");
     }
 
@@ -205,15 +205,15 @@ class ClusterServiceInstanceV2ControllerTest {
         attempt.setActiveServiceInstanceId(17);
         attempt.setOperationKind("UPGRADE");
         attempt.setPhase("PREPARED");
-        assertThat(DsUpgradeSummary.from(attempt).isConfigRestricted()).isFalse();
+        assertThat(ServiceUpgradeSummary.from(attempt).isConfigRestricted()).isFalse();
         attempt.setCommandId("deployment-1");
-        assertThat(DsUpgradeSummary.from(attempt).isConfigRestricted()).isTrue();
+        assertThat(ServiceUpgradeSummary.from(attempt).isConfigRestricted()).isTrue();
         attempt.setCommandId(null);
         attempt.setOperationKind("INSTALL");
-        assertThat(DsUpgradeSummary.from(attempt).isConfigRestricted()).isTrue();
+        assertThat(ServiceUpgradeSummary.from(attempt).isConfigRestricted()).isTrue();
         attempt.setActiveServiceInstanceId(null);
         attempt.setPhase("SUCCEEDED");
-        assertThat(DsUpgradeSummary.from(attempt).isConfigRestricted()).isFalse();
+        assertThat(ServiceUpgradeSummary.from(attempt).isConfigRestricted()).isFalse();
     }
 
     @Test
