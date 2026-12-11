@@ -38,6 +38,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.datasophon.api.dto.ApiResponse;
 import com.datasophon.api.dto.v2.ServiceInstanceResponse;
 import com.datasophon.api.dto.v2.ServiceInstanceResponse.ServiceUpgradeSummary;
+import com.datasophon.api.security.ClusterManagerGuard;
 import com.datasophon.api.security.ImportedReadOnly;
 import com.datasophon.api.service.ClusterInfoService;
 import com.datasophon.api.service.ClusterRoleUserService;
@@ -83,7 +84,7 @@ class ClusterServiceInstanceV2ControllerTest {
 
     ClusterServiceInstanceV2ControllerTest() {
         ReflectionTestUtils.setField(controller, "clusterServiceInstanceService", service);
-        ReflectionTestUtils.setField(controller, "clusterRoleUserService", managers);
+        ReflectionTestUtils.setField(controller, "clusterManagerGuard", new ClusterManagerGuard(managers));
         ReflectionTestUtils.setField(serviceImpl, "frameServiceService", frames);
         ReflectionTestUtils.setField(serviceImpl, "serviceUpgradeAttempts", attempts);
         ReflectionTestUtils.setField(serviceImpl, "commandMapper", commands);

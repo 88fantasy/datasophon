@@ -34,6 +34,7 @@ import com.datasophon.grpc.api.ServiceUpgradeReply;
 import com.datasophon.grpc.api.ServiceUpgradeRequest;
 import com.datasophon.grpc.api.ServiceUpgradeResult;
 
+import java.io.Closeable;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
@@ -79,7 +80,8 @@ public class ServiceNodeDeployment {
     private static final String DEFAULT_SERVICE_NAME = "DS";
     private static final ObjectMapper NODE_STATE_MAPPER = new ObjectMapper();
     private static final ConcurrentHashMap<Path, ReentrantReadWriteLock> GLOBAL_GATES = new ConcurrentHashMap<>();
-    private static final ConcurrentHashMap<String, ReentrantReadWriteLock> SERVICE_GATES = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<ServiceGateKey, ReentrantReadWriteLock> SERVICE_GATES = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<Path, GlobalFileLockCoordinator> GLOBAL_FILE_LOCKS = new ConcurrentHashMap<>();
     private static final ThreadLocal<Boolean> HELD_NODE_LOCK = new ThreadLocal<>();
     private static final String STATE_KEY = "state";
     private static final String RESERVED = "RESERVED";
@@ -540,17 +542,7 @@ public class ServiceNodeDeployment {
         boolean globalHeld = false;
         boolean serviceHeld = false;
         try {
-            root = root.toAbsolutePath().normalize();
-            Path stateDirectory = root.resolve(STATE_DIRECTORY);
-            if (requireRoot) {
-                if (!Files.isDirectory(root)) {
-                    throw new RejectedException("Worker 安装根目录不存在，拒绝执行节点操作");
-                }
-                Files.createDirectories(stateDirectory);
-                if (Files.isSymbolicLink(stateDirectory)) {
-                    throw new RejectedException("Worker 节点部署日志目录不能是软链");
-                }
-            }
+            root = lockRoot(root);
             String serviceKey = serviceGateKey(serviceName);
             ReentrantReadWriteLock globalGate = GLOBAL_GATES.computeIfAbsent(root, ignored -> new ReentrantReadWriteLock());
             globalLock = serviceKey == null ? globalGate.writeLock() : globalGate.readLock();
@@ -559,7 +551,7 @@ public class ServiceNodeDeployment {
             }
             globalHeld = true;
             if (serviceKey != null) {
-                ReentrantReadWriteLock serviceGate = SERVICE_GATES.computeIfAbsent(root + "::" + serviceKey,
+                ReentrantReadWriteLock serviceGate = SERVICE_GATES.computeIfAbsent(new ServiceGateKey(root, serviceKey),
                         ignored -> new ReentrantReadWriteLock());
                 serviceLock = exclusive ? serviceGate.writeLock() : serviceGate.readLock();
                 if (!serviceLock.tryLock(5, TimeUnit.SECONDS)) {
@@ -567,24 +559,34 @@ public class ServiceNodeDeployment {
                 }
                 serviceHeld = true;
             }
-            if (requireRoot && (serviceKey == null || exclusive)) {
-                String lockName = serviceKey == null ? "operation-GLOBAL.lock" : "operation-" + serviceKey + ".lock";
-                Path lockPath = stateDirectory.resolve(lockName);
-                try (
-                        FileChannel lockChannel = FileChannel.open(lockPath, StandardOpenOption.CREATE, StandardOpenOption.WRITE,
-                                LinkOption.NOFOLLOW_LINKS)) {
-                    FileLock fileLock;
-                    try {
-                        fileLock = lockChannel.tryLock();
-                    } catch (OverlappingFileLockException e) {
-                        throw new RejectedException("节点有操作正在执行，请稍后重试");
-                    }
-                    if (fileLock == null) {
-                        throw new RejectedException("节点有操作正在执行，请稍后重试");
-                    }
-                    try (fileLock) {
-                        return action.call();
-                    }
+            if (!requireRoot) {
+                return action.call();
+            }
+            if (!Files.isDirectory(root)) {
+                throw new RejectedException("Worker 安装根目录不存在，拒绝执行节点操作");
+            }
+            Path stateDirectory = root.resolve(STATE_DIRECTORY);
+            if (Files.isSymbolicLink(stateDirectory)) {
+                throw new RejectedException("Worker 节点部署日志目录不能是软链");
+            }
+            Files.createDirectories(stateDirectory);
+            if (!Files.isDirectory(stateDirectory, LinkOption.NOFOLLOW_LINKS)) {
+                throw new RejectedException("Worker 节点部署日志目录必须是真实目录");
+            }
+
+            Path globalPath = stateDirectory.resolve("operation-GLOBAL.lock");
+            if (serviceKey == null) {
+                try (var globalFile = LockedFile.acquire(globalPath, false)) {
+                    return action.call();
+                }
+            }
+            if (exclusive) {
+                var coordinator = GLOBAL_FILE_LOCKS.computeIfAbsent(root, ignored -> new GlobalFileLockCoordinator());
+                // A service named GLOBAL must not open a second descriptor for the global lock inode.
+                String lockName = "GLOBAL".equals(serviceKey) ? "operation-.GLOBAL.lock" : "operation-" + serviceKey + ".lock";
+                try (var shared = coordinator.acquire(globalPath);
+                        var serviceFile = LockedFile.acquire(stateDirectory.resolve(lockName), false)) {
+                    return action.call();
                 }
             }
             return action.call();
@@ -596,6 +598,79 @@ public class ServiceNodeDeployment {
                 globalLock.unlock();
             }
             HELD_NODE_LOCK.remove();
+        }
+    }
+
+    private static Path lockRoot(Path root) throws IOException {
+        Path normalized = root.toAbsolutePath().normalize();
+        return Files.isDirectory(normalized) ? normalized.toRealPath() : normalized;
+    }
+
+    /** Called only after all operations on the test root have finished. */
+    static void clearLockGatesForTest(Path root) throws IOException {
+        Path key = lockRoot(root);
+        GLOBAL_GATES.remove(key);
+        SERVICE_GATES.keySet().removeIf(service -> service.root().equals(key));
+        GLOBAL_FILE_LOCKS.remove(key);
+    }
+
+    private record ServiceGateKey(Path root, String service) {
+    }
+
+    private static final class GlobalFileLockCoordinator {
+
+        private int sharedHolders;
+        private LockedFile sharedFile;
+
+        synchronized Closeable acquire(Path path) throws IOException, RejectedException {
+            // Closing any descriptor for this inode can drop all of this process's fcntl locks.
+            if (sharedHolders == 0) {
+                sharedFile = LockedFile.acquire(path, true);
+            }
+            sharedHolders++;
+            return this::release;
+        }
+
+        private synchronized void release() throws IOException {
+            if (--sharedHolders == 0) {
+                LockedFile file = sharedFile;
+                sharedFile = null;
+                file.close();
+            }
+        }
+    }
+
+    private record LockedFile(FileChannel channel, FileLock lock) implements Closeable {
+
+        static LockedFile acquire(Path path, boolean shared) throws IOException, RejectedException {
+            FileChannel channel = FileChannel.open(path, StandardOpenOption.CREATE, StandardOpenOption.READ,
+                    StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
+            try {
+                FileLock lock;
+                try {
+                    lock = channel.tryLock(0, Long.MAX_VALUE, shared);
+                } catch (OverlappingFileLockException e) {
+                    throw new RejectedException("节点有操作正在执行，请稍后重试");
+                }
+                if (lock == null) {
+                    throw new RejectedException("节点有操作正在执行，请稍后重试");
+                }
+                return new LockedFile(channel, lock);
+            } catch (IOException | RejectedException | RuntimeException | Error e) {
+                try {
+                    channel.close();
+                } catch (IOException closeFailure) {
+                    e.addSuppressed(closeFailure);
+                }
+                throw e;
+            }
+        }
+
+        @Override
+        public void close() throws IOException {
+            try (channel; lock) {
+                // Resources close in reverse order, preserving any primary exception.
+            }
         }
     }
 

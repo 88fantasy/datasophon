@@ -22,6 +22,7 @@
 
 package com.datasophon.api.controller.v2;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
@@ -39,6 +40,7 @@ import com.datasophon.api.dto.upgrade.ServiceUpgradeReconcileResponse;
 import com.datasophon.api.dto.upgrade.ServiceUpgradeStatusResponse;
 import com.datasophon.api.exceptions.BusinessException;
 import com.datasophon.api.interceptor.ImportedClusterGuardInterceptor;
+import com.datasophon.api.security.ClusterManagerGuard;
 import com.datasophon.api.security.ImportedClusterWriteGuard;
 import com.datasophon.api.service.ClusterRoleUserService;
 import com.datasophon.api.service.upgrade.ServiceUpgradeService;
@@ -61,8 +63,20 @@ class ServiceUpgradeV2ControllerTest {
 
     private final ServiceUpgradeService service = mock(ServiceUpgradeService.class);
     private final ClusterRoleUserService managers = mock(ClusterRoleUserService.class);
-    private final ServiceUpgradeV2Controller controller = new ServiceUpgradeV2Controller(service, managers);
+    private final ServiceUpgradeV2Controller controller = new ServiceUpgradeV2Controller(service, new ClusterManagerGuard(managers));
     private final MockMvc mvc = MockMvcBuilders.standaloneSetup(controller).build();
+
+    @Test
+    void anonymousAndOrdinaryUsersReceiveHttpForbidden() throws Exception {
+        var withAdvice = MockMvcBuilders.standaloneSetup(controller)
+                .setControllerAdvice(new V2ApiExceptionHandler()).build();
+        var anonymous = withAdvice.perform(get(BASE + "/instances/17/current")).andReturn();
+        var ordinary = withAdvice.perform(get(BASE + "/instances/17/current")
+                .requestAttr(Constants.SESSION_USER, user(9))).andReturn();
+        assertThat(List.of(anonymous.getResponse().getStatus(), ordinary.getResponse().getStatus()))
+                .containsExactly(403, 403);
+        verifyNoInteractions(service);
+    }
 
     @Test
     void candidatesPreviewAndPrepareUseRequestedInstanceTargetAndOverrides() throws Exception {
@@ -153,16 +167,16 @@ class ServiceUpgradeV2ControllerTest {
     }
 
     @Test
-    void missingUserInvalidParametersAndOtherClusterManagerDoNotReachService() throws Exception {
-        mvc.perform(get(BASE + "/instances/17/current")).andExpect(status().isBadRequest());
+    void invalidParametersAndOtherClusterManagerDoNotReachService() throws Exception {
         postAs("/instances/17/config-preview", "{}", user(1)).andExpect(status().isBadRequest());
         postAs("/u/reconcile-interrupted", "{\"confirmed\":true,\"commandId\":\" \"}", user(1))
                 .andExpect(status().isBadRequest());
         when(managers.isClusterManager(7, "6")).thenReturn(true);
         var withAdvice = MockMvcBuilders.standaloneSetup(controller).setControllerAdvice(new V2ApiExceptionHandler()).build();
         withAdvice.perform(post(BASE + "/u/execute").requestAttr(Constants.SESSION_USER, user(7)))
-                .andExpect(jsonPath("$.errorMessage").value("只有系统管理员或该集群管理员可以操作服务升级状态"))
-                .andExpect(jsonPath("$.errorCode").value(500));
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.errorMessage").value("当前用户没有操作权限"))
+                .andExpect(jsonPath("$.errorCode").value(403));
         verifyNoInteractions(service);
     }
 
@@ -182,12 +196,12 @@ class ServiceUpgradeV2ControllerTest {
         var withAdvice = MockMvcBuilders.standaloneSetup(controller).setControllerAdvice(new V2ApiExceptionHandler()).build();
         for (var user : List.of(user(7), user(9))) {
             withAdvice.perform(get(BASE + "/instances/17/current").requestAttr(Constants.SESSION_USER, user))
-                    .andExpect(jsonPath("$.errorCode").value(500));
+                    .andExpect(status().isForbidden()).andExpect(jsonPath("$.errorCode").value(403));
             for (String action : List.of("cancel", "close-failed-install", "acceptance-confirmation", "reconcile-interrupted")) {
                 withAdvice.perform(post(BASE + "/u/" + action).requestAttr(Constants.SESSION_USER, user)
                         .contentType(MediaType.APPLICATION_JSON).content("{\"confirmed\":true,\"commandId\":\"cmd\"}"))
-                        .andExpect(jsonPath("$.errorMessage").value("只有系统管理员或该集群管理员可以操作服务升级状态"))
-                        .andExpect(jsonPath("$.errorCode").value(500));
+                        .andExpect(jsonPath("$.errorMessage").value("当前用户没有操作权限"))
+                        .andExpect(status().isForbidden()).andExpect(jsonPath("$.errorCode").value(403));
             }
         }
         verifyNoInteractions(service);

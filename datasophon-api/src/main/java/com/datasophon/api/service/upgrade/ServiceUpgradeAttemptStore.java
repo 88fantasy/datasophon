@@ -188,7 +188,7 @@ public interface ServiceUpgradeAttemptStore extends IService<ServiceUpgradeAttem
 
     void updateSchemaIdentity(String upgradeId, String schemaVersion, String schemaFingerprint);
 
-    void finalizeAcceptance(String upgradeId, String username, Date acceptedAt);
+    void finalizeAcceptance(String upgradeId, String username, Date acceptedAt, boolean requiresSchemaVerification);
 
     void finishRollback(String upgradeId);
 

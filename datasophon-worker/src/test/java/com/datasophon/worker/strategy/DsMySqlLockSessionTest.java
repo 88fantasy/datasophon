@@ -24,24 +24,59 @@ package com.datasophon.worker.strategy;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.sql.Connection;
+import java.sql.DriverManager;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.List;
 import java.util.Map;
+import java.util.Properties;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.Test;
 
 class DsMySqlLockSessionTest {
+
+    @Test
+    void releaseFailureKeepsTheOperationFailureAsSuppressed() throws Exception {
+        Connection connection = mock(Connection.class);
+        Statement identityQuery = mock(Statement.class);
+        when(connection.createStatement()).thenReturn(identityQuery);
+        ResultSet identity = integerRow(0);
+        when(identity.getString(1)).thenReturn("test-uuid");
+        when(identity.getString(2)).thenReturn("3306");
+        when(identity.getString(3)).thenReturn("ds_test");
+        when(identityQuery.executeQuery(anyString())).thenReturn(identity);
+
+        PreparedStatement acquire = mock(PreparedStatement.class);
+        when(connection.prepareStatement("SELECT GET_LOCK(?, 0)")).thenReturn(acquire);
+        ResultSet acquired = integerRow(1);
+        when(acquire.executeQuery()).thenReturn(acquired);
+        SQLException releaseError = new SQLException("release failed");
+        when(connection.prepareStatement("SELECT RELEASE_LOCK(?)")).thenThrow(releaseError);
+        SQLException operationError = new SQLException("operation failed");
+        var settings = new DsSchemaMigration.DataSourceSettings("jdbc:mysql://127.0.0.1:3306/ds_test", "", "", "");
+
+        try (var driver = mockStatic(DriverManager.class)) {
+            driver.when(() -> DriverManager.getConnection(eq(settings.url()), any(Properties.class))).thenReturn(connection);
+            assertThatThrownBy(() -> new DsMySqlLockSession().withLock(settings, null, (session, fingerprint) -> {
+                throw operationError;
+            })).isInstanceOf(DsMySqlLockSession.LockReleaseException.class)
+                    .hasCause(releaseError)
+                    .satisfies(error -> assertThat(error.getSuppressed()).containsExactly(operationError));
+        }
+    }
 
     @Test
     void caseSensitiveCatalogIgnoresADifferentlyCasedSession() throws Exception {

@@ -75,6 +75,7 @@ import com.datasophon.common.model.Generators;
 import com.datasophon.common.model.ServiceConfig;
 import com.datasophon.common.model.ServiceNode;
 import com.datasophon.common.model.ServiceRoleInfo;
+import com.datasophon.common.model.ServiceUpgradePolicy;
 import com.datasophon.common.utils.ExecResult;
 import com.datasophon.dao.entity.ClusterInfoEntity;
 import com.datasophon.dao.entity.ClusterServiceInstanceEntity;
@@ -163,6 +164,71 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
     private static final int SOURCE_FRAME_ID = 10;
     private static final int TARGET_FRAME_ID = 20;
     private static final String SHA256 = "a".repeat(64);
+
+    @Test
+    void acceptanceWithRequiredSchemaRejectsMissingObservationWithoutWriting() throws Exception {
+        for (String observed : java.util.Arrays.asList(null, " ", "3.6.3")) {
+            try (Fixture f = new Fixture()) {
+                var attempt = f.attempt("missing-schema", "UPGRADE", ServiceUpgradePhase.AWAITING_ACCEPTANCE, "cmd", "{}");
+                attempt.setObservedSchemaVersion(observed);
+                f.mapper.insert(attempt);
+
+                assertThatThrownBy(() -> f.store.withExecutionLock(INSTANCE_ID, () -> {
+                    f.store.finalizeAcceptance("missing-schema", "operator", new Date(), true);
+                    return null;
+                }))
+                        .isInstanceOf(BusinessException.class).hasMessageContaining("Schema");
+                assertThat(f.instanceMapper.selectById(INSTANCE_ID).getFrameServiceId()).isEqualTo(SOURCE_FRAME_ID);
+                assertThat(f.store.findByUpgradeId("missing-schema").getPhase()).isEqualTo("AWAITING_ACCEPTANCE");
+            }
+        }
+    }
+
+    @Test
+    void preparedStatefulUpgradeWithoutMigrationCompletesAcceptance() throws Exception {
+        try (Fixture f = new Fixture()) {
+            var prepared = ServiceUpgradeAdmissionAndConfigPreviewTest.prepareStatefulWithoutMigration();
+            // Attach the admitted row to the definitions seeded by the persistence fixture.
+            prepared.setSourceFrameServiceId(SOURCE_FRAME_ID);
+            prepared.setSourceDdlMd5("source-ddl");
+            prepared.setTargetFrameServiceId(TARGET_FRAME_ID);
+            prepared.setTargetDdlMd5("target-ddl");
+            prepared.setActiveServiceInstanceId(INSTANCE_ID);
+            prepared.setPhase(ServiceUpgradePhase.AWAITING_ACCEPTANCE.name());
+            prepared.setLockVersion(0);
+            prepared.setCreateTime(prepared.getPreparedTime());
+            prepared.setUpdateTime(prepared.getPreparedTime());
+            f.mapper.insert(prepared);
+            var policy = new ServiceUpgradePolicy();
+            policy.setMode(ServiceUpgradePolicy.UpgradeMode.STATEFUL_FULL_STOP);
+            when(f.admission.resolveTargetPolicy(any())).thenReturn(policy);
+
+            var accepted = f.recovery.accept(CLUSTER_ID, prepared.getUpgradeId(), true, "operator");
+
+            assertThat(accepted.getPhase()).isEqualTo("SUCCEEDED");
+            assertThat(accepted.getObservedSchemaVersion()).isNull();
+            assertThat(f.instanceMapper.selectById(INSTANCE_ID).getFrameServiceId()).isEqualTo(TARGET_FRAME_ID);
+        }
+    }
+
+    @Test
+    void acceptanceWithoutSchemaMigrationIgnoresHistoricalPreparedVersion() throws Exception {
+        for (String observed : java.util.Arrays.asList(null, "3.6.3")) {
+            try (Fixture f = new Fixture()) {
+                var attempt = f.attempt("no-schema", "UPGRADE", ServiceUpgradePhase.AWAITING_ACCEPTANCE, "cmd", "{}");
+                attempt.setObservedSchemaVersion(observed);
+                f.mapper.insert(attempt);
+
+                f.store.withExecutionLock(INSTANCE_ID, () -> {
+                    f.store.finalizeAcceptance("no-schema", "operator", new Date(), false);
+                    return null;
+                });
+
+                assertThat(f.instanceMapper.selectById(INSTANCE_ID).getFrameServiceId()).isEqualTo(TARGET_FRAME_ID);
+                assertThat(f.store.findByUpgradeId("no-schema").getPhase()).isEqualTo("SUCCEEDED");
+            }
+        }
+    }
 
     @Test
     void stableRollbackRetainsOccupancyUntilSourcesAreHealthyAndClosesIdempotently() throws Exception {
@@ -1802,7 +1868,7 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
                     } catch (InterruptedException e) {
                         Thread.currentThread().interrupt();
                     }
-                    f.store.finalizeAcceptance("upg-acc", "accepter-1", new Date());
+                    f.store.finalizeAcceptance("upg-acc", "accepter-1", new Date(), false);
                     return null;
                 }));
                 enteredLock.await();

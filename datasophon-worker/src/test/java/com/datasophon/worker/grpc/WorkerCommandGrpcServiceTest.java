@@ -139,6 +139,19 @@ class WorkerCommandGrpcServiceTest {
     }
 
     @Test
+    void shutdownClosesTheSchemaMutationExecutor() throws Exception {
+        var service = new WorkerCommandGrpcService(schemaMigration, new DsCommandExecutionJournal(commandJournalDirectory));
+        var executorField = WorkerCommandGrpcService.class.getDeclaredField("schemaMutationExecutor");
+        executorField.setAccessible(true);
+        var executor = (java.util.concurrent.ExecutorService) executorField.get(service);
+        assertThat(executor.isShutdown()).isFalse();
+
+        service.shutdown();
+
+        assertThat(executor.isShutdown()).isTrue();
+    }
+
+    @Test
     void stableHealthChecksExactlyThreeTimesAfterInitialSuccess() throws Exception {
         ServiceRoleStrategy strategy = mock(ServiceRoleStrategy.class);
         when(strategy.status(any())).thenReturn(ExecResult.success("initial"));

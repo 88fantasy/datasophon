@@ -56,6 +56,7 @@ import com.datasophon.dao.entity.ClusterServiceRoleGroupConfig;
 import com.datasophon.dao.entity.ClusterServiceRoleInstanceEntity;
 import com.datasophon.dao.entity.FrameServiceEntity;
 import com.datasophon.dao.entity.FrameServiceRoleEntity;
+import com.datasophon.dao.entity.ServiceUpgradeAttemptEntity;
 import com.datasophon.dao.enums.ClusterArchType;
 import com.datasophon.dao.enums.ClusterState;
 import com.datasophon.dao.enums.RoleType;
@@ -76,6 +77,28 @@ class ServiceUpgradeAdmissionAndConfigPreviewTest {
         System.setProperty("commonPropertiesLocation", java.nio.file.Path.of("..", "conf", "api.properties").toAbsolutePath().toString());
     }
     private static final String SHA = "a".repeat(64);
+
+    @Test
+    void statefulPrepareWithoutMigrationAdapterDoesNotInventSchemaVersions() {
+        var prepared = prepareStatefulWithoutMigration();
+        assertThat(prepared.getUpgradeMode()).isEqualTo("STATEFUL_FULL_STOP");
+        assertThat(prepared.getSourceSchemaVersion()).isNull();
+        assertThat(prepared.getObservedSchemaVersion()).isNull();
+    }
+
+    static ServiceUpgradeAttemptEntity prepareStatefulWithoutMigration() {
+        Fixture f = new Fixture();
+        f.target.setServiceJson(f.target.getServiceJson().replace("STATELESS_DIRECT", "STATEFUL_FULL_STOP"));
+        var request = f.request();
+        request.setBackupReference("verified-backup");
+        request.setBackupRecoverabilityConfirmed(true);
+        var prepared = org.mockito.ArgumentCaptor.forClass(ServiceUpgradeAttemptEntity.class);
+        when(f.attempts.createAfterAdmission(prepared.capture())).thenAnswer(inv -> inv.getArgument(0));
+
+        f.service.prepare(5, request, "operator");
+
+        return prepared.getValue();
+    }
 
     @Test
     void candidatesRejectMissingArm64PackageBeforePreparation() {

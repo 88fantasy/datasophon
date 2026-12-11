@@ -82,7 +82,11 @@ final class DsMySqlLockSession implements DsSchemaMigration.DatabaseAccess {
             try {
                 releaseLock(connection, lockName);
             } catch (Exception e) {
-                throw new LockReleaseException(fingerprint, e);
+                LockReleaseException releaseFailure = new LockReleaseException(fingerprint, e);
+                if (operationFailure != null) {
+                    releaseFailure.addSuppressed(operationFailure);
+                }
+                throw releaseFailure;
             }
             if (operationFailure != null) {
                 throw operationFailure;

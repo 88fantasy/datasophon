@@ -338,7 +338,7 @@ public class ServiceUpgradeAdmissionServiceImpl implements ServiceUpgradeAdmissi
 
         String upgradeId = IdUtil.fastSimpleUUID();
         Date preparedAt = new Date();
-        String observedSchemaVersion = sourceInfo.getVersion();
+        String observedSchemaVersion = null;
         String schemaFingerprint = null;
         String lastOperation = "PREPARE_ADMISSION";
         String lastResult = "PREPARED";

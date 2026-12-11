@@ -260,9 +260,11 @@ public class ServiceUpgradeRecoveryServiceImpl implements ServiceUpgradeRecovery
             ServiceUpgradePolicy policy = admission.resolveTargetPolicy(attempt);
             ServiceMigrationAdapter adapter = admission.resolveMigrationAdapter(attempt.getServiceName(), policy);
             if (adapter != null) {
+                attempts.assertExecutionLockHeld(attempt.getServiceInstanceId());
                 adapter.verifyPostMigration(attempt, targetRoles, policy, attempts::recordOperation);
+                attempts.assertExecutionLockHeld(attempt.getServiceInstanceId());
             }
-            attempts.finalizeAcceptance(upgradeId, username.trim(), new Date());
+            attempts.finalizeAcceptance(upgradeId, username.trim(), new Date(), policy != null && policy.requiresSchemaMigration());
             return ServiceUpgradeStatusResponse.from(admission.requireAttempt(upgradeId));
         });
     }
@@ -515,6 +517,7 @@ public class ServiceUpgradeRecoveryServiceImpl implements ServiceUpgradeRecovery
         ServiceUpgradeReply reply;
         try {
             reply = workerCalls.executeServiceUpgrade(host, request, 30);
+            attempts.assertExecutionLockHeld(request.getServiceInstanceId());
         } catch (ServiceUpgradeAttemptStore.ExecutionLockException e) {
             throw e;
         } catch (RuntimeException e) {
@@ -634,7 +637,9 @@ public class ServiceUpgradeRecoveryServiceImpl implements ServiceUpgradeRecovery
             attempts.recordOperation(upgradeId, op.name(), hostname, null, "IN_PROGRESS", null);
             ServiceUpgradeReply reply;
             try {
+                attempts.assertExecutionLockHeld(attempt.getServiceInstanceId());
                 reply = workerCalls.executeServiceUpgrade(hostname, request, 60);
+                attempts.assertExecutionLockHeld(attempt.getServiceInstanceId());
             } catch (ServiceUpgradeAttemptStore.ExecutionLockException e) {
                 throw e;
             } catch (RuntimeException e) {
@@ -774,6 +779,7 @@ public class ServiceUpgradeRecoveryServiceImpl implements ServiceUpgradeRecovery
                         .setServiceName(attempt.getServiceName()).setUpgradeId(attempt.getUpgradeId()).setCommandId(commandId)
                         .setClusterId(attempt.getClusterId()).setServiceInstanceId(attempt.getServiceInstanceId())
                         .setTargetPackageSha256(attempt.getTargetPackageSha256()).build(), 30);
+                attempts.assertExecutionLockHeld(attempt.getServiceInstanceId());
                 boolean safe = reply != null && reply.getResult() == ServiceUpgradeResult.COMMAND_REVOKED_QUIESCENT
                         && commandId.equals(reply.getCommandId()) && attempt.getUpgradeId().equals(reply.getUpgradeId())
                         && StringUtils.equalsIgnoreCase(attempt.getTargetPackageSha256(), reply.getTargetPackageSha256());
@@ -817,7 +823,9 @@ public class ServiceUpgradeRecoveryServiceImpl implements ServiceUpgradeRecovery
                 if (!nodeReplies.containsKey(target.getHostname())) {
                     ServiceUpgradeRequest req = admission.nodeRequest(attempt, ServiceUpgradeOperation.INSPECT_NODE, target)
                             .toBuilder().setCommandId(commandId).build();
+                    attempts.assertExecutionLockHeld(attempt.getServiceInstanceId());
                     ServiceUpgradeReply reply = workerCalls.executeServiceUpgrade(target.getHostname(), req, 30);
+                    attempts.assertExecutionLockHeld(attempt.getServiceInstanceId());
                     boolean prepared = reply != null && reply.getResult() == ServiceUpgradeResult.NODE_PREPARED
                             && attempts.nodeReceiptMatches(attempt.getUpgradeId(), target.getHostname(),
                                     ServiceUpgradeOperation.PREPARE_NODE, reply);
@@ -840,6 +848,8 @@ public class ServiceUpgradeRecoveryServiceImpl implements ServiceUpgradeRecovery
                     inspectReconciliationRole(attempt, commandId, target, false, operatorStop, false, checks);
                 }
             }
+        } catch (ServiceUpgradeAttemptStore.ExecutionLockException e) {
+            throw e;
         } catch (Exception e) {
             checks.add(new Check("READBACK", null, false, "EVIDENCE_UNAVAILABLE"));
         }
@@ -1062,7 +1072,11 @@ public class ServiceUpgradeRecoveryServiceImpl implements ServiceUpgradeRecovery
             ServiceUpgradeRequest request = recoveryNodeRequest(attempt, ServiceUpgradeOperation.INSPECT_NODE, anchorRole);
             ServiceUpgradeReply reply;
             try {
+                attempts.assertExecutionLockHeld(attempt.getServiceInstanceId());
                 reply = workerCalls.executeServiceUpgrade(hostname, request, 30);
+                attempts.assertExecutionLockHeld(attempt.getServiceInstanceId());
+            } catch (ServiceUpgradeAttemptStore.ExecutionLockException e) {
+                throw e;
             } catch (RuntimeException e) {
                 attempts.recordOperation(upgradeId, "ROLLBACK_INSPECT_NODE", hostname, null, "INDETERMINATE", null);
                 attempts.stopWithFailure(upgradeId, true, operation, "INDETERMINATE");

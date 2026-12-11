@@ -239,6 +239,8 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
             }
             return DriverManager.getConnection(url, properties);
         }
+        log.warn("DataSource " + dataSource.getClass().getName()
+                + " is not a DruidDataSource; execution lock falls back to pooled connection and may risk pool exhaustion under long upgrades");
         return dataSource.getConnection();
     }
 
@@ -350,7 +352,7 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
     }
 
     @Override
-    @Transactional(propagation = Propagation.MANDATORY)
+    @Transactional(propagation = Propagation.MANDATORY, rollbackFor = Exception.class)
     public ClusterServiceInstanceEntity lockServiceInstance(Integer serviceInstanceId) {
         ClusterServiceInstanceEntity instance = serviceInstanceMapper.selectByIdForUpdate(serviceInstanceId);
         if (instance == null) {
@@ -383,7 +385,7 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
     }
 
     @Override
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     public ServiceUpgradeAttemptEntity createAfterAdmission(ServiceUpgradeAttemptEntity attempt) {
         ClusterInfoEntity cluster = clusterMapper.selectByIdForUpdate(attempt.getClusterId());
         if (cluster == null || ClusterState.DELETING.equals(cluster.getClusterState())) {
@@ -409,7 +411,7 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
     }
 
     @Override
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     public void createInstallAfterAdmission(ServiceUpgradeAttemptEntity attempt) {
         ClusterServiceInstanceEntity instance = lockServiceInstance(attempt.getServiceInstanceId());
         if (!StringUtils.equalsIgnoreCase(instance.getServiceName(), attempt.getServiceName())
@@ -423,7 +425,7 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
     }
 
     @Override
-    @Transactional(propagation = Propagation.MANDATORY)
+    @Transactional(propagation = Propagation.MANDATORY, rollbackFor = Exception.class)
     public void bindDeployment(String upgradeId, Integer targetFrameServiceId, String targetVersion,
                                String targetDdlMd5, String commandId) {
         ServiceUpgradeAttemptEntity attempt = findByUpgradeId(upgradeId);
@@ -487,7 +489,7 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
     }
 
     @Override
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     public ReconciliationSnapshot reconciliationSnapshot(Integer clusterId, String upgradeId, String commandId) {
         ServiceUpgradeAttemptEntity initial = findByUpgradeId(upgradeId);
         if (initial == null) {
@@ -579,7 +581,7 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
     }
 
     @Override
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     public void finishReconciliation(ReconciliationSnapshot snapshot, String operator, Object checks,
                                      Map<String, ServiceUpgradeReply> nodeReplies) {
         ServiceUpgradeAttemptEntity attempt = snapshot.attempt();
@@ -673,7 +675,7 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
     }
 
     @Override
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     public void closeRejectedPreflight(Integer clusterId, String upgradeId, String commandId, String error) {
         ReconciliationSnapshot snapshot = reconciliationSnapshot(clusterId, upgradeId, commandId);
         ServiceUpgradeAttemptEntity attempt = snapshot.attempt();
@@ -692,7 +694,7 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
     }
 
     @Override
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     public ServiceUpgradeAttemptEntity cancelPrepared(Integer clusterId, Integer instanceId, String upgradeId, String operator) {
         assertExecutionLockHeld(instanceId);
         ClusterServiceInstanceEntity instance = lockServiceInstance(instanceId);
@@ -721,7 +723,7 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
     }
 
     @Override
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     public ServiceUpgradeAttemptEntity closeFailedInstall(Integer clusterId, Integer instanceId, String upgradeId, String operator) {
         assertExecutionLockHeld(instanceId);
         ClusterServiceInstanceEntity instance = lockServiceInstance(instanceId);
@@ -750,7 +752,7 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
     }
 
     @Override
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     public ServiceUpgradeAttemptEntity forceCloseFailedInstall(Integer clusterId, Integer instanceId, String upgradeId,
                                                                String operator, String reason) {
         if (StringUtils.isAnyBlank(operator, reason)) {
@@ -1003,7 +1005,7 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
     }
 
     @Override
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     public void retainInstallBeforeDispatchFailure(String upgradeId, String error) {
         ServiceUpgradeAttemptEntity current = requireExecutionAttempt(upgradeId);
         List<Map<String, Object>> history = fenceHistory(current);
@@ -1122,7 +1124,7 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
     }
 
     @Override
-    @Transactional(propagation = Propagation.MANDATORY)
+    @Transactional(propagation = Propagation.MANDATORY, rollbackFor = Exception.class)
     public void updateRoleSnapshot(String upgradeId, String roleSnapshotJson) {
         ServiceUpgradeAttemptEntity current = requireExisting(upgradeId);
         int version = lockVersionOf(current);
@@ -1158,7 +1160,7 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
     }
 
     @Override
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     public void pinCommandFenceReady(String upgradeId, String commandId, String expectedNodePlan, List<String> hosts) {
         ServiceUpgradeAttemptEntity initial = requireExecutionAttempt(upgradeId);
         lockServiceInstance(initial.getServiceInstanceId());
@@ -1230,7 +1232,7 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
     }
 
     @Override
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     public String ensureRecoveryCommandId(String upgradeId) {
         ServiceUpgradeAttemptEntity initial = requireExecutionAttempt(upgradeId);
         lockServiceInstance(initial.getServiceInstanceId());
@@ -1276,7 +1278,7 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
     }
 
     @Override
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     public void beginRollbackAfterAdmission(String upgradeId, Set<ServiceUpgradePhase> resumablePhases) {
         ServiceUpgradeAttemptEntity initial = requireExecutionAttempt(upgradeId);
         lockServiceInstance(initial.getServiceInstanceId());
@@ -1310,7 +1312,7 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
     }
 
     @Override
-    @Transactional(propagation = Propagation.MANDATORY)
+    @Transactional(propagation = Propagation.MANDATORY, rollbackFor = Exception.class)
     public void reserveOperatorStop(String upgradeId, Integer serviceInstanceId, String commandId) {
         ServiceUpgradeAttemptEntity attempt = requireExisting(upgradeId);
         int version = lockVersionOf(attempt);
@@ -1372,7 +1374,7 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
     }
 
     @Override
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     public void beginBackupRestore(String upgradeId, String user, Date confirmedAt) {
         ServiceUpgradeAttemptEntity initial = requireExecutionAttempt(upgradeId);
         lockServiceInstance(initial.getServiceInstanceId());
@@ -1447,18 +1449,17 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
     }
 
     @Override
-    @Transactional
-    public void finalizeAcceptance(String upgradeId, String username, Date acceptedAt) {
+    @Transactional(rollbackFor = Exception.class)
+    public void finalizeAcceptance(String upgradeId, String username, Date acceptedAt, boolean requiresSchemaVerification) {
         ServiceUpgradeAttemptEntity attempt = lockAcceptanceAttempt(upgradeId);
         if (!"UPGRADE".equals(attempt.getOperationKind())
                 || ServiceUpgradePhase.valueOf(attempt.getPhase()) != ServiceUpgradePhase.AWAITING_ACCEPTANCE
                 || !attempt.getServiceInstanceId().equals(attempt.getActiveServiceInstanceId())) {
             throw new BusinessException("升级尝试未处于待验收状态");
         }
-        if ("STATEFUL_FULL_STOP".equals(attempt.getUpgradeMode())
-                && StringUtils.isNotBlank(attempt.getObservedSchemaVersion())
-                && !Objects.equals(attempt.getTargetProgramVersion(), attempt.getObservedSchemaVersion())) {
-            throw new BusinessException("有状态服务验收版本与观测到的 Schema 版本不一致");
+        if (requiresSchemaVerification && (StringUtils.isBlank(attempt.getObservedSchemaVersion())
+                || !Objects.equals(attempt.getTargetProgramVersion(), attempt.getObservedSchemaVersion()))) {
+            throw new BusinessException("需要 Schema 迁移的服务缺少目标 Schema 观测版本或与目标版本不一致，拒绝验收");
         }
 
         if (hasPendingCommandForUpdate(attempt.getServiceInstanceId(), null)) {
@@ -1877,6 +1878,10 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
         }
     }
 
+    /**
+     * Checks the MySQL session lock at phase boundaries. Configure MySQL {@code wait_timeout}
+     * above the longest interval between checks, including time spent waiting for a Worker RPC.
+     */
     private void assertExecutionLockConnectionHealthy() {
         ExecutionLock lock = executionLock.get();
         if (lock == null) {

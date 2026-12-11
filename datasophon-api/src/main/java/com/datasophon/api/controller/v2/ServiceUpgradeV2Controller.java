@@ -33,11 +33,9 @@ import com.datasophon.api.dto.upgrade.ServiceUpgradePrepareRequest;
 import com.datasophon.api.dto.upgrade.ServiceUpgradeReconcileRequest;
 import com.datasophon.api.dto.upgrade.ServiceUpgradeReconcileResponse;
 import com.datasophon.api.dto.upgrade.ServiceUpgradeStatusResponse;
-import com.datasophon.api.exceptions.BusinessException;
+import com.datasophon.api.security.ClusterManagerGuard;
 import com.datasophon.api.security.ImportedReadOnly;
-import com.datasophon.api.service.ClusterRoleUserService;
 import com.datasophon.api.service.upgrade.ServiceUpgradeService;
-import com.datasophon.api.utils.SecurityUtils;
 import com.datasophon.common.Constants;
 import com.datasophon.dao.entity.UserInfoEntity;
 
@@ -59,13 +57,13 @@ import lombok.RequiredArgsConstructor;
 public class ServiceUpgradeV2Controller extends ApiController {
 
     private final ServiceUpgradeService serviceUpgradeService;
-    private final ClusterRoleUserService clusterRoleUserService;
+    private final ClusterManagerGuard clusterManagerGuard;
 
     @GetMapping("/instances/{instanceId}/candidates")
     public ApiResponse<ServiceUpgradeCandidateResponse> candidates(
                                                                    @PathVariable Integer clusterId, @PathVariable Integer instanceId,
-                                                                   @RequestAttribute(Constants.SESSION_USER) UserInfoEntity user) {
-        requireClusterManager(clusterId, user);
+                                                                   @RequestAttribute(value = Constants.SESSION_USER, required = false) UserInfoEntity user) {
+        clusterManagerGuard.requireClusterManager(clusterId, user);
         return ApiResponse.ok(serviceUpgradeService.candidates(clusterId, instanceId));
     }
 
@@ -73,8 +71,8 @@ public class ServiceUpgradeV2Controller extends ApiController {
     public ApiResponse<ServiceUpgradeConfigPreviewResponse> configPreview(
                                                                           @PathVariable Integer clusterId, @PathVariable Integer instanceId,
                                                                           @Valid @RequestBody ServiceUpgradeConfigPreviewRequest request,
-                                                                          @RequestAttribute(Constants.SESSION_USER) UserInfoEntity user) {
-        requireClusterManager(clusterId, user);
+                                                                          @RequestAttribute(value = Constants.SESSION_USER, required = false) UserInfoEntity user) {
+        clusterManagerGuard.requireClusterManager(clusterId, user);
         return ApiResponse.ok(serviceUpgradeService.configPreview(clusterId, instanceId, request.getTargetFrameServiceId()));
     }
 
@@ -82,8 +80,8 @@ public class ServiceUpgradeV2Controller extends ApiController {
     @PostMapping("/{upgradeId}/execute")
     public ApiResponse<ServiceUpgradeExecuteResponse> execute(
                                                               @PathVariable Integer clusterId, @PathVariable String upgradeId,
-                                                              @RequestAttribute(Constants.SESSION_USER) UserInfoEntity user) {
-        requireClusterManager(clusterId, user);
+                                                              @RequestAttribute(value = Constants.SESSION_USER, required = false) UserInfoEntity user) {
+        clusterManagerGuard.requireClusterManager(clusterId, user);
         return ApiResponse.ok(serviceUpgradeService.executeUpgrade(clusterId, upgradeId, user.getUsername()));
     }
 
@@ -92,8 +90,8 @@ public class ServiceUpgradeV2Controller extends ApiController {
     public ApiResponse<ServiceUpgradeStatusResponse> rollbackStateless(
                                                                        @PathVariable Integer clusterId, @PathVariable String upgradeId,
                                                                        @Valid @RequestBody ServiceUpgradeConfirmationRequest request,
-                                                                       @RequestAttribute(Constants.SESSION_USER) UserInfoEntity user) {
-        requireClusterManager(clusterId, user);
+                                                                       @RequestAttribute(value = Constants.SESSION_USER, required = false) UserInfoEntity user) {
+        clusterManagerGuard.requireClusterManager(clusterId, user);
         return ApiResponse.ok(serviceUpgradeService.rollbackStateless(clusterId, upgradeId,
                 request.getConfirmed(), user.getUsername()));
     }
@@ -102,32 +100,32 @@ public class ServiceUpgradeV2Controller extends ApiController {
     @PostMapping("/prepare")
     public ApiResponse<ServiceUpgradeStatusResponse> prepare(@PathVariable Integer clusterId,
                                                              @Valid @RequestBody ServiceUpgradePrepareRequest request,
-                                                             @RequestAttribute(Constants.SESSION_USER) UserInfoEntity user) {
-        requireClusterManager(clusterId, user);
+                                                             @RequestAttribute(value = Constants.SESSION_USER, required = false) UserInfoEntity user) {
+        clusterManagerGuard.requireClusterManager(clusterId, user);
         return ApiResponse.ok(serviceUpgradeService.prepare(clusterId, request, user.getUsername()));
     }
 
     @GetMapping("/{upgradeId}")
     public ApiResponse<ServiceUpgradeStatusResponse> status(@PathVariable Integer clusterId,
                                                             @PathVariable String upgradeId,
-                                                            @RequestAttribute(Constants.SESSION_USER) UserInfoEntity user) {
-        requireClusterManager(clusterId, user);
+                                                            @RequestAttribute(value = Constants.SESSION_USER, required = false) UserInfoEntity user) {
+        clusterManagerGuard.requireClusterManager(clusterId, user);
         return ApiResponse.ok(serviceUpgradeService.status(clusterId, upgradeId));
     }
 
     @GetMapping("/instances/{instanceId}/current")
     public ApiResponse<ServiceUpgradeStatusResponse> current(@PathVariable Integer clusterId,
                                                              @PathVariable Integer instanceId,
-                                                             @RequestAttribute(Constants.SESSION_USER) UserInfoEntity user) {
-        requireClusterManager(clusterId, user);
+                                                             @RequestAttribute(value = Constants.SESSION_USER, required = false) UserInfoEntity user) {
+        clusterManagerGuard.requireClusterManager(clusterId, user);
         return ApiResponse.ok(serviceUpgradeService.current(clusterId, instanceId));
     }
 
     @ImportedReadOnly("取消未执行的服务升级")
     @PostMapping("/{upgradeId}/cancel")
     public ApiResponse<ServiceUpgradeStatusResponse> cancel(@PathVariable Integer clusterId, @PathVariable String upgradeId,
-                                                            @RequestAttribute(Constants.SESSION_USER) UserInfoEntity user) {
-        requireClusterManager(clusterId, user);
+                                                            @RequestAttribute(value = Constants.SESSION_USER, required = false) UserInfoEntity user) {
+        clusterManagerGuard.requireClusterManager(clusterId, user);
         return ApiResponse.ok(serviceUpgradeService.cancel(clusterId, upgradeId, user.getUsername()));
     }
 
@@ -136,8 +134,8 @@ public class ServiceUpgradeV2Controller extends ApiController {
     public ApiResponse<ServiceUpgradeStatusResponse> closeFailedInstall(
                                                                         @PathVariable Integer clusterId, @PathVariable String upgradeId,
                                                                         @Valid @RequestBody ServiceUpgradeConfirmationRequest request,
-                                                                        @RequestAttribute(Constants.SESSION_USER) UserInfoEntity user) {
-        requireClusterManager(clusterId, user);
+                                                                        @RequestAttribute(value = Constants.SESSION_USER, required = false) UserInfoEntity user) {
+        clusterManagerGuard.requireClusterManager(clusterId, user);
         return ApiResponse.ok(serviceUpgradeService.closeFailedInstall(clusterId, upgradeId,
                 request.getConfirmed(), request.getCleanupConfirmed(), request.getCleanupReason(), user.getUsername()));
     }
@@ -147,8 +145,8 @@ public class ServiceUpgradeV2Controller extends ApiController {
     public ApiResponse<ServiceUpgradeStatusResponse> confirmRollbackStop(
                                                                          @PathVariable Integer clusterId, @PathVariable String upgradeId,
                                                                          @Valid @RequestBody ServiceUpgradeConfirmationRequest request,
-                                                                         @RequestAttribute(Constants.SESSION_USER) UserInfoEntity user) {
-        requireClusterManager(clusterId, user);
+                                                                         @RequestAttribute(value = Constants.SESSION_USER, required = false) UserInfoEntity user) {
+        clusterManagerGuard.requireClusterManager(clusterId, user);
         return ApiResponse.ok(serviceUpgradeService.confirmRollbackStop(
                 clusterId, upgradeId, request.getConfirmed(), user.getUsername()));
     }
@@ -158,8 +156,8 @@ public class ServiceUpgradeV2Controller extends ApiController {
     public ApiResponse<ServiceUpgradeStatusResponse> confirmBackupRestored(
                                                                            @PathVariable Integer clusterId, @PathVariable String upgradeId,
                                                                            @Valid @RequestBody ServiceUpgradeConfirmationRequest request,
-                                                                           @RequestAttribute(Constants.SESSION_USER) UserInfoEntity user) {
-        requireClusterManager(clusterId, user);
+                                                                           @RequestAttribute(value = Constants.SESSION_USER, required = false) UserInfoEntity user) {
+        clusterManagerGuard.requireClusterManager(clusterId, user);
         return ApiResponse.ok(serviceUpgradeService.confirmBackupRestored(clusterId, upgradeId,
                 request.getConfirmed(), request.getBackupReference(), user.getUsername()));
     }
@@ -169,8 +167,8 @@ public class ServiceUpgradeV2Controller extends ApiController {
     public ApiResponse<ServiceUpgradeStatusResponse> confirmAcceptance(
                                                                        @PathVariable Integer clusterId, @PathVariable String upgradeId,
                                                                        @Valid @RequestBody ServiceUpgradeConfirmationRequest request,
-                                                                       @RequestAttribute(Constants.SESSION_USER) UserInfoEntity user) {
-        requireClusterManager(clusterId, user);
+                                                                       @RequestAttribute(value = Constants.SESSION_USER, required = false) UserInfoEntity user) {
+        clusterManagerGuard.requireClusterManager(clusterId, user);
         return ApiResponse.ok(serviceUpgradeService.accept(clusterId, upgradeId,
                 request.getConfirmed(), user.getUsername()));
     }
@@ -180,16 +178,9 @@ public class ServiceUpgradeV2Controller extends ApiController {
     public ApiResponse<ServiceUpgradeReconcileResponse> reconcileInterrupted(
                                                                              @PathVariable Integer clusterId, @PathVariable String upgradeId,
                                                                              @Valid @RequestBody ServiceUpgradeReconcileRequest request,
-                                                                             @RequestAttribute(Constants.SESSION_USER) UserInfoEntity user) {
-        requireClusterManager(clusterId, user);
+                                                                             @RequestAttribute(value = Constants.SESSION_USER, required = false) UserInfoEntity user) {
+        clusterManagerGuard.requireClusterManager(clusterId, user);
         return ApiResponse.ok(serviceUpgradeService.reconcileInterrupted(clusterId, upgradeId, request.getCommandId(),
                 request.getConfirmed(), user.getUsername()));
-    }
-
-    private void requireClusterManager(Integer clusterId, UserInfoEntity user) {
-        if (user == null || (!SecurityUtils.isAdmin(user)
-                && !clusterRoleUserService.isClusterManager(user.getId(), String.valueOf(clusterId)))) {
-            throw new BusinessException("只有系统管理员或该集群管理员可以操作服务升级状态");
-        }
     }
 }

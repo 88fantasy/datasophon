@@ -52,6 +52,7 @@ import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -73,6 +74,112 @@ class ServiceNodeDeploymentTest {
     @BeforeEach
     void setUp() throws Exception {
         deployment = new ServiceNodeDeployment(installRoot);
+    }
+
+    @AfterEach
+    void clearLockGates() throws Exception {
+        ServiceNodeDeployment.clearLockGatesForTest(installRoot);
+    }
+
+    @Test
+    void serviceNamedGlobalUsesASeparateFileWhileHoldingTheSharedGlobalLock() throws Exception {
+        assertThat(ServiceNodeDeployment.withNodeOperationLock(installRoot, "GLOBAL", true, this::probeGlobalLock)).isEqualTo(2);
+    }
+
+    @Test
+    void rejectsDanglingStateDirectoryBeforeCreatingAnything() throws Exception {
+        Path missing = installRoot.resolve("missing");
+        Files.createSymbolicLink(installRoot.resolve(ServiceNodeDeployment.STATE_DIRECTORY), missing);
+
+        assertThatThrownBy(() -> ServiceNodeDeployment.withNodeOperationLock(installRoot, "DS", true, () -> {
+            throw new AssertionError("operation executed through symbolic link");
+        })).isInstanceOf(ServiceNodeDeployment.RejectedException.class);
+        assertThat(missing).doesNotExist();
+    }
+
+    @Test
+    void globalFileLockRemainsSharedAfterOneOfTwoServiceHoldersExits() throws Exception {
+        CountDownLatch entered = new CountDownLatch(2);
+        CountDownLatch releaseFirst = new CountDownLatch(1);
+        CountDownLatch releaseSecond = new CountDownLatch(1);
+        try (ExecutorService executor = Executors.newFixedThreadPool(2)) {
+            Future<?> first = executor.submit(() -> holdServiceLock("DS", entered, releaseFirst));
+            Future<?> second = executor.submit(() -> holdServiceLock("RUSTFS", entered, releaseSecond));
+            try {
+                assertThat(entered.await(10, TimeUnit.SECONDS)).isTrue();
+                releaseFirst.countDown();
+                first.get(10, TimeUnit.SECONDS);
+                assertThat(probeGlobalLock()).isEqualTo(2);
+            } finally {
+                releaseFirst.countDown();
+                releaseSecond.countDown();
+            }
+            second.get(10, TimeUnit.SECONDS);
+        }
+        assertThat(probeGlobalLock()).isZero();
+    }
+
+    @Test
+    void serviceAndGlobalFileLocksExcludeEachOtherAcrossProcesses() throws Exception {
+        Path ready = installRoot.resolve("child-ready");
+        Process child = startGlobalLockProcess(ready.toString());
+        try {
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+            while (!Files.exists(ready) && child.isAlive() && System.nanoTime() < deadline) {
+                Thread.sleep(10);
+            }
+            assertThat(ready).exists();
+            assertThatThrownBy(() -> ServiceNodeDeployment.withNodeOperationLock(installRoot, "DS", true, () -> "entered"))
+                    .isInstanceOf(ServiceNodeDeployment.RejectedException.class);
+        } finally {
+            child.destroyForcibly();
+            assertThat(child.waitFor(10, TimeUnit.SECONDS)).isTrue();
+        }
+        assertThat(ServiceNodeDeployment.withNodeOperationLock(installRoot, "DS", true, this::probeGlobalLock)).isEqualTo(2);
+    }
+
+    private Void holdServiceLock(String service, CountDownLatch entered, CountDownLatch release) throws Exception {
+        return ServiceNodeDeployment.withNodeOperationLock(installRoot, service, true, () -> {
+            entered.countDown();
+            assertThat(release.await(15, TimeUnit.SECONDS)).isTrue();
+            return null;
+        });
+    }
+
+    private int probeGlobalLock() throws Exception {
+        Process child = startGlobalLockProcess("-");
+        try {
+            assertThat(child.waitFor(10, TimeUnit.SECONDS)).isTrue();
+            return child.exitValue();
+        } finally {
+            child.destroyForcibly();
+        }
+    }
+
+    private Process startGlobalLockProcess(String ready) throws Exception {
+        Path directory = Files.createDirectories(installRoot.resolve(ServiceNodeDeployment.STATE_DIRECTORY));
+        return new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+                "-cp", System.getProperty("java.class.path"), GlobalLockProbe.class.getName(),
+                directory.resolve("operation-GLOBAL.lock").toString(), ready)
+                .redirectError(ProcessBuilder.Redirect.INHERIT).start();
+    }
+
+    public static class GlobalLockProbe {
+
+        public static void main(String[] args) throws Exception {
+            try (
+                    var channel = FileChannel.open(Path.of(args[0]), StandardOpenOption.CREATE,
+                            StandardOpenOption.READ, StandardOpenOption.WRITE);
+                    var lock = channel.tryLock()) {
+                if (lock == null) {
+                    System.exit(2);
+                }
+                if (!"-".equals(args[1])) {
+                    Files.createFile(Path.of(args[1]));
+                    System.in.read();
+                }
+            }
+        }
     }
 
     @Test

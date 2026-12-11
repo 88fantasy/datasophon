@@ -65,6 +65,10 @@ public class ServiceUpgradePolicy implements Serializable {
 
     private String migrationAdapter;
 
+    public boolean requiresSchemaMigration() {
+        return migrationAdapter != null && !migrationAdapter.isBlank();
+    }
+
     /**
      * Converts legacy DS {@link DsSchemaUpgradePolicy} into a generic {@link ServiceUpgradePolicy}.
      */

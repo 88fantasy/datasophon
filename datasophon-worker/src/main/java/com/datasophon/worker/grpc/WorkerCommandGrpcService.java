@@ -135,8 +135,20 @@ public class WorkerCommandGrpcService extends WorkerCommandServiceGrpc.WorkerCom
     private final long stableHealthIntervalMillis;
     private static final ServiceRoleStrategy DEFAULT_ROLE_STRATEGY = new ServiceRoleStrategy() {
     };
-    private final ThreadPoolExecutor dsMutationExecutor = new ThreadPoolExecutor(0, 1, 30, TimeUnit.SECONDS,
-            new SynchronousQueue<>(), Thread.ofPlatform().daemon().name("ds-schema-mutation-", 0).factory());
+    private final ThreadPoolExecutor schemaMutationExecutor = new ThreadPoolExecutor(0, 1, 30, TimeUnit.SECONDS,
+            new SynchronousQueue<>(), Thread.ofPlatform().daemon().name("schema-mutation-", 0).factory());
+
+    public void shutdown() {
+        schemaMutationExecutor.shutdown();
+        try {
+            if (!schemaMutationExecutor.awaitTermination(5, TimeUnit.SECONDS)) {
+                schemaMutationExecutor.shutdownNow();
+            }
+        } catch (InterruptedException e) {
+            schemaMutationExecutor.shutdownNow();
+            Thread.currentThread().interrupt();
+        }
+    }
 
     /** 用于反序列化 ServiceRoleRequest.json_payload 的 ObjectMapper（Worker 无 Spring 容器）。 */
     private static final ObjectMapper MAPPER = new ObjectMapper()
@@ -519,7 +531,7 @@ public class WorkerCommandGrpcService extends WorkerCommandServiceGrpc.WorkerCom
         if (request.getOperation() == ServiceUpgradeOperation.MIGRATE_SCHEMA
                 || request.getOperation() == ServiceUpgradeOperation.INITIALIZE_SCHEMA) {
             try {
-                dsMutationExecutor.execute(context.wrap(() -> replyToServiceUpgrade(request, obs, context)));
+                schemaMutationExecutor.execute(context.wrap(() -> replyToServiceUpgrade(request, obs, context)));
             } catch (RejectedExecutionException e) {
                 obs.onNext(ServiceUpgradeReply.newBuilder().setUpgradeId(request.getUpgradeId()).setCommandId(request.getCommandId())
                         .setTargetPackageSha256(request.getTargetPackageSha256())
