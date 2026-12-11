@@ -107,6 +107,7 @@ import com.datasophon.grpc.api.DsUpgradeReply;
 import com.datasophon.grpc.api.DsUpgradeRequest;
 import com.datasophon.grpc.api.DsUpgradeResult;
 
+import org.apache.ibatis.jdbc.ScriptRunner;
 import org.apache.ibatis.mapping.Environment;
 import org.apache.ibatis.session.SqlSession;
 import org.apache.ibatis.transaction.jdbc.JdbcTransactionFactory;
@@ -2442,8 +2443,6 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
         private Fixture(boolean springTransactions) throws Exception {
             db.setURL("jdbc:h2:mem:srv-upgrade-test-" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1");
             try (var conn = db.getConnection(); var st = conn.createStatement()) {
-                st.execute(Files.readString(Path.of("src/main/resources/db/migration/2.3.5/V2.3.5__DDL.sql")));
-                st.execute(Files.readString(Path.of("src/main/resources/db/migration/2.3.8/V2.3.8__DDL.sql")));
                 st.execute("CREATE TABLE t_ddh_cluster_info (id int PRIMARY KEY, cluster_state int NOT NULL)");
                 st.execute("INSERT INTO t_ddh_cluster_info VALUES (" + CLUSTER_ID + ", " + ClusterState.STOP.getValue() + ")");
                 st.execute("""
@@ -2456,11 +2455,16 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
                         CREATE TABLE t_ddh_frame_service (
                           id int NOT NULL AUTO_INCREMENT, frame_id int, frame_code varchar(64), service_name varchar(64),
                           label varchar(64), service_version varchar(64), service_desc varchar(255), arch longtext,
-                          meta_path varchar(255) NOT NULL DEFAULT '',
                           dependencies varchar(255), decompress_package_name varchar(255), sort_num int, type varchar(64),
                           service_config longtext, config_file_json longtext, config_file_json_md5 varchar(64), service_json longtext, service_json_md5 varchar(64),
                           installed int, PRIMARY KEY (id)
                         )""");
+                try (var ddl = Files.newBufferedReader(Path.of("src/main/resources/db/migration/2.3.3/V2.3.3__DDL.sql"))) {
+                    ScriptRunner runner = new ScriptRunner(conn);
+                    runner.setStopOnError(true);
+                    runner.setLogWriter(null);
+                    runner.runScript(ddl);
+                }
                 st.execute("""
                         CREATE TABLE t_ddh_cluster_service_command (
                           command_id varchar(64) NOT NULL, cluster_id int, command_name varchar(255), service_name varchar(64),
