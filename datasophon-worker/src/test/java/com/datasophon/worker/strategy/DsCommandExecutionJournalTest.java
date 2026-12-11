@@ -44,8 +44,8 @@ class DsCommandExecutionJournalTest {
     private final com.datasophon.common.model.DsCommandIdentity id = new com.datasophon.common.model.DsCommandIdentity(5, 17, "upgrade", "command");
 
     private DsCommandExecutionJournal.RecoveryGrantSpec recoveryScope() {
-        return DsCommandExecutionJournal.RecoveryGrantSpec.from(com.datasophon.grpc.api.DsUpgradeRequest.newBuilder()
-                .setOriginalCommandId(id.commandId()).setServiceName("DS").setNodeKind(com.datasophon.grpc.api.DsNodeKind.EXISTING)
+        return DsCommandExecutionJournal.RecoveryGrantSpec.from(com.datasophon.grpc.api.ServiceUpgradeRequest.newBuilder()
+                .setOriginalCommandId(id.commandId()).setServiceName("DS").setNodeKind(com.datasophon.grpc.api.ServiceNodeKind.EXISTING)
                 .setCurrentInstallDir("ds-3.4.1").setTargetInstallDir("ds-3.4.3").setStableLink("ds")
                 .setTargetPackageSha256("a".repeat(64)).setNodePlanDigest("b".repeat(64))
                 .addPinnedSourceRoles("AlertServer").addPinnedTargetRoles("AlertServer").build());
@@ -88,7 +88,7 @@ class DsCommandExecutionJournalTest {
         CountDownLatch release = new CountDownLatch(1);
         CompletableFuture<Boolean> pending = CompletableFuture.supplyAsync(() -> {
             try {
-                return journal.executeRecovery(recovery, grant -> assertThat(grant.stage()).isEqualTo(com.datasophon.grpc.api.DsRecoveryStage.RECOVERY_STOP), () -> {
+                return journal.executeRecovery(recovery, grant -> assertThat(grant.stage()).isEqualTo(com.datasophon.grpc.api.ServiceRecoveryStage.RECOVERY_STOP), () -> {
                     entered.countDown();
                     assertThat(release.await(5, TimeUnit.SECONDS)).isTrue();
                     return true;

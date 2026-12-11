@@ -39,7 +39,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 
 /**
  * Verifies {@link ServiceUpgradeConfigMerger} diff preview, saved custom config preservation,
- * parameter overrides, and SP-16 target acceptance {@code configJson} + {@code configFileJson} generation.
+ * parameter overrides, and target acceptance {@code configJson} + {@code configFileJson} generation.
  */
 class ServiceUpgradeConfigMergerTest {
 

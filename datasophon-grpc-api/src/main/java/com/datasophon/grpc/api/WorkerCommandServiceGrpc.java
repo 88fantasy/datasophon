@@ -301,66 +301,66 @@ public final class WorkerCommandServiceGrpc {
     return getServiceRoleStatusMethod;
   }
 
-  private static volatile io.grpc.MethodDescriptor<com.datasophon.grpc.api.DsUpgradeRequest,
-      com.datasophon.grpc.api.DsUpgradeReply> getExecuteDsUpgradeMethod;
+  private static volatile io.grpc.MethodDescriptor<com.datasophon.grpc.api.ServiceUpgradeRequest,
+      com.datasophon.grpc.api.ServiceUpgradeReply> getExecuteServiceUpgradeMethod;
 
   @io.grpc.stub.annotations.RpcMethod(
-      fullMethodName = SERVICE_NAME + '/' + "ExecuteDsUpgrade",
-      requestType = com.datasophon.grpc.api.DsUpgradeRequest.class,
-      responseType = com.datasophon.grpc.api.DsUpgradeReply.class,
+      fullMethodName = SERVICE_NAME + '/' + "ExecuteServiceUpgrade",
+      requestType = com.datasophon.grpc.api.ServiceUpgradeRequest.class,
+      responseType = com.datasophon.grpc.api.ServiceUpgradeReply.class,
       methodType = io.grpc.MethodDescriptor.MethodType.UNARY)
-  public static io.grpc.MethodDescriptor<com.datasophon.grpc.api.DsUpgradeRequest,
-      com.datasophon.grpc.api.DsUpgradeReply> getExecuteDsUpgradeMethod() {
-    io.grpc.MethodDescriptor<com.datasophon.grpc.api.DsUpgradeRequest, com.datasophon.grpc.api.DsUpgradeReply> getExecuteDsUpgradeMethod;
-    if ((getExecuteDsUpgradeMethod = WorkerCommandServiceGrpc.getExecuteDsUpgradeMethod) == null) {
+  public static io.grpc.MethodDescriptor<com.datasophon.grpc.api.ServiceUpgradeRequest,
+      com.datasophon.grpc.api.ServiceUpgradeReply> getExecuteServiceUpgradeMethod() {
+    io.grpc.MethodDescriptor<com.datasophon.grpc.api.ServiceUpgradeRequest, com.datasophon.grpc.api.ServiceUpgradeReply> getExecuteServiceUpgradeMethod;
+    if ((getExecuteServiceUpgradeMethod = WorkerCommandServiceGrpc.getExecuteServiceUpgradeMethod) == null) {
       synchronized (WorkerCommandServiceGrpc.class) {
-        if ((getExecuteDsUpgradeMethod = WorkerCommandServiceGrpc.getExecuteDsUpgradeMethod) == null) {
-          WorkerCommandServiceGrpc.getExecuteDsUpgradeMethod = getExecuteDsUpgradeMethod =
-              io.grpc.MethodDescriptor.<com.datasophon.grpc.api.DsUpgradeRequest, com.datasophon.grpc.api.DsUpgradeReply>newBuilder()
+        if ((getExecuteServiceUpgradeMethod = WorkerCommandServiceGrpc.getExecuteServiceUpgradeMethod) == null) {
+          WorkerCommandServiceGrpc.getExecuteServiceUpgradeMethod = getExecuteServiceUpgradeMethod =
+              io.grpc.MethodDescriptor.<com.datasophon.grpc.api.ServiceUpgradeRequest, com.datasophon.grpc.api.ServiceUpgradeReply>newBuilder()
               .setType(io.grpc.MethodDescriptor.MethodType.UNARY)
-              .setFullMethodName(generateFullMethodName(SERVICE_NAME, "ExecuteDsUpgrade"))
+              .setFullMethodName(generateFullMethodName(SERVICE_NAME, "ExecuteServiceUpgrade"))
               .setSampledToLocalTracing(true)
               .setRequestMarshaller(io.grpc.protobuf.ProtoUtils.marshaller(
-                  com.datasophon.grpc.api.DsUpgradeRequest.getDefaultInstance()))
+                  com.datasophon.grpc.api.ServiceUpgradeRequest.getDefaultInstance()))
               .setResponseMarshaller(io.grpc.protobuf.ProtoUtils.marshaller(
-                  com.datasophon.grpc.api.DsUpgradeReply.getDefaultInstance()))
-              .setSchemaDescriptor(new WorkerCommandServiceMethodDescriptorSupplier("ExecuteDsUpgrade"))
+                  com.datasophon.grpc.api.ServiceUpgradeReply.getDefaultInstance()))
+              .setSchemaDescriptor(new WorkerCommandServiceMethodDescriptorSupplier("ExecuteServiceUpgrade"))
               .build();
         }
       }
     }
-    return getExecuteDsUpgradeMethod;
+    return getExecuteServiceUpgradeMethod;
   }
 
   private static volatile io.grpc.MethodDescriptor<com.datasophon.grpc.api.ServiceRoleRequest,
-      com.datasophon.grpc.api.DsUpgradeReply> getInspectDsInstallMethod;
+      com.datasophon.grpc.api.ServiceUpgradeReply> getInspectServiceInstallMethod;
 
   @io.grpc.stub.annotations.RpcMethod(
-      fullMethodName = SERVICE_NAME + '/' + "InspectDsInstall",
+      fullMethodName = SERVICE_NAME + '/' + "InspectServiceInstall",
       requestType = com.datasophon.grpc.api.ServiceRoleRequest.class,
-      responseType = com.datasophon.grpc.api.DsUpgradeReply.class,
+      responseType = com.datasophon.grpc.api.ServiceUpgradeReply.class,
       methodType = io.grpc.MethodDescriptor.MethodType.UNARY)
   public static io.grpc.MethodDescriptor<com.datasophon.grpc.api.ServiceRoleRequest,
-      com.datasophon.grpc.api.DsUpgradeReply> getInspectDsInstallMethod() {
-    io.grpc.MethodDescriptor<com.datasophon.grpc.api.ServiceRoleRequest, com.datasophon.grpc.api.DsUpgradeReply> getInspectDsInstallMethod;
-    if ((getInspectDsInstallMethod = WorkerCommandServiceGrpc.getInspectDsInstallMethod) == null) {
+      com.datasophon.grpc.api.ServiceUpgradeReply> getInspectServiceInstallMethod() {
+    io.grpc.MethodDescriptor<com.datasophon.grpc.api.ServiceRoleRequest, com.datasophon.grpc.api.ServiceUpgradeReply> getInspectServiceInstallMethod;
+    if ((getInspectServiceInstallMethod = WorkerCommandServiceGrpc.getInspectServiceInstallMethod) == null) {
       synchronized (WorkerCommandServiceGrpc.class) {
-        if ((getInspectDsInstallMethod = WorkerCommandServiceGrpc.getInspectDsInstallMethod) == null) {
-          WorkerCommandServiceGrpc.getInspectDsInstallMethod = getInspectDsInstallMethod =
-              io.grpc.MethodDescriptor.<com.datasophon.grpc.api.ServiceRoleRequest, com.datasophon.grpc.api.DsUpgradeReply>newBuilder()
+        if ((getInspectServiceInstallMethod = WorkerCommandServiceGrpc.getInspectServiceInstallMethod) == null) {
+          WorkerCommandServiceGrpc.getInspectServiceInstallMethod = getInspectServiceInstallMethod =
+              io.grpc.MethodDescriptor.<com.datasophon.grpc.api.ServiceRoleRequest, com.datasophon.grpc.api.ServiceUpgradeReply>newBuilder()
               .setType(io.grpc.MethodDescriptor.MethodType.UNARY)
-              .setFullMethodName(generateFullMethodName(SERVICE_NAME, "InspectDsInstall"))
+              .setFullMethodName(generateFullMethodName(SERVICE_NAME, "InspectServiceInstall"))
               .setSampledToLocalTracing(true)
               .setRequestMarshaller(io.grpc.protobuf.ProtoUtils.marshaller(
                   com.datasophon.grpc.api.ServiceRoleRequest.getDefaultInstance()))
               .setResponseMarshaller(io.grpc.protobuf.ProtoUtils.marshaller(
-                  com.datasophon.grpc.api.DsUpgradeReply.getDefaultInstance()))
-              .setSchemaDescriptor(new WorkerCommandServiceMethodDescriptorSupplier("InspectDsInstall"))
+                  com.datasophon.grpc.api.ServiceUpgradeReply.getDefaultInstance()))
+              .setSchemaDescriptor(new WorkerCommandServiceMethodDescriptorSupplier("InspectServiceInstall"))
               .build();
         }
       }
     }
-    return getInspectDsInstallMethod;
+    return getInspectServiceInstallMethod;
   }
 
   private static volatile io.grpc.MethodDescriptor<com.datasophon.grpc.api.UnixGroupRequest,
@@ -675,12 +675,12 @@ public final class WorkerCommandServiceGrpc {
 
     /**
      * <pre>
-     * 物理 DS 服务级生命周期，由 Master API 编排。
+     * 物理服务生命周期，由 Master API 编排。
      * </pre>
      */
-    default void executeDsUpgrade(com.datasophon.grpc.api.DsUpgradeRequest request,
-        io.grpc.stub.StreamObserver<com.datasophon.grpc.api.DsUpgradeReply> responseObserver) {
-      io.grpc.stub.ServerCalls.asyncUnimplementedUnaryCall(getExecuteDsUpgradeMethod(), responseObserver);
+    default void executeServiceUpgrade(com.datasophon.grpc.api.ServiceUpgradeRequest request,
+        io.grpc.stub.StreamObserver<com.datasophon.grpc.api.ServiceUpgradeReply> responseObserver) {
+      io.grpc.stub.ServerCalls.asyncUnimplementedUnaryCall(getExecuteServiceUpgradeMethod(), responseObserver);
     }
 
     /**
@@ -688,9 +688,9 @@ public final class WorkerCommandServiceGrpc {
      * Read-only admission using the same resolved configuration payload as ConfigureServiceRole.
      * </pre>
      */
-    default void inspectDsInstall(com.datasophon.grpc.api.ServiceRoleRequest request,
-        io.grpc.stub.StreamObserver<com.datasophon.grpc.api.DsUpgradeReply> responseObserver) {
-      io.grpc.stub.ServerCalls.asyncUnimplementedUnaryCall(getInspectDsInstallMethod(), responseObserver);
+    default void inspectServiceInstall(com.datasophon.grpc.api.ServiceRoleRequest request,
+        io.grpc.stub.StreamObserver<com.datasophon.grpc.api.ServiceUpgradeReply> responseObserver) {
+      io.grpc.stub.ServerCalls.asyncUnimplementedUnaryCall(getInspectServiceInstallMethod(), responseObserver);
     }
 
     /**
@@ -860,13 +860,13 @@ public final class WorkerCommandServiceGrpc {
 
     /**
      * <pre>
-     * 物理 DS 服务级生命周期，由 Master API 编排。
+     * 物理服务生命周期，由 Master API 编排。
      * </pre>
      */
-    public void executeDsUpgrade(com.datasophon.grpc.api.DsUpgradeRequest request,
-        io.grpc.stub.StreamObserver<com.datasophon.grpc.api.DsUpgradeReply> responseObserver) {
+    public void executeServiceUpgrade(com.datasophon.grpc.api.ServiceUpgradeRequest request,
+        io.grpc.stub.StreamObserver<com.datasophon.grpc.api.ServiceUpgradeReply> responseObserver) {
       io.grpc.stub.ClientCalls.asyncUnaryCall(
-          getChannel().newCall(getExecuteDsUpgradeMethod(), getCallOptions()), request, responseObserver);
+          getChannel().newCall(getExecuteServiceUpgradeMethod(), getCallOptions()), request, responseObserver);
     }
 
     /**
@@ -874,10 +874,10 @@ public final class WorkerCommandServiceGrpc {
      * Read-only admission using the same resolved configuration payload as ConfigureServiceRole.
      * </pre>
      */
-    public void inspectDsInstall(com.datasophon.grpc.api.ServiceRoleRequest request,
-        io.grpc.stub.StreamObserver<com.datasophon.grpc.api.DsUpgradeReply> responseObserver) {
+    public void inspectServiceInstall(com.datasophon.grpc.api.ServiceRoleRequest request,
+        io.grpc.stub.StreamObserver<com.datasophon.grpc.api.ServiceUpgradeReply> responseObserver) {
       io.grpc.stub.ClientCalls.asyncUnaryCall(
-          getChannel().newCall(getInspectDsInstallMethod(), getCallOptions()), request, responseObserver);
+          getChannel().newCall(getInspectServiceInstallMethod(), getCallOptions()), request, responseObserver);
     }
 
     /**
@@ -1026,12 +1026,12 @@ public final class WorkerCommandServiceGrpc {
 
     /**
      * <pre>
-     * 物理 DS 服务级生命周期，由 Master API 编排。
+     * 物理服务生命周期，由 Master API 编排。
      * </pre>
      */
-    public com.datasophon.grpc.api.DsUpgradeReply executeDsUpgrade(com.datasophon.grpc.api.DsUpgradeRequest request) {
+    public com.datasophon.grpc.api.ServiceUpgradeReply executeServiceUpgrade(com.datasophon.grpc.api.ServiceUpgradeRequest request) {
       return io.grpc.stub.ClientCalls.blockingUnaryCall(
-          getChannel(), getExecuteDsUpgradeMethod(), getCallOptions(), request);
+          getChannel(), getExecuteServiceUpgradeMethod(), getCallOptions(), request);
     }
 
     /**
@@ -1039,9 +1039,9 @@ public final class WorkerCommandServiceGrpc {
      * Read-only admission using the same resolved configuration payload as ConfigureServiceRole.
      * </pre>
      */
-    public com.datasophon.grpc.api.DsUpgradeReply inspectDsInstall(com.datasophon.grpc.api.ServiceRoleRequest request) {
+    public com.datasophon.grpc.api.ServiceUpgradeReply inspectServiceInstall(com.datasophon.grpc.api.ServiceRoleRequest request) {
       return io.grpc.stub.ClientCalls.blockingUnaryCall(
-          getChannel(), getInspectDsInstallMethod(), getCallOptions(), request);
+          getChannel(), getInspectServiceInstallMethod(), getCallOptions(), request);
     }
 
     /**
@@ -1193,13 +1193,13 @@ public final class WorkerCommandServiceGrpc {
 
     /**
      * <pre>
-     * 物理 DS 服务级生命周期，由 Master API 编排。
+     * 物理服务生命周期，由 Master API 编排。
      * </pre>
      */
-    public com.google.common.util.concurrent.ListenableFuture<com.datasophon.grpc.api.DsUpgradeReply> executeDsUpgrade(
-        com.datasophon.grpc.api.DsUpgradeRequest request) {
+    public com.google.common.util.concurrent.ListenableFuture<com.datasophon.grpc.api.ServiceUpgradeReply> executeServiceUpgrade(
+        com.datasophon.grpc.api.ServiceUpgradeRequest request) {
       return io.grpc.stub.ClientCalls.futureUnaryCall(
-          getChannel().newCall(getExecuteDsUpgradeMethod(), getCallOptions()), request);
+          getChannel().newCall(getExecuteServiceUpgradeMethod(), getCallOptions()), request);
     }
 
     /**
@@ -1207,10 +1207,10 @@ public final class WorkerCommandServiceGrpc {
      * Read-only admission using the same resolved configuration payload as ConfigureServiceRole.
      * </pre>
      */
-    public com.google.common.util.concurrent.ListenableFuture<com.datasophon.grpc.api.DsUpgradeReply> inspectDsInstall(
+    public com.google.common.util.concurrent.ListenableFuture<com.datasophon.grpc.api.ServiceUpgradeReply> inspectServiceInstall(
         com.datasophon.grpc.api.ServiceRoleRequest request) {
       return io.grpc.stub.ClientCalls.futureUnaryCall(
-          getChannel().newCall(getInspectDsInstallMethod(), getCallOptions()), request);
+          getChannel().newCall(getInspectServiceInstallMethod(), getCallOptions()), request);
     }
 
     /**
@@ -1274,8 +1274,8 @@ public final class WorkerCommandServiceGrpc {
   private static final int METHODID_STOP_SERVICE_ROLE = 6;
   private static final int METHODID_RESTART_SERVICE_ROLE = 7;
   private static final int METHODID_SERVICE_ROLE_STATUS = 8;
-  private static final int METHODID_EXECUTE_DS_UPGRADE = 9;
-  private static final int METHODID_INSPECT_DS_INSTALL = 10;
+  private static final int METHODID_EXECUTE_SERVICE_UPGRADE = 9;
+  private static final int METHODID_INSPECT_SERVICE_INSTALL = 10;
   private static final int METHODID_CREATE_UNIX_GROUP = 11;
   private static final int METHODID_DELETE_UNIX_GROUP = 12;
   private static final int METHODID_CREATE_UNIX_USER = 13;
@@ -1336,13 +1336,13 @@ public final class WorkerCommandServiceGrpc {
           serviceImpl.serviceRoleStatus((com.datasophon.grpc.api.ServiceRoleRequest) request,
               (io.grpc.stub.StreamObserver<com.datasophon.grpc.api.ExecResultPb>) responseObserver);
           break;
-        case METHODID_EXECUTE_DS_UPGRADE:
-          serviceImpl.executeDsUpgrade((com.datasophon.grpc.api.DsUpgradeRequest) request,
-              (io.grpc.stub.StreamObserver<com.datasophon.grpc.api.DsUpgradeReply>) responseObserver);
+        case METHODID_EXECUTE_SERVICE_UPGRADE:
+          serviceImpl.executeServiceUpgrade((com.datasophon.grpc.api.ServiceUpgradeRequest) request,
+              (io.grpc.stub.StreamObserver<com.datasophon.grpc.api.ServiceUpgradeReply>) responseObserver);
           break;
-        case METHODID_INSPECT_DS_INSTALL:
-          serviceImpl.inspectDsInstall((com.datasophon.grpc.api.ServiceRoleRequest) request,
-              (io.grpc.stub.StreamObserver<com.datasophon.grpc.api.DsUpgradeReply>) responseObserver);
+        case METHODID_INSPECT_SERVICE_INSTALL:
+          serviceImpl.inspectServiceInstall((com.datasophon.grpc.api.ServiceRoleRequest) request,
+              (io.grpc.stub.StreamObserver<com.datasophon.grpc.api.ServiceUpgradeReply>) responseObserver);
           break;
         case METHODID_CREATE_UNIX_GROUP:
           serviceImpl.createUnixGroup((com.datasophon.grpc.api.UnixGroupRequest) request,
@@ -1450,19 +1450,19 @@ public final class WorkerCommandServiceGrpc {
               com.datasophon.grpc.api.ExecResultPb>(
                 service, METHODID_SERVICE_ROLE_STATUS)))
         .addMethod(
-          getExecuteDsUpgradeMethod(),
+          getExecuteServiceUpgradeMethod(),
           io.grpc.stub.ServerCalls.asyncUnaryCall(
             new MethodHandlers<
-              com.datasophon.grpc.api.DsUpgradeRequest,
-              com.datasophon.grpc.api.DsUpgradeReply>(
-                service, METHODID_EXECUTE_DS_UPGRADE)))
+              com.datasophon.grpc.api.ServiceUpgradeRequest,
+              com.datasophon.grpc.api.ServiceUpgradeReply>(
+                service, METHODID_EXECUTE_SERVICE_UPGRADE)))
         .addMethod(
-          getInspectDsInstallMethod(),
+          getInspectServiceInstallMethod(),
           io.grpc.stub.ServerCalls.asyncUnaryCall(
             new MethodHandlers<
               com.datasophon.grpc.api.ServiceRoleRequest,
-              com.datasophon.grpc.api.DsUpgradeReply>(
-                service, METHODID_INSPECT_DS_INSTALL)))
+              com.datasophon.grpc.api.ServiceUpgradeReply>(
+                service, METHODID_INSPECT_SERVICE_INSTALL)))
         .addMethod(
           getCreateUnixGroupMethod(),
           io.grpc.stub.ServerCalls.asyncUnaryCall(
@@ -1562,8 +1562,8 @@ public final class WorkerCommandServiceGrpc {
               .addMethod(getStopServiceRoleMethod())
               .addMethod(getRestartServiceRoleMethod())
               .addMethod(getServiceRoleStatusMethod())
-              .addMethod(getExecuteDsUpgradeMethod())
-              .addMethod(getInspectDsInstallMethod())
+              .addMethod(getExecuteServiceUpgradeMethod())
+              .addMethod(getInspectServiceInstallMethod())
               .addMethod(getCreateUnixGroupMethod())
               .addMethod(getDeleteUnixGroupMethod())
               .addMethod(getCreateUnixUserMethod())

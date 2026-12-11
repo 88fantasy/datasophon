@@ -101,11 +101,11 @@ import com.datasophon.dao.mapper.ServiceUpgradeAttemptMapper;
 import com.datasophon.dao.mapper.cmd.ClusterServiceCommandHostCommandMapper;
 import com.datasophon.dao.mapper.cmd.ClusterServiceCommandHostMapper;
 import com.datasophon.dao.mapper.cmd.ClusterServiceCommandMapper;
-import com.datasophon.grpc.api.DsNodeKind;
-import com.datasophon.grpc.api.DsUpgradeOperation;
-import com.datasophon.grpc.api.DsUpgradeReply;
-import com.datasophon.grpc.api.DsUpgradeRequest;
-import com.datasophon.grpc.api.DsUpgradeResult;
+import com.datasophon.grpc.api.ServiceNodeKind;
+import com.datasophon.grpc.api.ServiceUpgradeOperation;
+import com.datasophon.grpc.api.ServiceUpgradeReply;
+import com.datasophon.grpc.api.ServiceUpgradeRequest;
+import com.datasophon.grpc.api.ServiceUpgradeResult;
 
 import org.apache.ibatis.jdbc.ScriptRunner;
 import org.apache.ibatis.mapping.Environment;
@@ -149,7 +149,7 @@ import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.MybatisSqlSessionFactoryBuilder;
 
 /**
- * Verifies SP-03 / SP-04 / SP-05 / SP-08 / SP-09 / SP-16 recovery, concurrency,
+ * Verifies SP-03 / SP-04 / SP-05 / SP-08 / SP-09 recovery, concurrency,
  * and optimistic CAS invariants directly against H2 {@code t_ddh_service_upgrade_attempt}.
  */
 class ServiceUpgradeRecoveryAndConcurrencyTest {
@@ -187,7 +187,7 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
             Set<String> running = new java.util.HashSet<>();
             AtomicBoolean healthy = new AtomicBoolean();
             List<Boolean> flags = new ArrayList<>();
-            List<DsUpgradeOperation> operations = new ArrayList<>();
+            List<ServiceUpgradeOperation> operations = new ArrayList<>();
             when(f.workers.startServiceRole(any(), any())).thenAnswer(call -> {
                 running.add(call.getArgument(0));
                 return ExecResult.success("script returned success");
@@ -201,22 +201,22 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
             });
             AtomicBoolean loseClose = new AtomicBoolean(true);
             doAnswer(call -> {
-                DsUpgradeRequest request = call.getArgument(1);
+                ServiceUpgradeRequest request = call.getArgument(1);
                 operations.add(request.getOperation());
-                if (request.getOperation() == DsUpgradeOperation.CLOSE_RECOVERY) {
+                if (request.getOperation() == ServiceUpgradeOperation.CLOSE_RECOVERY) {
                     assertThat(healthy).isTrue();
                     assertThat(f.store.findActive(INSTANCE_ID).getPhase()).isEqualTo("ROLLBACK_STARTING_OLD");
                     if ("node-b".equals(call.getArgument(0)) && loseClose.getAndSet(false)) {
                         throw io.grpc.Status.DEADLINE_EXCEEDED.asRuntimeException();
                     }
                 }
-                return isRecoveryControl(request) ? recoveryProtocolReply(request) : recoveryReply(request, DsUpgradeResult.NODE_UNTOUCHED);
-            }).when(f.workers).executeDsUpgrade(any(), any(), anyLong());
+                return isRecoveryControl(request) ? recoveryProtocolReply(request) : recoveryReply(request, ServiceUpgradeResult.NODE_UNTOUCHED);
+            }).when(f.workers).executeServiceUpgrade(any(), any(), anyLong());
 
             assertThatThrownBy(() -> f.recovery.confirmBackupRestored(CLUSTER_ID, id, true, "backup-17", "admin"))
                     .isInstanceOf(BusinessException.class).hasMessageContaining("回滚启动旧版角色失败");
             assertThat(f.store.findActive(INSTANCE_ID).getPhase()).isEqualTo("ROLLBACK_STARTING_OLD");
-            assertThat(operations).doesNotContain(DsUpgradeOperation.CLOSE_RECOVERY);
+            assertThat(operations).doesNotContain(ServiceUpgradeOperation.CLOSE_RECOVERY);
             assertThat(flags).isNotEmpty().containsOnly(true);
 
             healthy.set(true);
@@ -228,7 +228,7 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
             assertThat(f.recovery.confirmBackupRestored(CLUSTER_ID, id, true, "backup-17", "admin").getPhase()).isEqualTo("ROLLED_BACK");
             assertThat(f.store.findActive(INSTANCE_ID)).isNull();
             assertThat(flags).hasSize(2).containsOnly(true);
-            assertThat(operations).containsExactly(DsUpgradeOperation.CLOSE_RECOVERY, DsUpgradeOperation.CLOSE_RECOVERY);
+            assertThat(operations).containsExactly(ServiceUpgradeOperation.CLOSE_RECOVERY, ServiceUpgradeOperation.CLOSE_RECOVERY);
         }
     }
 
@@ -287,11 +287,11 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
             when(f.admission.sourceRoles(any())).thenReturn(List.of(healthRole("node-a")));
             when(f.admission.targetRoles(any())).thenReturn(List.of());
             stubRecoveryNodeRequests(f);
-            when(f.workers.executeDsUpgrade(any(), any(), anyLong())).thenAnswer(call -> {
-                DsUpgradeRequest request = call.getArgument(1);
+            when(f.workers.executeServiceUpgrade(any(), any(), anyLong())).thenAnswer(call -> {
+                ServiceUpgradeRequest request = call.getArgument(1);
                 return isRecoveryControl(request) ? recoveryProtocolReply(request)
-                        : recoveryReply(request, DsUpgradeResult.NODE_PREPARED).toBuilder()
-                                .setNodeKind(DsNodeKind.EXISTING).setNodeStateJson(UpgradeJson.toJson(original)).build();
+                        : recoveryReply(request, ServiceUpgradeResult.NODE_PREPARED).toBuilder()
+                                .setNodeKind(ServiceNodeKind.EXISTING).setNodeStateJson(UpgradeJson.toJson(original)).build();
             });
             var hosts = mock(ClusterHostService.class);
             var host = new com.datasophon.dao.entity.ClusterHostDO();
@@ -309,7 +309,7 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
                     .isInstanceOf(BusinessException.class).hasMessageContaining("旧版本角色仍在运行");
             assertThat(flags).containsExactly(false);
             assertThat(f.store.findActive(INSTANCE_ID)).isNotNull();
-            verify(f.workers, never()).executeDsUpgrade(any(), org.mockito.ArgumentMatchers.argThat(request -> request.getOperation() == DsUpgradeOperation.ADVANCE_RECOVERY), anyLong());
+            verify(f.workers, never()).executeServiceUpgrade(any(), org.mockito.ArgumentMatchers.argThat(request -> request.getOperation() == ServiceUpgradeOperation.ADVANCE_RECOVERY), anyLong());
         }
     }
 
@@ -346,18 +346,18 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
             when(f.admission.sourceRoles(any())).thenReturn(List.of(role));
             when(f.admission.targetRoles(any())).thenReturn(List.of());
             stubRecoveryNodeRequests(f);
-            List<DsUpgradeOperation> operations = new ArrayList<>();
-            when(f.workers.executeDsUpgrade(any(), any(), anyLong())).thenAnswer(inv -> {
-                DsUpgradeRequest r = inv.getArgument(1);
+            List<ServiceUpgradeOperation> operations = new ArrayList<>();
+            when(f.workers.executeServiceUpgrade(any(), any(), anyLong())).thenAnswer(inv -> {
+                ServiceUpgradeRequest r = inv.getArgument(1);
                 operations.add(r.getOperation());
-                if (r.getOperation() == DsUpgradeOperation.CLOSE_RECOVERY) {
+                if (r.getOperation() == ServiceUpgradeOperation.CLOSE_RECOVERY) {
                     assertThat(running).isTrue();
                     assertThat(f.store.findActive(INSTANCE_ID).getPhase()).isEqualTo("ROLLBACK_STARTING_OLD");
                 }
                 if (!isRecoveryControl(r)) {
-                    assertThat(r.getOperation()).isEqualTo(DsUpgradeOperation.INSPECT_NODE);
+                    assertThat(r.getOperation()).isEqualTo(ServiceUpgradeOperation.INSPECT_NODE);
                 }
-                return isRecoveryControl(r) ? recoveryProtocolReply(r) : recoveryReply(r, DsUpgradeResult.NODE_UNTOUCHED);
+                return isRecoveryControl(r) ? recoveryProtocolReply(r) : recoveryReply(r, ServiceUpgradeResult.NODE_UNTOUCHED);
             });
             lifecycle.when(() -> ServiceLifecycleUtils.stopService(any())).thenAnswer(inv -> {
                 assertThat(com.datasophon.api.master.transport.DsCommandDispatchContext.currentForWorker().commandId())
@@ -368,8 +368,8 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
             assertThat(f.store.findActive(INSTANCE_ID)).isNull();
             assertThat(f.store.findByUpgradeId(id).getRecoveryCommandId()).isNotBlank().isNotEqualTo("cmd-original");
             assertThat(f.commandMapper.selectById("cmd-original").getCommandState()).isEqualTo(CommandState.FAILED);
-            assertThat(operations).contains(DsUpgradeOperation.OPEN_RECOVERY, DsUpgradeOperation.ADVANCE_RECOVERY, DsUpgradeOperation.CLOSE_RECOVERY);
-            assertThat(operations.getLast()).isEqualTo(DsUpgradeOperation.CLOSE_RECOVERY);
+            assertThat(operations).contains(ServiceUpgradeOperation.OPEN_RECOVERY, ServiceUpgradeOperation.ADVANCE_RECOVERY, ServiceUpgradeOperation.CLOSE_RECOVERY);
+            assertThat(operations.getLast()).isEqualTo(ServiceUpgradeOperation.CLOSE_RECOVERY);
             assertThat(starts.constructed()).hasSize(1);
             verify(f.admission, never()).resolveMigrationAdapter(any(), any());
         }
@@ -414,17 +414,17 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
             when(f.admission.targetRoles(any())).thenReturn(targets);
             stubRecoveryNodeRequests(f);
             AtomicBoolean unavailable = new AtomicBoolean(true);
-            List<DsUpgradeRequest> opened = new ArrayList<>();
-            when(f.workers.executeDsUpgrade(any(), any(), anyLong())).thenAnswer(inv -> {
+            List<ServiceUpgradeRequest> opened = new ArrayList<>();
+            when(f.workers.executeServiceUpgrade(any(), any(), anyLong())).thenAnswer(inv -> {
                 assertThat(org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
-                DsUpgradeRequest r = inv.getArgument(1);
-                if (r.getOperation() == DsUpgradeOperation.OPEN_RECOVERY) {
+                ServiceUpgradeRequest r = inv.getArgument(1);
+                if (r.getOperation() == ServiceUpgradeOperation.OPEN_RECOVERY) {
                     opened.add(r);
                     if ("node-b".equals(inv.getArgument(0)) && unavailable.getAndSet(false)) {
                         throw io.grpc.Status.UNIMPLEMENTED.asRuntimeException();
                     }
                 }
-                return isRecoveryControl(r) ? recoveryProtocolReply(r) : recoveryReply(r, DsUpgradeResult.NODE_UNTOUCHED);
+                return isRecoveryControl(r) ? recoveryProtocolReply(r) : recoveryReply(r, ServiceUpgradeResult.NODE_UNTOUCHED);
             });
             assertThatThrownBy(() -> recovery.confirmRollbackStop(CLUSTER_ID, id, true, "admin")).isInstanceOf(BusinessException.class);
             var allocated = f.store.findByUpgradeId(id).getRecoveryCommandId();
@@ -464,11 +464,11 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
             when(f.admission.sourceRoles(any())).thenReturn(List.of(role));
             when(f.admission.targetRoles(any())).thenReturn(List.of(role));
             stubRecoveryNodeRequests(f);
-            when(f.workers.executeDsUpgrade(any(), any(), anyLong())).thenAnswer(inv -> {
-                DsUpgradeRequest r = inv.getArgument(1);
+            when(f.workers.executeServiceUpgrade(any(), any(), anyLong())).thenAnswer(inv -> {
+                ServiceUpgradeRequest r = inv.getArgument(1);
                 return isRecoveryControl(r) ? recoveryProtocolReply(r)
-                        : recoveryReply(r, DsUpgradeResult.NODE_RESTORED).toBuilder()
-                                .setNodeKind(DsNodeKind.EXISTING).setNodeStateJson(UpgradeJson.toJson(original)).build();
+                        : recoveryReply(r, ServiceUpgradeResult.NODE_RESTORED).toBuilder()
+                                .setNodeKind(ServiceNodeKind.EXISTING).setNodeStateJson(UpgradeJson.toJson(original)).build();
             });
             assertThat(f.recovery.confirmRollbackStop(CLUSTER_ID, id, true, "admin").getPhase()).isEqualTo("ROLLBACK_WAIT_BACKUP_RESTORE");
             lifecycle.verifyNoInteractions();
@@ -492,19 +492,19 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
                 f.insertCommand("cmd-original", CommandType.UPGRADE_SERVICE, CommandState.FAILED);
                 when(f.admission.sourceRoles(any())).thenReturn(List.of(rollbackRole("Collector", "node-1", 1)));
                 when(f.admission.targetRoles(any())).thenReturn(List.of());
-                when(f.workers.executeDsUpgrade(any(), any(), anyLong())).thenAnswer(inv -> {
-                    DsUpgradeRequest r = inv.getArgument(1);
-                    if (r.getOperation() == DsUpgradeOperation.REVOKE_COMMAND) {
+                when(f.workers.executeServiceUpgrade(any(), any(), anyLong())).thenAnswer(inv -> {
+                    ServiceUpgradeRequest r = inv.getArgument(1);
+                    if (r.getOperation() == ServiceUpgradeOperation.REVOKE_COMMAND) {
                         var reply = recoveryProtocolReply(r).toBuilder();
                         if (invalid.equals("LEGACY_ACTIVE")) {
-                            reply.setResult(DsUpgradeResult.INDETERMINATE);
+                            reply.setResult(ServiceUpgradeResult.INDETERMINATE);
                         }
                         if (invalid.equals("WRONG_REVOKE_COMMAND")) {
                             reply.setCommandId("wrong");
                         }
                         return reply.build();
                     }
-                    assertThat(r.getOperation()).isEqualTo(DsUpgradeOperation.OPEN_RECOVERY);
+                    assertThat(r.getOperation()).isEqualTo(ServiceUpgradeOperation.OPEN_RECOVERY);
                     if (invalid.equals("UNIMPLEMENTED")) {
                         throw io.grpc.Status.UNIMPLEMENTED.asRuntimeException();
                     }
@@ -514,7 +514,7 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
                         case "WRONG_RECOVERY" -> reply.setCommandId("wrong");
                         case "WRONG_ORIGINAL" -> reply.setOriginalCommandId("wrong");
                         case "WRONG_SHA" -> reply.setTargetPackageSha256("b".repeat(64));
-                        case "WRONG_STAGE" -> reply.setRecoveryStage(com.datasophon.grpc.api.DsRecoveryStage.RECOVERY_RESTORE_AND_START);
+                        case "WRONG_STAGE" -> reply.setRecoveryStage(com.datasophon.grpc.api.ServiceRecoveryStage.RECOVERY_RESTORE_AND_START);
                         default -> throw new AssertionError(invalid);
                     }
                     return reply.build();
@@ -528,7 +528,7 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
                     assertThat(retained.getRecoveryCommandId()).isNull();
                 }
                 lifecycle.verifyNoInteractions();
-                verify(f.workers, never()).executeDsUpgrade(any(), org.mockito.ArgumentMatchers.argThat(r -> r.getOperation() == DsUpgradeOperation.OPEN_COMMAND), anyLong());
+                verify(f.workers, never()).executeServiceUpgrade(any(), org.mockito.ArgumentMatchers.argThat(r -> r.getOperation() == ServiceUpgradeOperation.OPEN_COMMAND), anyLong());
             }
         }
     }
@@ -556,22 +556,22 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
             stubRecoveryNodeRequests(f);
             AtomicBoolean failed = new AtomicBoolean(true);
             List<String> restored = new ArrayList<>();
-            when(f.workers.executeDsUpgrade(any(), any(), anyLong())).thenAnswer(inv -> {
-                DsUpgradeRequest r = inv.getArgument(1);
+            when(f.workers.executeServiceUpgrade(any(), any(), anyLong())).thenAnswer(inv -> {
+                ServiceUpgradeRequest r = inv.getArgument(1);
                 String host = inv.getArgument(0);
-                if (r.getOperation() == DsUpgradeOperation.REVOKE_COMMAND) {
-                    return recoveryReply(r, DsUpgradeResult.COMMAND_REVOKED_QUIESCENT);
+                if (r.getOperation() == ServiceUpgradeOperation.REVOKE_COMMAND) {
+                    return recoveryReply(r, ServiceUpgradeResult.COMMAND_REVOKED_QUIESCENT);
                 }
-                if (r.getOperation() == DsUpgradeOperation.OPEN_RECOVERY || r.getOperation() == DsUpgradeOperation.ADVANCE_RECOVERY) {
-                    return recoveryReply(r, DsUpgradeResult.RECOVERY_FENCE_READY);
+                if (r.getOperation() == ServiceUpgradeOperation.OPEN_RECOVERY || r.getOperation() == ServiceUpgradeOperation.ADVANCE_RECOVERY) {
+                    return recoveryReply(r, ServiceUpgradeResult.RECOVERY_FENCE_READY);
                 }
-                if (r.getOperation() == DsUpgradeOperation.CLOSE_RECOVERY) {
-                    return recoveryReply(r, DsUpgradeResult.RECOVERY_CLOSED);
+                if (r.getOperation() == ServiceUpgradeOperation.CLOSE_RECOVERY) {
+                    return recoveryReply(r, ServiceUpgradeResult.RECOVERY_CLOSED);
                 }
-                assertThat(r.getOperation()).isEqualTo(DsUpgradeOperation.RESTORE_NODE);
+                assertThat(r.getOperation()).isEqualTo(ServiceUpgradeOperation.RESTORE_NODE);
                 restored.add(host);
-                return recoveryReply(r, failed.get() && host.equals("node-b") ? DsUpgradeResult.REJECTED : DsUpgradeResult.NODE_RESTORED)
-                        .toBuilder().setNodeKind(DsNodeKind.EXISTING).setNodeStateJson(UpgradeJson.toJson(original)).build();
+                return recoveryReply(r, failed.get() && host.equals("node-b") ? ServiceUpgradeResult.REJECTED : ServiceUpgradeResult.NODE_RESTORED)
+                        .toBuilder().setNodeKind(ServiceNodeKind.EXISTING).setNodeStateJson(UpgradeJson.toJson(original)).build();
             });
             assertThatThrownBy(() -> f.recovery.confirmBackupRestored(CLUSTER_ID, id, true, "backup-17", "admin"))
                     .isInstanceOf(BusinessException.class);
@@ -621,14 +621,14 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
             when(f.admission.sourceRoles(any())).thenReturn(List.of(rollbackRole("Collector", "node-a", 1), rollbackRole("Collector", "node-b", 2)));
             when(f.admission.targetRoles(any())).thenReturn(List.of());
             AtomicBoolean loseClose = new AtomicBoolean(true);
-            when(f.workers.executeDsUpgrade(any(), any(), anyLong())).thenAnswer(inv -> {
-                DsUpgradeRequest r = inv.getArgument(1);
+            when(f.workers.executeServiceUpgrade(any(), any(), anyLong())).thenAnswer(inv -> {
+                ServiceUpgradeRequest r = inv.getArgument(1);
                 String host = inv.getArgument(0);
                 writes.add(r.getOperation() + ":" + host);
-                if (r.getOperation() == DsUpgradeOperation.REVOKE_COMMAND) {
-                    return recoveryReply(r, DsUpgradeResult.COMMAND_REVOKED_QUIESCENT);
+                if (r.getOperation() == ServiceUpgradeOperation.REVOKE_COMMAND) {
+                    return recoveryReply(r, ServiceUpgradeResult.COMMAND_REVOKED_QUIESCENT);
                 }
-                if (r.getOperation() == DsUpgradeOperation.CLOSE_RECOVERY) {
+                if (r.getOperation() == ServiceUpgradeOperation.CLOSE_RECOVERY) {
                     assertThat(running).containsExactlyInAnyOrder("node-a", "node-b");
                     assertThat(f.store.findActive(INSTANCE_ID)).isNotNull();
                     assertThat(f.store.findByUpgradeId(id).getPhase()).isEqualTo("ROLLBACK_STARTING_OLD");
@@ -636,12 +636,12 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
                     if (host.equals("node-b") && loseClose.getAndSet(false)) {
                         throw io.grpc.Status.DEADLINE_EXCEEDED.asRuntimeException();
                     }
-                    return recoveryReply(r, DsUpgradeResult.RECOVERY_CLOSED);
+                    return recoveryReply(r, ServiceUpgradeResult.RECOVERY_CLOSED);
                 }
                 if (closed.contains(host)) {
-                    return recoveryReply(r, DsUpgradeResult.REJECTED);
+                    return recoveryReply(r, ServiceUpgradeResult.REJECTED);
                 }
-                return recoveryReply(r, DsUpgradeResult.RECOVERY_FENCE_READY);
+                return recoveryReply(r, ServiceUpgradeResult.RECOVERY_FENCE_READY);
             });
             assertThatThrownBy(() -> f.recovery.confirmBackupRestored(CLUSTER_ID, id, true, "backup-17", "admin"))
                     .isInstanceOf(BusinessException.class);
@@ -699,26 +699,26 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
             when(f.admission.targetRoles(any())).thenReturn(targets);
             stubRecoveryNodeRequests(f);
             List<String> actions = new ArrayList<>();
-            when(f.workers.executeDsUpgrade(any(), any(), anyLong())).thenAnswer(inv -> {
-                DsUpgradeRequest request = inv.getArgument(1);
+            when(f.workers.executeServiceUpgrade(any(), any(), anyLong())).thenAnswer(inv -> {
+                ServiceUpgradeRequest request = inv.getArgument(1);
                 String host = inv.getArgument(0);
                 actions.add(request.getOperation() + ":" + host + ":" + request.getCommandId());
-                if (request.getOperation() == DsUpgradeOperation.REVOKE_COMMAND) {
+                if (request.getOperation() == ServiceUpgradeOperation.REVOKE_COMMAND) {
                     assertThat(f.store.findByUpgradeId(id).getRecoveryCommandId()).isNull();
-                    return recoveryReply(request, DsUpgradeResult.COMMAND_REVOKED_QUIESCENT);
+                    return recoveryReply(request, ServiceUpgradeResult.COMMAND_REVOKED_QUIESCENT);
                 }
-                if (request.getOperation() == DsUpgradeOperation.OPEN_RECOVERY) {
+                if (request.getOperation() == ServiceUpgradeOperation.OPEN_RECOVERY) {
                     assertThat(actions.stream().filter(x -> x.startsWith("REVOKE_COMMAND")).count()).isEqualTo(4);
                     assertThat(request.getOriginalCommandId()).isEqualTo("cmd-original");
                     assertThat(request.getOperatorStopCommandId()).isEqualTo("cmd-operator");
                     assertThat(request.getNodePlanDigest()).matches("[0-9a-f]{64}");
-                    assertThat(request.getRecoveryStage()).isEqualTo(com.datasophon.grpc.api.DsRecoveryStage.RECOVERY_STOP);
+                    assertThat(request.getRecoveryStage()).isEqualTo(com.datasophon.grpc.api.ServiceRecoveryStage.RECOVERY_STOP);
                     assertThat(request.getPinnedSourceRolesList()).containsExactly(host.equals("node-a") ? "MasterServer" : "WorkerServer");
-                    return recoveryReply(request, DsUpgradeResult.RECOVERY_FENCE_READY);
+                    return recoveryReply(request, ServiceUpgradeResult.RECOVERY_FENCE_READY);
                 }
-                assertThat(request.getOperation()).isEqualTo(DsUpgradeOperation.INSPECT_NODE);
+                assertThat(request.getOperation()).isEqualTo(ServiceUpgradeOperation.INSPECT_NODE);
                 assertThat(request.getCommandId()).isEqualTo(f.store.findByUpgradeId(id).getRecoveryCommandId());
-                return recoveryReply(request, DsUpgradeResult.NODE_UNTOUCHED);
+                return recoveryReply(request, ServiceUpgradeResult.NODE_UNTOUCHED);
             });
             lifecycle.when(() -> ServiceLifecycleUtils.stopService(any())).thenAnswer(inv -> {
                 ServiceRoleInfo role = inv.getArgument(0);
@@ -734,8 +734,8 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
             when(migration.verifyQuiescence(any(), any(), any())).thenAnswer(inv -> {
                 assertThat(actions).anyMatch(x -> x.equals("STOP:node-a")).anyMatch(x -> x.equals("STOP:node-b"));
                 actions.add("QUIESCENCE");
-                return DsUpgradeReply.newBuilder().setUpgradeId(id).setTargetPackageSha256(SHA256)
-                        .setResult(DsUpgradeResult.MIGRATION_QUIESCENT).setSchemaFingerprint("fingerprint").build();
+                return ServiceUpgradeReply.newBuilder().setUpgradeId(id).setTargetPackageSha256(SHA256)
+                        .setResult(ServiceUpgradeResult.MIGRATION_QUIESCENT).setSchemaFingerprint("fingerprint").build();
             });
             assertThat(f.recovery.confirmRollbackStop(CLUSTER_ID, id, true, "admin").getPhase())
                     .isEqualTo("ROLLBACK_WAIT_BACKUP_RESTORE");
@@ -756,8 +756,8 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
         return attempt;
     }
 
-    private static DsUpgradeReply recoveryReply(DsUpgradeRequest request, DsUpgradeResult result) {
-        return DsUpgradeReply.newBuilder().setUpgradeId(request.getUpgradeId()).setCommandId(request.getCommandId())
+    private static ServiceUpgradeReply recoveryReply(ServiceUpgradeRequest request, ServiceUpgradeResult result) {
+        return ServiceUpgradeReply.newBuilder().setUpgradeId(request.getUpgradeId()).setCommandId(request.getCommandId())
                 .setOriginalCommandId(request.getOriginalCommandId()).setTargetPackageSha256(request.getTargetPackageSha256())
                 .setRecoveryStage(request.getRecoveryStage()).setResult(result).build();
     }
@@ -769,9 +769,9 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
             var raw = UpgradeJson.parseObjectOrEmpty(attempt.getNodePlanJson());
             @SuppressWarnings("unchecked")
             var entry = (Map<String, Object>) raw.get(role.getHostname());
-            return DsUpgradeRequest.newBuilder().setOperation(inv.getArgument(1)).setUpgradeId(attempt.getUpgradeId())
+            return ServiceUpgradeRequest.newBuilder().setOperation(inv.getArgument(1)).setUpgradeId(attempt.getUpgradeId())
                     .setClusterId(CLUSTER_ID).setServiceInstanceId(INSTANCE_ID).setServiceName(attempt.getServiceName())
-                    .setCommandId(attempt.getCommandId()).setTargetPackageSha256(SHA256).setNodeKind(DsNodeKind.EXISTING)
+                    .setCommandId(attempt.getCommandId()).setTargetPackageSha256(SHA256).setNodeKind(ServiceNodeKind.EXISTING)
                     .setCurrentInstallDir((String) entry.get("currentInstallDir"))
                     .setTargetInstallDir((String) entry.get("targetInstallDir")).setStableLink((String) entry.get("stableLink")).build();
         });
@@ -796,9 +796,9 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
                     transport.stopServiceRole("node-1", stop);
                     assertThat(stop.getDsCommandIdentity()).isEqualTo(recovery);
                     f.store.recordOperation(upgradeId, "RECOVERY_STOP", "node-1", null, "STOPPED", null);
-                    transport.executeDsUpgrade("node-1", DsUpgradeRequest.newBuilder()
+                    transport.executeServiceUpgrade("node-1", ServiceUpgradeRequest.newBuilder()
                             .setClusterId(CLUSTER_ID).setServiceInstanceId(INSTANCE_ID).setUpgradeId(upgradeId)
-                            .setOperation(DsUpgradeOperation.RESTORE_NODE).setCommandId("cmd-failed").build(), 60);
+                            .setOperation(ServiceUpgradeOperation.RESTORE_NODE).setCommandId("cmd-failed").build(), 60);
                     f.store.transition(upgradeId, ServiceUpgradePhase.ROLLBACK_RESTORING_NODES,
                             ServiceUpgradePhase.ROLLBACK_STARTING_OLD, "RECOVERY_RESTORE", "RESTORED", "");
                     var start = new com.datasophon.common.command.ServiceRoleOperateCommand();
@@ -815,8 +815,8 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
                         .isInstanceOf(BusinessException.class));
                 return null;
             });
-            var request = org.mockito.ArgumentCaptor.forClass(DsUpgradeRequest.class);
-            verify(client).executeDsUpgrade(eq("node-1"), request.capture(), eq(60L));
+            var request = org.mockito.ArgumentCaptor.forClass(ServiceUpgradeRequest.class);
+            verify(client).executeServiceUpgrade(eq("node-1"), request.capture(), eq(60L));
             assertThat(request.getValue().getCommandId()).isEqualTo("cmd-recovery");
             assertThat(com.datasophon.api.master.transport.DsCommandDispatchContext.current()).isNull();
         }
@@ -987,36 +987,36 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
             lifecycle.when(() -> ServiceLifecycleUtils.stopService(target))
                     .thenReturn(ExecResult.error("目标目录不属于当前升级尝试"));
             when(f.admission.targetRoles(any())).thenReturn(List.of(target));
-            DsUpgradeRequest inspect = DsUpgradeRequest.newBuilder()
-                    .setOperation(DsUpgradeOperation.INSPECT_NODE)
+            ServiceUpgradeRequest inspect = ServiceUpgradeRequest.newBuilder()
+                    .setOperation(ServiceUpgradeOperation.INSPECT_NODE)
                     .setUpgradeId(upgradeId)
                     .setCommandId("recovery-cmd-timeout")
                     .setTargetPackageSha256(SHA256)
                     .build();
-            when(f.admission.nodeRequest(any(), eq(DsUpgradeOperation.INSPECT_NODE), eq(target)))
+            when(f.admission.nodeRequest(any(), eq(ServiceUpgradeOperation.INSPECT_NODE), eq(target)))
                     .thenReturn(inspect);
-            when(f.workers.executeDsUpgrade(eq("node-1"), eq(inspect), anyLong()))
-                    .thenReturn(DsUpgradeReply.newBuilder()
+            when(f.workers.executeServiceUpgrade(eq("node-1"), eq(inspect), anyLong()))
+                    .thenReturn(ServiceUpgradeReply.newBuilder()
                             .setUpgradeId(upgradeId)
                             .setCommandId("recovery-cmd-timeout")
                             .setTargetPackageSha256(SHA256)
-                            .setResult(DsUpgradeResult.INDETERMINATE)
+                            .setResult(ServiceUpgradeResult.INDETERMINATE)
                             .build());
 
             assertThatThrownBy(() -> f.recovery.confirmRollbackStop(CLUSTER_ID, upgradeId, true, "operator"))
                     .isInstanceOf(BusinessException.class)
                     .hasMessageContaining("未获得新版节点未变更的明确回执");
 
-            when(f.workers.executeDsUpgrade(eq("node-1"), eq(inspect), anyLong()))
-                    .thenReturn(DsUpgradeReply.newBuilder()
+            when(f.workers.executeServiceUpgrade(eq("node-1"), eq(inspect), anyLong()))
+                    .thenReturn(ServiceUpgradeReply.newBuilder()
                             .setUpgradeId(upgradeId)
                             .setCommandId("recovery-cmd-timeout")
                             .setTargetPackageSha256(SHA256)
-                            .setResult(DsUpgradeResult.NODE_UNTOUCHED)
+                            .setResult(ServiceUpgradeResult.NODE_UNTOUCHED)
                             .build());
             var confirmed = f.recovery.confirmRollbackStop(CLUSTER_ID, upgradeId, true, "operator");
             assertThat(confirmed.getPhase()).isEqualTo("ROLLBACK_WAIT_BACKUP_RESTORE");
-            verify(f.workers, times(2)).executeDsUpgrade("node-1", inspect, 30);
+            verify(f.workers, times(2)).executeServiceUpgrade("node-1", inspect, 30);
             lifecycle.verifyNoInteractions();
         }
     }
@@ -1052,22 +1052,22 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
             when(f.admission.targetRoles(any())).thenReturn(List.of(target));
             when(f.admission.sourceRoles(any())).thenReturn(List.of(source));
 
-            DsUpgradeRequest inspect = DsUpgradeRequest.newBuilder()
-                    .setOperation(DsUpgradeOperation.INSPECT_NODE)
+            ServiceUpgradeRequest inspect = ServiceUpgradeRequest.newBuilder()
+                    .setOperation(ServiceUpgradeOperation.INSPECT_NODE)
                     .setUpgradeId(upgradeId)
                     .setCommandId("recovery-cmd-timeout")
                     .setTargetPackageSha256(SHA256)
                     .build();
-            when(f.admission.nodeRequest(any(), eq(DsUpgradeOperation.INSPECT_NODE), eq(target)))
+            when(f.admission.nodeRequest(any(), eq(ServiceUpgradeOperation.INSPECT_NODE), eq(target)))
                     .thenReturn(inspect);
 
             // Wrong commandId must be rejected even if Worker claims NODE_UNTOUCHED.
-            when(f.workers.executeDsUpgrade(eq("node-1"), eq(inspect), anyLong()))
-                    .thenReturn(DsUpgradeReply.newBuilder()
+            when(f.workers.executeServiceUpgrade(eq("node-1"), eq(inspect), anyLong()))
+                    .thenReturn(ServiceUpgradeReply.newBuilder()
                             .setUpgradeId(upgradeId)
                             .setCommandId("cmd-other")
                             .setTargetPackageSha256(SHA256)
-                            .setResult(DsUpgradeResult.NODE_UNTOUCHED)
+                            .setResult(ServiceUpgradeResult.NODE_UNTOUCHED)
                             .build());
             assertThatThrownBy(() -> f.recovery.confirmRollbackStop(CLUSTER_ID, upgradeId, true, "operator"))
                     .isInstanceOf(BusinessException.class)
@@ -1076,12 +1076,12 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
             lifecycle.verifyNoInteractions();
 
             // Valid NODE_UNTOUCHED skips target stop but still stops source role with cleared upgrade identity.
-            when(f.workers.executeDsUpgrade(eq("node-1"), eq(inspect), anyLong()))
-                    .thenReturn(DsUpgradeReply.newBuilder()
+            when(f.workers.executeServiceUpgrade(eq("node-1"), eq(inspect), anyLong()))
+                    .thenReturn(ServiceUpgradeReply.newBuilder()
                             .setUpgradeId(upgradeId)
                             .setCommandId("recovery-cmd-timeout")
                             .setTargetPackageSha256(SHA256)
-                            .setResult(DsUpgradeResult.NODE_UNTOUCHED)
+                            .setResult(ServiceUpgradeResult.NODE_UNTOUCHED)
                             .build());
             List<ServiceRoleInfo> stoppedRoles = new ArrayList<>();
             lifecycle.when(() -> ServiceLifecycleUtils.stopService(any())).thenAnswer(inv -> {
@@ -1154,28 +1154,28 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
             when(f.admission.targetRoles(any())).thenReturn(List.of(targetA, targetB, reservedTarget));
             when(f.admission.sourceRoles(any())).thenReturn(List.of(sourceA, sourceB));
 
-            DsUpgradeRequest inspectB = DsUpgradeRequest.newBuilder()
-                    .setOperation(DsUpgradeOperation.INSPECT_NODE)
+            ServiceUpgradeRequest inspectB = ServiceUpgradeRequest.newBuilder()
+                    .setOperation(ServiceUpgradeOperation.INSPECT_NODE)
                     .setUpgradeId(upgradeId)
                     .setCommandId("recovery-cmd-mixed")
                     .setTargetPackageSha256(SHA256)
                     .build();
-            when(f.admission.nodeRequest(any(), eq(DsUpgradeOperation.INSPECT_NODE), eq(targetB)))
+            when(f.admission.nodeRequest(any(), eq(ServiceUpgradeOperation.INSPECT_NODE), eq(targetB)))
                     .thenReturn(inspectB);
-            when(f.workers.executeDsUpgrade(eq("node-b"), eq(inspectB), anyLong()))
-                    .thenReturn(DsUpgradeReply.newBuilder()
+            when(f.workers.executeServiceUpgrade(eq("node-b"), eq(inspectB), anyLong()))
+                    .thenReturn(ServiceUpgradeReply.newBuilder()
                             .setUpgradeId(upgradeId)
                             .setCommandId("recovery-cmd-mixed")
                             .setTargetPackageSha256(SHA256)
-                            .setResult(DsUpgradeResult.NODE_UNTOUCHED)
+                            .setResult(ServiceUpgradeResult.NODE_UNTOUCHED)
                             .build());
-            when(f.admission.nodeRequest(any(), eq(DsUpgradeOperation.INSPECT_NODE), eq(reservedTarget))).thenReturn(inspectB);
-            when(f.workers.executeDsUpgrade(eq("node-c"), eq(inspectB), anyLong())).thenReturn(DsUpgradeReply.newBuilder()
+            when(f.admission.nodeRequest(any(), eq(ServiceUpgradeOperation.INSPECT_NODE), eq(reservedTarget))).thenReturn(inspectB);
+            when(f.workers.executeServiceUpgrade(eq("node-c"), eq(inspectB), anyLong())).thenReturn(ServiceUpgradeReply.newBuilder()
                     .setUpgradeId(upgradeId)
                     .setCommandId("recovery-cmd-mixed")
                     .setTargetPackageSha256(SHA256)
-                    .setResult(DsUpgradeResult.NODE_PREPARED)
-                    .setNodeKind(DsNodeKind.ADDED)
+                    .setResult(ServiceUpgradeResult.NODE_PREPARED)
+                    .setNodeKind(ServiceNodeKind.ADDED)
                     .setTargetInstallReserved(true)
                     .setNodeStateJson("""
                             {"nodeKind":"ADDED","currentInstallDir":"","targetInstallDir":"ds-3.4.3","stableLink":"ds",
@@ -1217,7 +1217,7 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
                 assertThat(id.upgradeId()).isEqualTo(upgradeId);
                 assertThat(id.commandId()).isEqualTo("recovery-cmd-mixed");
             });
-            verify(f.workers, times(1)).executeDsUpgrade("node-b", inspectB, 30);
+            verify(f.workers, times(1)).executeServiceUpgrade("node-b", inspectB, 30);
         }
     }
 
@@ -1242,17 +1242,17 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
 
         adapter.verifyQuiescence(attempt, anchor, null);
 
-        ArgumentCaptor<DsUpgradeRequest> captor = ArgumentCaptor.forClass(DsUpgradeRequest.class);
-        verify(workers).executeDsUpgrade(eq("host-1"), captor.capture(), eq(60L));
-        DsUpgradeRequest req = captor.getValue();
-        assertThat(req.getOperation()).isEqualTo(DsUpgradeOperation.VERIFY_MIGRATION_QUIESCENCE);
+        ArgumentCaptor<ServiceUpgradeRequest> captor = ArgumentCaptor.forClass(ServiceUpgradeRequest.class);
+        verify(workers).executeServiceUpgrade(eq("host-1"), captor.capture(), eq(60L));
+        ServiceUpgradeRequest req = captor.getValue();
+        assertThat(req.getOperation()).isEqualTo(ServiceUpgradeOperation.VERIFY_MIGRATION_QUIESCENCE);
         assertThat(req.getCommandId()).isEqualTo("cmd-q");
         assertThat(req.hasSchemaMutationDispatched()).isTrue();
         assertThat(req.getSchemaMutationDispatched()).isTrue();
 
         attempt.setNodeStateJson("{\"host-1\":{\"_service\":{\"MIGRATE_SCHEMA\":\"REJECTED_UNTOUCHED\"}}}");
         adapter.verifyQuiescence(attempt, anchor, null);
-        verify(workers, times(2)).executeDsUpgrade(eq("host-1"), captor.capture(), eq(60L));
+        verify(workers, times(2)).executeServiceUpgrade(eq("host-1"), captor.capture(), eq(60L));
         assertThat(captor.getValue().hasSchemaMutationDispatched()).isTrue();
         assertThat(captor.getValue().getSchemaMutationDispatched()).isFalse();
     }
@@ -1523,10 +1523,10 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
                 verifyNoInteractions(f.workers);
                 ServiceRoleInfo target = rollbackRole("QuorumPeerMain", "fixture-node", 1);
                 when(f.admission.targetRoles(any())).thenReturn(List.of(target));
-                DsUpgradeReply goodReply = DsUpgradeReply.newBuilder().setResult(DsUpgradeResult.COMMAND_REVOKED_QUIESCENT)
+                ServiceUpgradeReply goodReply = ServiceUpgradeReply.newBuilder().setResult(ServiceUpgradeResult.COMMAND_REVOKED_QUIESCENT)
                         .setUpgradeId(upgradeId).setCommandId(commandId).setTargetPackageSha256(SHA256).build();
-                when(f.workers.executeDsUpgrade(eq("fixture-node"), any(), anyLong())).thenReturn(DsUpgradeReply.newBuilder()
-                        .setResult(DsUpgradeResult.COMMAND_REVOKED_QUIESCENT).setUpgradeId(upgradeId).setCommandId(commandId)
+                when(f.workers.executeServiceUpgrade(eq("fixture-node"), any(), anyLong())).thenReturn(ServiceUpgradeReply.newBuilder()
+                        .setResult(ServiceUpgradeResult.COMMAND_REVOKED_QUIESCENT).setUpgradeId(upgradeId).setCommandId(commandId)
                         .setTargetPackageSha256(SHA256).setUpgradeId("different-attempt").build(), goodReply, goodReply);
                 assertThatThrownBy(() -> f.recovery.closeFailedInstall(CLUSTER_ID, upgradeId, true, true, "cleaned", "admin"))
                         .hasMessageContaining("未核实全部固定主机");
@@ -1547,8 +1547,8 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
                     assertThat(f.store.findByUpgradeId(upgradeId).getOperationHistoryJson())
                             .contains("CONFIRM_FAILED_INSTALL_CLEANUP", "isolated install directory and external database cleaned");
                 }
-                verify(f.workers, times(3)).executeDsUpgrade(eq("fixture-node"), org.mockito.ArgumentMatchers.argThat(
-                        request -> request.getOperation() == DsUpgradeOperation.REVOKE_COMMAND), eq(30L));
+                verify(f.workers, times(3)).executeServiceUpgrade(eq("fixture-node"), org.mockito.ArgumentMatchers.argThat(
+                        request -> request.getOperation() == ServiceUpgradeOperation.REVOKE_COMMAND), eq(30L));
             }
         }
     }
@@ -1561,7 +1561,7 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
             prepareRevocableInstall(f, upgradeId, commandId, "DS");
             ServiceRoleInfo target = rollbackRole("MasterServer", "fixture-node", 1);
             when(f.admission.targetRoles(any())).thenReturn(List.of(target));
-            when(f.workers.executeDsUpgrade(eq("fixture-node"), any(), eq(30L))).thenReturn(revoked(upgradeId, commandId));
+            when(f.workers.executeServiceUpgrade(eq("fixture-node"), any(), eq(30L))).thenReturn(revoked(upgradeId, commandId));
 
             try (var statuses = statusResult(ExecResult.error("DS_ABSENT_STOP_VERIFIED"))) {
                 var closed = f.recovery.closeFailedInstall(CLUSTER_ID, upgradeId, true, true,
@@ -1580,7 +1580,7 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
                 String commandId = "cmd-weak";
                 prepareRevocableInstall(f, upgradeId, commandId, "DS");
                 when(f.admission.targetRoles(any())).thenReturn(List.of(rollbackRole("MasterServer", "fixture-node", 1)));
-                when(f.workers.executeDsUpgrade(eq("fixture-node"), any(), eq(30L)))
+                when(f.workers.executeServiceUpgrade(eq("fixture-node"), any(), eq(30L)))
                         .thenReturn(revoked(upgradeId, commandId));
                 try (var statuses = statusResult(ExecResult.error(proof))) {
                     assertThatThrownBy(() -> f.recovery.closeFailedInstall(CLUSTER_ID, upgradeId, true, true,
@@ -1623,7 +1623,7 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
             renameCommand(f, commandId, "DS");
             when(f.admission.sourceRoles(any())).thenReturn(List.of(rollbackRole("MasterServer", "fixture-node", 1)));
             when(f.admission.targetRoles(any())).thenReturn(List.of());
-            when(f.workers.executeDsUpgrade(eq("fixture-node"), any(), eq(30L))).thenReturn(revoked(upgradeId, commandId));
+            when(f.workers.executeServiceUpgrade(eq("fixture-node"), any(), eq(30L))).thenReturn(revoked(upgradeId, commandId));
             try (var statuses = statusResult(ExecResult.error("DS_ABSENT_STOP_VERIFIED"))) {
                 ServiceUpgradeReconcileResponse response = f.recovery.reconcileInterrupted(
                         CLUSTER_ID, upgradeId, commandId, true, "admin");
@@ -1647,7 +1647,7 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
                 String commandId = "cmd-" + phase.name();
                 pinRunningInstall(f, upgradeId, commandId, phase);
                 when(f.admission.targetRoles(any())).thenReturn(List.of(rollbackRole("QuorumPeerMain", "fixture-node", 1)));
-                when(f.workers.executeDsUpgrade(eq("fixture-node"), any(), eq(30L))).thenReturn(revoked(upgradeId, commandId));
+                when(f.workers.executeServiceUpgrade(eq("fixture-node"), any(), eq(30L))).thenReturn(revoked(upgradeId, commandId));
                 try (var statuses = statusResult(ExecResult.error(ServiceRoleStopHelper.STOP_VERIFIED))) {
                     var closed = f.recovery.closeFailedInstall(CLUSTER_ID, upgradeId, true, true,
                             "cleaned the interrupted install", "admin");
@@ -1679,7 +1679,7 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
             String commandId = "cmd-unknown-role";
             prepareRevocableInstall(f, upgradeId, commandId, "ZOOKEEPER");
             when(f.admission.targetRoles(any())).thenReturn(List.of(rollbackRole("QuorumPeerMain", "fixture-node", 1)));
-            when(f.workers.executeDsUpgrade(eq("fixture-node"), any(), eq(30L))).thenReturn(revoked(upgradeId, commandId));
+            when(f.workers.executeServiceUpgrade(eq("fixture-node"), any(), eq(30L))).thenReturn(revoked(upgradeId, commandId));
             when(f.roleInstanceMapper.selectCount(any())).thenAnswer(invocation -> {
                 Object argument = invocation.getArgument(0);
                 if (argument instanceof com.baomidou.mybatisplus.core.conditions.Wrapper<?> wrapper
@@ -1738,10 +1738,10 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
             String stateJson = "{\"nodeKind\":\"EXISTING\",\"currentInstallDir\":\"ds-3.4.1\","
                     + "\"targetInstallDir\":\"ds-3.4.3\",\"stableLink\":\"ds\",\"targetWasAbsent\":true,"
                     + "\"sourceExisted\":true,\"stableLinkExisted\":true,\"originalLinkTarget\":\"/opt/ds-3.4.1\"}";
-            DsUpgradeReply reply = DsUpgradeReply.newBuilder()
+            ServiceUpgradeReply reply = ServiceUpgradeReply.newBuilder()
                     .setUpgradeId("upg-orig")
-                    .setResult(DsUpgradeResult.NODE_PREPARED)
-                    .setNodeKind(DsNodeKind.EXISTING)
+                    .setResult(ServiceUpgradeResult.NODE_PREPARED)
+                    .setNodeKind(ServiceNodeKind.EXISTING)
                     .setTargetPackageSha256(SHA256)
                     .setNodeStateJson(stateJson)
                     .build();
@@ -1757,7 +1757,7 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
             assertThat(nodeStates).containsKey("node-1");
             assertThat(persisted.getNodeStateJson()).contains("nodeOriginalState").contains("/opt/ds-3.4.1");
 
-            DsUpgradeReply driftingReply = reply.toBuilder()
+            ServiceUpgradeReply driftingReply = reply.toBuilder()
                     .setNodeStateJson(stateJson.replace("/opt/ds-3.4.1", "/opt/other"))
                     .build();
             assertThatThrownBy(() -> f.store.withExecutionLock(INSTANCE_ID, () -> {
@@ -1819,9 +1819,10 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
             assertThat(succeeded.getPhase()).isEqualTo("SUCCEEDED");
             assertThat(succeeded.getActiveServiceInstanceId()).isNull();
             assertThat(succeeded.getAcceptedBy()).isEqualTo("accepter-1");
+            assertThat(succeeded.getLastOperation()).isEqualTo("MANUAL_ACCEPTANCE");
             assertThat(f.instanceMapper.selectById(INSTANCE_ID).getFrameServiceId()).isEqualTo(TARGET_FRAME_ID);
 
-            // SP-16: merged version-2 config persisted cleanly with custom preserved + override.
+            // Merged version-2 config persisted cleanly with custom preserved + override.
             List<ClusterServiceRoleGroupConfig> configs = f.roleGroupConfigMapper.selectList(null);
             assertThat(configs).hasSize(2);
             ClusterServiceRoleGroupConfig newest = configs.stream()
@@ -1911,16 +1912,16 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
             if (rejectSource.get()) {
                 throw new BusinessException("源库身份读回失败");
             }
-            return DsUpgradeReply.newBuilder()
+            return ServiceUpgradeReply.newBuilder()
                     .setUpgradeId(upgradeId)
-                    .setResult(DsUpgradeResult.SCHEMA_VERSION_READ)
+                    .setResult(ServiceUpgradeResult.SCHEMA_VERSION_READ)
                     .setSchemaFingerprint("fp-17")
                     .setSchemaVersion("3.4.1")
                     .build();
         });
-        when(adapter.verifyQuiescence(any(), any(), any())).thenReturn(DsUpgradeReply.newBuilder()
+        when(adapter.verifyQuiescence(any(), any(), any())).thenReturn(ServiceUpgradeReply.newBuilder()
                 .setUpgradeId(upgradeId)
-                .setResult(DsUpgradeResult.MIGRATION_QUIESCENT)
+                .setResult(ServiceUpgradeResult.MIGRATION_QUIESCENT)
                 .setSchemaFingerprint("fp-17")
                 .setTargetPackageSha256(SHA256)
                 .build());
@@ -1985,20 +1986,20 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
             List<ServiceRoleInfo> roles = List.of(rollbackRole("Collector", "node-1", 1), rollbackRole("Collector", "node-2", 2));
             when(f.admission.sourceRoles(any())).thenReturn(roles);
             when(f.admission.targetRoles(any())).thenReturn(roles);
-            when(f.admission.nodeRequest(any(), eq(DsUpgradeOperation.RESTORE_NODE), any())).thenReturn(
-                    DsUpgradeRequest.newBuilder().setOperation(DsUpgradeOperation.RESTORE_NODE).setUpgradeId(upgradeId).build());
+            when(f.admission.nodeRequest(any(), eq(ServiceUpgradeOperation.RESTORE_NODE), any())).thenReturn(
+                    ServiceUpgradeRequest.newBuilder().setOperation(ServiceUpgradeOperation.RESTORE_NODE).setUpgradeId(upgradeId).build());
             AtomicBoolean secondHostUnavailable = new AtomicBoolean(true);
-            when(f.workers.executeDsUpgrade(any(), any(), anyLong())).thenAnswer(inv -> {
-                DsUpgradeRequest request = inv.getArgument(1);
+            when(f.workers.executeServiceUpgrade(any(), any(), anyLong())).thenAnswer(inv -> {
+                ServiceUpgradeRequest request = inv.getArgument(1);
                 if (isRecoveryControl(request)) {
                     return recoveryProtocolReply(request);
                 }
                 if ("node-2".equals(inv.getArgument(0)) && secondHostUnavailable.get()) {
                     throw io.grpc.Status.UNAVAILABLE.asRuntimeException();
                 }
-                return DsUpgradeReply.newBuilder().setUpgradeId(upgradeId).setTargetPackageSha256(SHA256)
-                        .setNodeKind(DsNodeKind.EXISTING).setNodeStateJson(UpgradeJson.toJson(original))
-                        .setResult(DsUpgradeResult.NODE_RESTORED).build();
+                return ServiceUpgradeReply.newBuilder().setUpgradeId(upgradeId).setTargetPackageSha256(SHA256)
+                        .setNodeKind(ServiceNodeKind.EXISTING).setNodeStateJson(UpgradeJson.toJson(original))
+                        .setResult(ServiceUpgradeResult.NODE_RESTORED).build();
             });
             assertThatThrownBy(() -> f.recovery.confirmBackupRestored(CLUSTER_ID, upgradeId, true, "backup-17", "operator"))
                     .hasMessageContaining("RPC 结果不确定");
@@ -2008,8 +2009,8 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
             secondHostUnavailable.set(false);
             assertThat(f.recovery.confirmBackupRestored(CLUSTER_ID, upgradeId, true, "backup-17", "operator").getPhase())
                     .isEqualTo("ROLLED_BACK");
-            verify(f.workers, times(1)).executeDsUpgrade(eq("node-1"), org.mockito.ArgumentMatchers.argThat(r -> r.getOperation() == DsUpgradeOperation.RESTORE_NODE), eq(60L));
-            verify(f.workers, times(2)).executeDsUpgrade(eq("node-2"), org.mockito.ArgumentMatchers.argThat(r -> r.getOperation() == DsUpgradeOperation.RESTORE_NODE), eq(60L));
+            verify(f.workers, times(1)).executeServiceUpgrade(eq("node-1"), org.mockito.ArgumentMatchers.argThat(r -> r.getOperation() == ServiceUpgradeOperation.RESTORE_NODE), eq(60L));
+            verify(f.workers, times(2)).executeServiceUpgrade(eq("node-2"), org.mockito.ArgumentMatchers.argThat(r -> r.getOperation() == ServiceUpgradeOperation.RESTORE_NODE), eq(60L));
             assertThat(starts.constructed()).isEmpty();
         }
     }
@@ -2040,7 +2041,7 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
             assertThat(f.recovery.confirmBackupRestored(CLUSTER_ID, upgradeId, true, "backup-17", "operator").getPhase())
                     .isEqualTo("ROLLED_BACK");
             assertThat(starts.constructed()).hasSize(1);
-            verify(f.workers, atLeastOnce()).executeDsUpgrade(any(), org.mockito.ArgumentMatchers.argThat(r -> r.getOperation() == DsUpgradeOperation.CLOSE_RECOVERY), eq(30L));
+            verify(f.workers, atLeastOnce()).executeServiceUpgrade(any(), org.mockito.ArgumentMatchers.argThat(r -> r.getOperation() == ServiceUpgradeOperation.CLOSE_RECOVERY), eq(30L));
             configs.verifyNoInteractions();
         }
     }
@@ -2091,7 +2092,7 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
             assertThat(f.store.findByUpgradeId(upgradeId).getLockVersion()).isEqualTo(lockVersion);
             if (phase == ServiceUpgradePhase.ROLLBACK_STARTING_OLD) {
                 configs.verifyNoInteractions();
-                verify(f.workers, atLeastOnce()).executeDsUpgrade(any(), org.mockito.ArgumentMatchers.argThat(r -> r.getOperation() == DsUpgradeOperation.CLOSE_RECOVERY), eq(30L));
+                verify(f.workers, atLeastOnce()).executeServiceUpgrade(any(), org.mockito.ArgumentMatchers.argThat(r -> r.getOperation() == ServiceUpgradeOperation.CLOSE_RECOVERY), eq(30L));
             } else {
                 configs.verify(() -> ServiceConfigUtils.generateClusterVariable(any(), any(), any(), any()), atLeastOnce());
             }
@@ -2124,13 +2125,13 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
             ServiceRoleInfo target = rollbackRole("Collector", "node-1", 1);
             when(f.admission.sourceRoles(any())).thenReturn(List.of(source));
             when(f.admission.targetRoles(any())).thenReturn(List.of(target));
-            DsUpgradeRequest restore = DsUpgradeRequest.newBuilder()
-                    .setOperation(DsUpgradeOperation.RESTORE_NODE)
+            ServiceUpgradeRequest restore = ServiceUpgradeRequest.newBuilder()
+                    .setOperation(ServiceUpgradeOperation.RESTORE_NODE)
                     .setUpgradeId(upgradeId).setCommandId(attempt.getRecoveryCommandId()).setTargetPackageSha256(SHA256).build();
-            when(f.admission.nodeRequest(any(), eq(DsUpgradeOperation.RESTORE_NODE), eq(target))).thenReturn(restore);
-            when(f.workers.executeDsUpgrade("node-1", restore, 60)).thenReturn(DsUpgradeReply.newBuilder()
-                    .setUpgradeId(upgradeId).setTargetPackageSha256(SHA256).setNodeKind(DsNodeKind.EXISTING)
-                    .setResult(DsUpgradeResult.NODE_RESTORED).setNodeStateJson(originalState).build());
+            when(f.admission.nodeRequest(any(), eq(ServiceUpgradeOperation.RESTORE_NODE), eq(target))).thenReturn(restore);
+            when(f.workers.executeServiceUpgrade("node-1", restore, 60)).thenReturn(ServiceUpgradeReply.newBuilder()
+                    .setUpgradeId(upgradeId).setTargetPackageSha256(SHA256).setNodeKind(ServiceNodeKind.EXISTING)
+                    .setResult(ServiceUpgradeResult.NODE_RESTORED).setNodeStateJson(originalState).build());
 
             var rolled = f.recovery.rollbackStateless(CLUSTER_ID, upgradeId, true, "operator");
             assertThat(rolled.getPhase()).isEqualTo("ROLLED_BACK");
@@ -2144,10 +2145,10 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
             assertThat(f.store.findByUpgradeId(upgradeId).getLockVersion()).isEqualTo(lockVersion);
             lifecycle.verifyNoInteractions();
             if (phase == ServiceUpgradePhase.ROLLBACK_RESTORING_NODES) {
-                verify(f.workers).executeDsUpgrade("node-1", restore, 60);
+                verify(f.workers).executeServiceUpgrade("node-1", restore, 60);
                 configs.verify(() -> ServiceConfigUtils.generateClusterVariable(any(), any(), any(), any()), atLeastOnce());
             } else {
-                verify(f.workers, atLeastOnce()).executeDsUpgrade(any(), org.mockito.ArgumentMatchers.argThat(r -> r.getOperation() == DsUpgradeOperation.CLOSE_RECOVERY), eq(30L));
+                verify(f.workers, atLeastOnce()).executeServiceUpgrade(any(), org.mockito.ArgumentMatchers.argThat(r -> r.getOperation() == ServiceUpgradeOperation.CLOSE_RECOVERY), eq(30L));
                 configs.verifyNoInteractions();
             }
             commands.verify(() -> ServiceCommandUtils.updateServiceRoleState(any(), any(), any(), any(), any()),
@@ -2167,20 +2168,20 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
             attempt.setOperationHistoryJson(UpgradeJson.toJson(history));
         }
         f.insertCommand(attempt.getCommandId(), CommandType.UPGRADE_SERVICE, CommandState.FAILED);
-        when(f.workers.executeDsUpgrade(any(), org.mockito.ArgumentMatchers.argThat(ServiceUpgradeRecoveryAndConcurrencyTest::isRecoveryControl), anyLong()))
+        when(f.workers.executeServiceUpgrade(any(), org.mockito.ArgumentMatchers.argThat(ServiceUpgradeRecoveryAndConcurrencyTest::isRecoveryControl), anyLong()))
                 .thenAnswer(inv -> recoveryProtocolReply(inv.getArgument(1)));
     }
 
-    private static boolean isRecoveryControl(DsUpgradeRequest request) {
-        return request != null && List.of(DsUpgradeOperation.REVOKE_COMMAND, DsUpgradeOperation.OPEN_RECOVERY,
-                DsUpgradeOperation.ADVANCE_RECOVERY, DsUpgradeOperation.CLOSE_RECOVERY).contains(request.getOperation());
+    private static boolean isRecoveryControl(ServiceUpgradeRequest request) {
+        return request != null && List.of(ServiceUpgradeOperation.REVOKE_COMMAND, ServiceUpgradeOperation.OPEN_RECOVERY,
+                ServiceUpgradeOperation.ADVANCE_RECOVERY, ServiceUpgradeOperation.CLOSE_RECOVERY).contains(request.getOperation());
     }
 
-    private static DsUpgradeReply recoveryProtocolReply(DsUpgradeRequest request) {
+    private static ServiceUpgradeReply recoveryProtocolReply(ServiceUpgradeRequest request) {
         return recoveryReply(request, switch (request.getOperation()) {
-            case REVOKE_COMMAND -> DsUpgradeResult.COMMAND_REVOKED_QUIESCENT;
-            case CLOSE_RECOVERY -> DsUpgradeResult.RECOVERY_CLOSED;
-            default -> DsUpgradeResult.RECOVERY_FENCE_READY;
+            case REVOKE_COMMAND -> ServiceUpgradeResult.COMMAND_REVOKED_QUIESCENT;
+            case CLOSE_RECOVERY -> ServiceUpgradeResult.RECOVERY_CLOSED;
+            default -> ServiceUpgradeResult.RECOVERY_FENCE_READY;
         });
     }
 
@@ -2257,8 +2258,8 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
         }
     }
 
-    private static DsUpgradeReply revoked(String upgradeId, String commandId) {
-        return DsUpgradeReply.newBuilder().setResult(DsUpgradeResult.COMMAND_REVOKED_QUIESCENT)
+    private static ServiceUpgradeReply revoked(String upgradeId, String commandId) {
+        return ServiceUpgradeReply.newBuilder().setResult(ServiceUpgradeResult.COMMAND_REVOKED_QUIESCENT)
                 .setUpgradeId(upgradeId).setCommandId(commandId).setTargetPackageSha256(SHA256).build();
     }
 
@@ -2308,15 +2309,15 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
     private static void stubUntouchedRestore(Fixture f, String upgradeId, List<ServiceRoleInfo> sources) {
         when(f.admission.sourceRoles(any())).thenReturn(sources);
         when(f.admission.targetRoles(any())).thenReturn(List.of());
-        when(f.admission.nodeRequest(any(), any(), any())).thenAnswer(inv -> DsUpgradeRequest.newBuilder()
+        when(f.admission.nodeRequest(any(), any(), any())).thenAnswer(inv -> ServiceUpgradeRequest.newBuilder()
                 .setOperation(inv.getArgument(1))
                 .setUpgradeId(upgradeId)
                 .setTargetPackageSha256(SHA256)
                 .build());
-        when(f.workers.executeDsUpgrade(any(), any(), anyLong())).thenAnswer(inv -> {
-            DsUpgradeRequest request = inv.getArgument(1);
+        when(f.workers.executeServiceUpgrade(any(), any(), anyLong())).thenAnswer(inv -> {
+            ServiceUpgradeRequest request = inv.getArgument(1);
             return isRecoveryControl(request) ? recoveryProtocolReply(request)
-                    : recoveryReply(request, DsUpgradeResult.NODE_UNTOUCHED);
+                    : recoveryReply(request, ServiceUpgradeResult.NODE_UNTOUCHED);
         });
     }
 

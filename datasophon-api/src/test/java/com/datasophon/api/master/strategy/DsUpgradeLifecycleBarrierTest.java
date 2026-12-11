@@ -59,11 +59,11 @@ import com.datasophon.common.model.ServiceNode;
 import com.datasophon.common.model.ServiceRoleInfo;
 import com.datasophon.common.utils.ExecResult;
 import com.datasophon.dao.entity.ServiceUpgradeAttemptEntity;
-import com.datasophon.grpc.api.DsNodeKind;
-import com.datasophon.grpc.api.DsUpgradeOperation;
-import com.datasophon.grpc.api.DsUpgradeReply;
-import com.datasophon.grpc.api.DsUpgradeRequest;
-import com.datasophon.grpc.api.DsUpgradeResult;
+import com.datasophon.grpc.api.ServiceNodeKind;
+import com.datasophon.grpc.api.ServiceUpgradeOperation;
+import com.datasophon.grpc.api.ServiceUpgradeReply;
+import com.datasophon.grpc.api.ServiceUpgradeRequest;
+import com.datasophon.grpc.api.ServiceUpgradeResult;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -182,22 +182,22 @@ class DsUpgradeLifecycleBarrierTest {
         }
 
         ArgumentCaptor<String> hostCaptor = ArgumentCaptor.forClass(String.class);
-        ArgumentCaptor<DsUpgradeRequest> requestCaptor = ArgumentCaptor.forClass(DsUpgradeRequest.class);
-        verify(fixture.workerCalls, times(7)).executeDsUpgrade(hostCaptor.capture(), requestCaptor.capture(), anyLong());
+        ArgumentCaptor<ServiceUpgradeRequest> requestCaptor = ArgumentCaptor.forClass(ServiceUpgradeRequest.class);
+        verify(fixture.workerCalls, times(7)).executeServiceUpgrade(hostCaptor.capture(), requestCaptor.capture(), anyLong());
         List<String> calledHosts = hostCaptor.getAllValues();
-        List<DsUpgradeRequest> requests = requestCaptor.getAllValues();
-        assertThat(requests).extracting(DsUpgradeRequest::getOperation).containsExactly(
-                DsUpgradeOperation.MIGRATE_SCHEMA,
-                DsUpgradeOperation.PREPARE_NODE,
-                DsUpgradeOperation.PREPARE_NODE,
-                DsUpgradeOperation.PREPARE_NODE,
-                DsUpgradeOperation.VERIFY_SCHEMA,
-                DsUpgradeOperation.VERIFY_SCHEMA,
-                DsUpgradeOperation.VERIFY_SCHEMA);
+        List<ServiceUpgradeRequest> requests = requestCaptor.getAllValues();
+        assertThat(requests).extracting(ServiceUpgradeRequest::getOperation).containsExactly(
+                ServiceUpgradeOperation.MIGRATE_SCHEMA,
+                ServiceUpgradeOperation.PREPARE_NODE,
+                ServiceUpgradeOperation.PREPARE_NODE,
+                ServiceUpgradeOperation.PREPARE_NODE,
+                ServiceUpgradeOperation.VERIFY_SCHEMA,
+                ServiceUpgradeOperation.VERIFY_SCHEMA,
+                ServiceUpgradeOperation.VERIFY_SCHEMA);
         assertThat(calledHosts).containsExactly(OLD_MASTER, NEW_WORKER, OLD_MASTER, OLD_WORKER,
                 NEW_WORKER, OLD_MASTER, OLD_WORKER);
 
-        DsUpgradeRequest migration = requests.getFirst();
+        ServiceUpgradeRequest migration = requests.getFirst();
         assertThat(migration.getUpgradeId()).isEqualTo(UPGRADE_ID);
         assertThat(migration.getTargetVersion()).isEqualTo(TARGET_VERSION);
         assertThat(migration.getTargetPackageSha256()).isEqualTo(PACKAGE_SHA);
@@ -206,36 +206,36 @@ class DsUpgradeLifecycleBarrierTest {
         assertThat(migration.getSourceSchemaVersion()).isEqualTo(SOURCE_SCHEMA_VERSION);
         assertThat(migration.getCurrentInstallDir()).isEqualTo(SOURCE_INSTALL_DIR);
 
-        assertNodeRequest(requests.get(1), NEW_WORKER, DsNodeKind.ADDED);
-        assertNodeRequest(requests.get(2), OLD_MASTER, DsNodeKind.EXISTING);
-        assertNodeRequest(requests.get(3), OLD_WORKER, DsNodeKind.EXISTING);
+        assertNodeRequest(requests.get(1), NEW_WORKER, ServiceNodeKind.ADDED);
+        assertNodeRequest(requests.get(2), OLD_MASTER, ServiceNodeKind.EXISTING);
+        assertNodeRequest(requests.get(3), OLD_WORKER, ServiceNodeKind.EXISTING);
         for (int index = 4; index < requests.size(); index++) {
-            DsUpgradeRequest request = requests.get(index);
+            ServiceUpgradeRequest request = requests.get(index);
             assertThat(request.getTargetVersion()).isEqualTo(TARGET_VERSION);
             assertThat(request.getTargetPackageSha256()).isEqualTo(PACKAGE_SHA);
             assertThat(request.getExpectedSchemaFingerprint()).isEqualTo(SCHEMA_FINGERPRINT);
         }
-        DsUpgradeReply migrated = fixture.replyByOperationAndHost
-                .get(key(DsUpgradeOperation.MIGRATE_SCHEMA, OLD_MASTER));
-        assertThat(migrated.getResult()).isEqualTo(DsUpgradeResult.SCHEMA_MIGRATED);
+        ServiceUpgradeReply migrated = fixture.replyByOperationAndHost
+                .get(key(ServiceUpgradeOperation.MIGRATE_SCHEMA, OLD_MASTER));
+        assertThat(migrated.getResult()).isEqualTo(ServiceUpgradeResult.SCHEMA_MIGRATED);
         assertThat(migrated.getUpgradeId()).isEqualTo(UPGRADE_ID);
         assertThat(migrated.getSchemaVersion()).isEqualTo(TARGET_VERSION);
         assertThat(migrated.getSchemaFingerprint()).isEqualTo(SCHEMA_FINGERPRINT);
         assertThat(migrated.getTargetPackageSha256()).isEqualTo(PACKAGE_SHA);
         for (String hostname : List.of(NEW_WORKER, OLD_MASTER, OLD_WORKER)) {
-            DsUpgradeReply prepared = fixture.replyByOperationAndHost
-                    .get(key(DsUpgradeOperation.PREPARE_NODE, hostname));
-            assertThat(prepared.getResult()).isEqualTo(DsUpgradeResult.NODE_PREPARED);
+            ServiceUpgradeReply prepared = fixture.replyByOperationAndHost
+                    .get(key(ServiceUpgradeOperation.PREPARE_NODE, hostname));
+            assertThat(prepared.getResult()).isEqualTo(ServiceUpgradeResult.NODE_PREPARED);
             assertThat(prepared.getUpgradeId()).isEqualTo(UPGRADE_ID);
             assertThat(prepared.getTargetPackageSha256()).isEqualTo(PACKAGE_SHA);
             assertThat(prepared.getNodeKind()).isEqualTo(hostname.equals(NEW_WORKER)
-                    ? DsNodeKind.ADDED
-                    : DsNodeKind.EXISTING);
+                    ? ServiceNodeKind.ADDED
+                    : ServiceNodeKind.EXISTING);
         }
         for (String hostname : List.of(NEW_WORKER, OLD_MASTER, OLD_WORKER)) {
-            DsUpgradeReply verified = fixture.replyByOperationAndHost
-                    .get(key(DsUpgradeOperation.VERIFY_SCHEMA, hostname));
-            assertThat(verified.getResult()).isEqualTo(DsUpgradeResult.SCHEMA_VERIFIED);
+            ServiceUpgradeReply verified = fixture.replyByOperationAndHost
+                    .get(key(ServiceUpgradeOperation.VERIFY_SCHEMA, hostname));
+            assertThat(verified.getResult()).isEqualTo(ServiceUpgradeResult.SCHEMA_VERIFIED);
             assertThat(verified.getUpgradeId()).isEqualTo(UPGRADE_ID);
             assertThat(verified.getSchemaVersion()).isEqualTo(TARGET_VERSION);
             assertThat(verified.getSchemaFingerprint()).isEqualTo(SCHEMA_FINGERPRINT);
@@ -245,12 +245,12 @@ class DsUpgradeLifecycleBarrierTest {
         verify(fixture.upgrades).finish(UPGRADE_ID, ServiceUpgradePhase.STARTING_TARGET,
                 ServiceUpgradePhase.AWAITING_ACCEPTANCE, "START_TARGET", "AWAITING_ACCEPTANCE");
         verify(fixture.upgrades, never()).nodeRequest(eq(fixture.attempt),
-                eq(DsUpgradeOperation.INITIALIZE_SCHEMA), any(ServiceRoleInfo.class));
-        verify(fixture.workerCalls, never()).executeDsUpgrade(anyString(),
-                argThat((DsUpgradeRequest request) -> request.getOperation() == DsUpgradeOperation.INITIALIZE_SCHEMA),
+                eq(ServiceUpgradeOperation.INITIALIZE_SCHEMA), any(ServiceRoleInfo.class));
+        verify(fixture.workerCalls, never()).executeServiceUpgrade(anyString(),
+                argThat((ServiceUpgradeRequest request) -> request.getOperation() == ServiceUpgradeOperation.INITIALIZE_SCHEMA),
                 anyLong());
         verify(fixture.upgrades, times(3)).nodeReceiptMatches(eq(fixture.attempt), anyString(),
-                eq(DsUpgradeOperation.PREPARE_NODE), any(DsUpgradeReply.class));
+                eq(ServiceUpgradeOperation.PREPARE_NODE), any(ServiceUpgradeReply.class));
         verify(fixture.upgrades).updateObservedSchema(UPGRADE_ID, TARGET_VERSION, SCHEMA_FINGERPRINT);
         verify(fixture.upgrades).recordTargetRoleMetadataCreated(fixture.attempt, fixture.addedWorker);
     }
@@ -294,26 +294,26 @@ class DsUpgradeLifecycleBarrierTest {
                 .isLessThan(fixture.trace.indexOf("PREPARE_NODE:" + NEW_WORKER));
 
         ArgumentCaptor<String> hostCaptor = ArgumentCaptor.forClass(String.class);
-        ArgumentCaptor<DsUpgradeRequest> requestCaptor = ArgumentCaptor.forClass(DsUpgradeRequest.class);
-        verify(fixture.workerCalls, times(2)).executeDsUpgrade(hostCaptor.capture(), requestCaptor.capture(), anyLong());
+        ArgumentCaptor<ServiceUpgradeRequest> requestCaptor = ArgumentCaptor.forClass(ServiceUpgradeRequest.class);
+        verify(fixture.workerCalls, times(2)).executeServiceUpgrade(hostCaptor.capture(), requestCaptor.capture(), anyLong());
         assertThat(hostCaptor.getAllValues()).containsExactly(OLD_MASTER, NEW_WORKER);
-        assertThat(requestCaptor.getAllValues()).extracting(DsUpgradeRequest::getOperation)
-                .containsExactly(DsUpgradeOperation.MIGRATE_SCHEMA, DsUpgradeOperation.PREPARE_NODE);
-        DsUpgradeReply badPrepare = fixture.replyByOperationAndHost
-                .get(key(DsUpgradeOperation.PREPARE_NODE, NEW_WORKER));
-        assertThat(badPrepare.getResult()).isEqualTo(DsUpgradeResult.NODE_PREPARED);
+        assertThat(requestCaptor.getAllValues()).extracting(ServiceUpgradeRequest::getOperation)
+                .containsExactly(ServiceUpgradeOperation.MIGRATE_SCHEMA, ServiceUpgradeOperation.PREPARE_NODE);
+        ServiceUpgradeReply badPrepare = fixture.replyByOperationAndHost
+                .get(key(ServiceUpgradeOperation.PREPARE_NODE, NEW_WORKER));
+        assertThat(badPrepare.getResult()).isEqualTo(ServiceUpgradeResult.NODE_PREPARED);
         assertThat(badPrepare.getUpgradeId()).isEqualTo(UPGRADE_ID);
-        assertThat(badPrepare.getNodeKind()).isEqualTo(DsNodeKind.ADDED);
+        assertThat(badPrepare.getNodeKind()).isEqualTo(ServiceNodeKind.ADDED);
         assertThat(badPrepare.getTargetPackageSha256()).isEqualTo(WRONG_PACKAGE_SHA);
         assertThat(requestCaptor.getAllValues().get(1).getTargetPackageSha256()).isEqualTo(PACKAGE_SHA);
 
         verify(fixture.upgrades).stopWithFailure(UPGRADE_ID, true, "PREPARE_NODE", "INDETERMINATE");
         verify(fixture.upgrades, never()).nodeReceiptMatches(eq(fixture.attempt), anyString(),
-                eq(DsUpgradeOperation.PREPARE_NODE), any(DsUpgradeReply.class));
+                eq(ServiceUpgradeOperation.PREPARE_NODE), any(ServiceUpgradeReply.class));
         verify(fixture.upgrades, never()).nodeRequest(eq(fixture.attempt),
-                eq(DsUpgradeOperation.VERIFY_SCHEMA), any(ServiceRoleInfo.class));
+                eq(ServiceUpgradeOperation.VERIFY_SCHEMA), any(ServiceRoleInfo.class));
         verify(fixture.upgrades, never()).nodeRequest(eq(fixture.attempt),
-                eq(DsUpgradeOperation.INITIALIZE_SCHEMA), any(ServiceRoleInfo.class));
+                eq(ServiceUpgradeOperation.INITIALIZE_SCHEMA), any(ServiceRoleInfo.class));
         // 仅停旧角色前的配置预检（3 个目标角色各一次）；未进入安装阶段
         verify(fixture.roleExecutor, times(3)).prepareRoleInfoWithoutConfig(any(ServiceRoleInfo.class));
         verify(fixture.upgrades, never()).finish(eq(UPGRADE_ID), eq(ServiceUpgradePhase.STARTING_TARGET),
@@ -333,8 +333,8 @@ class DsUpgradeLifecycleBarrierTest {
         org.mockito.Mockito.verifyNoInteractions(fixture.workerCalls);
     }
 
-    private static void assertNodeRequest(DsUpgradeRequest request, String hostname, DsNodeKind kind) {
-        assertThat(request.getOperation()).isEqualTo(DsUpgradeOperation.PREPARE_NODE);
+    private static void assertNodeRequest(ServiceUpgradeRequest request, String hostname, ServiceNodeKind kind) {
+        assertThat(request.getOperation()).isEqualTo(ServiceUpgradeOperation.PREPARE_NODE);
         assertThat(request.getUpgradeId()).isEqualTo(UPGRADE_ID);
         assertThat(request.getTargetVersion()).isEqualTo(TARGET_VERSION);
         assertThat(request.getTargetPackageSha256()).isEqualTo(PACKAGE_SHA);
@@ -342,7 +342,7 @@ class DsUpgradeLifecycleBarrierTest {
         assertThat(request.getNodeKind()).isEqualTo(kind);
         assertThat(request.getTargetInstallDir()).isEqualTo(TARGET_INSTALL_DIR);
         assertThat(request.getStableLink()).isEqualTo(STABLE_LINK);
-        if (kind == DsNodeKind.EXISTING) {
+        if (kind == ServiceNodeKind.EXISTING) {
             assertThat(request.getCurrentInstallDir()).isEqualTo(SOURCE_INSTALL_DIR);
         } else {
             assertThat(request.getCurrentInstallDir()).isEmpty();
@@ -380,7 +380,7 @@ class DsUpgradeLifecycleBarrierTest {
         return -1;
     }
 
-    private static String key(DsUpgradeOperation operation, String hostname) {
+    private static String key(ServiceUpgradeOperation operation, String hostname) {
         return operation.name() + ":" + hostname;
     }
 
@@ -456,9 +456,9 @@ class DsUpgradeLifecycleBarrierTest {
         return node;
     }
 
-    private static DsUpgradeRequest request(ServiceUpgradeAttemptEntity attempt, DsUpgradeOperation operation,
-                                            ServiceRoleInfo role) {
-        DsUpgradeRequest.Builder request = DsUpgradeRequest.newBuilder()
+    private static ServiceUpgradeRequest request(ServiceUpgradeAttemptEntity attempt, ServiceUpgradeOperation operation,
+                                                 ServiceRoleInfo role) {
+        ServiceUpgradeRequest.Builder request = ServiceUpgradeRequest.newBuilder()
                 .setOperation(operation)
                 .setUpgradeId(attempt.getUpgradeId())
                 .setClusterId(attempt.getClusterId())
@@ -469,39 +469,39 @@ class DsUpgradeLifecycleBarrierTest {
                 .setTargetPackageSha256(PACKAGE_SHA)
                 .setExpectedSchemaFingerprint(SCHEMA_FINGERPRINT)
                 .setMinimumSourceVersion("3.4.0");
-        if (operation == DsUpgradeOperation.MIGRATE_SCHEMA) {
+        if (operation == ServiceUpgradeOperation.MIGRATE_SCHEMA) {
             request.setCurrentInstallDir(SOURCE_INSTALL_DIR)
                     .setSourceProgramVersion(SOURCE_VERSION)
                     .setSourceSchemaVersion(SOURCE_SCHEMA_VERSION);
-        } else if (operation == DsUpgradeOperation.PREPARE_NODE) {
+        } else if (operation == ServiceUpgradeOperation.PREPARE_NODE) {
             request.setStableLink(STABLE_LINK)
                     .setSourceProgramVersion(SOURCE_VERSION);
             if (NEW_WORKER.equals(role.getHostname())) {
-                request.setNodeKind(DsNodeKind.ADDED);
+                request.setNodeKind(ServiceNodeKind.ADDED);
             } else {
-                request.setNodeKind(DsNodeKind.EXISTING)
+                request.setNodeKind(ServiceNodeKind.EXISTING)
                         .setCurrentInstallDir(SOURCE_INSTALL_DIR);
             }
         }
         return request.build();
     }
 
-    private static DsUpgradeReply reply(DsUpgradeRequest request, boolean wrongPrepareSha) {
-        DsUpgradeReply.Builder reply = DsUpgradeReply.newBuilder()
+    private static ServiceUpgradeReply reply(ServiceUpgradeRequest request, boolean wrongPrepareSha) {
+        ServiceUpgradeReply.Builder reply = ServiceUpgradeReply.newBuilder()
                 .setUpgradeId(request.getUpgradeId())
                 .setTargetPackageSha256(PACKAGE_SHA);
         switch (request.getOperation()) {
-            case MIGRATE_SCHEMA -> reply.setResult(DsUpgradeResult.SCHEMA_MIGRATED)
+            case MIGRATE_SCHEMA -> reply.setResult(ServiceUpgradeResult.SCHEMA_MIGRATED)
                     .setSchemaVersion(TARGET_VERSION)
                     .setSchemaFingerprint(SCHEMA_FINGERPRINT);
-            case VERIFY_SCHEMA -> reply.setResult(DsUpgradeResult.SCHEMA_VERIFIED)
+            case VERIFY_SCHEMA -> reply.setResult(ServiceUpgradeResult.SCHEMA_VERIFIED)
                     .setSchemaVersion(TARGET_VERSION)
                     .setSchemaFingerprint(SCHEMA_FINGERPRINT);
             case PREPARE_NODE -> {
-                reply.setResult(DsUpgradeResult.NODE_PREPARED)
+                reply.setResult(ServiceUpgradeResult.NODE_PREPARED)
                         .setNodeKind(request.getNodeKind())
                         .setNodeStateJson(nodeStateJson(request));
-                if (wrongPrepareSha && request.getNodeKind() == DsNodeKind.ADDED) {
+                if (wrongPrepareSha && request.getNodeKind() == ServiceNodeKind.ADDED) {
                     reply.setTargetPackageSha256(WRONG_PACKAGE_SHA);
                 }
             }
@@ -510,8 +510,8 @@ class DsUpgradeLifecycleBarrierTest {
         return reply.build();
     }
 
-    private static String nodeStateJson(DsUpgradeRequest request) {
-        boolean existing = request.getNodeKind() == DsNodeKind.EXISTING;
+    private static String nodeStateJson(ServiceUpgradeRequest request) {
+        boolean existing = request.getNodeKind() == ServiceNodeKind.EXISTING;
         String currentInstallDir = request.getCurrentInstallDir();
         String originalLinkTarget = existing ? "/opt/" + SOURCE_INSTALL_DIR : "";
         return "{\"nodeKind\":\"" + request.getNodeKind().name() + "\","
@@ -614,7 +614,7 @@ class DsUpgradeLifecycleBarrierTest {
         private final StatefulFullStopUpgradeStrategy strategy = new StatefulFullStopUpgradeStrategy(
                 upgrades, workerCalls, roleExecutor, mock(ClusterServiceRoleGroupConfigService.class));
         private final List<String> trace = new ArrayList<>();
-        private final Map<String, DsUpgradeReply> replyByOperationAndHost = new HashMap<>();
+        private final Map<String, ServiceUpgradeReply> replyByOperationAndHost = new HashMap<>();
 
         private Fixture(boolean wrongPrepareSha) {
             DsServiceLifecycleStrategyTest.runInMockedInstanceLock(upgrades);
@@ -622,9 +622,9 @@ class DsUpgradeLifecycleBarrierTest {
             when(upgrades.sourceMaster(attempt)).thenReturn(oldMaster);
             when(upgrades.sourceRoles(attempt)).thenReturn(new ArrayList<>(List.of(oldMaster, oldWorker)));
             when(upgrades.beginTargetRoleMetadataSave(attempt, addedWorker)).thenReturn(true);
-            when(upgrades.nodeRequest(eq(attempt), any(DsUpgradeOperation.class), any(ServiceRoleInfo.class)))
+            when(upgrades.nodeRequest(eq(attempt), any(ServiceUpgradeOperation.class), any(ServiceRoleInfo.class)))
                     .thenAnswer(invocation -> {
-                        DsUpgradeOperation operation = invocation.getArgument(1);
+                        ServiceUpgradeOperation operation = invocation.getArgument(1);
                         ServiceRoleInfo role = invocation.getArgument(2);
                         return request(attempt, operation, role);
                     });
@@ -634,19 +634,19 @@ class DsUpgradeLifecycleBarrierTest {
                 return null;
             })
                     .when(upgrades).verifySourceBeforeMutation(attempt);
-            when(upgrades.nodeReceiptMatches(eq(attempt), anyString(), eq(DsUpgradeOperation.PREPARE_NODE),
-                    any(DsUpgradeReply.class))).thenAnswer(invocation -> {
+            when(upgrades.nodeReceiptMatches(eq(attempt), anyString(), eq(ServiceUpgradeOperation.PREPARE_NODE),
+                    any(ServiceUpgradeReply.class))).thenAnswer(invocation -> {
                         String host = invocation.getArgument(1);
-                        DsUpgradeReply rep = invocation.getArgument(3);
+                        ServiceUpgradeReply rep = invocation.getArgument(3);
                         return rep != null && attempt.getUpgradeId().equals(rep.getUpgradeId())
                                 && !host.isBlank();
                     });
-            when(workerCalls.executeDsUpgrade(anyString(), any(DsUpgradeRequest.class), anyLong()))
+            when(workerCalls.executeServiceUpgrade(anyString(), any(ServiceUpgradeRequest.class), anyLong()))
                     .thenAnswer(invocation -> {
                         String hostname = invocation.getArgument(0);
-                        DsUpgradeRequest request = invocation.getArgument(1);
+                        ServiceUpgradeRequest request = invocation.getArgument(1);
                         trace.add(request.getOperation().name() + ":" + hostname);
-                        DsUpgradeReply response = reply(request, wrongPrepareSha);
+                        ServiceUpgradeReply response = reply(request, wrongPrepareSha);
                         replyByOperationAndHost.put(key(request.getOperation(), hostname), response);
                         return response;
                     });

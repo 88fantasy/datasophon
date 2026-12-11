@@ -32,11 +32,11 @@ import com.datasophon.common.model.ServiceRoleInfo;
 import com.datasophon.common.model.ServiceUpgradePolicy;
 import com.datasophon.common.model.upgrade.NodePlanEntry;
 import com.datasophon.dao.entity.ServiceUpgradeAttemptEntity;
-import com.datasophon.grpc.api.DsNodeKind;
-import com.datasophon.grpc.api.DsUpgradeOperation;
-import com.datasophon.grpc.api.DsUpgradeReply;
-import com.datasophon.grpc.api.DsUpgradeRequest;
-import com.datasophon.grpc.api.DsUpgradeResult;
+import com.datasophon.grpc.api.ServiceNodeKind;
+import com.datasophon.grpc.api.ServiceUpgradeOperation;
+import com.datasophon.grpc.api.ServiceUpgradeReply;
+import com.datasophon.grpc.api.ServiceUpgradeRequest;
+import com.datasophon.grpc.api.ServiceUpgradeResult;
 
 import org.apache.commons.lang3.StringUtils;
 
@@ -63,12 +63,12 @@ public class DsMigrationAdapter implements ServiceMigrationAdapter {
     }
 
     @Override
-    public DsUpgradeReply inspectBeforeMutation(String hostname, String upgradeId, Integer clusterId,
-                                                Integer serviceInstanceId, String currentInstallDir,
-                                                String sourceProgramVersion, String expectedFingerprint,
-                                                ServiceUpgradePolicy policy) {
-        DsUpgradeRequest.Builder request = DsUpgradeRequest.newBuilder()
-                .setOperation(DsUpgradeOperation.INSPECT_SCHEMA)
+    public ServiceUpgradeReply inspectBeforeMutation(String hostname, String upgradeId, Integer clusterId,
+                                                     Integer serviceInstanceId, String currentInstallDir,
+                                                     String sourceProgramVersion, String expectedFingerprint,
+                                                     ServiceUpgradePolicy policy) {
+        ServiceUpgradeRequest.Builder request = ServiceUpgradeRequest.newBuilder()
+                .setOperation(ServiceUpgradeOperation.INSPECT_SCHEMA)
                 .setServiceName("DS")
                 .setUpgradeId(upgradeId)
                 .setClusterId(clusterId)
@@ -78,9 +78,9 @@ public class DsMigrationAdapter implements ServiceMigrationAdapter {
         if (StringUtils.isNotBlank(expectedFingerprint)) {
             request.setExpectedSchemaFingerprint(expectedFingerprint);
         }
-        DsUpgradeReply reply = workerCalls.executeDsUpgrade(hostname, request.build(), 60);
+        ServiceUpgradeReply reply = workerCalls.executeServiceUpgrade(hostname, request.build(), 60);
         if (reply == null || !upgradeId.equals(reply.getUpgradeId())
-                || reply.getResult() != DsUpgradeResult.SCHEMA_VERSION_READ
+                || reply.getResult() != ServiceUpgradeResult.SCHEMA_VERSION_READ
                 || StringUtils.isAnyBlank(reply.getSchemaVersion(), reply.getSchemaFingerprint())) {
             throw new BusinessException("DS 元数据库版本或身份读回失败，拒绝开工");
         }
@@ -88,16 +88,16 @@ public class DsMigrationAdapter implements ServiceMigrationAdapter {
     }
 
     @Override
-    public DsUpgradeReply inspectEmptyInstall(String hostname, GenerateServiceConfigCommand command) {
-        return workerCalls.inspectDsInstall(hostname, command);
+    public ServiceUpgradeReply inspectEmptyInstall(String hostname, GenerateServiceConfigCommand command) {
+        return workerCalls.inspectServiceInstall(hostname, command);
     }
 
     @Override
     public void verifySourceBeforeMutation(ServiceUpgradeAttemptEntity attempt, ServiceRoleInfo master,
                                            ServiceUpgradePolicy policy, OperationRecorder recorder) {
         String hostname = master.getHostname();
-        DsUpgradeRequest inspect = DsUpgradeRequest.newBuilder()
-                .setOperation(DsUpgradeOperation.INSPECT_SCHEMA)
+        ServiceUpgradeRequest inspect = ServiceUpgradeRequest.newBuilder()
+                .setOperation(ServiceUpgradeOperation.INSPECT_SCHEMA)
                 .setServiceName("DS")
                 .setUpgradeId(attempt.getUpgradeId())
                 .setClusterId(attempt.getClusterId())
@@ -106,9 +106,9 @@ public class DsMigrationAdapter implements ServiceMigrationAdapter {
                 .setSourceProgramVersion(attempt.getSourceProgramVersion())
                 .setExpectedSchemaFingerprint(attempt.getSchemaFingerprint())
                 .build();
-        DsUpgradeReply reply;
+        ServiceUpgradeReply reply;
         try {
-            reply = workerCalls.executeDsUpgrade(hostname, inspect, 60);
+            reply = workerCalls.executeServiceUpgrade(hostname, inspect, 60);
         } catch (RuntimeException e) {
             recorder.record(attempt.getUpgradeId(), "SOURCE_SCHEMA_RECHECK", hostname, null, "INDETERMINATE", null);
             throw new BusinessException("DS 迁移前源库身份复核结果不确定，拒绝停止旧服务");
@@ -125,8 +125,8 @@ public class DsMigrationAdapter implements ServiceMigrationAdapter {
     public void verifyPostMigration(ServiceUpgradeAttemptEntity attempt, List<ServiceRoleInfo> targetRoles,
                                     ServiceUpgradePolicy policy, OperationRecorder recorder) {
         for (String hostname : targetRoles.stream().map(ServiceRoleInfo::getHostname).distinct().toList()) {
-            DsUpgradeRequest verify = DsUpgradeRequest.newBuilder()
-                    .setOperation(DsUpgradeOperation.VERIFY_SCHEMA)
+            ServiceUpgradeRequest verify = ServiceUpgradeRequest.newBuilder()
+                    .setOperation(ServiceUpgradeOperation.VERIFY_SCHEMA)
                     .setServiceName("DS")
                     .setUpgradeId(attempt.getUpgradeId())
                     .setClusterId(attempt.getClusterId())
@@ -136,30 +136,30 @@ public class DsMigrationAdapter implements ServiceMigrationAdapter {
                     .setTargetPackageSha256(attempt.getTargetPackageSha256())
                     .setExpectedSchemaFingerprint(attempt.getSchemaFingerprint())
                     .build();
-            DsUpgradeReply reply;
+            ServiceUpgradeReply reply;
             try {
-                reply = workerCalls.executeDsUpgrade(hostname, verify, 60);
+                reply = workerCalls.executeServiceUpgrade(hostname, verify, 60);
             } catch (RuntimeException e) {
                 recorder.record(attempt.getUpgradeId(), "ACCEPTANCE_SCHEMA_VERIFY", hostname, null, "INDETERMINATE", null);
-                throw new BusinessException("DS L06 验收 schema 校验结果不确定：" + hostname);
+                throw new BusinessException("DS 验收 schema 校验结果不确定：" + hostname);
             }
             boolean matched = schemaReplyMatches(reply, attempt.getUpgradeId(),
                     attempt.getSchemaFingerprint(), attempt.getTargetProgramVersion())
-                    && reply.getResult() == DsUpgradeResult.SCHEMA_VERIFIED
+                    && reply.getResult() == ServiceUpgradeResult.SCHEMA_VERIFIED
                     && StringUtils.equalsIgnoreCase(attempt.getTargetPackageSha256(), reply.getTargetPackageSha256());
             recorder.record(attempt.getUpgradeId(), "ACCEPTANCE_SCHEMA_VERIFY", hostname, null,
                     matched ? "SCHEMA_VERIFIED" : "INDETERMINATE", reply);
             if (!matched) {
-                throw new BusinessException("DS L06 验收目标库版本或身份未通过校验：" + hostname);
+                throw new BusinessException("DS 验收目标库版本或身份未通过校验：" + hostname);
             }
         }
     }
 
     @Override
-    public DsUpgradeReply verifyQuiescence(ServiceUpgradeAttemptEntity attempt, ServiceRoleInfo anchorRole,
-                                           ServiceUpgradePolicy policy) {
-        DsUpgradeRequest.Builder request = DsUpgradeRequest.newBuilder()
-                .setOperation(DsUpgradeOperation.VERIFY_MIGRATION_QUIESCENCE)
+    public ServiceUpgradeReply verifyQuiescence(ServiceUpgradeAttemptEntity attempt, ServiceRoleInfo anchorRole,
+                                                ServiceUpgradePolicy policy) {
+        ServiceUpgradeRequest.Builder request = ServiceUpgradeRequest.newBuilder()
+                .setOperation(ServiceUpgradeOperation.VERIFY_MIGRATION_QUIESCENCE)
                 .setServiceName("DS")
                 .setUpgradeId(attempt.getUpgradeId())
                 .setClusterId(attempt.getClusterId())
@@ -177,14 +177,14 @@ public class DsMigrationAdapter implements ServiceMigrationAdapter {
             if (entry == null) {
                 throw new BusinessException("迁移静默检查主机缺少固定恢复节点计划");
             }
-            request.setCommandId(identity.commandId()).setNodeKind("ADDED".equals(entry.nodeKind()) ? DsNodeKind.ADDED : DsNodeKind.EXISTING)
+            request.setCommandId(identity.commandId()).setNodeKind("ADDED".equals(entry.nodeKind()) ? ServiceNodeKind.ADDED : ServiceNodeKind.EXISTING)
                     .setCurrentInstallDir(StringUtils.defaultString(entry.currentInstallDir()))
                     .setTargetInstallDir(StringUtils.defaultString(entry.targetInstallDir()))
                     .setStableLink(StringUtils.defaultString(entry.stableLink()));
         } else if (StringUtils.isNotBlank(attempt.getCommandId())) {
             request.setCommandId(attempt.getCommandId());
         }
-        return workerCalls.executeDsUpgrade(anchorRole.getHostname(), request.build(), 60);
+        return workerCalls.executeServiceUpgrade(anchorRole.getHostname(), request.build(), 60);
     }
 
     static boolean migrationMayHaveRun(ServiceUpgradeAttemptEntity attempt, String sourceMasterHostname) {
@@ -222,14 +222,14 @@ public class DsMigrationAdapter implements ServiceMigrationAdapter {
     }
 
     @Override
-    public DsUpgradeReply verifyRollbackSource(ServiceUpgradeAttemptEntity attempt, ServiceRoleInfo anchorRole,
-                                               ServiceUpgradePolicy policy) {
+    public ServiceUpgradeReply verifyRollbackSource(ServiceUpgradeAttemptEntity attempt, ServiceRoleInfo anchorRole,
+                                                    ServiceUpgradePolicy policy) {
         return inspectBeforeMutation(anchorRole.getHostname(), attempt.getUpgradeId(), attempt.getClusterId(),
                 attempt.getServiceInstanceId(), attempt.getCurrentInstallDir(), attempt.getSourceProgramVersion(),
                 attempt.getSchemaFingerprint(), policy);
     }
 
-    private static boolean schemaReplyMatches(DsUpgradeReply reply, String upgradeId,
+    private static boolean schemaReplyMatches(ServiceUpgradeReply reply, String upgradeId,
                                               String expectedFingerprint, String expectedVersion) {
         return reply != null
                 && upgradeId.equals(reply.getUpgradeId())

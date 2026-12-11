@@ -70,10 +70,10 @@ import com.datasophon.dao.entity.ClusterHostDO;
 import com.datasophon.dao.entity.ClusterServiceRoleGroupConfig;
 import com.datasophon.dao.entity.FrameServiceEntity;
 import com.datasophon.dao.entity.ServiceUpgradeAttemptEntity;
-import com.datasophon.grpc.api.DsUpgradeOperation;
-import com.datasophon.grpc.api.DsUpgradeReply;
-import com.datasophon.grpc.api.DsUpgradeRequest;
-import com.datasophon.grpc.api.DsUpgradeResult;
+import com.datasophon.grpc.api.ServiceUpgradeOperation;
+import com.datasophon.grpc.api.ServiceUpgradeReply;
+import com.datasophon.grpc.api.ServiceUpgradeRequest;
+import com.datasophon.grpc.api.ServiceUpgradeResult;
 
 import java.util.List;
 import java.util.function.Supplier;
@@ -103,9 +103,9 @@ class DsUpgradeInstallLifecycleTest {
         ServiceUpgradeAttemptEntity attempt = installAttempt();
         ServiceRoleInfo role = targetMaster();
 
-        DsUpgradeRequest initialize = fixture.service.nodeRequest(attempt,
-                DsUpgradeOperation.INITIALIZE_SCHEMA, role);
-        assertThat(initialize.getOperation()).isEqualTo(DsUpgradeOperation.INITIALIZE_SCHEMA);
+        ServiceUpgradeRequest initialize = fixture.service.nodeRequest(attempt,
+                ServiceUpgradeOperation.INITIALIZE_SCHEMA, role);
+        assertThat(initialize.getOperation()).isEqualTo(ServiceUpgradeOperation.INITIALIZE_SCHEMA);
         assertThat(initialize.getCurrentInstallDir()).isEmpty();
         assertThat(initialize.getSourceProgramVersion()).isEmpty();
         assertThat(initialize.getTargetInstallDir()).isEqualTo("dolphinscheduler-3.4.3");
@@ -113,7 +113,7 @@ class DsUpgradeInstallLifecycleTest {
         assertThat(initialize.getTargetPackageSha256()).isEqualTo(PACKAGE_SHA);
 
         attempt.setSchemaFingerprint(FINGERPRINT);
-        DsUpgradeRequest verify = fixture.service.nodeRequest(attempt, DsUpgradeOperation.VERIFY_SCHEMA, role);
+        ServiceUpgradeRequest verify = fixture.service.nodeRequest(attempt, ServiceUpgradeOperation.VERIFY_SCHEMA, role);
         assertThat(verify.getExpectedSchemaFingerprint()).isEqualTo(FINGERPRINT);
         assertThat(verify.getTargetPackage()).isEqualTo("ds-3.4.3.tar.gz");
         assertThat(verify.getTargetPackageSha256()).isEqualTo(PACKAGE_SHA);
@@ -135,17 +135,17 @@ class DsUpgradeInstallLifecycleTest {
         doNothing().when(upgrades).advance(anyString(), any(), any(), anyString());
         doNothing().when(upgrades).finish(anyString(), any(), any(), anyString(), anyString());
         doNothing().when(upgrades).recordOperation(anyString(), anyString(), nullable(String.class),
-                nullable(String.class), anyString(), nullable(DsUpgradeReply.class));
+                nullable(String.class), anyString(), nullable(ServiceUpgradeReply.class));
         doNothing().when(upgrades).updateObservedSchema(anyString(), anyString(), anyString());
         doNothing().when(upgrades).stopWithFailure(anyString(), anyBoolean(), anyString(), anyString());
 
-        when(fixture.workerCalls.executeDsUpgrade(eq(HOST), any(DsUpgradeRequest.class), anyLong()))
+        when(fixture.workerCalls.executeServiceUpgrade(eq(HOST), any(ServiceUpgradeRequest.class), anyLong()))
                 .thenAnswer(invocation -> {
-                    DsUpgradeRequest request = invocation.getArgument(1);
-                    if (request.getOperation() == DsUpgradeOperation.INITIALIZE_SCHEMA) {
-                        return schemaReply(DsUpgradeResult.SCHEMA_INITIALIZED, FINGERPRINT);
+                    ServiceUpgradeRequest request = invocation.getArgument(1);
+                    if (request.getOperation() == ServiceUpgradeOperation.INITIALIZE_SCHEMA) {
+                        return schemaReply(ServiceUpgradeResult.SCHEMA_INITIALIZED, FINGERPRINT);
                     }
-                    return schemaReply(DsUpgradeResult.SCHEMA_VERIFIED, "c".repeat(64));
+                    return schemaReply(ServiceUpgradeResult.SCHEMA_VERIFIED, "c".repeat(64));
                 });
         ServiceRoleExecutor roleExecutor = mock(ServiceRoleExecutor.class);
         StatefulFullStopUpgradeStrategy strategy = new StatefulFullStopUpgradeStrategy(upgrades,
@@ -178,11 +178,11 @@ class DsUpgradeInstallLifecycleTest {
             assertThat(configureHandlers.constructed()).hasSize(1);
         }
 
-        ArgumentCaptor<DsUpgradeRequest> requests = ArgumentCaptor.forClass(DsUpgradeRequest.class);
-        verify(fixture.workerCalls, org.mockito.Mockito.times(2)).executeDsUpgrade(eq(HOST), requests.capture(), anyLong());
-        List<DsUpgradeRequest> dispatched = requests.getAllValues();
-        assertThat(dispatched).extracting(DsUpgradeRequest::getOperation)
-                .containsExactly(DsUpgradeOperation.INITIALIZE_SCHEMA, DsUpgradeOperation.VERIFY_SCHEMA);
+        ArgumentCaptor<ServiceUpgradeRequest> requests = ArgumentCaptor.forClass(ServiceUpgradeRequest.class);
+        verify(fixture.workerCalls, org.mockito.Mockito.times(2)).executeServiceUpgrade(eq(HOST), requests.capture(), anyLong());
+        List<ServiceUpgradeRequest> dispatched = requests.getAllValues();
+        assertThat(dispatched).extracting(ServiceUpgradeRequest::getOperation)
+                .containsExactly(ServiceUpgradeOperation.INITIALIZE_SCHEMA, ServiceUpgradeOperation.VERIFY_SCHEMA);
         assertThat(dispatched.get(1).getExpectedSchemaFingerprint()).isEqualTo(FINGERPRINT);
     }
 
@@ -202,15 +202,15 @@ class DsUpgradeInstallLifecycleTest {
         doNothing().when(upgrades).advance(anyString(), any(), any(), anyString());
         doNothing().when(upgrades).finish(anyString(), any(), any(), anyString(), anyString());
         doNothing().when(upgrades).recordOperation(anyString(), anyString(), nullable(String.class),
-                nullable(String.class), anyString(), nullable(DsUpgradeReply.class));
+                nullable(String.class), anyString(), nullable(ServiceUpgradeReply.class));
         doNothing().when(upgrades).updateObservedSchema(anyString(), anyString(), anyString());
         doNothing().when(upgrades).stopWithFailure(anyString(), anyBoolean(), anyString(), anyString());
-        when(fixture.workerCalls.executeDsUpgrade(eq(HOST), any(DsUpgradeRequest.class), anyLong()))
+        when(fixture.workerCalls.executeServiceUpgrade(eq(HOST), any(ServiceUpgradeRequest.class), anyLong()))
                 .thenAnswer(invocation -> {
-                    DsUpgradeRequest request = invocation.getArgument(1);
-                    return schemaReply(request.getOperation() == DsUpgradeOperation.INITIALIZE_SCHEMA
-                            ? DsUpgradeResult.SCHEMA_INITIALIZED
-                            : DsUpgradeResult.SCHEMA_VERIFIED, FINGERPRINT);
+                    ServiceUpgradeRequest request = invocation.getArgument(1);
+                    return schemaReply(request.getOperation() == ServiceUpgradeOperation.INITIALIZE_SCHEMA
+                            ? ServiceUpgradeResult.SCHEMA_INITIALIZED
+                            : ServiceUpgradeResult.SCHEMA_VERIFIED, FINGERPRINT);
                 });
         StatefulFullStopUpgradeStrategy strategy = new StatefulFullStopUpgradeStrategy(upgrades,
                 fixture.workerCalls, mock(ServiceRoleExecutor.class), mock(ClusterServiceRoleGroupConfigService.class));
@@ -243,15 +243,15 @@ class DsUpgradeInstallLifecycleTest {
 
         verify(upgrades).finish(UPGRADE_ID, ServiceUpgradePhase.STARTING_TARGET,
                 ServiceUpgradePhase.SUCCEEDED, "START_TARGET", "SUCCEEDED");
-        ArgumentCaptor<DsUpgradeRequest> requests = ArgumentCaptor.forClass(DsUpgradeRequest.class);
-        verify(fixture.workerCalls, org.mockito.Mockito.times(2)).executeDsUpgrade(eq(HOST), requests.capture(), anyLong());
-        assertThat(requests.getAllValues()).extracting(DsUpgradeRequest::getOperation)
-                .containsExactly(DsUpgradeOperation.INITIALIZE_SCHEMA, DsUpgradeOperation.VERIFY_SCHEMA);
+        ArgumentCaptor<ServiceUpgradeRequest> requests = ArgumentCaptor.forClass(ServiceUpgradeRequest.class);
+        verify(fixture.workerCalls, org.mockito.Mockito.times(2)).executeServiceUpgrade(eq(HOST), requests.capture(), anyLong());
+        assertThat(requests.getAllValues()).extracting(ServiceUpgradeRequest::getOperation)
+                .containsExactly(ServiceUpgradeOperation.INITIALIZE_SCHEMA, ServiceUpgradeOperation.VERIFY_SCHEMA);
         assertThat(requests.getAllValues().get(1).getExpectedSchemaFingerprint()).isEqualTo(FINGERPRINT);
     }
 
-    private static DsUpgradeReply schemaReply(DsUpgradeResult result, String fingerprint) {
-        return DsUpgradeReply.newBuilder().setUpgradeId(UPGRADE_ID).setResult(result)
+    private static ServiceUpgradeReply schemaReply(ServiceUpgradeResult result, String fingerprint) {
+        return ServiceUpgradeReply.newBuilder().setUpgradeId(UPGRADE_ID).setResult(result)
                 .setSchemaVersion("3.4.3").setSchemaFingerprint(fingerprint)
                 .setTargetPackageSha256(PACKAGE_SHA).build();
     }

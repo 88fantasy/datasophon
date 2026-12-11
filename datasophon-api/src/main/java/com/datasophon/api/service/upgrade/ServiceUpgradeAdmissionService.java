@@ -37,8 +37,8 @@ import com.datasophon.dao.entity.ClusterServiceInstanceEntity;
 import com.datasophon.dao.entity.ClusterServiceRoleGroupConfig;
 import com.datasophon.dao.entity.FrameServiceEntity;
 import com.datasophon.dao.entity.ServiceUpgradeAttemptEntity;
-import com.datasophon.grpc.api.DsUpgradeOperation;
-import com.datasophon.grpc.api.DsUpgradeRequest;
+import com.datasophon.grpc.api.ServiceUpgradeOperation;
+import com.datasophon.grpc.api.ServiceUpgradeRequest;
 
 import java.util.List;
 import java.util.Map;
@@ -120,6 +120,6 @@ public interface ServiceUpgradeAdmissionService {
     Map<Generators, List<ServiceConfig>> targetConfigFileMap(ServiceUpgradeAttemptEntity attempt,
                                                              ClusterServiceRoleGroupConfig savedConfig);
 
-    DsUpgradeRequest nodeRequest(ServiceUpgradeAttemptEntity attempt, DsUpgradeOperation operation,
-                                 ServiceRoleInfo role);
+    ServiceUpgradeRequest nodeRequest(ServiceUpgradeAttemptEntity attempt, ServiceUpgradeOperation operation,
+                                      ServiceRoleInfo role);
 }

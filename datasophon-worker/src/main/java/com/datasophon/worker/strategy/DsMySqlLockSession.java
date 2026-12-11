@@ -24,7 +24,7 @@ package com.datasophon.worker.strategy;
 
 import com.datasophon.common.utils.SemanticVersionUtils;
 import com.datasophon.common.utils.Sha256Utils;
-import com.datasophon.grpc.api.DsUpgradeReply;
+import com.datasophon.grpc.api.ServiceUpgradeReply;
 
 import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
@@ -53,8 +53,8 @@ final class DsMySqlLockSession implements DsSchemaMigration.DatabaseAccess {
     private static final ThreadLocal<Keepalive> KEEPALIVE = new ThreadLocal<>();
 
     @Override
-    public DsUpgradeReply withLock(DsSchemaMigration.DataSourceSettings settings, String expectedFingerprint,
-                                   DsSchemaMigration.DatabaseOperation operation) throws Exception {
+    public ServiceUpgradeReply withLock(DsSchemaMigration.DataSourceSettings settings, String expectedFingerprint,
+                                        DsSchemaMigration.DatabaseOperation operation) throws Exception {
         try (Connection connection = openConnection(settings)) {
             String fingerprint = readFingerprint(connection);
             if (expectedFingerprint != null && !expectedFingerprint.isBlank()
@@ -67,7 +67,7 @@ final class DsMySqlLockSession implements DsSchemaMigration.DatabaseAccess {
             }
             Keepalive keepalive = new Keepalive(connection, lockName);
             KEEPALIVE.set(keepalive);
-            DsUpgradeReply result = null;
+            ServiceUpgradeReply result = null;
             Exception operationFailure = null;
             try {
                 result = operation.execute(connection, fingerprint);

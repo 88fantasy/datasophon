@@ -32,8 +32,8 @@ import com.datasophon.common.command.remote.CreateUnixUserCommand;
 import com.datasophon.common.command.remote.DelUnixGroupCommand;
 import com.datasophon.common.command.remote.DelUnixUserCommand;
 import com.datasophon.common.utils.ExecResult;
-import com.datasophon.grpc.api.DsUpgradeReply;
-import com.datasophon.grpc.api.DsUpgradeRequest;
+import com.datasophon.grpc.api.ServiceUpgradeReply;
+import com.datasophon.grpc.api.ServiceUpgradeRequest;
 
 /**
  * Master → Worker 调用适配接口。
@@ -58,9 +58,9 @@ public interface WorkerCallAdapter {
 
     ExecResult serviceRoleStatus(String hostname, ServiceRoleOperateCommand cmd);
 
-    DsUpgradeReply executeDsUpgrade(String hostname, DsUpgradeRequest request, long deadlineSeconds);
+    ServiceUpgradeReply executeServiceUpgrade(String hostname, ServiceUpgradeRequest request, long deadlineSeconds);
 
-    DsUpgradeReply inspectDsInstall(String hostname, GenerateServiceConfigCommand command);
+    ServiceUpgradeReply inspectServiceInstall(String hostname, GenerateServiceConfigCommand command);
 
     // ─── Auxiliary ───────────────────────────────────────────────────────────
 

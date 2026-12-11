@@ -5,18 +5,18 @@
 package com.datasophon.grpc.api;
 
 /**
- * Protobuf type {@code com.datasophon.grpc.DsUpgradeReply}
+ * Protobuf type {@code com.datasophon.grpc.ServiceUpgradeReply}
  */
-public final class DsUpgradeReply extends
+public final class ServiceUpgradeReply extends
     com.google.protobuf.GeneratedMessageV3 implements
-    // @@protoc_insertion_point(message_implements:com.datasophon.grpc.DsUpgradeReply)
-    DsUpgradeReplyOrBuilder {
+    // @@protoc_insertion_point(message_implements:com.datasophon.grpc.ServiceUpgradeReply)
+    ServiceUpgradeReplyOrBuilder {
 private static final long serialVersionUID = 0L;
-  // Use DsUpgradeReply.newBuilder() to construct.
-  private DsUpgradeReply(com.google.protobuf.GeneratedMessageV3.Builder<?> builder) {
+  // Use ServiceUpgradeReply.newBuilder() to construct.
+  private ServiceUpgradeReply(com.google.protobuf.GeneratedMessageV3.Builder<?> builder) {
     super(builder);
   }
-  private DsUpgradeReply() {
+  private ServiceUpgradeReply() {
     result_ = 0;
     upgradeId_ = "";
     schemaVersion_ = "";
@@ -34,38 +34,38 @@ private static final long serialVersionUID = 0L;
   @SuppressWarnings({"unused"})
   protected java.lang.Object newInstance(
       UnusedPrivateParameter unused) {
-    return new DsUpgradeReply();
+    return new ServiceUpgradeReply();
   }
 
   public static final com.google.protobuf.Descriptors.Descriptor
       getDescriptor() {
-    return com.datasophon.grpc.api.WorkerProto.internal_static_com_datasophon_grpc_DsUpgradeReply_descriptor;
+    return com.datasophon.grpc.api.WorkerProto.internal_static_com_datasophon_grpc_ServiceUpgradeReply_descriptor;
   }
 
   @java.lang.Override
   protected com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
       internalGetFieldAccessorTable() {
-    return com.datasophon.grpc.api.WorkerProto.internal_static_com_datasophon_grpc_DsUpgradeReply_fieldAccessorTable
+    return com.datasophon.grpc.api.WorkerProto.internal_static_com_datasophon_grpc_ServiceUpgradeReply_fieldAccessorTable
         .ensureFieldAccessorsInitialized(
-            com.datasophon.grpc.api.DsUpgradeReply.class, com.datasophon.grpc.api.DsUpgradeReply.Builder.class);
+            com.datasophon.grpc.api.ServiceUpgradeReply.class, com.datasophon.grpc.api.ServiceUpgradeReply.Builder.class);
   }
 
   public static final int RESULT_FIELD_NUMBER = 1;
   private int result_ = 0;
   /**
-   * <code>.com.datasophon.grpc.DsUpgradeResult result = 1;</code>
+   * <code>.com.datasophon.grpc.ServiceUpgradeResult result = 1;</code>
    * @return The enum numeric value on the wire for result.
    */
   @java.lang.Override public int getResultValue() {
     return result_;
   }
   /**
-   * <code>.com.datasophon.grpc.DsUpgradeResult result = 1;</code>
+   * <code>.com.datasophon.grpc.ServiceUpgradeResult result = 1;</code>
    * @return The result.
    */
-  @java.lang.Override public com.datasophon.grpc.api.DsUpgradeResult getResult() {
-    com.datasophon.grpc.api.DsUpgradeResult result = com.datasophon.grpc.api.DsUpgradeResult.forNumber(result_);
-    return result == null ? com.datasophon.grpc.api.DsUpgradeResult.UNRECOGNIZED : result;
+  @java.lang.Override public com.datasophon.grpc.api.ServiceUpgradeResult getResult() {
+    com.datasophon.grpc.api.ServiceUpgradeResult result = com.datasophon.grpc.api.ServiceUpgradeResult.forNumber(result_);
+    return result == null ? com.datasophon.grpc.api.ServiceUpgradeResult.UNRECOGNIZED : result;
   }
 
   public static final int UPGRADE_ID_FIELD_NUMBER = 2;
@@ -266,19 +266,19 @@ private static final long serialVersionUID = 0L;
   public static final int NODE_KIND_FIELD_NUMBER = 7;
   private int nodeKind_ = 0;
   /**
-   * <code>.com.datasophon.grpc.DsNodeKind node_kind = 7;</code>
+   * <code>.com.datasophon.grpc.ServiceNodeKind node_kind = 7;</code>
    * @return The enum numeric value on the wire for nodeKind.
    */
   @java.lang.Override public int getNodeKindValue() {
     return nodeKind_;
   }
   /**
-   * <code>.com.datasophon.grpc.DsNodeKind node_kind = 7;</code>
+   * <code>.com.datasophon.grpc.ServiceNodeKind node_kind = 7;</code>
    * @return The nodeKind.
    */
-  @java.lang.Override public com.datasophon.grpc.api.DsNodeKind getNodeKind() {
-    com.datasophon.grpc.api.DsNodeKind result = com.datasophon.grpc.api.DsNodeKind.forNumber(nodeKind_);
-    return result == null ? com.datasophon.grpc.api.DsNodeKind.UNRECOGNIZED : result;
+  @java.lang.Override public com.datasophon.grpc.api.ServiceNodeKind getNodeKind() {
+    com.datasophon.grpc.api.ServiceNodeKind result = com.datasophon.grpc.api.ServiceNodeKind.forNumber(nodeKind_);
+    return result == null ? com.datasophon.grpc.api.ServiceNodeKind.UNRECOGNIZED : result;
   }
 
   public static final int NODE_STATE_JSON_FIELD_NUMBER = 8;
@@ -385,19 +385,19 @@ private static final long serialVersionUID = 0L;
   public static final int RECOVERY_STAGE_FIELD_NUMBER = 11;
   private int recoveryStage_ = 0;
   /**
-   * <code>.com.datasophon.grpc.DsRecoveryStage recovery_stage = 11;</code>
+   * <code>.com.datasophon.grpc.ServiceRecoveryStage recovery_stage = 11;</code>
    * @return The enum numeric value on the wire for recoveryStage.
    */
   @java.lang.Override public int getRecoveryStageValue() {
     return recoveryStage_;
   }
   /**
-   * <code>.com.datasophon.grpc.DsRecoveryStage recovery_stage = 11;</code>
+   * <code>.com.datasophon.grpc.ServiceRecoveryStage recovery_stage = 11;</code>
    * @return The recoveryStage.
    */
-  @java.lang.Override public com.datasophon.grpc.api.DsRecoveryStage getRecoveryStage() {
-    com.datasophon.grpc.api.DsRecoveryStage result = com.datasophon.grpc.api.DsRecoveryStage.forNumber(recoveryStage_);
-    return result == null ? com.datasophon.grpc.api.DsRecoveryStage.UNRECOGNIZED : result;
+  @java.lang.Override public com.datasophon.grpc.api.ServiceRecoveryStage getRecoveryStage() {
+    com.datasophon.grpc.api.ServiceRecoveryStage result = com.datasophon.grpc.api.ServiceRecoveryStage.forNumber(recoveryStage_);
+    return result == null ? com.datasophon.grpc.api.ServiceRecoveryStage.UNRECOGNIZED : result;
   }
 
   public static final int ORIGINAL_COMMAND_ID_FIELD_NUMBER = 12;
@@ -413,7 +413,7 @@ private static final long serialVersionUID = 0L;
     if (ref instanceof java.lang.String) {
       return (java.lang.String) ref;
     } else {
-      com.google.protobuf.ByteString bs =
+      com.google.protobuf.ByteString bs = 
           (com.google.protobuf.ByteString) ref;
       java.lang.String s = bs.toStringUtf8();
       originalCommandId_ = s;
@@ -429,7 +429,7 @@ private static final long serialVersionUID = 0L;
       getOriginalCommandIdBytes() {
     java.lang.Object ref = originalCommandId_;
     if (ref instanceof java.lang.String) {
-      com.google.protobuf.ByteString b =
+      com.google.protobuf.ByteString b = 
           com.google.protobuf.ByteString.copyFromUtf8(
               (java.lang.String) ref);
       originalCommandId_ = b;
@@ -453,7 +453,7 @@ private static final long serialVersionUID = 0L;
   @java.lang.Override
   public void writeTo(com.google.protobuf.CodedOutputStream output)
                       throws java.io.IOException {
-    if (result_ != com.datasophon.grpc.api.DsUpgradeResult.DS_UPGRADE_RESULT_UNSPECIFIED.getNumber()) {
+    if (result_ != com.datasophon.grpc.api.ServiceUpgradeResult.SERVICE_UPGRADE_RESULT_UNSPECIFIED.getNumber()) {
       output.writeEnum(1, result_);
     }
     if (!com.google.protobuf.GeneratedMessageV3.isStringEmpty(upgradeId_)) {
@@ -471,7 +471,7 @@ private static final long serialVersionUID = 0L;
     if (!com.google.protobuf.GeneratedMessageV3.isStringEmpty(detail_)) {
       com.google.protobuf.GeneratedMessageV3.writeString(output, 6, detail_);
     }
-    if (nodeKind_ != com.datasophon.grpc.api.DsNodeKind.DS_NODE_KIND_UNSPECIFIED.getNumber()) {
+    if (nodeKind_ != com.datasophon.grpc.api.ServiceNodeKind.SERVICE_NODE_KIND_UNSPECIFIED.getNumber()) {
       output.writeEnum(7, nodeKind_);
     }
     if (!com.google.protobuf.GeneratedMessageV3.isStringEmpty(nodeStateJson_)) {
@@ -483,7 +483,7 @@ private static final long serialVersionUID = 0L;
     if (targetInstallReserved_ != false) {
       output.writeBool(10, targetInstallReserved_);
     }
-    if (recoveryStage_ != com.datasophon.grpc.api.DsRecoveryStage.DS_RECOVERY_STAGE_UNSPECIFIED.getNumber()) {
+    if (recoveryStage_ != com.datasophon.grpc.api.ServiceRecoveryStage.SERVICE_RECOVERY_STAGE_UNSPECIFIED.getNumber()) {
       output.writeEnum(11, recoveryStage_);
     }
     if (!com.google.protobuf.GeneratedMessageV3.isStringEmpty(originalCommandId_)) {
@@ -498,7 +498,7 @@ private static final long serialVersionUID = 0L;
     if (size != -1) return size;
 
     size = 0;
-    if (result_ != com.datasophon.grpc.api.DsUpgradeResult.DS_UPGRADE_RESULT_UNSPECIFIED.getNumber()) {
+    if (result_ != com.datasophon.grpc.api.ServiceUpgradeResult.SERVICE_UPGRADE_RESULT_UNSPECIFIED.getNumber()) {
       size += com.google.protobuf.CodedOutputStream
         .computeEnumSize(1, result_);
     }
@@ -517,7 +517,7 @@ private static final long serialVersionUID = 0L;
     if (!com.google.protobuf.GeneratedMessageV3.isStringEmpty(detail_)) {
       size += com.google.protobuf.GeneratedMessageV3.computeStringSize(6, detail_);
     }
-    if (nodeKind_ != com.datasophon.grpc.api.DsNodeKind.DS_NODE_KIND_UNSPECIFIED.getNumber()) {
+    if (nodeKind_ != com.datasophon.grpc.api.ServiceNodeKind.SERVICE_NODE_KIND_UNSPECIFIED.getNumber()) {
       size += com.google.protobuf.CodedOutputStream
         .computeEnumSize(7, nodeKind_);
     }
@@ -531,7 +531,7 @@ private static final long serialVersionUID = 0L;
       size += com.google.protobuf.CodedOutputStream
         .computeBoolSize(10, targetInstallReserved_);
     }
-    if (recoveryStage_ != com.datasophon.grpc.api.DsRecoveryStage.DS_RECOVERY_STAGE_UNSPECIFIED.getNumber()) {
+    if (recoveryStage_ != com.datasophon.grpc.api.ServiceRecoveryStage.SERVICE_RECOVERY_STAGE_UNSPECIFIED.getNumber()) {
       size += com.google.protobuf.CodedOutputStream
         .computeEnumSize(11, recoveryStage_);
     }
@@ -548,10 +548,10 @@ private static final long serialVersionUID = 0L;
     if (obj == this) {
      return true;
     }
-    if (!(obj instanceof com.datasophon.grpc.api.DsUpgradeReply)) {
+    if (!(obj instanceof com.datasophon.grpc.api.ServiceUpgradeReply)) {
       return super.equals(obj);
     }
-    com.datasophon.grpc.api.DsUpgradeReply other = (com.datasophon.grpc.api.DsUpgradeReply) obj;
+    com.datasophon.grpc.api.ServiceUpgradeReply other = (com.datasophon.grpc.api.ServiceUpgradeReply) obj;
 
     if (result_ != other.result_) return false;
     if (!getUpgradeId()
@@ -615,44 +615,44 @@ private static final long serialVersionUID = 0L;
     return hash;
   }
 
-  public static com.datasophon.grpc.api.DsUpgradeReply parseFrom(
+  public static com.datasophon.grpc.api.ServiceUpgradeReply parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
     return PARSER.parseFrom(data);
   }
-  public static com.datasophon.grpc.api.DsUpgradeReply parseFrom(
+  public static com.datasophon.grpc.api.ServiceUpgradeReply parseFrom(
       java.nio.ByteBuffer data,
       com.google.protobuf.ExtensionRegistryLite extensionRegistry)
       throws com.google.protobuf.InvalidProtocolBufferException {
     return PARSER.parseFrom(data, extensionRegistry);
   }
-  public static com.datasophon.grpc.api.DsUpgradeReply parseFrom(
+  public static com.datasophon.grpc.api.ServiceUpgradeReply parseFrom(
       com.google.protobuf.ByteString data)
       throws com.google.protobuf.InvalidProtocolBufferException {
     return PARSER.parseFrom(data);
   }
-  public static com.datasophon.grpc.api.DsUpgradeReply parseFrom(
+  public static com.datasophon.grpc.api.ServiceUpgradeReply parseFrom(
       com.google.protobuf.ByteString data,
       com.google.protobuf.ExtensionRegistryLite extensionRegistry)
       throws com.google.protobuf.InvalidProtocolBufferException {
     return PARSER.parseFrom(data, extensionRegistry);
   }
-  public static com.datasophon.grpc.api.DsUpgradeReply parseFrom(byte[] data)
+  public static com.datasophon.grpc.api.ServiceUpgradeReply parseFrom(byte[] data)
       throws com.google.protobuf.InvalidProtocolBufferException {
     return PARSER.parseFrom(data);
   }
-  public static com.datasophon.grpc.api.DsUpgradeReply parseFrom(
+  public static com.datasophon.grpc.api.ServiceUpgradeReply parseFrom(
       byte[] data,
       com.google.protobuf.ExtensionRegistryLite extensionRegistry)
       throws com.google.protobuf.InvalidProtocolBufferException {
     return PARSER.parseFrom(data, extensionRegistry);
   }
-  public static com.datasophon.grpc.api.DsUpgradeReply parseFrom(java.io.InputStream input)
+  public static com.datasophon.grpc.api.ServiceUpgradeReply parseFrom(java.io.InputStream input)
       throws java.io.IOException {
     return com.google.protobuf.GeneratedMessageV3
         .parseWithIOException(PARSER, input);
   }
-  public static com.datasophon.grpc.api.DsUpgradeReply parseFrom(
+  public static com.datasophon.grpc.api.ServiceUpgradeReply parseFrom(
       java.io.InputStream input,
       com.google.protobuf.ExtensionRegistryLite extensionRegistry)
       throws java.io.IOException {
@@ -660,26 +660,26 @@ private static final long serialVersionUID = 0L;
         .parseWithIOException(PARSER, input, extensionRegistry);
   }
 
-  public static com.datasophon.grpc.api.DsUpgradeReply parseDelimitedFrom(java.io.InputStream input)
+  public static com.datasophon.grpc.api.ServiceUpgradeReply parseDelimitedFrom(java.io.InputStream input)
       throws java.io.IOException {
     return com.google.protobuf.GeneratedMessageV3
         .parseDelimitedWithIOException(PARSER, input);
   }
 
-  public static com.datasophon.grpc.api.DsUpgradeReply parseDelimitedFrom(
+  public static com.datasophon.grpc.api.ServiceUpgradeReply parseDelimitedFrom(
       java.io.InputStream input,
       com.google.protobuf.ExtensionRegistryLite extensionRegistry)
       throws java.io.IOException {
     return com.google.protobuf.GeneratedMessageV3
         .parseDelimitedWithIOException(PARSER, input, extensionRegistry);
   }
-  public static com.datasophon.grpc.api.DsUpgradeReply parseFrom(
+  public static com.datasophon.grpc.api.ServiceUpgradeReply parseFrom(
       com.google.protobuf.CodedInputStream input)
       throws java.io.IOException {
     return com.google.protobuf.GeneratedMessageV3
         .parseWithIOException(PARSER, input);
   }
-  public static com.datasophon.grpc.api.DsUpgradeReply parseFrom(
+  public static com.datasophon.grpc.api.ServiceUpgradeReply parseFrom(
       com.google.protobuf.CodedInputStream input,
       com.google.protobuf.ExtensionRegistryLite extensionRegistry)
       throws java.io.IOException {
@@ -692,7 +692,7 @@ private static final long serialVersionUID = 0L;
   public static Builder newBuilder() {
     return DEFAULT_INSTANCE.toBuilder();
   }
-  public static Builder newBuilder(com.datasophon.grpc.api.DsUpgradeReply prototype) {
+  public static Builder newBuilder(com.datasophon.grpc.api.ServiceUpgradeReply prototype) {
     return DEFAULT_INSTANCE.toBuilder().mergeFrom(prototype);
   }
   @java.lang.Override
@@ -708,26 +708,26 @@ private static final long serialVersionUID = 0L;
     return builder;
   }
   /**
-   * Protobuf type {@code com.datasophon.grpc.DsUpgradeReply}
+   * Protobuf type {@code com.datasophon.grpc.ServiceUpgradeReply}
    */
   public static final class Builder extends
       com.google.protobuf.GeneratedMessageV3.Builder<Builder> implements
-      // @@protoc_insertion_point(builder_implements:com.datasophon.grpc.DsUpgradeReply)
-      com.datasophon.grpc.api.DsUpgradeReplyOrBuilder {
+      // @@protoc_insertion_point(builder_implements:com.datasophon.grpc.ServiceUpgradeReply)
+      com.datasophon.grpc.api.ServiceUpgradeReplyOrBuilder {
     public static final com.google.protobuf.Descriptors.Descriptor
         getDescriptor() {
-      return com.datasophon.grpc.api.WorkerProto.internal_static_com_datasophon_grpc_DsUpgradeReply_descriptor;
+      return com.datasophon.grpc.api.WorkerProto.internal_static_com_datasophon_grpc_ServiceUpgradeReply_descriptor;
     }
 
     @java.lang.Override
     protected com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
         internalGetFieldAccessorTable() {
-      return com.datasophon.grpc.api.WorkerProto.internal_static_com_datasophon_grpc_DsUpgradeReply_fieldAccessorTable
+      return com.datasophon.grpc.api.WorkerProto.internal_static_com_datasophon_grpc_ServiceUpgradeReply_fieldAccessorTable
           .ensureFieldAccessorsInitialized(
-              com.datasophon.grpc.api.DsUpgradeReply.class, com.datasophon.grpc.api.DsUpgradeReply.Builder.class);
+              com.datasophon.grpc.api.ServiceUpgradeReply.class, com.datasophon.grpc.api.ServiceUpgradeReply.Builder.class);
     }
 
-    // Construct using com.datasophon.grpc.api.DsUpgradeReply.newBuilder()
+    // Construct using com.datasophon.grpc.api.ServiceUpgradeReply.newBuilder()
     private Builder() {
 
     }
@@ -759,17 +759,17 @@ private static final long serialVersionUID = 0L;
     @java.lang.Override
     public com.google.protobuf.Descriptors.Descriptor
         getDescriptorForType() {
-      return com.datasophon.grpc.api.WorkerProto.internal_static_com_datasophon_grpc_DsUpgradeReply_descriptor;
+      return com.datasophon.grpc.api.WorkerProto.internal_static_com_datasophon_grpc_ServiceUpgradeReply_descriptor;
     }
 
     @java.lang.Override
-    public com.datasophon.grpc.api.DsUpgradeReply getDefaultInstanceForType() {
-      return com.datasophon.grpc.api.DsUpgradeReply.getDefaultInstance();
+    public com.datasophon.grpc.api.ServiceUpgradeReply getDefaultInstanceForType() {
+      return com.datasophon.grpc.api.ServiceUpgradeReply.getDefaultInstance();
     }
 
     @java.lang.Override
-    public com.datasophon.grpc.api.DsUpgradeReply build() {
-      com.datasophon.grpc.api.DsUpgradeReply result = buildPartial();
+    public com.datasophon.grpc.api.ServiceUpgradeReply build() {
+      com.datasophon.grpc.api.ServiceUpgradeReply result = buildPartial();
       if (!result.isInitialized()) {
         throw newUninitializedMessageException(result);
       }
@@ -777,14 +777,14 @@ private static final long serialVersionUID = 0L;
     }
 
     @java.lang.Override
-    public com.datasophon.grpc.api.DsUpgradeReply buildPartial() {
-      com.datasophon.grpc.api.DsUpgradeReply result = new com.datasophon.grpc.api.DsUpgradeReply(this);
+    public com.datasophon.grpc.api.ServiceUpgradeReply buildPartial() {
+      com.datasophon.grpc.api.ServiceUpgradeReply result = new com.datasophon.grpc.api.ServiceUpgradeReply(this);
       if (bitField0_ != 0) { buildPartial0(result); }
       onBuilt();
       return result;
     }
 
-    private void buildPartial0(com.datasophon.grpc.api.DsUpgradeReply result) {
+    private void buildPartial0(com.datasophon.grpc.api.ServiceUpgradeReply result) {
       int from_bitField0_ = bitField0_;
       if (((from_bitField0_ & 0x00000001) != 0)) {
         result.result_ = result_;
@@ -858,16 +858,16 @@ private static final long serialVersionUID = 0L;
     }
     @java.lang.Override
     public Builder mergeFrom(com.google.protobuf.Message other) {
-      if (other instanceof com.datasophon.grpc.api.DsUpgradeReply) {
-        return mergeFrom((com.datasophon.grpc.api.DsUpgradeReply)other);
+      if (other instanceof com.datasophon.grpc.api.ServiceUpgradeReply) {
+        return mergeFrom((com.datasophon.grpc.api.ServiceUpgradeReply)other);
       } else {
         super.mergeFrom(other);
         return this;
       }
     }
 
-    public Builder mergeFrom(com.datasophon.grpc.api.DsUpgradeReply other) {
-      if (other == com.datasophon.grpc.api.DsUpgradeReply.getDefaultInstance()) return this;
+    public Builder mergeFrom(com.datasophon.grpc.api.ServiceUpgradeReply other) {
+      if (other == com.datasophon.grpc.api.ServiceUpgradeReply.getDefaultInstance()) return this;
       if (other.result_ != 0) {
         setResultValue(other.getResultValue());
       }
@@ -1025,14 +1025,14 @@ private static final long serialVersionUID = 0L;
 
     private int result_ = 0;
     /**
-     * <code>.com.datasophon.grpc.DsUpgradeResult result = 1;</code>
+     * <code>.com.datasophon.grpc.ServiceUpgradeResult result = 1;</code>
      * @return The enum numeric value on the wire for result.
      */
     @java.lang.Override public int getResultValue() {
       return result_;
     }
     /**
-     * <code>.com.datasophon.grpc.DsUpgradeResult result = 1;</code>
+     * <code>.com.datasophon.grpc.ServiceUpgradeResult result = 1;</code>
      * @param value The enum numeric value on the wire for result to set.
      * @return This builder for chaining.
      */
@@ -1043,20 +1043,20 @@ private static final long serialVersionUID = 0L;
       return this;
     }
     /**
-     * <code>.com.datasophon.grpc.DsUpgradeResult result = 1;</code>
+     * <code>.com.datasophon.grpc.ServiceUpgradeResult result = 1;</code>
      * @return The result.
      */
     @java.lang.Override
-    public com.datasophon.grpc.api.DsUpgradeResult getResult() {
-      com.datasophon.grpc.api.DsUpgradeResult result = com.datasophon.grpc.api.DsUpgradeResult.forNumber(result_);
-      return result == null ? com.datasophon.grpc.api.DsUpgradeResult.UNRECOGNIZED : result;
+    public com.datasophon.grpc.api.ServiceUpgradeResult getResult() {
+      com.datasophon.grpc.api.ServiceUpgradeResult result = com.datasophon.grpc.api.ServiceUpgradeResult.forNumber(result_);
+      return result == null ? com.datasophon.grpc.api.ServiceUpgradeResult.UNRECOGNIZED : result;
     }
     /**
-     * <code>.com.datasophon.grpc.DsUpgradeResult result = 1;</code>
+     * <code>.com.datasophon.grpc.ServiceUpgradeResult result = 1;</code>
      * @param value The result to set.
      * @return This builder for chaining.
      */
-    public Builder setResult(com.datasophon.grpc.api.DsUpgradeResult value) {
+    public Builder setResult(com.datasophon.grpc.api.ServiceUpgradeResult value) {
       if (value == null) {
         throw new NullPointerException();
       }
@@ -1066,7 +1066,7 @@ private static final long serialVersionUID = 0L;
       return this;
     }
     /**
-     * <code>.com.datasophon.grpc.DsUpgradeResult result = 1;</code>
+     * <code>.com.datasophon.grpc.ServiceUpgradeResult result = 1;</code>
      * @return This builder for chaining.
      */
     public Builder clearResult() {
@@ -1438,14 +1438,14 @@ private static final long serialVersionUID = 0L;
 
     private int nodeKind_ = 0;
     /**
-     * <code>.com.datasophon.grpc.DsNodeKind node_kind = 7;</code>
+     * <code>.com.datasophon.grpc.ServiceNodeKind node_kind = 7;</code>
      * @return The enum numeric value on the wire for nodeKind.
      */
     @java.lang.Override public int getNodeKindValue() {
       return nodeKind_;
     }
     /**
-     * <code>.com.datasophon.grpc.DsNodeKind node_kind = 7;</code>
+     * <code>.com.datasophon.grpc.ServiceNodeKind node_kind = 7;</code>
      * @param value The enum numeric value on the wire for nodeKind to set.
      * @return This builder for chaining.
      */
@@ -1456,20 +1456,20 @@ private static final long serialVersionUID = 0L;
       return this;
     }
     /**
-     * <code>.com.datasophon.grpc.DsNodeKind node_kind = 7;</code>
+     * <code>.com.datasophon.grpc.ServiceNodeKind node_kind = 7;</code>
      * @return The nodeKind.
      */
     @java.lang.Override
-    public com.datasophon.grpc.api.DsNodeKind getNodeKind() {
-      com.datasophon.grpc.api.DsNodeKind result = com.datasophon.grpc.api.DsNodeKind.forNumber(nodeKind_);
-      return result == null ? com.datasophon.grpc.api.DsNodeKind.UNRECOGNIZED : result;
+    public com.datasophon.grpc.api.ServiceNodeKind getNodeKind() {
+      com.datasophon.grpc.api.ServiceNodeKind result = com.datasophon.grpc.api.ServiceNodeKind.forNumber(nodeKind_);
+      return result == null ? com.datasophon.grpc.api.ServiceNodeKind.UNRECOGNIZED : result;
     }
     /**
-     * <code>.com.datasophon.grpc.DsNodeKind node_kind = 7;</code>
+     * <code>.com.datasophon.grpc.ServiceNodeKind node_kind = 7;</code>
      * @param value The nodeKind to set.
      * @return This builder for chaining.
      */
-    public Builder setNodeKind(com.datasophon.grpc.api.DsNodeKind value) {
+    public Builder setNodeKind(com.datasophon.grpc.api.ServiceNodeKind value) {
       if (value == null) {
         throw new NullPointerException();
       }
@@ -1479,7 +1479,7 @@ private static final long serialVersionUID = 0L;
       return this;
     }
     /**
-     * <code>.com.datasophon.grpc.DsNodeKind node_kind = 7;</code>
+     * <code>.com.datasophon.grpc.ServiceNodeKind node_kind = 7;</code>
      * @return This builder for chaining.
      */
     public Builder clearNodeKind() {
@@ -1699,14 +1699,14 @@ private static final long serialVersionUID = 0L;
 
     private int recoveryStage_ = 0;
     /**
-     * <code>.com.datasophon.grpc.DsRecoveryStage recovery_stage = 11;</code>
+     * <code>.com.datasophon.grpc.ServiceRecoveryStage recovery_stage = 11;</code>
      * @return The enum numeric value on the wire for recoveryStage.
      */
     @java.lang.Override public int getRecoveryStageValue() {
       return recoveryStage_;
     }
     /**
-     * <code>.com.datasophon.grpc.DsRecoveryStage recovery_stage = 11;</code>
+     * <code>.com.datasophon.grpc.ServiceRecoveryStage recovery_stage = 11;</code>
      * @param value The enum numeric value on the wire for recoveryStage to set.
      * @return This builder for chaining.
      */
@@ -1717,20 +1717,20 @@ private static final long serialVersionUID = 0L;
       return this;
     }
     /**
-     * <code>.com.datasophon.grpc.DsRecoveryStage recovery_stage = 11;</code>
+     * <code>.com.datasophon.grpc.ServiceRecoveryStage recovery_stage = 11;</code>
      * @return The recoveryStage.
      */
     @java.lang.Override
-    public com.datasophon.grpc.api.DsRecoveryStage getRecoveryStage() {
-      com.datasophon.grpc.api.DsRecoveryStage result = com.datasophon.grpc.api.DsRecoveryStage.forNumber(recoveryStage_);
-      return result == null ? com.datasophon.grpc.api.DsRecoveryStage.UNRECOGNIZED : result;
+    public com.datasophon.grpc.api.ServiceRecoveryStage getRecoveryStage() {
+      com.datasophon.grpc.api.ServiceRecoveryStage result = com.datasophon.grpc.api.ServiceRecoveryStage.forNumber(recoveryStage_);
+      return result == null ? com.datasophon.grpc.api.ServiceRecoveryStage.UNRECOGNIZED : result;
     }
     /**
-     * <code>.com.datasophon.grpc.DsRecoveryStage recovery_stage = 11;</code>
+     * <code>.com.datasophon.grpc.ServiceRecoveryStage recovery_stage = 11;</code>
      * @param value The recoveryStage to set.
      * @return This builder for chaining.
      */
-    public Builder setRecoveryStage(com.datasophon.grpc.api.DsRecoveryStage value) {
+    public Builder setRecoveryStage(com.datasophon.grpc.api.ServiceRecoveryStage value) {
       if (value == null) {
         throw new NullPointerException();
       }
@@ -1740,7 +1740,7 @@ private static final long serialVersionUID = 0L;
       return this;
     }
     /**
-     * <code>.com.datasophon.grpc.DsRecoveryStage recovery_stage = 11;</code>
+     * <code>.com.datasophon.grpc.ServiceRecoveryStage recovery_stage = 11;</code>
      * @return This builder for chaining.
      */
     public Builder clearRecoveryStage() {
@@ -1775,7 +1775,7 @@ private static final long serialVersionUID = 0L;
         getOriginalCommandIdBytes() {
       java.lang.Object ref = originalCommandId_;
       if (ref instanceof String) {
-        com.google.protobuf.ByteString b =
+        com.google.protobuf.ByteString b = 
             com.google.protobuf.ByteString.copyFromUtf8(
                 (java.lang.String) ref);
         originalCommandId_ = b;
@@ -1834,23 +1834,23 @@ private static final long serialVersionUID = 0L;
     }
 
 
-    // @@protoc_insertion_point(builder_scope:com.datasophon.grpc.DsUpgradeReply)
+    // @@protoc_insertion_point(builder_scope:com.datasophon.grpc.ServiceUpgradeReply)
   }
 
-  // @@protoc_insertion_point(class_scope:com.datasophon.grpc.DsUpgradeReply)
-  private static final com.datasophon.grpc.api.DsUpgradeReply DEFAULT_INSTANCE;
+  // @@protoc_insertion_point(class_scope:com.datasophon.grpc.ServiceUpgradeReply)
+  private static final com.datasophon.grpc.api.ServiceUpgradeReply DEFAULT_INSTANCE;
   static {
-    DEFAULT_INSTANCE = new com.datasophon.grpc.api.DsUpgradeReply();
+    DEFAULT_INSTANCE = new com.datasophon.grpc.api.ServiceUpgradeReply();
   }
 
-  public static com.datasophon.grpc.api.DsUpgradeReply getDefaultInstance() {
+  public static com.datasophon.grpc.api.ServiceUpgradeReply getDefaultInstance() {
     return DEFAULT_INSTANCE;
   }
 
-  private static final com.google.protobuf.Parser<DsUpgradeReply>
-      PARSER = new com.google.protobuf.AbstractParser<DsUpgradeReply>() {
+  private static final com.google.protobuf.Parser<ServiceUpgradeReply>
+      PARSER = new com.google.protobuf.AbstractParser<ServiceUpgradeReply>() {
     @java.lang.Override
-    public DsUpgradeReply parsePartialFrom(
+    public ServiceUpgradeReply parsePartialFrom(
         com.google.protobuf.CodedInputStream input,
         com.google.protobuf.ExtensionRegistryLite extensionRegistry)
         throws com.google.protobuf.InvalidProtocolBufferException {
@@ -1869,17 +1869,17 @@ private static final long serialVersionUID = 0L;
     }
   };
 
-  public static com.google.protobuf.Parser<DsUpgradeReply> parser() {
+  public static com.google.protobuf.Parser<ServiceUpgradeReply> parser() {
     return PARSER;
   }
 
   @java.lang.Override
-  public com.google.protobuf.Parser<DsUpgradeReply> getParserForType() {
+  public com.google.protobuf.Parser<ServiceUpgradeReply> getParserForType() {
     return PARSER;
   }
 
   @java.lang.Override
-  public com.datasophon.grpc.api.DsUpgradeReply getDefaultInstanceForType() {
+  public com.datasophon.grpc.api.ServiceUpgradeReply getDefaultInstanceForType() {
     return DEFAULT_INSTANCE;
   }
 

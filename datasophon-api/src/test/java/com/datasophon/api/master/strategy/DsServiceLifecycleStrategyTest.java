@@ -51,10 +51,10 @@ import com.datasophon.common.model.ServiceNode;
 import com.datasophon.common.model.ServiceRoleInfo;
 import com.datasophon.common.utils.ExecResult;
 import com.datasophon.dao.entity.ServiceUpgradeAttemptEntity;
-import com.datasophon.grpc.api.DsUpgradeOperation;
-import com.datasophon.grpc.api.DsUpgradeReply;
-import com.datasophon.grpc.api.DsUpgradeRequest;
-import com.datasophon.grpc.api.DsUpgradeResult;
+import com.datasophon.grpc.api.ServiceUpgradeOperation;
+import com.datasophon.grpc.api.ServiceUpgradeReply;
+import com.datasophon.grpc.api.ServiceUpgradeRequest;
+import com.datasophon.grpc.api.ServiceUpgradeResult;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -130,7 +130,7 @@ class DsServiceLifecycleStrategyTest {
         assertThatThrownBy(() -> strategy.execute(node)).isInstanceOf(ExecutionLockBusyException.class);
 
         verify(upgrades, never()).beginDeployment(anyString());
-        verify(worker, never()).executeDsUpgrade(any(), any(), anyLong());
+        verify(worker, never()).executeServiceUpgrade(any(), any(), anyLong());
         verify(roleExecutor, never()).execute(eq(node), any(Runnable.class));
     }
 
@@ -155,15 +155,15 @@ class DsServiceLifecycleStrategyTest {
         ServiceRoleInfo targetMaster = role("new-master", "MasterServer", CommandType.INSTALL_SERVICE);
         ServiceNode node = node("DS", CommandType.UPGRADE_SERVICE, targetMaster);
         node.setCommandId("upgrade-command");
-        DsUpgradeRequest migration = DsUpgradeRequest.newBuilder()
-                .setOperation(DsUpgradeOperation.MIGRATE_SCHEMA).setUpgradeId(UPGRADE_ID).build();
+        ServiceUpgradeRequest migration = ServiceUpgradeRequest.newBuilder()
+                .setOperation(ServiceUpgradeOperation.MIGRATE_SCHEMA).setUpgradeId(UPGRADE_ID).build();
         when(upgrades.beginDeployment("upgrade-command")).thenReturn(attempt);
         when(upgrades.sourceMaster(attempt)).thenReturn(oldMaster);
         when(upgrades.sourceRoles(attempt)).thenReturn(new ArrayList<>(List.of(oldMaster)));
-        when(upgrades.nodeRequest(attempt, DsUpgradeOperation.MIGRATE_SCHEMA, oldMaster)).thenReturn(migration);
-        when(workerCalls.executeDsUpgrade("old-master", migration, 900))
-                .thenReturn(DsUpgradeReply.newBuilder().setUpgradeId(UPGRADE_ID)
-                        .setResult(DsUpgradeResult.INDETERMINATE).build());
+        when(upgrades.nodeRequest(attempt, ServiceUpgradeOperation.MIGRATE_SCHEMA, oldMaster)).thenReturn(migration);
+        when(workerCalls.executeServiceUpgrade("old-master", migration, 900))
+                .thenReturn(ServiceUpgradeReply.newBuilder().setUpgradeId(UPGRADE_ID)
+                        .setResult(ServiceUpgradeResult.INDETERMINATE).build());
 
         try (
                 var lifecycle = mockStatic(ServiceLifecycleUtils.class);
@@ -178,11 +178,11 @@ class DsServiceLifecycleStrategyTest {
 
         verify(upgrades).advance(UPGRADE_ID, ServiceUpgradePhase.STOPPING_OLD_ROLES,
                 ServiceUpgradePhase.MIGRATING_SCHEMA, "MIGRATE_SCHEMA");
-        verify(workerCalls).executeDsUpgrade("old-master", migration, 900);
-        verify(upgrades, never()).nodeRequest(eq(attempt), eq(DsUpgradeOperation.INITIALIZE_SCHEMA), any());
+        verify(workerCalls).executeServiceUpgrade("old-master", migration, 900);
+        verify(upgrades, never()).nodeRequest(eq(attempt), eq(ServiceUpgradeOperation.INITIALIZE_SCHEMA), any());
         // 仅停旧角色前的配置预检；迁移失败后未进入安装阶段
         verify(roleExecutor, times(1)).prepareRoleInfoWithoutConfig(any());
-        verify(workerCalls, never()).executeDsUpgrade(eq("new-master"), any(DsUpgradeRequest.class), anyLong());
+        verify(workerCalls, never()).executeServiceUpgrade(eq("new-master"), any(ServiceUpgradeRequest.class), anyLong());
     }
 
     @Test

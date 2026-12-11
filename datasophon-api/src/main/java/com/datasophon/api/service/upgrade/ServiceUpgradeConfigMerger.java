@@ -44,7 +44,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import cn.hutool.crypto.SecureUtil;
 
 /**
- * Generic Jackson-backed config merger and diff calculator used during preview, deployment, and acceptance (SP-16 / HV-6).
+ * Generic Jackson-backed config merger and diff calculator used during preview, deployment, and acceptance.
  */
 public final class ServiceUpgradeConfigMerger {
 

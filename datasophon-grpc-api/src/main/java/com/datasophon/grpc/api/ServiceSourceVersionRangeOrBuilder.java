@@ -4,8 +4,8 @@
 // Protobuf Java Version: 3.25.5
 package com.datasophon.grpc.api;
 
-public interface DsSourceVersionRangeOrBuilder extends
-    // @@protoc_insertion_point(interface_extends:com.datasophon.grpc.DsSourceVersionRange)
+public interface ServiceSourceVersionRangeOrBuilder extends
+    // @@protoc_insertion_point(interface_extends:com.datasophon.grpc.ServiceSourceVersionRange)
     com.google.protobuf.MessageOrBuilder {
 
   /**

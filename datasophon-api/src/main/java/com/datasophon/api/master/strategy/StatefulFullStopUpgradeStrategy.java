@@ -43,10 +43,10 @@ import com.datasophon.common.model.ServiceRoleInfo;
 import com.datasophon.common.model.ServiceUpgradePolicy;
 import com.datasophon.common.model.ServiceUpgradePolicy.UpgradeMode;
 import com.datasophon.dao.entity.ServiceUpgradeAttemptEntity;
-import com.datasophon.grpc.api.DsUpgradeOperation;
-import com.datasophon.grpc.api.DsUpgradeReply;
-import com.datasophon.grpc.api.DsUpgradeRequest;
-import com.datasophon.grpc.api.DsUpgradeResult;
+import com.datasophon.grpc.api.ServiceUpgradeOperation;
+import com.datasophon.grpc.api.ServiceUpgradeReply;
+import com.datasophon.grpc.api.ServiceUpgradeRequest;
+import com.datasophon.grpc.api.ServiceUpgradeResult;
 
 import org.apache.commons.lang3.StringUtils;
 
@@ -213,8 +213,8 @@ public class StatefulFullStopUpgradeStrategy implements ServiceLifecycleStrategy
                 if (hasSchema) {
                     upgradeService.advance(upgradeId, ServiceUpgradePhase.STOPPING_OLD_ROLES,
                             ServiceUpgradePhase.MIGRATING_SCHEMA, "MIGRATE_SCHEMA");
-                    DsUpgradeReply migrated = executeNodeOp(attempt, sourceMaster,
-                            DsUpgradeOperation.MIGRATE_SCHEMA, DsUpgradeResult.SCHEMA_MIGRATED,
+                    ServiceUpgradeReply migrated = executeNodeOp(attempt, sourceMaster,
+                            ServiceUpgradeOperation.MIGRATE_SCHEMA, ServiceUpgradeResult.SCHEMA_MIGRATED,
                             attempt.getTargetProgramVersion(), attempt.getSchemaFingerprint(), 900);
                     upgradeService.updateObservedSchema(upgradeId, migrated.getSchemaVersion(),
                             migrated.getSchemaFingerprint());
@@ -253,8 +253,8 @@ public class StatefulFullStopUpgradeStrategy implements ServiceLifecycleStrategy
                     "CONFIGURE_TARGET", "SUCCEEDED");
 
             if (!upgrade && hasSchema) {
-                DsUpgradeReply initialized = executeNodeOp(attempt, targetMaster,
-                        DsUpgradeOperation.INITIALIZE_SCHEMA, DsUpgradeResult.SCHEMA_INITIALIZED,
+                ServiceUpgradeReply initialized = executeNodeOp(attempt, targetMaster,
+                        ServiceUpgradeOperation.INITIALIZE_SCHEMA, ServiceUpgradeResult.SCHEMA_INITIALIZED,
                         attempt.getTargetProgramVersion(), null, 900);
                 upgradeService.updateObservedSchema(upgradeId, initialized.getSchemaVersion(),
                         initialized.getSchemaFingerprint());
@@ -300,18 +300,18 @@ public class StatefulFullStopUpgradeStrategy implements ServiceLifecycleStrategy
                     .filter(role -> hostname.equals(role.getHostname()))
                     .findFirst()
                     .orElseThrow();
-            DsUpgradeRequest request = upgradeService.nodeRequest(attempt, DsUpgradeOperation.VERIFY_SCHEMA, targetRole);
+            ServiceUpgradeRequest request = upgradeService.nodeRequest(attempt, ServiceUpgradeOperation.VERIFY_SCHEMA, targetRole);
             UpgradeStrategySupport.executeNodeOperation(upgradeService, workerCalls, attempt, hostname, request,
-                    DsUpgradeOperation.VERIFY_SCHEMA, DsUpgradeResult.SCHEMA_VERIFIED,
+                    ServiceUpgradeOperation.VERIFY_SCHEMA, ServiceUpgradeResult.SCHEMA_VERIFIED,
                     attempt.getTargetProgramVersion(), attempt.getSchemaFingerprint(), 60);
         }
     }
 
-    private DsUpgradeReply executeNodeOp(ServiceUpgradeAttemptEntity attempt, ServiceRoleInfo role,
-                                         DsUpgradeOperation operation, DsUpgradeResult expectedResult,
-                                         String expectedVersion, String expectedFingerprint,
-                                         long deadlineSeconds) {
-        DsUpgradeRequest request = upgradeService.nodeRequest(attempt, operation, role);
+    private ServiceUpgradeReply executeNodeOp(ServiceUpgradeAttemptEntity attempt, ServiceRoleInfo role,
+                                              ServiceUpgradeOperation operation, ServiceUpgradeResult expectedResult,
+                                              String expectedVersion, String expectedFingerprint,
+                                              long deadlineSeconds) {
+        ServiceUpgradeRequest request = upgradeService.nodeRequest(attempt, operation, role);
         return UpgradeStrategySupport.executeNodeOperation(upgradeService, workerCalls, attempt, role.getHostname(),
                 request, operation, expectedResult, expectedVersion, expectedFingerprint, deadlineSeconds);
     }

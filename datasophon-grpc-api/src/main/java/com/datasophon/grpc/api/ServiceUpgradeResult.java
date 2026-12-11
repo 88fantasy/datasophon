@@ -5,14 +5,14 @@
 package com.datasophon.grpc.api;
 
 /**
- * Protobuf enum {@code com.datasophon.grpc.DsUpgradeResult}
+ * Protobuf enum {@code com.datasophon.grpc.ServiceUpgradeResult}
  */
-public enum DsUpgradeResult
+public enum ServiceUpgradeResult
     implements com.google.protobuf.ProtocolMessageEnum {
   /**
-   * <code>DS_UPGRADE_RESULT_UNSPECIFIED = 0;</code>
+   * <code>SERVICE_UPGRADE_RESULT_UNSPECIFIED = 0;</code>
    */
-  DS_UPGRADE_RESULT_UNSPECIFIED(0),
+  SERVICE_UPGRADE_RESULT_UNSPECIFIED(0),
   /**
    * <code>SCHEMA_EMPTY = 1;</code>
    */
@@ -77,9 +77,9 @@ public enum DsUpgradeResult
   ;
 
   /**
-   * <code>DS_UPGRADE_RESULT_UNSPECIFIED = 0;</code>
+   * <code>SERVICE_UPGRADE_RESULT_UNSPECIFIED = 0;</code>
    */
-  public static final int DS_UPGRADE_RESULT_UNSPECIFIED_VALUE = 0;
+  public static final int SERVICE_UPGRADE_RESULT_UNSPECIFIED_VALUE = 0;
   /**
    * <code>SCHEMA_EMPTY = 1;</code>
    */
@@ -156,7 +156,7 @@ public enum DsUpgradeResult
    * @deprecated Use {@link #forNumber(int)} instead.
    */
   @java.lang.Deprecated
-  public static DsUpgradeResult valueOf(int value) {
+  public static ServiceUpgradeResult valueOf(int value) {
     return forNumber(value);
   }
 
@@ -164,9 +164,9 @@ public enum DsUpgradeResult
    * @param value The numeric wire value of the corresponding enum entry.
    * @return The enum associated with the given numeric wire value.
    */
-  public static DsUpgradeResult forNumber(int value) {
+  public static ServiceUpgradeResult forNumber(int value) {
     switch (value) {
-      case 0: return DS_UPGRADE_RESULT_UNSPECIFIED;
+      case 0: return SERVICE_UPGRADE_RESULT_UNSPECIFIED;
       case 1: return SCHEMA_EMPTY;
       case 2: return SCHEMA_VERSION_READ;
       case 3: return SCHEMA_INITIALIZED;
@@ -186,15 +186,15 @@ public enum DsUpgradeResult
     }
   }
 
-  public static com.google.protobuf.Internal.EnumLiteMap<DsUpgradeResult>
+  public static com.google.protobuf.Internal.EnumLiteMap<ServiceUpgradeResult>
       internalGetValueMap() {
     return internalValueMap;
   }
   private static final com.google.protobuf.Internal.EnumLiteMap<
-      DsUpgradeResult> internalValueMap =
-        new com.google.protobuf.Internal.EnumLiteMap<DsUpgradeResult>() {
-          public DsUpgradeResult findValueByNumber(int number) {
-            return DsUpgradeResult.forNumber(number);
+      ServiceUpgradeResult> internalValueMap =
+        new com.google.protobuf.Internal.EnumLiteMap<ServiceUpgradeResult>() {
+          public ServiceUpgradeResult findValueByNumber(int number) {
+            return ServiceUpgradeResult.forNumber(number);
           }
         };
 
@@ -215,9 +215,9 @@ public enum DsUpgradeResult
     return com.datasophon.grpc.api.WorkerProto.getDescriptor().getEnumTypes().get(3);
   }
 
-  private static final DsUpgradeResult[] VALUES = values();
+  private static final ServiceUpgradeResult[] VALUES = values();
 
-  public static DsUpgradeResult valueOf(
+  public static ServiceUpgradeResult valueOf(
       com.google.protobuf.Descriptors.EnumValueDescriptor desc) {
     if (desc.getType() != getDescriptor()) {
       throw new java.lang.IllegalArgumentException(
@@ -231,10 +231,10 @@ public enum DsUpgradeResult
 
   private final int value;
 
-  private DsUpgradeResult(int value) {
+  private ServiceUpgradeResult(int value) {
     this.value = value;
   }
 
-  // @@protoc_insertion_point(enum_scope:com.datasophon.grpc.DsUpgradeResult)
+  // @@protoc_insertion_point(enum_scope:com.datasophon.grpc.ServiceUpgradeResult)
 }
 

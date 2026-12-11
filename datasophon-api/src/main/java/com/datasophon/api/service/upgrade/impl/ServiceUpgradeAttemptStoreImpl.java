@@ -54,10 +54,10 @@ import com.datasophon.dao.mapper.ServiceUpgradeAttemptMapper;
 import com.datasophon.dao.mapper.cmd.ClusterServiceCommandHostCommandMapper;
 import com.datasophon.dao.mapper.cmd.ClusterServiceCommandHostMapper;
 import com.datasophon.dao.mapper.cmd.ClusterServiceCommandMapper;
-import com.datasophon.grpc.api.DsNodeKind;
-import com.datasophon.grpc.api.DsUpgradeOperation;
-import com.datasophon.grpc.api.DsUpgradeReply;
-import com.datasophon.grpc.api.DsUpgradeResult;
+import com.datasophon.grpc.api.ServiceNodeKind;
+import com.datasophon.grpc.api.ServiceUpgradeOperation;
+import com.datasophon.grpc.api.ServiceUpgradeReply;
+import com.datasophon.grpc.api.ServiceUpgradeResult;
 
 import org.apache.commons.lang3.StringUtils;
 
@@ -457,7 +457,7 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
     }
 
     @Override
-    public void recordInstallPreflight(String upgradeId, String commandId, String hostname, DsUpgradeReply reply) {
+    public void recordInstallPreflight(String upgradeId, String commandId, String hostname, ServiceUpgradeReply reply) {
         ServiceUpgradeAttemptEntity attempt = requireCommandFenceEnrollment(upgradeId, commandId);
         assertExecutionLockHeld(attempt.getServiceInstanceId());
         if (!"INSTALL".equals(attempt.getOperationKind())
@@ -581,7 +581,7 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
     @Override
     @Transactional
     public void finishReconciliation(ReconciliationSnapshot snapshot, String operator, Object checks,
-                                     Map<String, DsUpgradeReply> nodeReplies) {
+                                     Map<String, ServiceUpgradeReply> nodeReplies) {
         ServiceUpgradeAttemptEntity attempt = snapshot.attempt();
         assertExecutionLockHeld(attempt.getServiceInstanceId());
         lockServiceInstance(attempt.getServiceInstanceId());
@@ -601,10 +601,10 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
         List<Map<String, Object>> history = fenceHistory(attempt);
         Map<String, Object> nodes = UpgradeJson.parseObjectOrEmpty(attempt.getNodeStateJson());
         for (var entry : nodeReplies.entrySet()) {
-            DsUpgradeReply reply = entry.getValue();
+            ServiceUpgradeReply reply = entry.getValue();
             Map<String, Object> node = stringMap(nodes.computeIfAbsent(entry.getKey(), ignored -> new LinkedHashMap<>()));
             Map<String, Object> state = stringMap(node.computeIfAbsent("_service", ignored -> new LinkedHashMap<>()));
-            if (reply.getResult() == DsUpgradeResult.NODE_PREPARED) {
+            if (reply.getResult() == ServiceUpgradeResult.NODE_PREPARED) {
                 Map<String, Object> original = UpgradeJson.parseObjectOrEmpty(reply.getNodeStateJson());
                 Object existingOriginal = state.get("nodeOriginalState");
                 if (existingOriginal != null && !Objects.equals(existingOriginal, original)) {
@@ -612,7 +612,7 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
                 }
                 state.put("nodeOriginalState", original);
                 state.put("PREPARE_NODE", "NODE_PREPARED");
-            } else if (reply.getResult() == DsUpgradeResult.NODE_UNTOUCHED) {
+            } else if (reply.getResult() == ServiceUpgradeResult.NODE_UNTOUCHED) {
                 state.put("PREPARE_NODE", "REJECTED_UNTOUCHED");
             }
         }
@@ -917,7 +917,7 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
 
     @Override
     public void recordOperation(String upgradeId, String operation, String hostname, String roleName,
-                                String result, DsUpgradeReply reply) {
+                                String result, ServiceUpgradeReply reply) {
         ServiceUpgradeAttemptEntity attempt = requireExecutionAttempt(upgradeId);
         Map<String, Object> nodes = UpgradeJson.parseObjectOrEmpty(attempt.getNodeStateJson());
         List<Map<String, Object>> history = UpgradeJson.fromJson(attempt.getOperationHistoryJson(), new TypeReference<>() {
@@ -946,8 +946,8 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
             event.put("schemaFingerprint", reply.getSchemaFingerprint());
             event.put("packageSha256", reply.getTargetPackageSha256());
             event.put("nodeStateJson", reply.getNodeStateJson());
-            if (reply.getResult() == DsUpgradeResult.NODE_PREPARED
-                    || DsUpgradeOperation.PREPARE_NODE.name().equals(operation)) {
+            if (reply.getResult() == ServiceUpgradeResult.NODE_PREPARED
+                    || ServiceUpgradeOperation.PREPARE_NODE.name().equals(operation)) {
                 Map<String, Object> observedOriginal = UpgradeJson.parseObjectOrEmpty(reply.getNodeStateJson());
                 if (!observedOriginal.isEmpty()) {
                     Object existing = roleState.get("nodeOriginalState");
@@ -959,7 +959,7 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
                     }
                 }
             }
-        } else if (DsUpgradeOperation.PREPARE_NODE.name().equals(operation)
+        } else if (ServiceUpgradeOperation.PREPARE_NODE.name().equals(operation)
                 && "NODE_PREPARED".equals(result)
                 && !roleState.containsKey("nodeOriginalState")) {
             repairMissingOriginalStateFromHistory(hostname, history, roleState);
@@ -1031,10 +1031,10 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
     }
 
     @Override
-    public boolean nodeReceiptMatches(String upgradeId, String hostname, DsUpgradeOperation operation,
-                                      DsUpgradeReply reply) {
+    public boolean nodeReceiptMatches(String upgradeId, String hostname, ServiceUpgradeOperation operation,
+                                      ServiceUpgradeReply reply) {
         if (reply == null || StringUtils.isBlank(hostname)
-                || (operation != DsUpgradeOperation.PREPARE_NODE && operation != DsUpgradeOperation.RESTORE_NODE)) {
+                || (operation != ServiceUpgradeOperation.PREPARE_NODE && operation != ServiceUpgradeOperation.RESTORE_NODE)) {
             return false;
         }
         ServiceUpgradeAttemptEntity attempt = requireExisting(upgradeId);
@@ -1044,9 +1044,9 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
             return false;
         }
         String kind = nodePlan.get("nodeKind") == null ? null : nodePlan.get("nodeKind").toString();
-        DsNodeKind expectedKind = "EXISTING".equals(kind) ? DsNodeKind.EXISTING
-                : "ADDED".equals(kind) ? DsNodeKind.ADDED : DsNodeKind.DS_NODE_KIND_UNSPECIFIED;
-        if (expectedKind == DsNodeKind.DS_NODE_KIND_UNSPECIFIED
+        ServiceNodeKind expectedKind = "EXISTING".equals(kind) ? ServiceNodeKind.EXISTING
+                : "ADDED".equals(kind) ? ServiceNodeKind.ADDED : ServiceNodeKind.SERVICE_NODE_KIND_UNSPECIFIED;
+        if (expectedKind == ServiceNodeKind.SERVICE_NODE_KIND_UNSPECIFIED
                 || reply.getNodeKind() != expectedKind
                 || StringUtils.isBlank(reply.getNodeStateJson())) {
             return false;
@@ -1065,7 +1065,7 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
                 || !Boolean.TRUE.equals(observed.get("targetWasAbsent"))) {
             return false;
         }
-        if (expectedKind == DsNodeKind.ADDED) {
+        if (expectedKind == ServiceNodeKind.ADDED) {
             if (!StringUtils.isBlank(Objects.toString(observed.get("currentInstallDir"), null))
                     || !Boolean.FALSE.equals(observed.get("sourceExisted"))
                     || !Boolean.FALSE.equals(observed.get("stableLinkExisted"))
@@ -1077,7 +1077,7 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
                 || StringUtils.isBlank(Objects.toString(observed.get("originalLinkTarget"), null))) {
             return false;
         }
-        if (operation == DsUpgradeOperation.RESTORE_NODE) {
+        if (operation == ServiceUpgradeOperation.RESTORE_NODE) {
             Map<String, Object> nodes = UpgradeJson.parseObjectOrEmpty(attempt.getNodeStateJson());
             Map<String, Object> node = stringMap(nodes.get(hostname));
             Map<String, Object> service = stringMap(node.get("_service"));
@@ -1106,7 +1106,7 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
         }
     }
 
-    private static Map<String, Object> replyReceiptMap(DsUpgradeReply reply) {
+    private static Map<String, Object> replyReceiptMap(ServiceUpgradeReply reply) {
         Map<String, Object> receipt = new LinkedHashMap<>();
         receipt.put("upgradeId", reply.getUpgradeId());
         receipt.put("commandId", reply.getCommandId());
@@ -1489,7 +1489,7 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
                 .set(ServiceUpgradeAttemptEntity::getActiveServiceInstanceId, null)
                 .set(ServiceUpgradeAttemptEntity::getAcceptedBy, username)
                 .set(ServiceUpgradeAttemptEntity::getAcceptedTime, acceptedAt)
-                .set(ServiceUpgradeAttemptEntity::getLastOperation, "L06_ACCEPTANCE")
+                .set(ServiceUpgradeAttemptEntity::getLastOperation, "MANUAL_ACCEPTANCE")
                 .set(ServiceUpgradeAttemptEntity::getLastResult, "ACCEPTED")
                 .set(ServiceUpgradeAttemptEntity::getLastError, "")
                 .set(ServiceUpgradeAttemptEntity::getLockVersion, version + 1)

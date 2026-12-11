@@ -198,7 +198,7 @@ class ServiceUpgradeAdmissionAndConfigPreviewTest {
         attempt.setCommandId("fence-command");
         attempt.setPhase("PREPARED");
         when(f.attempts.requireCommandFenceEnrollment("fence-unsupported", "fence-command")).thenReturn(attempt);
-        when(f.workerCalls.executeDsUpgrade(eq("x86-node"), any(), org.mockito.ArgumentMatchers.anyLong()))
+        when(f.workerCalls.executeServiceUpgrade(eq("x86-node"), any(), org.mockito.ArgumentMatchers.anyLong()))
                 .thenThrow(io.grpc.Status.UNIMPLEMENTED.asRuntimeException());
         assertThatThrownBy(() -> f.service.openCommandFence(attempt, "fence-command"))
                 .hasMessageContaining("不支持命令围栏协议").hasMessageContaining("请先升级 Worker");

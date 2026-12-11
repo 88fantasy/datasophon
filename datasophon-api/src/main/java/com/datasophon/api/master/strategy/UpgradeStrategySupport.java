@@ -49,10 +49,10 @@ import com.datasophon.common.utils.ExecResult;
 import com.datasophon.dao.entity.ClusterServiceRoleGroupConfig;
 import com.datasophon.dao.entity.ServiceUpgradeAttemptEntity;
 import com.datasophon.dao.enums.ServiceRoleState;
-import com.datasophon.grpc.api.DsUpgradeOperation;
-import com.datasophon.grpc.api.DsUpgradeReply;
-import com.datasophon.grpc.api.DsUpgradeRequest;
-import com.datasophon.grpc.api.DsUpgradeResult;
+import com.datasophon.grpc.api.ServiceUpgradeOperation;
+import com.datasophon.grpc.api.ServiceUpgradeReply;
+import com.datasophon.grpc.api.ServiceUpgradeRequest;
+import com.datasophon.grpc.api.ServiceUpgradeResult;
 
 import org.apache.commons.lang3.exception.ExceptionUtils;
 
@@ -140,9 +140,9 @@ final class UpgradeStrategySupport {
                     .filter(role -> hostname.equals(role.getHostname()))
                     .findFirst()
                     .orElseThrow();
-            DsUpgradeRequest request = upgradeService.nodeRequest(attempt, DsUpgradeOperation.PREPARE_NODE, targetRole);
+            ServiceUpgradeRequest request = upgradeService.nodeRequest(attempt, ServiceUpgradeOperation.PREPARE_NODE, targetRole);
             executeNodeOperation(upgradeService, workerCalls, attempt, hostname, request,
-                    DsUpgradeOperation.PREPARE_NODE, DsUpgradeResult.NODE_PREPARED,
+                    ServiceUpgradeOperation.PREPARE_NODE, ServiceUpgradeResult.NODE_PREPARED,
                     null, null, 60);
         }
     }
@@ -321,22 +321,22 @@ final class UpgradeStrategySupport {
         }
     }
 
-    static DsUpgradeReply executeNodeOperation(ServiceUpgradeService upgradeService,
-                                               WorkerCallAdapter workerCalls,
-                                               ServiceUpgradeAttemptEntity attempt,
-                                               String hostname,
-                                               DsUpgradeRequest request,
-                                               DsUpgradeOperation operation,
-                                               DsUpgradeResult expectedResult,
-                                               String expectedVersion,
-                                               String expectedFingerprint,
-                                               long deadlineSeconds) {
+    static ServiceUpgradeReply executeNodeOperation(ServiceUpgradeService upgradeService,
+                                                    WorkerCallAdapter workerCalls,
+                                                    ServiceUpgradeAttemptEntity attempt,
+                                                    String hostname,
+                                                    ServiceUpgradeRequest request,
+                                                    ServiceUpgradeOperation operation,
+                                                    ServiceUpgradeResult expectedResult,
+                                                    String expectedVersion,
+                                                    String expectedFingerprint,
+                                                    long deadlineSeconds) {
         String op = operation.name();
         upgradeService.recordOperation(attempt.getUpgradeId(), op, hostname, null, "IN_PROGRESS", null);
         upgradeService.assertExecutionLockHeld(attempt.getServiceInstanceId());
-        DsUpgradeReply reply;
+        ServiceUpgradeReply reply;
         try {
-            reply = workerCalls.executeDsUpgrade(hostname, request, deadlineSeconds);
+            reply = workerCalls.executeServiceUpgrade(hostname, request, deadlineSeconds);
         } catch (ExecutionLockLostException e) {
             throw e;
         } catch (RuntimeException e) {
@@ -351,13 +351,13 @@ final class UpgradeStrategySupport {
         }
         upgradeService.assertExecutionLockHeld(attempt.getServiceInstanceId());
 
-        if (reply != null && reply.getResult() == DsUpgradeResult.REJECTED) {
+        if (reply != null && reply.getResult() == ServiceUpgradeResult.REJECTED) {
             upgradeService.recordOperation(attempt.getUpgradeId(), op, hostname, null, "REJECTED", reply);
             if (!attempt.getUpgradeId().equals(reply.getUpgradeId())) {
                 upgradeService.stopWithFailure(attempt.getUpgradeId(), true, op, "INDETERMINATE");
                 throw new BusinessException(op + " 被其他尝试拒绝，结果未知，阻断后续阶段");
             }
-            if (operation == DsUpgradeOperation.PREPARE_NODE || operation == DsUpgradeOperation.MIGRATE_SCHEMA) {
+            if (operation == ServiceUpgradeOperation.PREPARE_NODE || operation == ServiceUpgradeOperation.MIGRATE_SCHEMA) {
                 upgradeService.recordOperation(attempt.getUpgradeId(), op, hostname,
                         null, "REJECTED_UNTOUCHED", reply);
             }
@@ -370,8 +370,8 @@ final class UpgradeStrategySupport {
                 && (expectedVersion == null || expectedVersion.equals(reply.getSchemaVersion()))
                 && (expectedFingerprint == null || expectedFingerprint.equals(reply.getSchemaFingerprint()))
                 && attempt.getTargetPackageSha256().equalsIgnoreCase(reply.getTargetPackageSha256());
-        boolean nodeOperation = operation == DsUpgradeOperation.PREPARE_NODE
-                || operation == DsUpgradeOperation.RESTORE_NODE;
+        boolean nodeOperation = operation == ServiceUpgradeOperation.PREPARE_NODE
+                || operation == ServiceUpgradeOperation.RESTORE_NODE;
         if (matched && nodeOperation) {
             matched = upgradeService.nodeReceiptMatches(attempt, hostname, operation, reply);
         }
@@ -379,11 +379,11 @@ final class UpgradeStrategySupport {
         upgradeService.recordOperation(attempt.getUpgradeId(), op, hostname, null,
                 matched ? observedResult : (nodeOperation ? "INDETERMINATE" : observedResult), reply);
         if (!matched) {
-            boolean unknown = reply == null || reply.getResult() == DsUpgradeResult.INDETERMINATE
-                    || operation == DsUpgradeOperation.MIGRATE_SCHEMA
-                    || operation == DsUpgradeOperation.INITIALIZE_SCHEMA
-                    || operation == DsUpgradeOperation.PREPARE_NODE
-                    || operation == DsUpgradeOperation.RESTORE_NODE;
+            boolean unknown = reply == null || reply.getResult() == ServiceUpgradeResult.INDETERMINATE
+                    || operation == ServiceUpgradeOperation.MIGRATE_SCHEMA
+                    || operation == ServiceUpgradeOperation.INITIALIZE_SCHEMA
+                    || operation == ServiceUpgradeOperation.PREPARE_NODE
+                    || operation == ServiceUpgradeOperation.RESTORE_NODE;
             upgradeService.stopWithFailure(attempt.getUpgradeId(), unknown, op,
                     unknown ? "INDETERMINATE" : "REJECTED");
             throw new BusinessException(op + " 回执与固定尝试不匹配，阻断后续阶段");

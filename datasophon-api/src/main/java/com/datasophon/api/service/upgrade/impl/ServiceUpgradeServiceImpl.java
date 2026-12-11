@@ -55,10 +55,10 @@ import com.datasophon.dao.entity.ClusterServiceRoleInstanceEntity;
 import com.datasophon.dao.entity.ClusterServiceRoleInstanceWebuis;
 import com.datasophon.dao.entity.FrameServiceEntity;
 import com.datasophon.dao.entity.ServiceUpgradeAttemptEntity;
-import com.datasophon.grpc.api.DsUpgradeOperation;
-import com.datasophon.grpc.api.DsUpgradeReply;
-import com.datasophon.grpc.api.DsUpgradeRequest;
-import com.datasophon.grpc.api.DsUpgradeResult;
+import com.datasophon.grpc.api.ServiceUpgradeOperation;
+import com.datasophon.grpc.api.ServiceUpgradeReply;
+import com.datasophon.grpc.api.ServiceUpgradeRequest;
+import com.datasophon.grpc.api.ServiceUpgradeResult;
 
 import org.apache.commons.lang3.StringUtils;
 
@@ -353,20 +353,20 @@ public class ServiceUpgradeServiceImpl implements ServiceUpgradeService {
     }
 
     @Override
-    public DsUpgradeRequest nodeRequest(ServiceUpgradeAttemptEntity attempt, DsUpgradeOperation operation,
-                                        ServiceRoleInfo role) {
+    public ServiceUpgradeRequest nodeRequest(ServiceUpgradeAttemptEntity attempt, ServiceUpgradeOperation operation,
+                                             ServiceRoleInfo role) {
         return admission.nodeRequest(attempt, operation, role);
     }
 
     @Override
-    public boolean nodeReceiptMatches(ServiceUpgradeAttemptEntity attempt, String hostname, DsUpgradeOperation operation,
-                                      DsUpgradeReply reply) {
+    public boolean nodeReceiptMatches(ServiceUpgradeAttemptEntity attempt, String hostname, ServiceUpgradeOperation operation,
+                                      ServiceUpgradeReply reply) {
         return attempts.nodeReceiptMatches(attempt.getUpgradeId(), hostname, operation, reply);
     }
 
     @Override
     public void recordOperation(String upgradeId, String operation, String hostname, String roleName,
-                                String result, DsUpgradeReply reply) {
+                                String result, ServiceUpgradeReply reply) {
         attempts.recordOperation(upgradeId, operation, hostname, roleName, result, reply);
     }
 
@@ -478,7 +478,7 @@ public class ServiceUpgradeServiceImpl implements ServiceUpgradeService {
         command.setCofigFileMap(role.getConfigFileMap());
         command.setDsCommandIdentity(new DsCommandIdentity(
                 attempt.getClusterId(), attempt.getServiceInstanceId(), attempt.getUpgradeId(), commandId));
-        DsUpgradeReply reply = null;
+        ServiceUpgradeReply reply = null;
         try {
             reply = adapter.inspectEmptyInstall(role.getHostname(), command);
         } catch (Exception e) {
@@ -487,7 +487,7 @@ public class ServiceUpgradeServiceImpl implements ServiceUpgradeService {
                     role.getHostname(), attempt.getUpgradeId(), commandId, e.getMessage(), e);
         }
         attempts.recordInstallPreflight(attempt.getUpgradeId(), commandId, role.getHostname(), reply);
-        if (reply == null || reply.getResult() != DsUpgradeResult.SCHEMA_EMPTY
+        if (reply == null || reply.getResult() != ServiceUpgradeResult.SCHEMA_EMPTY
                 || !commandId.equals(reply.getCommandId())
                 || !attempt.getUpgradeId().equals(reply.getUpgradeId())
                 || !StringUtils.equalsIgnoreCase(attempt.getTargetPackageSha256(), reply.getTargetPackageSha256())

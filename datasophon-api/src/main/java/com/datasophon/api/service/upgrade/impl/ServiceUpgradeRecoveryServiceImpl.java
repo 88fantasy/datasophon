@@ -58,12 +58,12 @@ import com.datasophon.dao.entity.ClusterServiceRoleInstanceEntity;
 import com.datasophon.dao.entity.ClusterServiceRoleInstanceWebuis;
 import com.datasophon.dao.entity.ServiceUpgradeAttemptEntity;
 import com.datasophon.dao.enums.ServiceRoleState;
-import com.datasophon.grpc.api.DsNodeKind;
-import com.datasophon.grpc.api.DsRecoveryStage;
-import com.datasophon.grpc.api.DsUpgradeOperation;
-import com.datasophon.grpc.api.DsUpgradeReply;
-import com.datasophon.grpc.api.DsUpgradeRequest;
-import com.datasophon.grpc.api.DsUpgradeResult;
+import com.datasophon.grpc.api.ServiceNodeKind;
+import com.datasophon.grpc.api.ServiceRecoveryStage;
+import com.datasophon.grpc.api.ServiceUpgradeOperation;
+import com.datasophon.grpc.api.ServiceUpgradeReply;
+import com.datasophon.grpc.api.ServiceUpgradeRequest;
+import com.datasophon.grpc.api.ServiceUpgradeResult;
 
 import org.apache.commons.lang3.StringUtils;
 
@@ -214,7 +214,7 @@ public class ServiceUpgradeRecoveryServiceImpl implements ServiceUpgradeRecovery
                 checks.add(new Check("COMMAND", null, true, "ALREADY_RECONCILED"));
                 return reconcileResponse(upgradeId, commandId, true, checks);
             }
-            Map<String, DsUpgradeReply> nodeReplies = new HashMap<>();
+            Map<String, ServiceUpgradeReply> nodeReplies = new HashMap<>();
             if (snapshot.beforeDispatch()) {
                 checks.add(new Check("DISPATCH", null, true, "DURABLE_ORDER_PROVES_NO_SERVICE_MUTATION"));
             } else {
@@ -280,7 +280,7 @@ public class ServiceUpgradeRecoveryServiceImpl implements ServiceUpgradeRecovery
         return attempts.withExecutionLock(initial.getServiceInstanceId(), () -> {
             ServiceUpgradeAttemptEntity current = admission.requireAttempt(upgradeId);
             assertRollbackScopeInitialized(current);
-            String recoveryId = prepareRecoveryGrant(current, DsRecoveryStage.RECOVERY_STOP);
+            String recoveryId = prepareRecoveryGrant(current, ServiceRecoveryStage.RECOVERY_STOP);
             attempts.beginRollbackAfterAdmission(upgradeId, STATEFUL_FIRST_STEP_RESUME);
             ServiceUpgradeAttemptEntity locked = admission.requireAttempt(upgradeId);
             DsCommandDispatchContext.runRecovery(recoveryIdentity(locked, recoveryId), () -> {
@@ -293,7 +293,7 @@ public class ServiceUpgradeRecoveryServiceImpl implements ServiceUpgradeRecovery
                 ServiceMigrationAdapter adapter = admission.resolveMigrationAdapter(locked.getServiceName(), policy);
                 if (adapter != null) {
                     ServiceRoleInfo anchor = admission.sourceMaster(locked);
-                    DsUpgradeReply schema;
+                    ServiceUpgradeReply schema;
                     try {
                         schema = adapter.verifyQuiescence(locked, anchor, policy);
                     } catch (RuntimeException e) {
@@ -302,7 +302,7 @@ public class ServiceUpgradeRecoveryServiceImpl implements ServiceUpgradeRecovery
                         attempts.stopWithFailure(locked.getUpgradeId(), true, "ROLLBACK_VERIFY_QUIESCENCE", "INDETERMINATE");
                         throw new BusinessException("数据库迁移静默检查结果不确定，禁止进入备份恢复");
                     }
-                    boolean quiet = schema != null && schema.getResult() == DsUpgradeResult.MIGRATION_QUIESCENT
+                    boolean quiet = schema != null && schema.getResult() == ServiceUpgradeResult.MIGRATION_QUIESCENT
                             && locked.getUpgradeId().equals(schema.getUpgradeId())
                             && StringUtils.equalsIgnoreCase(locked.getSchemaFingerprint(), schema.getSchemaFingerprint())
                             && StringUtils.equalsIgnoreCase(locked.getTargetPackageSha256(), schema.getTargetPackageSha256());
@@ -354,9 +354,9 @@ public class ServiceUpgradeRecoveryServiceImpl implements ServiceUpgradeRecovery
                 ServiceMigrationAdapter adapter = admission.resolveMigrationAdapter(attempt.getServiceName(), policy);
                 if (adapter != null) {
                     ServiceRoleInfo anchor = admission.sourceMaster(attempt);
-                    DsUpgradeReply reply = adapter.verifyRollbackSource(attempt, anchor, policy);
+                    ServiceUpgradeReply reply = adapter.verifyRollbackSource(attempt, anchor, policy);
                     boolean versionMatches = reply != null && upgradeId.equals(reply.getUpgradeId())
-                            && reply.getResult() == DsUpgradeResult.SCHEMA_VERSION_READ
+                            && reply.getResult() == ServiceUpgradeResult.SCHEMA_VERSION_READ
                             && Objects.equals(attempt.getSchemaFingerprint(), reply.getSchemaFingerprint())
                             && Objects.equals(attempt.getSourceSchemaVersion(), reply.getSchemaVersion());
                     attempts.recordOperation(upgradeId, "ROLLBACK_VERIFY_BACKUP_RESTORE", anchor.getHostname(), null,
@@ -368,7 +368,7 @@ public class ServiceUpgradeRecoveryServiceImpl implements ServiceUpgradeRecovery
                 attempts.beginBackupRestore(upgradeId, username.trim(), new Date());
                 attempt = admission.requireAttempt(upgradeId);
                 if (!closeHealthyRollback(attempt)) {
-                    String recoveryId = prepareRecoveryGrant(attempt, DsRecoveryStage.RECOVERY_RESTORE_AND_START);
+                    String recoveryId = prepareRecoveryGrant(attempt, ServiceRecoveryStage.RECOVERY_RESTORE_AND_START);
                     ServiceUpgradeAttemptEntity ready = admission.requireAttempt(upgradeId);
                     DsCommandDispatchContext.runRecovery(recoveryIdentity(ready, recoveryId),
                             () -> restoreNodesMetadataAndStartOldRoles(ready));
@@ -407,7 +407,7 @@ public class ServiceUpgradeRecoveryServiceImpl implements ServiceUpgradeRecovery
                 }
                 ServiceUpgradePhase phase = ServiceUpgradePhase.valueOf(attempt.getPhase());
                 if (!STATELESS_ROLLBACK_RESUME.contains(phase) || phase == ServiceUpgradePhase.ROLLBACK_STOPPING_TARGET) {
-                    prepareRecoveryGrant(attempt, DsRecoveryStage.RECOVERY_STOP);
+                    prepareRecoveryGrant(attempt, ServiceRecoveryStage.RECOVERY_STOP);
                 }
                 attempts.beginRollbackAfterAdmission(upgradeId, STATELESS_ROLLBACK_RESUME);
                 ServiceUpgradeAttemptEntity locked = admission.requireAttempt(upgradeId);
@@ -423,7 +423,7 @@ public class ServiceUpgradeRecoveryServiceImpl implements ServiceUpgradeRecovery
                     });
                 }
                 ServiceUpgradeAttemptEntity restoring = admission.requireAttempt(upgradeId);
-                String recoveryId = prepareRecoveryGrant(restoring, DsRecoveryStage.RECOVERY_RESTORE_AND_START);
+                String recoveryId = prepareRecoveryGrant(restoring, ServiceRecoveryStage.RECOVERY_RESTORE_AND_START);
                 DsCommandDispatchContext.runRecovery(recoveryIdentity(restoring, recoveryId),
                         () -> restoreNodesMetadataAndStartOldRoles(restoring));
                 closeRecoveryAndFinish(admission.requireAttempt(upgradeId));
@@ -439,13 +439,13 @@ public class ServiceUpgradeRecoveryServiceImpl implements ServiceUpgradeRecovery
         return new DsCommandIdentity(attempt.getClusterId(), attempt.getServiceInstanceId(), attempt.getUpgradeId(), commandId);
     }
 
-    private DsUpgradeRequest recoveryNodeRequest(ServiceUpgradeAttemptEntity attempt, DsUpgradeOperation operation,
-                                                 ServiceRoleInfo role) {
+    private ServiceUpgradeRequest recoveryNodeRequest(ServiceUpgradeAttemptEntity attempt, ServiceUpgradeOperation operation,
+                                                      ServiceRoleInfo role) {
         return admission.nodeRequest(attempt, operation, role).toBuilder()
                 .setCommandId(attempt.getRecoveryCommandId()).build();
     }
 
-    private String prepareRecoveryGrant(ServiceUpgradeAttemptEntity attempt, DsRecoveryStage targetStage) {
+    private String prepareRecoveryGrant(ServiceUpgradeAttemptEntity attempt, ServiceRecoveryStage targetStage) {
         attempts.assertExecutionLockHeld(attempt.getServiceInstanceId());
         List<String> hosts = ServiceUpgradeAttemptStoreImpl.commandFenceHosts(attempt, attempt.getCommandId(),
                 UpgradeJson.parseObjectList(attempt.getOperationHistoryJson()));
@@ -474,28 +474,28 @@ public class ServiceUpgradeRecoveryServiceImpl implements ServiceUpgradeRecovery
         String digest = org.apache.commons.codec.digest.DigestUtils.sha256Hex(UpgradeJson.toJson(canonical));
         List<ServiceRoleInfo> sources = admission.sourceRoles(attempt);
         List<ServiceRoleInfo> targets = admission.targetRoles(attempt);
-        Map<String, DsUpgradeRequest> requests = new java.util.LinkedHashMap<>();
+        Map<String, ServiceUpgradeRequest> requests = new java.util.LinkedHashMap<>();
         for (String host : hosts) {
             NodePlanEntry entry = plan.get(host);
-            DsUpgradeRequest request = DsUpgradeRequest.newBuilder()
-                    .setOperation(DsUpgradeOperation.OPEN_RECOVERY).setRecoveryStage(DsRecoveryStage.RECOVERY_STOP)
+            ServiceUpgradeRequest request = ServiceUpgradeRequest.newBuilder()
+                    .setOperation(ServiceUpgradeOperation.OPEN_RECOVERY).setRecoveryStage(ServiceRecoveryStage.RECOVERY_STOP)
                     .setClusterId(attempt.getClusterId()).setServiceInstanceId(attempt.getServiceInstanceId())
                     .setServiceName(attempt.getServiceName()).setUpgradeId(attempt.getUpgradeId()).setCommandId(recoveryId)
                     .setOriginalCommandId(attempt.getCommandId())
                     .setOperatorStopCommandId(StringUtils.defaultString(attempt.getOperatorStopCommandId()))
                     .setTargetPackageSha256(attempt.getTargetPackageSha256()).setNodePlanDigest(digest)
-                    .setNodeKind("ADDED".equals(entry.nodeKind()) ? DsNodeKind.ADDED : DsNodeKind.EXISTING)
+                    .setNodeKind("ADDED".equals(entry.nodeKind()) ? ServiceNodeKind.ADDED : ServiceNodeKind.EXISTING)
                     .setCurrentInstallDir(StringUtils.defaultString(entry.currentInstallDir()))
                     .setTargetInstallDir(StringUtils.defaultString(entry.targetInstallDir()))
                     .setStableLink(StringUtils.defaultString(entry.stableLink()))
                     .addAllPinnedSourceRoles(rolesOnHost(sources, host)).addAllPinnedTargetRoles(rolesOnHost(targets, host)).build();
             requests.put(host, request);
-            recoveryControl(host, request, targetStage == DsRecoveryStage.RECOVERY_RESTORE_AND_START);
+            recoveryControl(host, request, targetStage == ServiceRecoveryStage.RECOVERY_RESTORE_AND_START);
         }
-        if (targetStage == DsRecoveryStage.RECOVERY_RESTORE_AND_START) {
+        if (targetStage == ServiceRecoveryStage.RECOVERY_RESTORE_AND_START) {
             for (String host : hosts) {
-                DsUpgradeRequest request = requests.get(host).toBuilder()
-                        .setOperation(DsUpgradeOperation.ADVANCE_RECOVERY).setRecoveryStage(targetStage).build();
+                ServiceUpgradeRequest request = requests.get(host).toBuilder()
+                        .setOperation(ServiceUpgradeOperation.ADVANCE_RECOVERY).setRecoveryStage(targetStage).build();
                 recoveryControl(host, request, false);
             }
         }
@@ -510,24 +510,24 @@ public class ServiceUpgradeRecoveryServiceImpl implements ServiceUpgradeRecovery
         return roles.stream().filter(role -> host.equals(role.getHostname())).map(ServiceRoleInfo::getName).sorted().distinct().toList();
     }
 
-    private void recoveryControl(String host, DsUpgradeRequest request, boolean allowAdvanced) {
+    private void recoveryControl(String host, ServiceUpgradeRequest request, boolean allowAdvanced) {
         attempts.assertExecutionLockHeld(request.getServiceInstanceId());
-        DsUpgradeReply reply;
+        ServiceUpgradeReply reply;
         try {
-            reply = workerCalls.executeDsUpgrade(host, request, 30);
+            reply = workerCalls.executeServiceUpgrade(host, request, 30);
         } catch (ServiceUpgradeAttemptStore.ExecutionLockException e) {
             throw e;
         } catch (RuntimeException e) {
             attempts.recordOperation(request.getUpgradeId(), request.getOperation().name(), host, null, "INDETERMINATE", null);
             throw new BusinessException("恢复授权 RPC 结果不确定，保留实例占位：" + host, e);
         }
-        boolean closing = request.getOperation() == DsUpgradeOperation.CLOSE_RECOVERY;
-        boolean matched = reply != null && reply.getResult() == (closing ? DsUpgradeResult.RECOVERY_CLOSED : DsUpgradeResult.RECOVERY_FENCE_READY)
+        boolean closing = request.getOperation() == ServiceUpgradeOperation.CLOSE_RECOVERY;
+        boolean matched = reply != null && reply.getResult() == (closing ? ServiceUpgradeResult.RECOVERY_CLOSED : ServiceUpgradeResult.RECOVERY_FENCE_READY)
                 && request.getUpgradeId().equals(reply.getUpgradeId()) && request.getCommandId().equals(reply.getCommandId())
                 && request.getOriginalCommandId().equals(reply.getOriginalCommandId())
                 && request.getTargetPackageSha256().equalsIgnoreCase(reply.getTargetPackageSha256())
                 && (reply.getRecoveryStage() == request.getRecoveryStage()
-                        || allowAdvanced && reply.getRecoveryStage() == DsRecoveryStage.RECOVERY_RESTORE_AND_START);
+                        || allowAdvanced && reply.getRecoveryStage() == ServiceRecoveryStage.RECOVERY_RESTORE_AND_START);
         attempts.recordOperation(request.getUpgradeId(), request.getOperation().name(), host, null,
                 matched ? (closing ? "RECOVERY_CLOSED" : "RECOVERY_FENCE_READY") : "INDETERMINATE", reply);
         if (!matched) {
@@ -566,12 +566,12 @@ public class ServiceUpgradeRecoveryServiceImpl implements ServiceUpgradeRecovery
         List<String> hosts = ServiceUpgradeAttemptStoreImpl.commandFenceHosts(attempt, attempt.getCommandId(),
                 UpgradeJson.parseObjectList(attempt.getOperationHistoryJson()));
         for (String host : hosts) {
-            recoveryControl(host, DsUpgradeRequest.newBuilder().setOperation(DsUpgradeOperation.CLOSE_RECOVERY)
+            recoveryControl(host, ServiceUpgradeRequest.newBuilder().setOperation(ServiceUpgradeOperation.CLOSE_RECOVERY)
                     .setClusterId(attempt.getClusterId()).setServiceInstanceId(attempt.getServiceInstanceId())
                     .setUpgradeId(attempt.getUpgradeId()).setServiceName(attempt.getServiceName())
                     .setCommandId(attempt.getRecoveryCommandId()).setOriginalCommandId(attempt.getCommandId())
                     .setTargetPackageSha256(attempt.getTargetPackageSha256())
-                    .setRecoveryStage(DsRecoveryStage.RECOVERY_STAGE_CLOSED).build(), false);
+                    .setRecoveryStage(ServiceRecoveryStage.RECOVERY_STAGE_CLOSED).build(), false);
         }
         attempts.finishRollback(attempt.getUpgradeId());
     }
@@ -629,12 +629,12 @@ public class ServiceUpgradeRecoveryServiceImpl implements ServiceUpgradeRecovery
                     .orElseGet(() -> sourceRoles.stream().filter(r -> hostname.equals(r.getHostname()))
                             .findFirst().orElseThrow());
             boolean prepareTouched = hasNodePrepareEvidence(nodeStates, hostname);
-            DsUpgradeOperation op = prepareTouched ? DsUpgradeOperation.RESTORE_NODE : DsUpgradeOperation.INSPECT_NODE;
-            DsUpgradeRequest request = recoveryNodeRequest(attempt, op, anyRole);
+            ServiceUpgradeOperation op = prepareTouched ? ServiceUpgradeOperation.RESTORE_NODE : ServiceUpgradeOperation.INSPECT_NODE;
+            ServiceUpgradeRequest request = recoveryNodeRequest(attempt, op, anyRole);
             attempts.recordOperation(upgradeId, op.name(), hostname, null, "IN_PROGRESS", null);
-            DsUpgradeReply reply;
+            ServiceUpgradeReply reply;
             try {
-                reply = workerCalls.executeDsUpgrade(hostname, request, 60);
+                reply = workerCalls.executeServiceUpgrade(hostname, request, 60);
             } catch (ServiceUpgradeAttemptStore.ExecutionLockException e) {
                 throw e;
             } catch (RuntimeException e) {
@@ -644,13 +644,13 @@ public class ServiceUpgradeRecoveryServiceImpl implements ServiceUpgradeRecovery
             boolean matched;
             if (prepareTouched) {
                 matched = reply != null && upgradeId.equals(reply.getUpgradeId())
-                        && reply.getResult() == DsUpgradeResult.NODE_RESTORED
-                        && attempts.nodeReceiptMatches(upgradeId, hostname, DsUpgradeOperation.RESTORE_NODE, reply);
+                        && reply.getResult() == ServiceUpgradeResult.NODE_RESTORED
+                        && attempts.nodeReceiptMatches(upgradeId, hostname, ServiceUpgradeOperation.RESTORE_NODE, reply);
                 attempts.recordOperation(upgradeId, "RESTORE_NODE", hostname, null,
                         matched ? "NODE_RESTORED" : "INDETERMINATE", reply);
             } else {
                 matched = reply != null && upgradeId.equals(reply.getUpgradeId())
-                        && reply.getResult() == DsUpgradeResult.NODE_UNTOUCHED;
+                        && reply.getResult() == ServiceUpgradeResult.NODE_UNTOUCHED;
                 attempts.recordOperation(upgradeId, "INSPECT_NODE", hostname, null,
                         matched ? "NODE_UNTOUCHED" : "INDETERMINATE", reply);
             }
@@ -769,12 +769,12 @@ public class ServiceUpgradeRecoveryServiceImpl implements ServiceUpgradeRecovery
         for (String hostname : hosts) {
             try {
                 attempts.assertExecutionLockHeld(attempt.getServiceInstanceId());
-                DsUpgradeReply reply = workerCalls.executeDsUpgrade(hostname, DsUpgradeRequest.newBuilder()
-                        .setOperation(DsUpgradeOperation.REVOKE_COMMAND)
+                ServiceUpgradeReply reply = workerCalls.executeServiceUpgrade(hostname, ServiceUpgradeRequest.newBuilder()
+                        .setOperation(ServiceUpgradeOperation.REVOKE_COMMAND)
                         .setServiceName(attempt.getServiceName()).setUpgradeId(attempt.getUpgradeId()).setCommandId(commandId)
                         .setClusterId(attempt.getClusterId()).setServiceInstanceId(attempt.getServiceInstanceId())
                         .setTargetPackageSha256(attempt.getTargetPackageSha256()).build(), 30);
-                boolean safe = reply != null && reply.getResult() == DsUpgradeResult.COMMAND_REVOKED_QUIESCENT
+                boolean safe = reply != null && reply.getResult() == ServiceUpgradeResult.COMMAND_REVOKED_QUIESCENT
                         && commandId.equals(reply.getCommandId()) && attempt.getUpgradeId().equals(reply.getUpgradeId())
                         && StringUtils.equalsIgnoreCase(attempt.getTargetPackageSha256(), reply.getTargetPackageSha256());
                 checks.add(new Check("REVOKE_COMMAND", hostname, safe, safe ? "RPC_CHAINS_EXITED" : "UNPROVEN"));
@@ -787,7 +787,7 @@ public class ServiceUpgradeRecoveryServiceImpl implements ServiceUpgradeRecovery
     }
 
     private void inspectReconciliationState(ServiceUpgradeAttemptEntity attempt, String commandId,
-                                            List<Check> checks, Map<String, DsUpgradeReply> nodeReplies) {
+                                            List<Check> checks, Map<String, ServiceUpgradeReply> nodeReplies) {
         try {
             if (!"UPGRADE".equals(attempt.getOperationKind())) {
                 checks.add(new Check("INSTALL_SIDE_EFFECTS", null, false, "REQUIRES_VERIFIED_MANUAL_RECOVERY"));
@@ -800,8 +800,8 @@ public class ServiceUpgradeRecoveryServiceImpl implements ServiceUpgradeRecovery
             boolean schemaQuiet = true;
             if (adapter != null) {
                 ServiceRoleInfo master = admission.sourceMaster(attempt);
-                DsUpgradeReply schema = adapter.verifyQuiescence(attempt, master, policy);
-                schemaQuiet = schema != null && schema.getResult() == DsUpgradeResult.MIGRATION_QUIESCENT
+                ServiceUpgradeReply schema = adapter.verifyQuiescence(attempt, master, policy);
+                schemaQuiet = schema != null && schema.getResult() == ServiceUpgradeResult.MIGRATION_QUIESCENT
                         && attempt.getUpgradeId().equals(schema.getUpgradeId())
                         && commandId.equals(schema.getCommandId())
                         && StringUtils.equalsIgnoreCase(attempt.getSchemaFingerprint(), schema.getSchemaFingerprint())
@@ -815,15 +815,15 @@ public class ServiceUpgradeRecoveryServiceImpl implements ServiceUpgradeRecovery
             }
             for (ServiceRoleInfo target : targets) {
                 if (!nodeReplies.containsKey(target.getHostname())) {
-                    DsUpgradeRequest req = admission.nodeRequest(attempt, DsUpgradeOperation.INSPECT_NODE, target)
+                    ServiceUpgradeRequest req = admission.nodeRequest(attempt, ServiceUpgradeOperation.INSPECT_NODE, target)
                             .toBuilder().setCommandId(commandId).build();
-                    DsUpgradeReply reply = workerCalls.executeDsUpgrade(target.getHostname(), req, 30);
-                    boolean prepared = reply != null && reply.getResult() == DsUpgradeResult.NODE_PREPARED
+                    ServiceUpgradeReply reply = workerCalls.executeServiceUpgrade(target.getHostname(), req, 30);
+                    boolean prepared = reply != null && reply.getResult() == ServiceUpgradeResult.NODE_PREPARED
                             && attempts.nodeReceiptMatches(attempt.getUpgradeId(), target.getHostname(),
-                                    DsUpgradeOperation.PREPARE_NODE, reply);
-                    boolean untouched = reply != null && reply.getResult() == DsUpgradeResult.NODE_UNTOUCHED
+                                    ServiceUpgradeOperation.PREPARE_NODE, reply);
+                    boolean untouched = reply != null && reply.getResult() == ServiceUpgradeResult.NODE_UNTOUCHED
                             && attempts.nodeReceiptMatches(attempt.getUpgradeId(), target.getHostname(),
-                                    DsUpgradeOperation.PREPARE_NODE, reply);
+                                    ServiceUpgradeOperation.PREPARE_NODE, reply);
                     boolean matching = reply != null && attempt.getUpgradeId().equals(reply.getUpgradeId())
                             && commandId.equals(reply.getCommandId())
                             && StringUtils.equalsIgnoreCase(attempt.getTargetPackageSha256(),
@@ -1059,10 +1059,10 @@ public class ServiceUpgradeRecoveryServiceImpl implements ServiceUpgradeRecovery
                                 placeholder.setHostname(hostname);
                                 return placeholder;
                             }));
-            DsUpgradeRequest request = recoveryNodeRequest(attempt, DsUpgradeOperation.INSPECT_NODE, anchorRole);
-            DsUpgradeReply reply;
+            ServiceUpgradeRequest request = recoveryNodeRequest(attempt, ServiceUpgradeOperation.INSPECT_NODE, anchorRole);
+            ServiceUpgradeReply reply;
             try {
-                reply = workerCalls.executeDsUpgrade(hostname, request, 30);
+                reply = workerCalls.executeServiceUpgrade(hostname, request, 30);
             } catch (RuntimeException e) {
                 attempts.recordOperation(upgradeId, "ROLLBACK_INSPECT_NODE", hostname, null, "INDETERMINATE", null);
                 attempts.stopWithFailure(upgradeId, true, operation, "INDETERMINATE");
@@ -1073,24 +1073,24 @@ public class ServiceUpgradeRecoveryServiceImpl implements ServiceUpgradeRecovery
                     && (StringUtils.isBlank(attempt.getCommandId())
                             || Objects.equals(attempt.getRecoveryCommandId(), reply.getCommandId()))
                     && StringUtils.equalsIgnoreCase(attempt.getTargetPackageSha256(), reply.getTargetPackageSha256());
-            if (identityMatches && reply.getResult() == DsUpgradeResult.NODE_RESTORED
-                    && attempts.nodeReceiptMatches(upgradeId, hostname, DsUpgradeOperation.RESTORE_NODE, reply)) {
-                attempts.recordOperation(upgradeId, DsUpgradeOperation.RESTORE_NODE.name(), hostname, null, "NODE_RESTORED", reply);
+            if (identityMatches && reply.getResult() == ServiceUpgradeResult.NODE_RESTORED
+                    && attempts.nodeReceiptMatches(upgradeId, hostname, ServiceUpgradeOperation.RESTORE_NODE, reply)) {
+                attempts.recordOperation(upgradeId, ServiceUpgradeOperation.RESTORE_NODE.name(), hostname, null, "NODE_RESTORED", reply);
                 restoredHosts.add(hostname);
                 preparedHosts.add(hostname);
                 continue;
             }
-            if (identityMatches && !prepared && reply.getResult() == DsUpgradeResult.NODE_UNTOUCHED) {
+            if (identityMatches && !prepared && reply.getResult() == ServiceUpgradeResult.NODE_UNTOUCHED) {
                 attempts.recordOperation(upgradeId, "ROLLBACK_INSPECT_NODE", hostname, null, "NODE_UNTOUCHED", reply);
                 continue;
             }
-            if (identityMatches && reply.getResult() == DsUpgradeResult.NODE_PREPARED
-                    && attempts.nodeReceiptMatches(upgradeId, hostname, DsUpgradeOperation.PREPARE_NODE, reply)) {
+            if (identityMatches && reply.getResult() == ServiceUpgradeResult.NODE_PREPARED
+                    && attempts.nodeReceiptMatches(upgradeId, hostname, ServiceUpgradeOperation.PREPARE_NODE, reply)) {
                 if (noTargetDispatch && reply.getTargetInstallReserved()) {
                     attempts.recordOperation(upgradeId, "ROLLBACK_INSPECT_NODE", hostname, null, "TARGET_INSTALL_RESERVED", reply);
                     reservedHosts.add(hostname);
                 } else {
-                    attempts.recordOperation(upgradeId, DsUpgradeOperation.PREPARE_NODE.name(), hostname, null,
+                    attempts.recordOperation(upgradeId, ServiceUpgradeOperation.PREPARE_NODE.name(), hostname, null,
                             "NODE_PREPARED", reply);
                 }
                 preparedHosts.add(hostname);

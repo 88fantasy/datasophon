@@ -32,14 +32,14 @@ import com.datasophon.common.command.remote.DelUnixGroupCommand;
 import com.datasophon.common.command.remote.DelUnixUserCommand;
 import com.datasophon.common.model.ConfigFileEntry;
 import com.datasophon.common.utils.ExecResult;
-import com.datasophon.grpc.api.DsUpgradeReply;
-import com.datasophon.grpc.api.DsUpgradeRequest;
 import com.datasophon.grpc.api.ExecResultPb;
 import com.datasophon.grpc.api.ExecuteCmdRequest;
 import com.datasophon.grpc.api.FileOperateRequest;
 import com.datasophon.grpc.api.GetLogRequest;
 import com.datasophon.grpc.api.PingRequest;
 import com.datasophon.grpc.api.ServiceRoleRequest;
+import com.datasophon.grpc.api.ServiceUpgradeReply;
+import com.datasophon.grpc.api.ServiceUpgradeRequest;
 import com.datasophon.grpc.api.UnixGroupRequest;
 import com.datasophon.grpc.api.UnixUserRequest;
 import com.datasophon.grpc.api.WorkerCommandServiceGrpc;
@@ -212,7 +212,7 @@ public class WorkerCommandClient {
     }
 
     /** 执行 DS schema/节点升级操作；RPC 失败必须由调用方作为结果不确定处理。 */
-    public DsUpgradeReply executeDsUpgrade(String hostname, DsUpgradeRequest request, long deadlineSeconds) {
+    public ServiceUpgradeReply executeServiceUpgrade(String hostname, ServiceUpgradeRequest request, long deadlineSeconds) {
         long timeout = switch (request.getOperation()) {
             case MIGRATE_SCHEMA -> migrateSchemaTimeoutSeconds;
             case INITIALIZE_SCHEMA -> initializeSchemaTimeoutSeconds;
@@ -220,15 +220,15 @@ public class WorkerCommandClient {
         };
         return getStub(hostname)
                 .withDeadlineAfter(timeout, TimeUnit.SECONDS)
-                .executeDsUpgrade(request);
+                .executeServiceUpgrade(request);
     }
 
-    public DsUpgradeReply inspectDsInstall(String hostname, GenerateServiceConfigCommand command) {
+    public ServiceUpgradeReply inspectServiceInstall(String hostname, GenerateServiceConfigCommand command) {
         try {
             ServiceRoleRequest request = ServiceRoleRequest.newBuilder().setServiceName(nullToEmpty(command.getServiceName()))
                     .setServiceRoleName(nullToEmpty(command.getServiceRoleName())).setJsonPayload(objectMapper.writeValueAsString(command))
                     .setConfigMapJson(objectMapper.writeValueAsString(ConfigFileEntry.fromMap(command.getCofigFileMap()))).build();
-            return getStub(hostname).withDeadlineAfter(30, TimeUnit.SECONDS).inspectDsInstall(request);
+            return getStub(hostname).withDeadlineAfter(30, TimeUnit.SECONDS).inspectServiceInstall(request);
         } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
             throw new IllegalArgumentException("DS install admission configuration could not be serialized");
         }

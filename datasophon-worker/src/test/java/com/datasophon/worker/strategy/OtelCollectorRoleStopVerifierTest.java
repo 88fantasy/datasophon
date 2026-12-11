@@ -31,11 +31,11 @@ import com.datasophon.common.enums.CommandType;
 import com.datasophon.common.model.DsCommandIdentity;
 import com.datasophon.common.model.RunAs;
 import com.datasophon.common.utils.ExecResult;
-import com.datasophon.grpc.api.DsNodeKind;
-import com.datasophon.grpc.api.DsRecoveryStage;
-import com.datasophon.grpc.api.DsUpgradeOperation;
-import com.datasophon.grpc.api.DsUpgradeRequest;
-import com.datasophon.grpc.api.DsUpgradeResult;
+import com.datasophon.grpc.api.ServiceNodeKind;
+import com.datasophon.grpc.api.ServiceRecoveryStage;
+import com.datasophon.grpc.api.ServiceUpgradeOperation;
+import com.datasophon.grpc.api.ServiceUpgradeRequest;
+import com.datasophon.grpc.api.ServiceUpgradeResult;
 
 import java.nio.file.AccessDeniedException;
 import java.nio.file.Files;
@@ -69,14 +69,14 @@ class OtelCollectorRoleStopVerifierTest {
         root = root.toRealPath();
         Files.createDirectory(root.resolve("otel-0.156.0"));
         Files.createSymbolicLink(root.resolve("otelcollector"), Path.of("otel-0.156.0"));
-        var request = DsUpgradeRequest.newBuilder().setOperation(DsUpgradeOperation.PREPARE_NODE)
+        var request = ServiceUpgradeRequest.newBuilder().setOperation(ServiceUpgradeOperation.PREPARE_NODE)
                 .setClusterId(5).setServiceInstanceId(17).setUpgradeId("upgrade").setServiceName("OTELCOLLECTOR")
-                .setTargetPackageSha256("a".repeat(64)).setNodeKind(DsNodeKind.EXISTING)
+                .setTargetPackageSha256("a".repeat(64)).setNodeKind(ServiceNodeKind.EXISTING)
                 .setSourceProgramVersion("0.156.0").setCurrentInstallDir("otel-0.156.0")
                 .setTargetInstallDir("otel-0.157.0").setStableLink("otelcollector")
                 .setOriginalCommandId("original").setNodePlanDigest("b".repeat(64))
                 .addPinnedSourceRoles("OtelCollector").addPinnedTargetRoles("OtelCollector").build();
-        assertThat(new ServiceNodeDeployment(root).execute(request).getResult()).isEqualTo(DsUpgradeResult.NODE_PREPARED);
+        assertThat(new ServiceNodeDeployment(root).execute(request).getResult()).isEqualTo(ServiceUpgradeResult.NODE_PREPARED);
         var journal = new DsCommandExecutionJournal(root.resolve("journal"));
         journal.open(new DsCommandIdentity(5, 17, "upgrade", "original"));
         grant = journal.openRecovery(new DsCommandIdentity(5, 17, "upgrade", "recovery"),
@@ -131,7 +131,7 @@ class OtelCollectorRoleStopVerifierTest {
         switch (changed) {
             case "service" -> command.setServiceName("DS");
             case "role" -> command.setServiceRoleName("otelcollector");
-            case "stage" -> grant = new DsCommandExecutionJournal.RecoveryGrant(grant.identity(), grant.spec(), DsRecoveryStage.RECOVERY_RESTORE_AND_START);
+            case "stage" -> grant = new DsCommandExecutionJournal.RecoveryGrant(grant.identity(), grant.spec(), ServiceRecoveryStage.RECOVERY_RESTORE_AND_START);
             case "upgrade" -> command.setUpgradeId("other");
             case "digest" -> command.setExpectedPackageSha256("c".repeat(64));
             case "directory" -> command.setDecompressPackageName("otel-0.156.0");

@@ -43,15 +43,15 @@ import com.datasophon.common.enums.CommandType;
 import com.datasophon.common.model.DsCommandIdentity;
 import com.datasophon.common.utils.ExecResult;
 import com.datasophon.common.utils.ShellUtils;
-import com.datasophon.grpc.api.DsUpgradeOperation;
-import com.datasophon.grpc.api.DsUpgradeReply;
-import com.datasophon.grpc.api.DsUpgradeRequest;
-import com.datasophon.grpc.api.DsUpgradeResult;
 import com.datasophon.grpc.api.ExecResultPb;
 import com.datasophon.grpc.api.ExecuteCmdRequest;
 import com.datasophon.grpc.api.GetLogRequest;
 import com.datasophon.grpc.api.PingRequest;
 import com.datasophon.grpc.api.ServiceRoleRequest;
+import com.datasophon.grpc.api.ServiceUpgradeOperation;
+import com.datasophon.grpc.api.ServiceUpgradeReply;
+import com.datasophon.grpc.api.ServiceUpgradeRequest;
+import com.datasophon.grpc.api.ServiceUpgradeResult;
 import com.datasophon.grpc.api.WorkerCommandServiceGrpc;
 import com.datasophon.worker.handler.InstallServiceHandler;
 import com.datasophon.worker.strategy.AbstractDolphinSchedulerRoleStrategy;
@@ -440,11 +440,11 @@ class WorkerCommandGrpcServiceTest {
 
     @Test
     void recoveryGrantSurvivesRestartWithoutEnrollmentAndCannotBeOpenedAsOrdinaryCommand() throws Exception {
-        assertThat(stub.executeDsUpgrade(commandRequest(DsUpgradeOperation.OPEN_COMMAND)).getResult()).isEqualTo(DsUpgradeResult.COMMAND_FENCE_READY);
+        assertThat(stub.executeServiceUpgrade(commandRequest(ServiceUpgradeOperation.OPEN_COMMAND)).getResult()).isEqualTo(ServiceUpgradeResult.COMMAND_FENCE_READY);
         var request = recoveryRequest();
-        var ready = stub.executeDsUpgrade(request);
-        assertThat(ready.getResult()).isEqualTo(DsUpgradeResult.RECOVERY_FENCE_READY);
-        assertThat(ready.getRecoveryStage()).isEqualTo(com.datasophon.grpc.api.DsRecoveryStage.RECOVERY_STOP);
+        var ready = stub.executeServiceUpgrade(request);
+        assertThat(ready.getResult()).isEqualTo(ServiceUpgradeResult.RECOVERY_FENCE_READY);
+        assertThat(ready.getRecoveryStage()).isEqualTo(com.datasophon.grpc.api.ServiceRecoveryStage.RECOVERY_STOP);
         assertThat(ready.getOriginalCommandId()).isEqualTo("command");
         assertThat(ready.getCommandId()).isEqualTo("recovery");
         Path directory = commandJournalDirectory.resolve(cn.hutool.crypto.SecureUtil.sha256("5\n17\nrecovery"));
@@ -454,14 +454,14 @@ class WorkerCommandGrpcServiceTest {
         var identity = new DsCommandIdentity(5, 17, "upgrade", "recovery");
         assertThatThrownBy(() -> restarted.execute(identity, () -> ExecResult.success(), ExecResult::isSuccess)).isInstanceOf(DsCommandExecutionJournal.RejectedException.class);
         assertThatThrownBy(() -> restarted.open(identity)).isInstanceOf(DsCommandExecutionJournal.RejectedException.class);
-        assertThat(stub.executeDsUpgrade(request.toBuilder().setNodePlanDigest("c".repeat(64)).build()).getResult()).isEqualTo(DsUpgradeResult.REJECTED);
-        assertThat(stub.executeDsUpgrade(request.toBuilder().setOperation(DsUpgradeOperation.ADVANCE_RECOVERY)
-                .setRecoveryStage(com.datasophon.grpc.api.DsRecoveryStage.RECOVERY_RESTORE_AND_START).build()).getResult()).isEqualTo(DsUpgradeResult.RECOVERY_FENCE_READY);
-        assertThat(stub.executeDsUpgrade(request).getRecoveryStage()).isEqualTo(com.datasophon.grpc.api.DsRecoveryStage.RECOVERY_RESTORE_AND_START);
-        var close = request.toBuilder().setOperation(DsUpgradeOperation.CLOSE_RECOVERY).build();
-        assertThat(stub.executeDsUpgrade(close).getResult()).isEqualTo(DsUpgradeResult.RECOVERY_CLOSED);
-        assertThat(stub.executeDsUpgrade(close).getResult()).isEqualTo(DsUpgradeResult.RECOVERY_CLOSED);
-        assertThat(stub.executeDsUpgrade(request).getResult()).isEqualTo(DsUpgradeResult.REJECTED);
+        assertThat(stub.executeServiceUpgrade(request.toBuilder().setNodePlanDigest("c".repeat(64)).build()).getResult()).isEqualTo(ServiceUpgradeResult.REJECTED);
+        assertThat(stub.executeServiceUpgrade(request.toBuilder().setOperation(ServiceUpgradeOperation.ADVANCE_RECOVERY)
+                .setRecoveryStage(com.datasophon.grpc.api.ServiceRecoveryStage.RECOVERY_RESTORE_AND_START).build()).getResult()).isEqualTo(ServiceUpgradeResult.RECOVERY_FENCE_READY);
+        assertThat(stub.executeServiceUpgrade(request).getRecoveryStage()).isEqualTo(com.datasophon.grpc.api.ServiceRecoveryStage.RECOVERY_RESTORE_AND_START);
+        var close = request.toBuilder().setOperation(ServiceUpgradeOperation.CLOSE_RECOVERY).build();
+        assertThat(stub.executeServiceUpgrade(close).getResult()).isEqualTo(ServiceUpgradeResult.RECOVERY_CLOSED);
+        assertThat(stub.executeServiceUpgrade(close).getResult()).isEqualTo(ServiceUpgradeResult.RECOVERY_CLOSED);
+        assertThat(stub.executeServiceUpgrade(request).getResult()).isEqualTo(ServiceUpgradeResult.REJECTED);
         assertThat(directory.resolve("revoked")).isRegularFile();
         assertThat(directory.resolve("enrolled")).doesNotExist();
     }
@@ -472,7 +472,7 @@ class WorkerCommandGrpcServiceTest {
         var identity = new DsCommandIdentity(5, 17, "upgrade", "command");
         journal.open(identity);
         journal.execute(identity, () -> ExecResult.error("unknown child"), ExecResult::isSuccess);
-        assertThat(stub.executeDsUpgrade(recoveryRequest()).getResult()).isEqualTo(DsUpgradeResult.REJECTED);
+        assertThat(stub.executeServiceUpgrade(recoveryRequest()).getResult()).isEqualTo(ServiceUpgradeResult.REJECTED);
         Path original = commandJournalDirectory.resolve(cn.hutool.crypto.SecureUtil.sha256("5\n17\ncommand"));
         assertThat(original.resolve("active")).isRegularFile();
         assertThat(original.resolve("revoked")).isRegularFile();
@@ -482,10 +482,10 @@ class WorkerCommandGrpcServiceTest {
 
     @Test
     void recoveryStopIsUsableButForbiddenRpcMethodsCannotReachStrategies() throws Exception {
-        assertThat(stub.executeDsUpgrade(commandRequest(DsUpgradeOperation.OPEN_COMMAND)).getResult()).isEqualTo(DsUpgradeResult.COMMAND_FENCE_READY);
+        assertThat(stub.executeServiceUpgrade(commandRequest(ServiceUpgradeOperation.OPEN_COMMAND)).getResult()).isEqualTo(ServiceUpgradeResult.COMMAND_FENCE_READY);
         var grant = recoveryRequest().toBuilder().setServiceName("OTELCOLLECTOR").clearPinnedSourceRoles().clearPinnedTargetRoles()
                 .addPinnedSourceRoles("OtelCollector").addPinnedTargetRoles("OtelCollector").setStableLink("otelcollector").build();
-        assertThat(stub.executeDsUpgrade(grant).getResult()).isEqualTo(DsUpgradeResult.RECOVERY_FENCE_READY);
+        assertThat(stub.executeServiceUpgrade(grant).getResult()).isEqualTo(ServiceUpgradeResult.RECOVERY_FENCE_READY);
         var command = new ServiceRoleOperateCommand();
         command.setClusterId(5);
         command.setServiceName("OTELCOLLECTOR");
@@ -503,9 +503,10 @@ class WorkerCommandGrpcServiceTest {
             assertThat(stub.installServiceRole(request).getExecResult()).isFalse();
             assertThat(stub.configureServiceRole(request).getExecResult()).isFalse();
             assertThat(stub.restartServiceRole(request).getExecResult()).isFalse();
-            assertThat(stub.inspectDsInstall(request).getResult()).isIn(DsUpgradeResult.REJECTED, DsUpgradeResult.INDETERMINATE);
-            for (var operation : List.of(DsUpgradeOperation.PREPARE_NODE, DsUpgradeOperation.MIGRATE_SCHEMA, DsUpgradeOperation.INITIALIZE_SCHEMA, DsUpgradeOperation.RESTORE_NODE)) {
-                assertThat(stub.executeDsUpgrade(grant.toBuilder().setOperation(operation).build()).getResult()).isEqualTo(DsUpgradeResult.REJECTED);
+            assertThat(stub.inspectServiceInstall(request).getResult()).isIn(ServiceUpgradeResult.REJECTED, ServiceUpgradeResult.INDETERMINATE);
+            for (var operation : List.of(ServiceUpgradeOperation.PREPARE_NODE, ServiceUpgradeOperation.MIGRATE_SCHEMA, ServiceUpgradeOperation.INITIALIZE_SCHEMA,
+                    ServiceUpgradeOperation.RESTORE_NODE)) {
+                assertThat(stub.executeServiceUpgrade(grant.toBuilder().setOperation(operation).build()).getResult()).isEqualTo(ServiceUpgradeResult.REJECTED);
             }
             var hook = new com.datasophon.common.model.HookConfig();
             hook.setType(com.datasophon.common.enums.HookType.PRE_STOP);
@@ -526,10 +527,10 @@ class WorkerCommandGrpcServiceTest {
 
     @Test
     void emptyCommandIdentityCannotBypassRecoveryNodeAndRoleFences() throws Exception {
-        assertThat(stub.executeDsUpgrade(commandRequest(DsUpgradeOperation.OPEN_COMMAND)).getResult()).isEqualTo(DsUpgradeResult.COMMAND_FENCE_READY);
-        var restore = recoveryRequest().toBuilder().setOperation(DsUpgradeOperation.RESTORE_NODE).clearCommandId().build();
-        var reply = stub.executeDsUpgrade(restore);
-        assertThat(reply.getResult()).isEqualTo(DsUpgradeResult.REJECTED);
+        assertThat(stub.executeServiceUpgrade(commandRequest(ServiceUpgradeOperation.OPEN_COMMAND)).getResult()).isEqualTo(ServiceUpgradeResult.COMMAND_FENCE_READY);
+        var restore = recoveryRequest().toBuilder().setOperation(ServiceUpgradeOperation.RESTORE_NODE).clearCommandId().build();
+        var reply = stub.executeServiceUpgrade(restore);
+        assertThat(reply.getResult()).isEqualTo(ServiceUpgradeResult.REJECTED);
         assertThat(reply.getDetail()).contains("command");
         var command = new ServiceRoleOperateCommand();
         command.setClusterId(5);
@@ -559,8 +560,8 @@ class WorkerCommandGrpcServiceTest {
             strategies.when(() -> ServiceRoleStrategyContext.getServiceRoleHandler("OtelCollector")).thenReturn(strategy);
             var open = recoveryRequest().toBuilder().setServiceName("OTELCOLLECTOR").setStableLink("otelcollector")
                     .clearPinnedSourceRoles().addPinnedSourceRoles("OtelCollector").clearPinnedTargetRoles().addPinnedTargetRoles("OtelCollector").build();
-            local.executeDsUpgrade(commandRequest(DsUpgradeOperation.OPEN_COMMAND));
-            assertThat(local.executeDsUpgrade(open).getResult()).isEqualTo(DsUpgradeResult.RECOVERY_FENCE_READY);
+            local.executeServiceUpgrade(commandRequest(ServiceUpgradeOperation.OPEN_COMMAND));
+            assertThat(local.executeServiceUpgrade(open).getResult()).isEqualTo(ServiceUpgradeResult.RECOVERY_FENCE_READY);
             var cmd = new ServiceRoleOperateCommand();
             cmd.setServiceName("OTELCOLLECTOR");
             cmd.setServiceRoleName("OtelCollector");
@@ -569,8 +570,8 @@ class WorkerCommandGrpcServiceTest {
             cmd.setCommandType(CommandType.START_SERVICE);
             cmd.setDecompressPackageName("ds-3.4.1");
             assertThat(local.startServiceRole(roleRequest(cmd)).getExecResult()).isFalse();
-            assertThat(local.executeDsUpgrade(open.toBuilder().setOperation(DsUpgradeOperation.ADVANCE_RECOVERY)
-                    .setRecoveryStage(com.datasophon.grpc.api.DsRecoveryStage.RECOVERY_RESTORE_AND_START).build()).getResult()).isEqualTo(DsUpgradeResult.RECOVERY_FENCE_READY);
+            assertThat(local.executeServiceUpgrade(open.toBuilder().setOperation(ServiceUpgradeOperation.ADVANCE_RECOVERY)
+                    .setRecoveryStage(com.datasophon.grpc.api.ServiceRecoveryStage.RECOVERY_RESTORE_AND_START).build()).getResult()).isEqualTo(ServiceUpgradeResult.RECOVERY_FENCE_READY);
             Files.createDirectory(root.resolve("ds-3.4.1"));
             Files.createSymbolicLink(root.resolve("otelcollector"), Path.of("ds-3.4.1"));
             for (CommandType type : List.of(CommandType.RESTART_SERVICE, CommandType.RESTART_WITH_CONFIG)) {
@@ -595,7 +596,7 @@ class WorkerCommandGrpcServiceTest {
             Files.delete(root.resolve("otelcollector"));
             assertThat(local.startServiceRole(roleRequest(cmd)).getExecResult()).isFalse();
             verify(strategy, times(1)).handler(any());
-            assertThat(local.executeDsUpgrade(open.toBuilder().setOperation(DsUpgradeOperation.CLOSE_RECOVERY).build()).getResult()).isEqualTo(DsUpgradeResult.RECOVERY_CLOSED);
+            assertThat(local.executeServiceUpgrade(open.toBuilder().setOperation(ServiceUpgradeOperation.CLOSE_RECOVERY).build()).getResult()).isEqualTo(ServiceUpgradeResult.RECOVERY_CLOSED);
             assertThat(local.startServiceRole(roleRequest(cmd)).getExecResult()).isFalse();
             assertThat(local.stopServiceRole(roleRequest(cmd)).getExecResult()).isFalse();
         } finally {
@@ -636,7 +637,7 @@ class WorkerCommandGrpcServiceTest {
         try (var storages = mockStatic(com.datasophon.common.storage.StorageUtils.class); var shell = mockStatic(ShellUtils.class)) {
             storages.when(com.datasophon.common.storage.StorageUtils::getMetaStorage).thenReturn(storage);
             shell.when(() -> ShellUtils.execShell("fixture failure")).thenReturn(ExecResult.error("unknown child"));
-            stub.executeDsUpgrade(commandRequest(DsUpgradeOperation.OPEN_COMMAND));
+            stub.executeServiceUpgrade(commandRequest(ServiceUpgradeOperation.OPEN_COMMAND));
             var failed = stub.installServiceRole(ServiceRoleRequest.newBuilder().setJsonPayload(new ObjectMapper().writeValueAsString(command)).build());
             assertThat(failed.getExecResult()).isFalse();
             assertThat(failed.getExecOut()).contains("MD5");
@@ -648,7 +649,7 @@ class WorkerCommandGrpcServiceTest {
             assertThat(stub.installServiceRole(ServiceRoleRequest.newBuilder().setJsonPayload(new ObjectMapper().writeValueAsString(command)).build()).getExecResult()).isFalse();
             assertThat(journal.resolve("active")).isRegularFile();
             assertThat(journal.resolve("exit_confirmed")).doesNotExist();
-            assertThat(stub.executeDsUpgrade(commandRequest(DsUpgradeOperation.REVOKE_COMMAND)).getResult()).isEqualTo(DsUpgradeResult.INDETERMINATE);
+            assertThat(stub.executeServiceUpgrade(commandRequest(ServiceUpgradeOperation.REVOKE_COMMAND)).getResult()).isEqualTo(ServiceUpgradeResult.INDETERMINATE);
         } finally {
             Path owned = Path.of(Constants.INSTALL_PATH, directory);
             if (Files.isDirectory(owned)) {
@@ -660,12 +661,12 @@ class WorkerCommandGrpcServiceTest {
     @Test
     void reservedTargetStopRejectsHooksBeforeAnyShellOrStrategy() throws Exception {
         String target = "pr54-reserved-" + java.util.UUID.randomUUID();
-        var plan = commandRequest(DsUpgradeOperation.PREPARE_NODE).toBuilder().setNodeKind(com.datasophon.grpc.api.DsNodeKind.ADDED)
+        var plan = commandRequest(ServiceUpgradeOperation.PREPARE_NODE).toBuilder().setNodeKind(com.datasophon.grpc.api.ServiceNodeKind.ADDED)
                 .setServiceName("DS").setTargetInstallDir(target).setStableLink("pr54-reserved-link").setSourceProgramVersion("3.4.1").build();
         var deployment = new ServiceNodeDeployment();
         try (var shell = mockStatic(ShellUtils.class); var strategies = mockStatic(ServiceRoleStrategyContext.class)) {
-            stub.executeDsUpgrade(commandRequest(DsUpgradeOperation.OPEN_COMMAND));
-            assertThat(stub.executeDsUpgrade(plan).getResult()).isEqualTo(DsUpgradeResult.NODE_PREPARED);
+            stub.executeServiceUpgrade(commandRequest(ServiceUpgradeOperation.OPEN_COMMAND));
+            assertThat(stub.executeServiceUpgrade(plan).getResult()).isEqualTo(ServiceUpgradeResult.NODE_PREPARED);
             var command = new ServiceRoleOperateCommand();
             command.setClusterId(5);
             command.setServiceName("DS");
@@ -685,9 +686,9 @@ class WorkerCommandGrpcServiceTest {
             assertThat(result.getExecOut()).contains("forbids hooks");
             shell.verifyNoInteractions();
             strategies.verifyNoInteractions();
-            assertThat(stub.executeDsUpgrade(commandRequest(DsUpgradeOperation.REVOKE_COMMAND)).getResult()).isEqualTo(DsUpgradeResult.COMMAND_REVOKED_QUIESCENT);
+            assertThat(stub.executeServiceUpgrade(commandRequest(ServiceUpgradeOperation.REVOKE_COMMAND)).getResult()).isEqualTo(ServiceUpgradeResult.COMMAND_REVOKED_QUIESCENT);
         } finally {
-            assertThat(deployment.execute(plan.toBuilder().setOperation(DsUpgradeOperation.RESTORE_NODE).build()).getResult()).isEqualTo(DsUpgradeResult.NODE_RESTORED);
+            assertThat(deployment.execute(plan.toBuilder().setOperation(ServiceUpgradeOperation.RESTORE_NODE).build()).getResult()).isEqualTo(ServiceUpgradeResult.NODE_RESTORED);
             Files.delete(Path.of(Constants.INSTALL_PATH, ".datasophon-node-deployments", "upgrade.properties"));
         }
     }
@@ -700,7 +701,7 @@ class WorkerCommandGrpcServiceTest {
         Path source = Files.createDirectory(root.resolve("pr54-source-" + suffix + "-3.4.1"));
         Path link = root.resolve("pr54-link-" + suffix);
         Files.createSymbolicLink(link, source.getFileName());
-        var plan = recoveryRequest().toBuilder().setOperation(DsUpgradeOperation.PREPARE_NODE).setUpgradeId(upgradeId)
+        var plan = recoveryRequest().toBuilder().setOperation(ServiceUpgradeOperation.PREPARE_NODE).setUpgradeId(upgradeId)
                 .setSourceProgramVersion("3.4.1").setCurrentInstallDir(source.getFileName().toString())
                 .setTargetInstallDir("pr54-target-" + suffix + "-3.4.3").setStableLink(link.getFileName().toString()).build();
         var deployment = new ServiceNodeDeployment();
@@ -713,9 +714,9 @@ class WorkerCommandGrpcServiceTest {
         var strategy = new DSAlertHandlerStrategy("DS", "AlertServer");
         try (var verifier = mockStatic(DolphinSchedulerRoleStopVerifier.class, org.mockito.Mockito.CALLS_REAL_METHODS)) {
             verifier.when(() -> DolphinSchedulerRoleStopVerifier.sourceStatus(eq(command), any())).thenReturn(ExecResult.success("orphan JVM running"));
-            assertThat(deployment.execute(plan).getResult()).isEqualTo(DsUpgradeResult.NODE_PREPARED);
+            assertThat(deployment.execute(plan).getResult()).isEqualTo(ServiceUpgradeResult.NODE_PREPARED);
             assertThat(strategy.status(command).isSuccess()).isTrue();
-            assertThat(deployment.execute(plan.toBuilder().setOperation(DsUpgradeOperation.RESTORE_NODE).build()).getResult()).isEqualTo(DsUpgradeResult.NODE_RESTORED);
+            assertThat(deployment.execute(plan.toBuilder().setOperation(ServiceUpgradeOperation.RESTORE_NODE).build()).getResult()).isEqualTo(ServiceUpgradeResult.NODE_RESTORED);
             // No daemon/PID evidence exists: process-only evidence must not make this restored source healthy.
             assertThat(strategy.status(command).isSuccess()).isFalse();
             verifier.verify(() -> DolphinSchedulerRoleStopVerifier.sourceStatus(eq(command), any()), times(1));
@@ -738,8 +739,8 @@ class WorkerCommandGrpcServiceTest {
                 .setTargetInstallDir("otel-0.157.0").setStableLink("otelcollector").setSourceProgramVersion("0.156.0")
                 .clearPinnedSourceRoles().addPinnedSourceRoles("OtelCollector")
                 .clearPinnedTargetRoles().addPinnedTargetRoles("OtelCollector").build();
-        assertThat(deployment.execute(plan.toBuilder().setOperation(DsUpgradeOperation.PREPARE_NODE).build()).getResult())
-                .isEqualTo(DsUpgradeResult.NODE_PREPARED);
+        assertThat(deployment.execute(plan.toBuilder().setOperation(ServiceUpgradeOperation.PREPARE_NODE).build()).getResult())
+                .isEqualTo(ServiceUpgradeResult.NODE_PREPARED);
         Files.createSymbolicLink(root.resolve("otelcollector"), Path.of("otel-0.157.0"));
         String name = "reserved-otel-stop";
         Server localServer = InProcessServerBuilder.forName(name).directExecutor()
@@ -749,8 +750,8 @@ class WorkerCommandGrpcServiceTest {
         ManagedChannel localChannel = InProcessChannelBuilder.forName(name).directExecutor().build();
         var local = WorkerCommandServiceGrpc.newBlockingStub(localChannel);
         try {
-            local.executeDsUpgrade(commandRequest(DsUpgradeOperation.OPEN_COMMAND));
-            assertThat(local.executeDsUpgrade(plan).getResult()).isEqualTo(DsUpgradeResult.RECOVERY_FENCE_READY);
+            local.executeServiceUpgrade(commandRequest(ServiceUpgradeOperation.OPEN_COMMAND));
+            assertThat(local.executeServiceUpgrade(plan).getResult()).isEqualTo(ServiceUpgradeResult.RECOVERY_FENCE_READY);
             var cmd = new ServiceRoleOperateCommand();
             cmd.setClusterId(5);
             cmd.setServiceName("OTELCOLLECTOR");
@@ -771,14 +772,14 @@ class WorkerCommandGrpcServiceTest {
             cmd.setHooks(List.of(hook));
             assertThat(local.stopServiceRole(roleRequest(cmd)).getExecResult()).isFalse();
             cmd.setHooks(List.of());
-            assertThat(local.executeDsUpgrade(plan.toBuilder().setOperation(DsUpgradeOperation.OPEN_COMMAND).setCommandId("ordinary").build())
-                    .getResult()).isEqualTo(DsUpgradeResult.COMMAND_FENCE_READY);
+            assertThat(local.executeServiceUpgrade(plan.toBuilder().setOperation(ServiceUpgradeOperation.OPEN_COMMAND).setCommandId("ordinary").build())
+                    .getResult()).isEqualTo(ServiceUpgradeResult.COMMAND_FENCE_READY);
             cmd.setDsCommandIdentity(new DsCommandIdentity(5, 17, "upgrade", "ordinary"));
             assertThat(local.stopServiceRole(roleRequest(cmd)).getExecResult()).isFalse();
             cmd.setDsCommandIdentity(new DsCommandIdentity(5, 17, "upgrade", "recovery"));
-            assertThat(local.executeDsUpgrade(plan.toBuilder().setOperation(DsUpgradeOperation.ADVANCE_RECOVERY)
-                    .setRecoveryStage(com.datasophon.grpc.api.DsRecoveryStage.RECOVERY_RESTORE_AND_START).build()).getResult())
-                    .isEqualTo(DsUpgradeResult.RECOVERY_FENCE_READY);
+            assertThat(local.executeServiceUpgrade(plan.toBuilder().setOperation(ServiceUpgradeOperation.ADVANCE_RECOVERY)
+                    .setRecoveryStage(com.datasophon.grpc.api.ServiceRecoveryStage.RECOVERY_RESTORE_AND_START).build()).getResult())
+                    .isEqualTo(ServiceUpgradeResult.RECOVERY_FENCE_READY);
             assertThat(local.stopServiceRole(roleRequest(cmd)).getExecResult()).isFalse();
         } finally {
             localChannel.shutdownNow().awaitTermination(5, TimeUnit.SECONDS);
@@ -794,8 +795,8 @@ class WorkerCommandGrpcServiceTest {
         Files.createDirectory(root.resolve("ds-3.4.1"));
         Files.createSymbolicLink(root.resolve("ds"), Path.of("ds-3.4.1"));
         var plan = recoveryRequest().toBuilder().setSourceProgramVersion("3.4.1").build();
-        assertThat(deployment.execute(plan.toBuilder().setOperation(DsUpgradeOperation.PREPARE_NODE).build()).getResult())
-                .isEqualTo(DsUpgradeResult.NODE_PREPARED);
+        assertThat(deployment.execute(plan.toBuilder().setOperation(ServiceUpgradeOperation.PREPARE_NODE).build()).getResult())
+                .isEqualTo(ServiceUpgradeResult.NODE_PREPARED);
         String name = "reserved-ds-proof";
         Server localServer = InProcessServerBuilder.forName(name).directExecutor()
                 .addService(new WorkerCommandGrpcService(schemaMigration, new DsCommandExecutionJournal(commandJournalDirectory), deployment,
@@ -806,8 +807,8 @@ class WorkerCommandGrpcServiceTest {
         try (var processes = mockStatic(DolphinSchedulerRoleStopVerifier.class, org.mockito.Mockito.CALLS_REAL_METHODS)) {
             processes.when(() -> DolphinSchedulerRoleStopVerifier.stop(any(ServiceRoleOperateCommand.class), any(Logger.class)))
                     .thenReturn(ExecResult.success("DS_STOP_VERIFIED"));
-            local.executeDsUpgrade(commandRequest(DsUpgradeOperation.OPEN_COMMAND));
-            assertThat(local.executeDsUpgrade(plan).getResult()).isEqualTo(DsUpgradeResult.RECOVERY_FENCE_READY);
+            local.executeServiceUpgrade(commandRequest(ServiceUpgradeOperation.OPEN_COMMAND));
+            assertThat(local.executeServiceUpgrade(plan).getResult()).isEqualTo(ServiceUpgradeResult.RECOVERY_FENCE_READY);
             var command = new ServiceRoleOperateCommand();
             command.setClusterId(5);
             command.setServiceName("DS");
@@ -837,7 +838,7 @@ class WorkerCommandGrpcServiceTest {
         var plan = recoveryRequest().toBuilder().setServiceName("OTELCOLLECTOR").setCurrentInstallDir("otel-0.156.0")
                 .setTargetInstallDir("otel-0.157.0").setStableLink("otelcollector").setSourceProgramVersion("0.156.0")
                 .clearPinnedSourceRoles().addPinnedSourceRoles("OtelCollector").clearPinnedTargetRoles().addPinnedTargetRoles("OtelCollector").build();
-        assertThat(deployment.execute(plan.toBuilder().setOperation(DsUpgradeOperation.PREPARE_NODE).build()).getResult()).isEqualTo(DsUpgradeResult.NODE_PREPARED);
+        assertThat(deployment.execute(plan.toBuilder().setOperation(ServiceUpgradeOperation.PREPARE_NODE).build()).getResult()).isEqualTo(ServiceUpgradeResult.NODE_PREPARED);
         String name = "restore-prepared-node";
         Server localServer = InProcessServerBuilder.forName(name).directExecutor()
                 .addService(new WorkerCommandGrpcService(schemaMigration, new DsCommandExecutionJournal(commandJournalDirectory), deployment)).build().start();
@@ -847,8 +848,8 @@ class WorkerCommandGrpcServiceTest {
             var strategy = mock(ServiceRoleStrategy.class);
             when(strategy.handler(any())).thenReturn(ExecResult.success("running"));
             strategies.when(() -> ServiceRoleStrategyContext.getServiceRoleHandler("OtelCollector")).thenReturn(strategy);
-            local.executeDsUpgrade(commandRequest(DsUpgradeOperation.OPEN_COMMAND));
-            assertThat(local.executeDsUpgrade(plan).getResult()).isEqualTo(DsUpgradeResult.RECOVERY_FENCE_READY);
+            local.executeServiceUpgrade(commandRequest(ServiceUpgradeOperation.OPEN_COMMAND));
+            assertThat(local.executeServiceUpgrade(plan).getResult()).isEqualTo(ServiceUpgradeResult.RECOVERY_FENCE_READY);
             var cmd = new ServiceRoleOperateCommand();
             cmd.setClusterId(5);
             cmd.setServiceName("OTELCOLLECTOR");
@@ -856,22 +857,23 @@ class WorkerCommandGrpcServiceTest {
             cmd.setCommandType(CommandType.START_SERVICE);
             cmd.setDecompressPackageName("otel-0.156.0");
             cmd.setDsCommandIdentity(new DsCommandIdentity(5, 17, "upgrade", "recovery"));
-            assertThat(local.executeDsUpgrade(plan.toBuilder().setOperation(DsUpgradeOperation.ADVANCE_RECOVERY)
-                    .setRecoveryStage(com.datasophon.grpc.api.DsRecoveryStage.RECOVERY_RESTORE_AND_START).build()).getResult()).isEqualTo(DsUpgradeResult.RECOVERY_FENCE_READY);
+            assertThat(local.executeServiceUpgrade(plan.toBuilder().setOperation(ServiceUpgradeOperation.ADVANCE_RECOVERY)
+                    .setRecoveryStage(com.datasophon.grpc.api.ServiceRecoveryStage.RECOVERY_RESTORE_AND_START).build()).getResult()).isEqualTo(ServiceUpgradeResult.RECOVERY_FENCE_READY);
             assertThat(local.startServiceRole(roleRequest(cmd)).getExecResult()).isFalse();
             for (var invalid : List.of(plan.toBuilder().setTargetInstallDir("foreign-dir").build(), plan.toBuilder().setTargetPackageSha256("c".repeat(64)).build())) {
-                assertThat(local.executeDsUpgrade(invalid.toBuilder().setOperation(DsUpgradeOperation.RESTORE_NODE).build()).getResult()).isEqualTo(DsUpgradeResult.REJECTED);
+                assertThat(local.executeServiceUpgrade(invalid.toBuilder().setOperation(ServiceUpgradeOperation.RESTORE_NODE).build()).getResult()).isEqualTo(ServiceUpgradeResult.REJECTED);
             }
-            var restored = local.executeDsUpgrade(plan.toBuilder().setOperation(DsUpgradeOperation.RESTORE_NODE).build());
-            assertThat(restored.getResult()).isEqualTo(DsUpgradeResult.NODE_RESTORED);
+            var restored = local.executeServiceUpgrade(plan.toBuilder().setOperation(ServiceUpgradeOperation.RESTORE_NODE).build());
+            assertThat(restored.getResult()).isEqualTo(ServiceUpgradeResult.NODE_RESTORED);
             assertThat(restored.getCommandId()).isEqualTo("recovery");
             assertThat(Files.readString(root.resolve("otel-0.156.0/config.yaml"))).isEqualTo("retained config");
             assertThat(root.resolve("otel-0.157.0")).doesNotExist();
             assertThat(local.startServiceRole(roleRequest(cmd)).getExecResult()).isTrue();
             verify(strategy, times(1)).handler(any());
-            assertThat(local.executeDsUpgrade(plan.toBuilder().setOperation(DsUpgradeOperation.RESTORE_NODE).setCommandId("command").build()).getResult()).isEqualTo(DsUpgradeResult.REJECTED);
-            assertThat(local.executeDsUpgrade(plan.toBuilder().setOperation(DsUpgradeOperation.CLOSE_RECOVERY).build()).getResult()).isEqualTo(DsUpgradeResult.RECOVERY_CLOSED);
-            assertThat(local.executeDsUpgrade(plan.toBuilder().setOperation(DsUpgradeOperation.RESTORE_NODE).build()).getResult()).isEqualTo(DsUpgradeResult.REJECTED);
+            assertThat(local.executeServiceUpgrade(plan.toBuilder().setOperation(ServiceUpgradeOperation.RESTORE_NODE).setCommandId("command").build()).getResult())
+                    .isEqualTo(ServiceUpgradeResult.REJECTED);
+            assertThat(local.executeServiceUpgrade(plan.toBuilder().setOperation(ServiceUpgradeOperation.CLOSE_RECOVERY).build()).getResult()).isEqualTo(ServiceUpgradeResult.RECOVERY_CLOSED);
+            assertThat(local.executeServiceUpgrade(plan.toBuilder().setOperation(ServiceUpgradeOperation.RESTORE_NODE).build()).getResult()).isEqualTo(ServiceUpgradeResult.REJECTED);
             assertThat(local.serviceRoleStatus(roleRequest(cmd)).getExecResult()).isFalse();
         } finally {
             localChannel.shutdownNow().awaitTermination(5, TimeUnit.SECONDS);
@@ -905,7 +907,7 @@ class WorkerCommandGrpcServiceTest {
                 var identity = new DsCommandIdentity(5, 17, "upgrade", mode);
                 command.setDsCommandIdentity(identity);
                 command.setHooks(List.of());
-                stub.executeDsUpgrade(commandRequest(DsUpgradeOperation.OPEN_COMMAND).toBuilder().setCommandId(mode).build());
+                stub.executeServiceUpgrade(commandRequest(ServiceUpgradeOperation.OPEN_COMMAND).toBuilder().setCommandId(mode).build());
                 ExecResultPb result;
                 if ("config-failure".equals(mode)) {
                     var config = new com.datasophon.common.command.GenerateServiceConfigCommand();
@@ -931,7 +933,8 @@ class WorkerCommandGrpcServiceTest {
                 }
                 Path journal = commandJournalDirectory.resolve(cn.hutool.crypto.SecureUtil.sha256("5\n17\n" + mode));
                 assertThat(journal.resolve("active")).isRegularFile();
-                assertThat(stub.executeDsUpgrade(commandRequest(DsUpgradeOperation.REVOKE_COMMAND).toBuilder().setCommandId(mode).build()).getResult()).isEqualTo(DsUpgradeResult.INDETERMINATE);
+                assertThat(stub.executeServiceUpgrade(commandRequest(ServiceUpgradeOperation.REVOKE_COMMAND).toBuilder().setCommandId(mode).build()).getResult())
+                        .isEqualTo(ServiceUpgradeResult.INDETERMINATE);
             }
         }
     }
@@ -984,24 +987,25 @@ class WorkerCommandGrpcServiceTest {
             storages.when(com.datasophon.common.storage.StorageUtils::getMetaStorage).thenReturn(metadata);
             loaders.when(() -> ServiceLoaderUtil.loadList(InstallServiceHandler.class)).thenReturn(new ArrayList<>(List.of(new InstallServiceHandler())));
             shell.when(() -> ShellUtils.execShell("unknown successful hook")).thenReturn(ExecResult.success("could leave child"));
-            stub.executeDsUpgrade(commandRequest(DsUpgradeOperation.OPEN_COMMAND));
+            stub.executeServiceUpgrade(commandRequest(ServiceUpgradeOperation.OPEN_COMMAND));
             var result = stub.installServiceRole(ServiceRoleRequest.newBuilder().setJsonPayload(new ObjectMapper().writeValueAsString(command)).build());
             assertThat(result.getExecResult()).isFalse();
             assertThat(result.getExecOut()).contains("MD5");
             assertThat(Files.readString(installed.resolve("fixture.conf"))).isEqualTo("installed");
             assertThat(link).isSymbolicLink();
-            assertThat(stub.executeDsUpgrade(commandRequest(DsUpgradeOperation.REVOKE_COMMAND)).getResult()).isEqualTo(DsUpgradeResult.COMMAND_REVOKED_QUIESCENT);
+            assertThat(stub.executeServiceUpgrade(commandRequest(ServiceUpgradeOperation.REVOKE_COMMAND)).getResult()).isEqualTo(ServiceUpgradeResult.COMMAND_REVOKED_QUIESCENT);
             command.setDsCommandIdentity(new DsCommandIdentity(5, 17, "upgrade", "unknown-pre"));
             var pre = new com.datasophon.common.model.HookConfig();
             pre.setType(com.datasophon.common.enums.HookType.PRE_INSTALL);
             pre.setAction("execShell");
             pre.setParams(java.util.Map.of("commands", List.of("unknown successful hook")));
             command.setHooks(List.of(pre, post));
-            stub.executeDsUpgrade(commandRequest(DsUpgradeOperation.OPEN_COMMAND).toBuilder().setCommandId("unknown-pre").build());
+            stub.executeServiceUpgrade(commandRequest(ServiceUpgradeOperation.OPEN_COMMAND).toBuilder().setCommandId("unknown-pre").build());
             result = stub.installServiceRole(ServiceRoleRequest.newBuilder().setJsonPayload(new ObjectMapper().writeValueAsString(command)).build());
             assertThat(result.getExecResult()).isFalse();
             assertThat(result.getExecOut()).contains("MD5");
-            assertThat(stub.executeDsUpgrade(commandRequest(DsUpgradeOperation.REVOKE_COMMAND).toBuilder().setCommandId("unknown-pre").build()).getResult()).isEqualTo(DsUpgradeResult.INDETERMINATE);
+            assertThat(stub.executeServiceUpgrade(commandRequest(ServiceUpgradeOperation.REVOKE_COMMAND).toBuilder().setCommandId("unknown-pre").build()).getResult())
+                    .isEqualTo(ServiceUpgradeResult.INDETERMINATE);
         } finally {
             Files.deleteIfExists(link);
             if (Files.isDirectory(installed, LinkOption.NOFOLLOW_LINKS)) {
@@ -1015,12 +1019,12 @@ class WorkerCommandGrpcServiceTest {
         }
     }
 
-    private static DsUpgradeRequest recoveryRequest() {
-        return commandRequest(DsUpgradeOperation.OPEN_RECOVERY).toBuilder().setCommandId("recovery")
-                .setOriginalCommandId("command").setServiceName("DS").setNodeKind(com.datasophon.grpc.api.DsNodeKind.EXISTING)
+    private static ServiceUpgradeRequest recoveryRequest() {
+        return commandRequest(ServiceUpgradeOperation.OPEN_RECOVERY).toBuilder().setCommandId("recovery")
+                .setOriginalCommandId("command").setServiceName("DS").setNodeKind(com.datasophon.grpc.api.ServiceNodeKind.EXISTING)
                 .setCurrentInstallDir("ds-3.4.1").setTargetInstallDir("ds-3.4.3").setStableLink("ds")
                 .setNodePlanDigest("b".repeat(64)).addPinnedSourceRoles("AlertServer").addPinnedTargetRoles("AlertServer")
-                .setRecoveryStage(com.datasophon.grpc.api.DsRecoveryStage.RECOVERY_STOP).build();
+                .setRecoveryStage(com.datasophon.grpc.api.ServiceRecoveryStage.RECOVERY_STOP).build();
     }
 
     @Test
@@ -1045,18 +1049,18 @@ class WorkerCommandGrpcServiceTest {
             com.datasophon.common.command.GenerateServiceConfigCommand actual = call.getArgument(0);
             assertThat(actual.getDsCommandIdentity()).isEqualTo(identity);
             assertThat(actual.getCofigFileMap().values().iterator().next().getFirst().getValue()).isEqualTo(config.getValue());
-            return DsUpgradeReply.newBuilder().setResult(DsUpgradeResult.SCHEMA_EMPTY).setSchemaFingerprint("b".repeat(64))
+            return ServiceUpgradeReply.newBuilder().setResult(ServiceUpgradeResult.SCHEMA_EMPTY).setSchemaFingerprint("b".repeat(64))
                     .setTargetPackageSha256("a".repeat(64)).build();
         }).when(schemaMigration).inspectEmptyInstall(any(), any(), any());
-        var fence = DsUpgradeRequest.newBuilder().setClusterId(5).setServiceInstanceId(17).setUpgradeId(identity.upgradeId())
+        var fence = ServiceUpgradeRequest.newBuilder().setClusterId(5).setServiceInstanceId(17).setUpgradeId(identity.upgradeId())
                 .setCommandId(identity.commandId()).setTargetPackageSha256("a".repeat(64));
-        assertThat(stub.executeDsUpgrade(fence.setOperation(DsUpgradeOperation.OPEN_COMMAND).build()).getResult()).isEqualTo(DsUpgradeResult.COMMAND_FENCE_READY);
-        var reply = stub.inspectDsInstall(request);
-        assertThat(reply.getResult()).isEqualTo(DsUpgradeResult.SCHEMA_EMPTY);
+        assertThat(stub.executeServiceUpgrade(fence.setOperation(ServiceUpgradeOperation.OPEN_COMMAND).build()).getResult()).isEqualTo(ServiceUpgradeResult.COMMAND_FENCE_READY);
+        var reply = stub.inspectServiceInstall(request);
+        assertThat(reply.getResult()).isEqualTo(ServiceUpgradeResult.SCHEMA_EMPTY);
         assertThat(reply.getCommandId()).isEqualTo(identity.commandId());
         assertThat(reply.getUpgradeId()).isEqualTo(identity.upgradeId());
-        assertThat(stub.executeDsUpgrade(fence.setOperation(DsUpgradeOperation.REVOKE_COMMAND).build()).getResult()).isEqualTo(DsUpgradeResult.COMMAND_REVOKED_QUIESCENT);
-        assertThat(stub.inspectDsInstall(request).getResult()).isEqualTo(DsUpgradeResult.INDETERMINATE);
+        assertThat(stub.executeServiceUpgrade(fence.setOperation(ServiceUpgradeOperation.REVOKE_COMMAND).build()).getResult()).isEqualTo(ServiceUpgradeResult.COMMAND_REVOKED_QUIESCENT);
+        assertThat(stub.inspectServiceInstall(request).getResult()).isEqualTo(ServiceUpgradeResult.INDETERMINATE);
         verify(schemaMigration, times(1)).inspectEmptyInstall(any(), any(), any());
     }
 
@@ -1296,22 +1300,22 @@ class WorkerCommandGrpcServiceTest {
     }
 
     @Test
-    @DisplayName("ExecuteDsUpgrade RPC 把未知/空操作作为 REJECTED 回执返回")
-    void executeDsUpgradeRoutesToSchemaExecutor() {
-        DsUpgradeReply reply = stub.executeDsUpgrade(DsUpgradeRequest.getDefaultInstance());
+    @DisplayName("ExecuteServiceUpgrade RPC 把未知/空操作作为 REJECTED 回执返回")
+    void executeServiceUpgradeRoutesToSchemaExecutor() {
+        ServiceUpgradeReply reply = stub.executeServiceUpgrade(ServiceUpgradeRequest.getDefaultInstance());
 
-        assertThat(reply.getResult()).isEqualTo(DsUpgradeResult.REJECTED);
+        assertThat(reply.getResult()).isEqualTo(ServiceUpgradeResult.REJECTED);
         assertThat(reply.getDetail()).contains("operation");
     }
 
     @Test
     void schemaMutationDoesNotOccupyTheRpcExecutorOrQueueAnotherWriter() throws Exception {
-        DsUpgradeRequest request = DsUpgradeRequest.newBuilder()
-                .setOperation(DsUpgradeOperation.INITIALIZE_SCHEMA).setUpgradeId("first-writer").build();
+        ServiceUpgradeRequest request = ServiceUpgradeRequest.newBuilder()
+                .setOperation(ServiceUpgradeOperation.INITIALIZE_SCHEMA).setUpgradeId("first-writer").build();
         CountDownLatch writerStarted = new CountDownLatch(1);
         CountDownLatch writerFinished = new CountDownLatch(1);
-        DsUpgradeReply firstReply = DsUpgradeReply.newBuilder().setUpgradeId(request.getUpgradeId())
-                .setResult(DsUpgradeResult.SCHEMA_INITIALIZED).build();
+        ServiceUpgradeReply firstReply = ServiceUpgradeReply.newBuilder().setUpgradeId(request.getUpgradeId())
+                .setResult(ServiceUpgradeResult.SCHEMA_INITIALIZED).build();
         doAnswer(call -> {
             writerStarted.countDown();
             if (!writerFinished.await(5, TimeUnit.SECONDS)) {
@@ -1321,15 +1325,15 @@ class WorkerCommandGrpcServiceTest {
         }).when(schemaMigration).execute(eq(request), any(), any(), any());
 
         var first = WorkerCommandServiceGrpc.newFutureStub(channel).withDeadlineAfter(8, TimeUnit.SECONDS)
-                .executeDsUpgrade(request);
+                .executeServiceUpgrade(request);
         try {
             assertThat(writerStarted.await(3, TimeUnit.SECONDS)).isTrue();
             assertThat(first.isDone()).isFalse();
             assertThat(stub.withDeadlineAfter(2, TimeUnit.SECONDS).ping(PingRequest.getDefaultInstance())
                     .getExecResult()).isTrue();
-            DsUpgradeReply other = stub.withDeadlineAfter(2, TimeUnit.SECONDS).executeDsUpgrade(
+            ServiceUpgradeReply other = stub.withDeadlineAfter(2, TimeUnit.SECONDS).executeServiceUpgrade(
                     request.toBuilder().setUpgradeId("second-writer").build());
-            assertThat(other.getResult()).isEqualTo(DsUpgradeResult.REJECTED);
+            assertThat(other.getResult()).isEqualTo(ServiceUpgradeResult.REJECTED);
             assertThat(other.getDetail()).contains("executor is busy");
         } finally {
             writerFinished.countDown();
@@ -1339,27 +1343,27 @@ class WorkerCommandGrpcServiceTest {
 
     @Test
     void quiescenceOperationRequiresAnExplicitDispatchFactOverRpc() {
-        DsUpgradeReply reply = stub.executeDsUpgrade(DsUpgradeRequest.newBuilder()
-                .setOperation(DsUpgradeOperation.VERIFY_MIGRATION_QUIESCENCE)
+        ServiceUpgradeReply reply = stub.executeServiceUpgrade(ServiceUpgradeRequest.newBuilder()
+                .setOperation(ServiceUpgradeOperation.VERIFY_MIGRATION_QUIESCENCE)
                 .setUpgradeId("quiescence-17").setClusterId(1).setServiceInstanceId(17)
                 .setCurrentInstallDir("missing-ds").setSourceProgramVersion("3.4.1")
                 .setExpectedSchemaFingerprint("b".repeat(64)).setTargetPackageSha256("a".repeat(64)).build());
 
-        assertThat(reply.getResult()).isEqualTo(DsUpgradeResult.REJECTED);
+        assertThat(reply.getResult()).isEqualTo(ServiceUpgradeResult.REJECTED);
         assertThat(reply.getDetail()).contains("schema_mutation_dispatched");
     }
 
     @Test
     void nodeOperationsReachTheNodeDeploymentValidator() {
-        for (DsUpgradeOperation operation : List.of(DsUpgradeOperation.PREPARE_NODE, DsUpgradeOperation.RESTORE_NODE)) {
-            DsUpgradeReply reply = stub.executeDsUpgrade(DsUpgradeRequest.newBuilder()
+        for (ServiceUpgradeOperation operation : List.of(ServiceUpgradeOperation.PREPARE_NODE, ServiceUpgradeOperation.RESTORE_NODE)) {
+            ServiceUpgradeReply reply = stub.executeServiceUpgrade(ServiceUpgradeRequest.newBuilder()
                     .setOperation(operation)
                     .setUpgradeId("known-attempt")
                     .build());
 
-            assertThat(reply.getResult()).as(operation.name()).isEqualTo(DsUpgradeResult.REJECTED);
+            assertThat(reply.getResult()).as(operation.name()).isEqualTo(ServiceUpgradeResult.REJECTED);
             assertThat(reply.getUpgradeId()).isEqualTo("known-attempt");
-            if (operation == DsUpgradeOperation.RESTORE_NODE) {
+            if (operation == ServiceUpgradeOperation.RESTORE_NODE) {
                 assertThat(reply.getDetail()).contains("command identity");
             } else {
                 assertThat(reply.getDetail()).contains("cluster_id", "service_instance_id");
@@ -1369,8 +1373,8 @@ class WorkerCommandGrpcServiceTest {
 
     @Test
     void pinnedFirstInstallUsesWorkerResolvedDirectoryUnderCommandFence() throws Exception {
-        assertThat(stub.executeDsUpgrade(commandRequest(DsUpgradeOperation.OPEN_COMMAND)).getResult())
-                .isEqualTo(DsUpgradeResult.COMMAND_FENCE_READY);
+        assertThat(stub.executeServiceUpgrade(commandRequest(ServiceUpgradeOperation.OPEN_COMMAND)).getResult())
+                .isEqualTo(ServiceUpgradeResult.COMMAND_FENCE_READY);
         String directory = "apache-dolphinscheduler-3.4.3-bin";
         InstallServiceRoleCommand command = new InstallServiceRoleCommand();
         command.setClusterId(5);
@@ -1419,10 +1423,10 @@ class WorkerCommandGrpcServiceTest {
 
     @Test
     void revokedCommandRejectsAllLateRoleMutationsIncludingUnownedSourceStop() throws Exception {
-        assertThat(stub.executeDsUpgrade(commandRequest(DsUpgradeOperation.OPEN_COMMAND)).getResult())
-                .isEqualTo(DsUpgradeResult.COMMAND_FENCE_READY);
-        DsUpgradeReply fence = stub.executeDsUpgrade(commandRequest(DsUpgradeOperation.REVOKE_COMMAND));
-        assertThat(fence.getResult()).isEqualTo(DsUpgradeResult.COMMAND_REVOKED_QUIESCENT);
+        assertThat(stub.executeServiceUpgrade(commandRequest(ServiceUpgradeOperation.OPEN_COMMAND)).getResult())
+                .isEqualTo(ServiceUpgradeResult.COMMAND_FENCE_READY);
+        ServiceUpgradeReply fence = stub.executeServiceUpgrade(commandRequest(ServiceUpgradeOperation.REVOKE_COMMAND));
+        assertThat(fence.getResult()).isEqualTo(ServiceUpgradeResult.COMMAND_REVOKED_QUIESCENT);
         assertThat(fence.getCommandId()).isEqualTo("command");
         ServiceRoleOperateCommand command = new ServiceRoleOperateCommand();
         command.setClusterId(5);
@@ -1440,8 +1444,8 @@ class WorkerCommandGrpcServiceTest {
 
     @Test
     void genericNonDsRoleMutationsHonorOpenAndRevokedCommandFenceAndRejectClusterMismatch() throws Exception {
-        assertThat(stub.executeDsUpgrade(commandRequest(DsUpgradeOperation.OPEN_COMMAND)).getResult())
-                .isEqualTo(DsUpgradeResult.COMMAND_FENCE_READY);
+        assertThat(stub.executeServiceUpgrade(commandRequest(ServiceUpgradeOperation.OPEN_COMMAND)).getResult())
+                .isEqualTo(ServiceUpgradeResult.COMMAND_FENCE_READY);
 
         ServiceRoleOperateCommand wrongCluster = new ServiceRoleOperateCommand();
         wrongCluster.setClusterId(99);
@@ -1471,8 +1475,8 @@ class WorkerCommandGrpcServiceTest {
             assertThat(openResult.getExecResult()).isTrue();
             assertThat(openResult.getExecOut()).isEqualTo("stopped");
 
-            assertThat(stub.executeDsUpgrade(commandRequest(DsUpgradeOperation.REVOKE_COMMAND)).getResult())
-                    .isEqualTo(DsUpgradeResult.COMMAND_REVOKED_QUIESCENT);
+            assertThat(stub.executeServiceUpgrade(commandRequest(ServiceUpgradeOperation.REVOKE_COMMAND)).getResult())
+                    .isEqualTo(ServiceUpgradeResult.COMMAND_REVOKED_QUIESCENT);
             ExecResultPb revokedResult = stub.stopServiceRole(validReq);
             assertThat(revokedResult.getExecResult()).isFalse();
             assertThat(revokedResult.getExecOut()).contains("revoked");
@@ -1504,9 +1508,9 @@ class WorkerCommandGrpcServiceTest {
 
     @Test
     void schemaRevocationWaitsForInFlightChainAndFencesDelayedReplay() throws Exception {
-        DsUpgradeRequest request = commandRequest(DsUpgradeOperation.INITIALIZE_SCHEMA);
-        assertThat(stub.executeDsUpgrade(commandRequest(DsUpgradeOperation.OPEN_COMMAND)).getResult())
-                .isEqualTo(DsUpgradeResult.COMMAND_FENCE_READY);
+        ServiceUpgradeRequest request = commandRequest(ServiceUpgradeOperation.INITIALIZE_SCHEMA);
+        assertThat(stub.executeServiceUpgrade(commandRequest(ServiceUpgradeOperation.OPEN_COMMAND)).getResult())
+                .isEqualTo(ServiceUpgradeResult.COMMAND_FENCE_READY);
         CountDownLatch started = new CountDownLatch(1);
         CountDownLatch finish = new CountDownLatch(1);
         doAnswer(call -> {
@@ -1514,58 +1518,58 @@ class WorkerCommandGrpcServiceTest {
             if (!finish.await(5, TimeUnit.SECONDS)) {
                 throw new AssertionError("writer not released");
             }
-            return DsUpgradeReply.newBuilder().setUpgradeId("upgrade").setResult(DsUpgradeResult.SCHEMA_INITIALIZED).build();
+            return ServiceUpgradeReply.newBuilder().setUpgradeId("upgrade").setResult(ServiceUpgradeResult.SCHEMA_INITIALIZED).build();
         }).when(schemaMigration).execute(eq(request), any(), any(), any());
-        var first = WorkerCommandServiceGrpc.newFutureStub(channel).executeDsUpgrade(request);
+        var first = WorkerCommandServiceGrpc.newFutureStub(channel).executeServiceUpgrade(request);
         try {
             assertThat(started.await(3, TimeUnit.SECONDS)).isTrue();
-            assertThat(stub.executeDsUpgrade(commandRequest(DsUpgradeOperation.REVOKE_COMMAND)).getResult())
-                    .isEqualTo(DsUpgradeResult.INDETERMINATE);
+            assertThat(stub.executeServiceUpgrade(commandRequest(ServiceUpgradeOperation.REVOKE_COMMAND)).getResult())
+                    .isEqualTo(ServiceUpgradeResult.INDETERMINATE);
         } finally {
             finish.countDown();
         }
         assertThat(first.get(3, TimeUnit.SECONDS).getCommandId()).isEqualTo("command");
-        assertThat(stub.executeDsUpgrade(commandRequest(DsUpgradeOperation.REVOKE_COMMAND)).getResult())
-                .isEqualTo(DsUpgradeResult.COMMAND_REVOKED_QUIESCENT);
-        DsUpgradeReply replay = stub.executeDsUpgrade(request);
-        assertThat(replay.getResult()).isEqualTo(DsUpgradeResult.REJECTED);
+        assertThat(stub.executeServiceUpgrade(commandRequest(ServiceUpgradeOperation.REVOKE_COMMAND)).getResult())
+                .isEqualTo(ServiceUpgradeResult.COMMAND_REVOKED_QUIESCENT);
+        ServiceUpgradeReply replay = stub.executeServiceUpgrade(request);
+        assertThat(replay.getResult()).isEqualTo(ServiceUpgradeResult.REJECTED);
         assertThat(replay.getCommandId()).isEqualTo("command");
         verify(schemaMigration, times(1)).execute(eq(request), any(), any(), any());
     }
 
     @Test
     void initializeSchemaFailureExitLetsRevokeProveQuiescence() {
-        DsUpgradeRequest request = commandRequest(DsUpgradeOperation.INITIALIZE_SCHEMA);
-        assertThat(stub.executeDsUpgrade(commandRequest(DsUpgradeOperation.OPEN_COMMAND)).getResult())
-                .isEqualTo(DsUpgradeResult.COMMAND_FENCE_READY);
+        ServiceUpgradeRequest request = commandRequest(ServiceUpgradeOperation.INITIALIZE_SCHEMA);
+        assertThat(stub.executeServiceUpgrade(commandRequest(ServiceUpgradeOperation.OPEN_COMMAND)).getResult())
+                .isEqualTo(ServiceUpgradeResult.COMMAND_FENCE_READY);
         doAnswer(call -> {
             Runnable onFailedMigrationExit = call.getArgument(3);
             onFailedMigrationExit.run();
-            return DsUpgradeReply.newBuilder().setUpgradeId("upgrade").setResult(DsUpgradeResult.INDETERMINATE).build();
+            return ServiceUpgradeReply.newBuilder().setUpgradeId("upgrade").setResult(ServiceUpgradeResult.INDETERMINATE).build();
         }).when(schemaMigration).execute(eq(request), any(), any(), any());
 
-        DsUpgradeReply failed = stub.executeDsUpgrade(request);
+        ServiceUpgradeReply failed = stub.executeServiceUpgrade(request);
 
-        assertThat(failed.getResult()).isEqualTo(DsUpgradeResult.INDETERMINATE);
-        assertThat(stub.executeDsUpgrade(commandRequest(DsUpgradeOperation.REVOKE_COMMAND)).getResult())
-                .isEqualTo(DsUpgradeResult.COMMAND_REVOKED_QUIESCENT);
+        assertThat(failed.getResult()).isEqualTo(ServiceUpgradeResult.INDETERMINATE);
+        assertThat(stub.executeServiceUpgrade(commandRequest(ServiceUpgradeOperation.REVOKE_COMMAND)).getResult())
+                .isEqualTo(ServiceUpgradeResult.COMMAND_REVOKED_QUIESCENT);
     }
 
     @Test
     void rejectedSchemaMutationClearsActiveSoRevokeCanProveQuiescence() {
-        DsUpgradeRequest request = commandRequest(DsUpgradeOperation.INITIALIZE_SCHEMA);
-        assertThat(stub.executeDsUpgrade(commandRequest(DsUpgradeOperation.OPEN_COMMAND)).getResult())
-                .isEqualTo(DsUpgradeResult.COMMAND_FENCE_READY);
-        doAnswer(call -> DsUpgradeReply.newBuilder().setUpgradeId("upgrade").setResult(DsUpgradeResult.REJECTED)
+        ServiceUpgradeRequest request = commandRequest(ServiceUpgradeOperation.INITIALIZE_SCHEMA);
+        assertThat(stub.executeServiceUpgrade(commandRequest(ServiceUpgradeOperation.OPEN_COMMAND)).getResult())
+                .isEqualTo(ServiceUpgradeResult.COMMAND_FENCE_READY);
+        doAnswer(call -> ServiceUpgradeReply.newBuilder().setUpgradeId("upgrade").setResult(ServiceUpgradeResult.REJECTED)
                 .setDetail("schema admission rejected").build())
                 .when(schemaMigration).execute(eq(request), any(), any(), any());
 
-        DsUpgradeReply rejected = stub.executeDsUpgrade(request);
+        ServiceUpgradeReply rejected = stub.executeServiceUpgrade(request);
 
-        assertThat(rejected.getResult()).isEqualTo(DsUpgradeResult.REJECTED);
+        assertThat(rejected.getResult()).isEqualTo(ServiceUpgradeResult.REJECTED);
         assertThat(rejected.getDetail()).contains("schema admission rejected");
-        assertThat(stub.executeDsUpgrade(commandRequest(DsUpgradeOperation.REVOKE_COMMAND)).getResult())
-                .isEqualTo(DsUpgradeResult.COMMAND_REVOKED_QUIESCENT);
+        assertThat(stub.executeServiceUpgrade(commandRequest(ServiceUpgradeOperation.REVOKE_COMMAND)).getResult())
+                .isEqualTo(ServiceUpgradeResult.COMMAND_REVOKED_QUIESCENT);
     }
 
     @Test
@@ -1577,8 +1581,8 @@ class WorkerCommandGrpcServiceTest {
         Exception rejected = (Exception) constructor.newInstance(new Object[]{null});
         ServiceNodeDeployment deployment = new ServiceNodeDeployment() {
             @Override
-            public <T> T withInspectionSource(DsUpgradeRequest request,
-                                              java.util.function.Function<DsUpgradeRequest, T> action) throws Exception {
+            public <T> T withInspectionSource(ServiceUpgradeRequest request,
+                                              java.util.function.Function<ServiceUpgradeRequest, T> action) throws Exception {
                 throw rejected;
             }
         };
@@ -1591,16 +1595,16 @@ class WorkerCommandGrpcServiceTest {
         ManagedChannel localChannel = InProcessChannelBuilder.forName(name).directExecutor().build();
         try {
             var localStub = WorkerCommandServiceGrpc.newBlockingStub(localChannel);
-            DsUpgradeRequest request = commandRequest(DsUpgradeOperation.INITIALIZE_SCHEMA);
-            assertThat(localStub.executeDsUpgrade(commandRequest(DsUpgradeOperation.OPEN_COMMAND)).getResult())
-                    .isEqualTo(DsUpgradeResult.COMMAND_FENCE_READY);
+            ServiceUpgradeRequest request = commandRequest(ServiceUpgradeOperation.INITIALIZE_SCHEMA);
+            assertThat(localStub.executeServiceUpgrade(commandRequest(ServiceUpgradeOperation.OPEN_COMMAND)).getResult())
+                    .isEqualTo(ServiceUpgradeResult.COMMAND_FENCE_READY);
 
-            DsUpgradeReply reply = localStub.executeDsUpgrade(request);
+            ServiceUpgradeReply reply = localStub.executeServiceUpgrade(request);
 
-            assertThat(reply.getResult()).isEqualTo(DsUpgradeResult.REJECTED);
+            assertThat(reply.getResult()).isEqualTo(ServiceUpgradeResult.REJECTED);
             assertThat(reply.getDetail()).isEqualTo(ServiceNodeDeployment.RejectedException.class.getSimpleName());
-            assertThat(localStub.executeDsUpgrade(commandRequest(DsUpgradeOperation.REVOKE_COMMAND)).getResult())
-                    .isEqualTo(DsUpgradeResult.COMMAND_REVOKED_QUIESCENT);
+            assertThat(localStub.executeServiceUpgrade(commandRequest(ServiceUpgradeOperation.REVOKE_COMMAND)).getResult())
+                    .isEqualTo(ServiceUpgradeResult.COMMAND_REVOKED_QUIESCENT);
         } finally {
             localChannel.shutdownNow().awaitTermination(5, TimeUnit.SECONDS);
             localServer.shutdownNow().awaitTermination(5, TimeUnit.SECONDS);
@@ -1609,12 +1613,12 @@ class WorkerCommandGrpcServiceTest {
 
     @Test
     void unknownCommandRevocationAndUnenrolledMutationCannotReturnSafetyProof() {
-        DsUpgradeReply reply = stub.executeDsUpgrade(commandRequest(DsUpgradeOperation.REVOKE_COMMAND));
-        assertThat(reply.getResult()).isEqualTo(DsUpgradeResult.INDETERMINATE);
-        assertThat(stub.executeDsUpgrade(commandRequest(DsUpgradeOperation.OPEN_COMMAND)).getResult())
-                .isEqualTo(DsUpgradeResult.REJECTED);
-        DsUpgradeRequest unknown = commandRequest(DsUpgradeOperation.INITIALIZE_SCHEMA).toBuilder().setCommandId("another-command").build();
-        assertThat(stub.executeDsUpgrade(unknown).getResult()).isEqualTo(DsUpgradeResult.REJECTED);
+        ServiceUpgradeReply reply = stub.executeServiceUpgrade(commandRequest(ServiceUpgradeOperation.REVOKE_COMMAND));
+        assertThat(reply.getResult()).isEqualTo(ServiceUpgradeResult.INDETERMINATE);
+        assertThat(stub.executeServiceUpgrade(commandRequest(ServiceUpgradeOperation.OPEN_COMMAND)).getResult())
+                .isEqualTo(ServiceUpgradeResult.REJECTED);
+        ServiceUpgradeRequest unknown = commandRequest(ServiceUpgradeOperation.INITIALIZE_SCHEMA).toBuilder().setCommandId("another-command").build();
+        assertThat(stub.executeServiceUpgrade(unknown).getResult()).isEqualTo(ServiceUpgradeResult.REJECTED);
     }
 
     @Test
@@ -1644,8 +1648,8 @@ class WorkerCommandGrpcServiceTest {
                 .isEqualTo("otelcol-contrib_0.157.0");
     }
 
-    private static DsUpgradeRequest commandRequest(DsUpgradeOperation operation) {
-        return DsUpgradeRequest.newBuilder().setOperation(operation).setClusterId(5).setServiceInstanceId(17)
+    private static ServiceUpgradeRequest commandRequest(ServiceUpgradeOperation operation) {
+        return ServiceUpgradeRequest.newBuilder().setOperation(operation).setClusterId(5).setServiceInstanceId(17)
                 .setUpgradeId("upgrade").setCommandId("command").setTargetPackageSha256("a".repeat(64)).build();
     }
 

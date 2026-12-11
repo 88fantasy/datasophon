@@ -63,13 +63,13 @@ class DolphinSchedulerRoleStopVerifierTest {
         fixture = new Fixture(root, "AlertServer");
         deleteTree(fixture.installDir);
         Files.delete(fixture.stableLink);
-        var request = com.datasophon.grpc.api.DsUpgradeRequest.newBuilder()
-                .setOperation(com.datasophon.grpc.api.DsUpgradeOperation.PREPARE_NODE)
+        var request = com.datasophon.grpc.api.ServiceUpgradeRequest.newBuilder()
+                .setOperation(com.datasophon.grpc.api.ServiceUpgradeOperation.PREPARE_NODE)
                 .setUpgradeId("reserved-stop").setClusterId(5).setServiceInstanceId(17)
-                .setNodeKind(com.datasophon.grpc.api.DsNodeKind.ADDED).setServiceName("DS")
+                .setNodeKind(com.datasophon.grpc.api.ServiceNodeKind.ADDED).setServiceName("DS")
                 .setTargetInstallDir(fixture.installDir.getFileName().toString()).setStableLink("ds").setSourceProgramVersion("3.4.1")
                 .setTargetPackageSha256("a".repeat(64)).build();
-        assertThat(new ServiceNodeDeployment(root).execute(request).getResult()).isEqualTo(com.datasophon.grpc.api.DsUpgradeResult.NODE_PREPARED);
+        assertThat(new ServiceNodeDeployment(root).execute(request).getResult()).isEqualTo(com.datasophon.grpc.api.ServiceUpgradeResult.NODE_PREPARED);
         fixture.command.setUpgradeId("reserved-stop");
         fixture.command.setExpectedPackageSha256("a".repeat(64));
         fixture.command.setClusterId(5);
@@ -582,11 +582,11 @@ class DolphinSchedulerRoleStopVerifierTest {
             Files.createDirectories(root.resolve("conf"));
             Files.writeString(root.resolve("conf/worker.properties"), "install.path=" + root + "\n");
             if ("reserved-before-link".equals(args[1])) {
-                var request = com.datasophon.grpc.api.DsUpgradeRequest.newBuilder()
-                        .setOperation(com.datasophon.grpc.api.DsUpgradeOperation.PREPARE_NODE).setUpgradeId("reserved-linux")
-                        .setServiceName("DS").setClusterId(5).setServiceInstanceId(17).setNodeKind(com.datasophon.grpc.api.DsNodeKind.ADDED)
+                var request = com.datasophon.grpc.api.ServiceUpgradeRequest.newBuilder()
+                        .setOperation(com.datasophon.grpc.api.ServiceUpgradeOperation.PREPARE_NODE).setUpgradeId("reserved-linux")
+                        .setServiceName("DS").setClusterId(5).setServiceInstanceId(17).setNodeKind(com.datasophon.grpc.api.ServiceNodeKind.ADDED)
                         .setTargetInstallDir("ds-reserved").setStableLink("ds").setSourceProgramVersion("3.4.1").setTargetPackageSha256("a".repeat(64)).build();
-                assertThat(new ServiceNodeDeployment(root).execute(request).getResult()).isEqualTo(com.datasophon.grpc.api.DsUpgradeResult.NODE_PREPARED);
+                assertThat(new ServiceNodeDeployment(root).execute(request).getResult()).isEqualTo(com.datasophon.grpc.api.ServiceUpgradeResult.NODE_PREPARED);
                 var command = command("AlertServer", "ds-reserved", "alert-server");
                 command.setUpgradeId("reserved-linux");
                 command.setExpectedPackageSha256("a".repeat(64));

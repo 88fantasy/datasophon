@@ -5,18 +5,18 @@
 package com.datasophon.grpc.api;
 
 /**
- * Protobuf type {@code com.datasophon.grpc.DsSourceVersionRange}
+ * Protobuf type {@code com.datasophon.grpc.ServiceSourceVersionRange}
  */
-public final class DsSourceVersionRange extends
+public final class ServiceSourceVersionRange extends
     com.google.protobuf.GeneratedMessageV3 implements
-    // @@protoc_insertion_point(message_implements:com.datasophon.grpc.DsSourceVersionRange)
-    DsSourceVersionRangeOrBuilder {
+    // @@protoc_insertion_point(message_implements:com.datasophon.grpc.ServiceSourceVersionRange)
+    ServiceSourceVersionRangeOrBuilder {
 private static final long serialVersionUID = 0L;
-  // Use DsSourceVersionRange.newBuilder() to construct.
-  private DsSourceVersionRange(com.google.protobuf.GeneratedMessageV3.Builder<?> builder) {
+  // Use ServiceSourceVersionRange.newBuilder() to construct.
+  private ServiceSourceVersionRange(com.google.protobuf.GeneratedMessageV3.Builder<?> builder) {
     super(builder);
   }
-  private DsSourceVersionRange() {
+  private ServiceSourceVersionRange() {
     minimumInclusive_ = "";
     maximumExclusive_ = "";
     reason_ = "";
@@ -26,20 +26,20 @@ private static final long serialVersionUID = 0L;
   @SuppressWarnings({"unused"})
   protected java.lang.Object newInstance(
       UnusedPrivateParameter unused) {
-    return new DsSourceVersionRange();
+    return new ServiceSourceVersionRange();
   }
 
   public static final com.google.protobuf.Descriptors.Descriptor
       getDescriptor() {
-    return com.datasophon.grpc.api.WorkerProto.internal_static_com_datasophon_grpc_DsSourceVersionRange_descriptor;
+    return com.datasophon.grpc.api.WorkerProto.internal_static_com_datasophon_grpc_ServiceSourceVersionRange_descriptor;
   }
 
   @java.lang.Override
   protected com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
       internalGetFieldAccessorTable() {
-    return com.datasophon.grpc.api.WorkerProto.internal_static_com_datasophon_grpc_DsSourceVersionRange_fieldAccessorTable
+    return com.datasophon.grpc.api.WorkerProto.internal_static_com_datasophon_grpc_ServiceSourceVersionRange_fieldAccessorTable
         .ensureFieldAccessorsInitialized(
-            com.datasophon.grpc.api.DsSourceVersionRange.class, com.datasophon.grpc.api.DsSourceVersionRange.Builder.class);
+            com.datasophon.grpc.api.ServiceSourceVersionRange.class, com.datasophon.grpc.api.ServiceSourceVersionRange.Builder.class);
   }
 
   public static final int MINIMUM_INCLUSIVE_FIELD_NUMBER = 1;
@@ -210,10 +210,10 @@ private static final long serialVersionUID = 0L;
     if (obj == this) {
      return true;
     }
-    if (!(obj instanceof com.datasophon.grpc.api.DsSourceVersionRange)) {
+    if (!(obj instanceof com.datasophon.grpc.api.ServiceSourceVersionRange)) {
       return super.equals(obj);
     }
-    com.datasophon.grpc.api.DsSourceVersionRange other = (com.datasophon.grpc.api.DsSourceVersionRange) obj;
+    com.datasophon.grpc.api.ServiceSourceVersionRange other = (com.datasophon.grpc.api.ServiceSourceVersionRange) obj;
 
     if (!getMinimumInclusive()
         .equals(other.getMinimumInclusive())) return false;
@@ -243,44 +243,44 @@ private static final long serialVersionUID = 0L;
     return hash;
   }
 
-  public static com.datasophon.grpc.api.DsSourceVersionRange parseFrom(
+  public static com.datasophon.grpc.api.ServiceSourceVersionRange parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
     return PARSER.parseFrom(data);
   }
-  public static com.datasophon.grpc.api.DsSourceVersionRange parseFrom(
+  public static com.datasophon.grpc.api.ServiceSourceVersionRange parseFrom(
       java.nio.ByteBuffer data,
       com.google.protobuf.ExtensionRegistryLite extensionRegistry)
       throws com.google.protobuf.InvalidProtocolBufferException {
     return PARSER.parseFrom(data, extensionRegistry);
   }
-  public static com.datasophon.grpc.api.DsSourceVersionRange parseFrom(
+  public static com.datasophon.grpc.api.ServiceSourceVersionRange parseFrom(
       com.google.protobuf.ByteString data)
       throws com.google.protobuf.InvalidProtocolBufferException {
     return PARSER.parseFrom(data);
   }
-  public static com.datasophon.grpc.api.DsSourceVersionRange parseFrom(
+  public static com.datasophon.grpc.api.ServiceSourceVersionRange parseFrom(
       com.google.protobuf.ByteString data,
       com.google.protobuf.ExtensionRegistryLite extensionRegistry)
       throws com.google.protobuf.InvalidProtocolBufferException {
     return PARSER.parseFrom(data, extensionRegistry);
   }
-  public static com.datasophon.grpc.api.DsSourceVersionRange parseFrom(byte[] data)
+  public static com.datasophon.grpc.api.ServiceSourceVersionRange parseFrom(byte[] data)
       throws com.google.protobuf.InvalidProtocolBufferException {
     return PARSER.parseFrom(data);
   }
-  public static com.datasophon.grpc.api.DsSourceVersionRange parseFrom(
+  public static com.datasophon.grpc.api.ServiceSourceVersionRange parseFrom(
       byte[] data,
       com.google.protobuf.ExtensionRegistryLite extensionRegistry)
       throws com.google.protobuf.InvalidProtocolBufferException {
     return PARSER.parseFrom(data, extensionRegistry);
   }
-  public static com.datasophon.grpc.api.DsSourceVersionRange parseFrom(java.io.InputStream input)
+  public static com.datasophon.grpc.api.ServiceSourceVersionRange parseFrom(java.io.InputStream input)
       throws java.io.IOException {
     return com.google.protobuf.GeneratedMessageV3
         .parseWithIOException(PARSER, input);
   }
-  public static com.datasophon.grpc.api.DsSourceVersionRange parseFrom(
+  public static com.datasophon.grpc.api.ServiceSourceVersionRange parseFrom(
       java.io.InputStream input,
       com.google.protobuf.ExtensionRegistryLite extensionRegistry)
       throws java.io.IOException {
@@ -288,26 +288,26 @@ private static final long serialVersionUID = 0L;
         .parseWithIOException(PARSER, input, extensionRegistry);
   }
 
-  public static com.datasophon.grpc.api.DsSourceVersionRange parseDelimitedFrom(java.io.InputStream input)
+  public static com.datasophon.grpc.api.ServiceSourceVersionRange parseDelimitedFrom(java.io.InputStream input)
       throws java.io.IOException {
     return com.google.protobuf.GeneratedMessageV3
         .parseDelimitedWithIOException(PARSER, input);
   }
 
-  public static com.datasophon.grpc.api.DsSourceVersionRange parseDelimitedFrom(
+  public static com.datasophon.grpc.api.ServiceSourceVersionRange parseDelimitedFrom(
       java.io.InputStream input,
       com.google.protobuf.ExtensionRegistryLite extensionRegistry)
       throws java.io.IOException {
     return com.google.protobuf.GeneratedMessageV3
         .parseDelimitedWithIOException(PARSER, input, extensionRegistry);
   }
-  public static com.datasophon.grpc.api.DsSourceVersionRange parseFrom(
+  public static com.datasophon.grpc.api.ServiceSourceVersionRange parseFrom(
       com.google.protobuf.CodedInputStream input)
       throws java.io.IOException {
     return com.google.protobuf.GeneratedMessageV3
         .parseWithIOException(PARSER, input);
   }
-  public static com.datasophon.grpc.api.DsSourceVersionRange parseFrom(
+  public static com.datasophon.grpc.api.ServiceSourceVersionRange parseFrom(
       com.google.protobuf.CodedInputStream input,
       com.google.protobuf.ExtensionRegistryLite extensionRegistry)
       throws java.io.IOException {
@@ -320,7 +320,7 @@ private static final long serialVersionUID = 0L;
   public static Builder newBuilder() {
     return DEFAULT_INSTANCE.toBuilder();
   }
-  public static Builder newBuilder(com.datasophon.grpc.api.DsSourceVersionRange prototype) {
+  public static Builder newBuilder(com.datasophon.grpc.api.ServiceSourceVersionRange prototype) {
     return DEFAULT_INSTANCE.toBuilder().mergeFrom(prototype);
   }
   @java.lang.Override
@@ -336,26 +336,26 @@ private static final long serialVersionUID = 0L;
     return builder;
   }
   /**
-   * Protobuf type {@code com.datasophon.grpc.DsSourceVersionRange}
+   * Protobuf type {@code com.datasophon.grpc.ServiceSourceVersionRange}
    */
   public static final class Builder extends
       com.google.protobuf.GeneratedMessageV3.Builder<Builder> implements
-      // @@protoc_insertion_point(builder_implements:com.datasophon.grpc.DsSourceVersionRange)
-      com.datasophon.grpc.api.DsSourceVersionRangeOrBuilder {
+      // @@protoc_insertion_point(builder_implements:com.datasophon.grpc.ServiceSourceVersionRange)
+      com.datasophon.grpc.api.ServiceSourceVersionRangeOrBuilder {
     public static final com.google.protobuf.Descriptors.Descriptor
         getDescriptor() {
-      return com.datasophon.grpc.api.WorkerProto.internal_static_com_datasophon_grpc_DsSourceVersionRange_descriptor;
+      return com.datasophon.grpc.api.WorkerProto.internal_static_com_datasophon_grpc_ServiceSourceVersionRange_descriptor;
     }
 
     @java.lang.Override
     protected com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
         internalGetFieldAccessorTable() {
-      return com.datasophon.grpc.api.WorkerProto.internal_static_com_datasophon_grpc_DsSourceVersionRange_fieldAccessorTable
+      return com.datasophon.grpc.api.WorkerProto.internal_static_com_datasophon_grpc_ServiceSourceVersionRange_fieldAccessorTable
           .ensureFieldAccessorsInitialized(
-              com.datasophon.grpc.api.DsSourceVersionRange.class, com.datasophon.grpc.api.DsSourceVersionRange.Builder.class);
+              com.datasophon.grpc.api.ServiceSourceVersionRange.class, com.datasophon.grpc.api.ServiceSourceVersionRange.Builder.class);
     }
 
-    // Construct using com.datasophon.grpc.api.DsSourceVersionRange.newBuilder()
+    // Construct using com.datasophon.grpc.api.ServiceSourceVersionRange.newBuilder()
     private Builder() {
 
     }
@@ -378,17 +378,17 @@ private static final long serialVersionUID = 0L;
     @java.lang.Override
     public com.google.protobuf.Descriptors.Descriptor
         getDescriptorForType() {
-      return com.datasophon.grpc.api.WorkerProto.internal_static_com_datasophon_grpc_DsSourceVersionRange_descriptor;
+      return com.datasophon.grpc.api.WorkerProto.internal_static_com_datasophon_grpc_ServiceSourceVersionRange_descriptor;
     }
 
     @java.lang.Override
-    public com.datasophon.grpc.api.DsSourceVersionRange getDefaultInstanceForType() {
-      return com.datasophon.grpc.api.DsSourceVersionRange.getDefaultInstance();
+    public com.datasophon.grpc.api.ServiceSourceVersionRange getDefaultInstanceForType() {
+      return com.datasophon.grpc.api.ServiceSourceVersionRange.getDefaultInstance();
     }
 
     @java.lang.Override
-    public com.datasophon.grpc.api.DsSourceVersionRange build() {
-      com.datasophon.grpc.api.DsSourceVersionRange result = buildPartial();
+    public com.datasophon.grpc.api.ServiceSourceVersionRange build() {
+      com.datasophon.grpc.api.ServiceSourceVersionRange result = buildPartial();
       if (!result.isInitialized()) {
         throw newUninitializedMessageException(result);
       }
@@ -396,14 +396,14 @@ private static final long serialVersionUID = 0L;
     }
 
     @java.lang.Override
-    public com.datasophon.grpc.api.DsSourceVersionRange buildPartial() {
-      com.datasophon.grpc.api.DsSourceVersionRange result = new com.datasophon.grpc.api.DsSourceVersionRange(this);
+    public com.datasophon.grpc.api.ServiceSourceVersionRange buildPartial() {
+      com.datasophon.grpc.api.ServiceSourceVersionRange result = new com.datasophon.grpc.api.ServiceSourceVersionRange(this);
       if (bitField0_ != 0) { buildPartial0(result); }
       onBuilt();
       return result;
     }
 
-    private void buildPartial0(com.datasophon.grpc.api.DsSourceVersionRange result) {
+    private void buildPartial0(com.datasophon.grpc.api.ServiceSourceVersionRange result) {
       int from_bitField0_ = bitField0_;
       if (((from_bitField0_ & 0x00000001) != 0)) {
         result.minimumInclusive_ = minimumInclusive_;
@@ -450,16 +450,16 @@ private static final long serialVersionUID = 0L;
     }
     @java.lang.Override
     public Builder mergeFrom(com.google.protobuf.Message other) {
-      if (other instanceof com.datasophon.grpc.api.DsSourceVersionRange) {
-        return mergeFrom((com.datasophon.grpc.api.DsSourceVersionRange)other);
+      if (other instanceof com.datasophon.grpc.api.ServiceSourceVersionRange) {
+        return mergeFrom((com.datasophon.grpc.api.ServiceSourceVersionRange)other);
       } else {
         super.mergeFrom(other);
         return this;
       }
     }
 
-    public Builder mergeFrom(com.datasophon.grpc.api.DsSourceVersionRange other) {
-      if (other == com.datasophon.grpc.api.DsSourceVersionRange.getDefaultInstance()) return this;
+    public Builder mergeFrom(com.datasophon.grpc.api.ServiceSourceVersionRange other) {
+      if (other == com.datasophon.grpc.api.ServiceSourceVersionRange.getDefaultInstance()) return this;
       if (!other.getMinimumInclusive().isEmpty()) {
         minimumInclusive_ = other.minimumInclusive_;
         bitField0_ |= 0x00000001;
@@ -761,23 +761,23 @@ private static final long serialVersionUID = 0L;
     }
 
 
-    // @@protoc_insertion_point(builder_scope:com.datasophon.grpc.DsSourceVersionRange)
+    // @@protoc_insertion_point(builder_scope:com.datasophon.grpc.ServiceSourceVersionRange)
   }
 
-  // @@protoc_insertion_point(class_scope:com.datasophon.grpc.DsSourceVersionRange)
-  private static final com.datasophon.grpc.api.DsSourceVersionRange DEFAULT_INSTANCE;
+  // @@protoc_insertion_point(class_scope:com.datasophon.grpc.ServiceSourceVersionRange)
+  private static final com.datasophon.grpc.api.ServiceSourceVersionRange DEFAULT_INSTANCE;
   static {
-    DEFAULT_INSTANCE = new com.datasophon.grpc.api.DsSourceVersionRange();
+    DEFAULT_INSTANCE = new com.datasophon.grpc.api.ServiceSourceVersionRange();
   }
 
-  public static com.datasophon.grpc.api.DsSourceVersionRange getDefaultInstance() {
+  public static com.datasophon.grpc.api.ServiceSourceVersionRange getDefaultInstance() {
     return DEFAULT_INSTANCE;
   }
 
-  private static final com.google.protobuf.Parser<DsSourceVersionRange>
-      PARSER = new com.google.protobuf.AbstractParser<DsSourceVersionRange>() {
+  private static final com.google.protobuf.Parser<ServiceSourceVersionRange>
+      PARSER = new com.google.protobuf.AbstractParser<ServiceSourceVersionRange>() {
     @java.lang.Override
-    public DsSourceVersionRange parsePartialFrom(
+    public ServiceSourceVersionRange parsePartialFrom(
         com.google.protobuf.CodedInputStream input,
         com.google.protobuf.ExtensionRegistryLite extensionRegistry)
         throws com.google.protobuf.InvalidProtocolBufferException {
@@ -796,17 +796,17 @@ private static final long serialVersionUID = 0L;
     }
   };
 
-  public static com.google.protobuf.Parser<DsSourceVersionRange> parser() {
+  public static com.google.protobuf.Parser<ServiceSourceVersionRange> parser() {
     return PARSER;
   }
 
   @java.lang.Override
-  public com.google.protobuf.Parser<DsSourceVersionRange> getParserForType() {
+  public com.google.protobuf.Parser<ServiceSourceVersionRange> getParserForType() {
     return PARSER;
   }
 
   @java.lang.Override
-  public com.datasophon.grpc.api.DsSourceVersionRange getDefaultInstanceForType() {
+  public com.datasophon.grpc.api.ServiceSourceVersionRange getDefaultInstanceForType() {
     return DEFAULT_INSTANCE;
   }
 

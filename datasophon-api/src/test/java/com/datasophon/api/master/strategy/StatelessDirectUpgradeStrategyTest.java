@@ -63,11 +63,11 @@ import com.datasophon.common.model.ServiceRoleInfo;
 import com.datasophon.common.model.ServiceUpgradePolicy;
 import com.datasophon.common.utils.ExecResult;
 import com.datasophon.dao.entity.ServiceUpgradeAttemptEntity;
-import com.datasophon.grpc.api.DsNodeKind;
-import com.datasophon.grpc.api.DsUpgradeOperation;
-import com.datasophon.grpc.api.DsUpgradeReply;
-import com.datasophon.grpc.api.DsUpgradeRequest;
-import com.datasophon.grpc.api.DsUpgradeResult;
+import com.datasophon.grpc.api.ServiceNodeKind;
+import com.datasophon.grpc.api.ServiceUpgradeOperation;
+import com.datasophon.grpc.api.ServiceUpgradeReply;
+import com.datasophon.grpc.api.ServiceUpgradeRequest;
+import com.datasophon.grpc.api.ServiceUpgradeResult;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -159,21 +159,21 @@ class StatelessDirectUpgradeStrategyTest {
             return null;
         }).when(upgrades).finalizeAutoAcceptance(UPGRADE_ID, "admin");
 
-        DsUpgradeRequest prepareReq = DsUpgradeRequest.newBuilder()
-                .setOperation(DsUpgradeOperation.PREPARE_NODE)
+        ServiceUpgradeRequest prepareReq = ServiceUpgradeRequest.newBuilder()
+                .setOperation(ServiceUpgradeOperation.PREPARE_NODE)
                 .setUpgradeId(UPGRADE_ID)
-                .setNodeKind(DsNodeKind.EXISTING)
+                .setNodeKind(ServiceNodeKind.EXISTING)
                 .build();
-        when(upgrades.nodeRequest(attempt, DsUpgradeOperation.PREPARE_NODE, targetRole)).thenReturn(prepareReq);
-        when(workers.executeDsUpgrade(eq(HOST), eq(prepareReq), anyLong()))
-                .thenReturn(DsUpgradeReply.newBuilder()
+        when(upgrades.nodeRequest(attempt, ServiceUpgradeOperation.PREPARE_NODE, targetRole)).thenReturn(prepareReq);
+        when(workers.executeServiceUpgrade(eq(HOST), eq(prepareReq), anyLong()))
+                .thenReturn(ServiceUpgradeReply.newBuilder()
                         .setUpgradeId(UPGRADE_ID)
-                        .setResult(DsUpgradeResult.NODE_PREPARED)
-                        .setNodeKind(DsNodeKind.EXISTING)
+                        .setResult(ServiceUpgradeResult.NODE_PREPARED)
+                        .setNodeKind(ServiceNodeKind.EXISTING)
                         .setTargetPackageSha256(SHA256)
                         .setNodeStateJson("{\"nodeKind\":\"EXISTING\"}")
                         .build());
-        when(upgrades.nodeReceiptMatches(eq(attempt), eq(HOST), eq(DsUpgradeOperation.PREPARE_NODE), any()))
+        when(upgrades.nodeReceiptMatches(eq(attempt), eq(HOST), eq(ServiceUpgradeOperation.PREPARE_NODE), any()))
                 .thenReturn(true);
 
         ServiceNode node = new ServiceNode();
@@ -212,7 +212,7 @@ class StatelessDirectUpgradeStrategyTest {
         }
 
         verify(upgrades).finalizeAutoAcceptance(UPGRADE_ID, "admin");
-        verify(upgrades, never()).nodeRequest(eq(attempt), eq(DsUpgradeOperation.MIGRATE_SCHEMA), any());
+        verify(upgrades, never()).nodeRequest(eq(attempt), eq(ServiceUpgradeOperation.MIGRATE_SCHEMA), any());
         verify(upgrades, never()).finish(eq(UPGRADE_ID), eq(ServiceUpgradePhase.STARTING_TARGET),
                 eq(ServiceUpgradePhase.AWAITING_ACCEPTANCE), anyString(), anyString());
     }
@@ -260,29 +260,29 @@ class StatelessDirectUpgradeStrategyTest {
         when(admission.sourceRoles(attempt)).thenReturn(List.of(slowWorker, fastMaster));
         when(admission.targetRoles(attempt)).thenReturn(List.of(fastMaster, slowWorker));
 
-        DsUpgradeRequest restoreReq = DsUpgradeRequest.newBuilder()
-                .setOperation(DsUpgradeOperation.RESTORE_NODE)
+        ServiceUpgradeRequest restoreReq = ServiceUpgradeRequest.newBuilder()
+                .setOperation(ServiceUpgradeOperation.RESTORE_NODE)
                 .setUpgradeId(UPGRADE_ID).setCommandId("recovery-command")
-                .setNodeKind(DsNodeKind.EXISTING)
+                .setNodeKind(ServiceNodeKind.EXISTING)
                 .build();
-        when(admission.nodeRequest(eq(attempt), eq(DsUpgradeOperation.RESTORE_NODE), any())).thenReturn(restoreReq);
-        when(workers.executeDsUpgrade(eq(HOST), eq(restoreReq), anyLong()))
-                .thenReturn(DsUpgradeReply.newBuilder()
+        when(admission.nodeRequest(eq(attempt), eq(ServiceUpgradeOperation.RESTORE_NODE), any())).thenReturn(restoreReq);
+        when(workers.executeServiceUpgrade(eq(HOST), eq(restoreReq), anyLong()))
+                .thenReturn(ServiceUpgradeReply.newBuilder()
                         .setUpgradeId(UPGRADE_ID)
-                        .setResult(DsUpgradeResult.NODE_RESTORED)
+                        .setResult(ServiceUpgradeResult.NODE_RESTORED)
                         .build());
-        when(store.nodeReceiptMatches(eq(UPGRADE_ID), eq(HOST), eq(DsUpgradeOperation.RESTORE_NODE), any()))
+        when(store.nodeReceiptMatches(eq(UPGRADE_ID), eq(HOST), eq(ServiceUpgradeOperation.RESTORE_NODE), any()))
                 .thenReturn(true);
 
-        when(workers.executeDsUpgrade(eq(HOST), org.mockito.ArgumentMatchers.argThat(r -> r != null
-                && r.getOperation() != DsUpgradeOperation.RESTORE_NODE), anyLong())).thenAnswer(inv -> {
-                    DsUpgradeRequest r = inv.getArgument(1);
-                    return DsUpgradeReply.newBuilder().setUpgradeId(r.getUpgradeId()).setCommandId(r.getCommandId())
+        when(workers.executeServiceUpgrade(eq(HOST), org.mockito.ArgumentMatchers.argThat(r -> r != null
+                && r.getOperation() != ServiceUpgradeOperation.RESTORE_NODE), anyLong())).thenAnswer(inv -> {
+                    ServiceUpgradeRequest r = inv.getArgument(1);
+                    return ServiceUpgradeReply.newBuilder().setUpgradeId(r.getUpgradeId()).setCommandId(r.getCommandId())
                             .setOriginalCommandId(r.getOriginalCommandId()).setTargetPackageSha256(r.getTargetPackageSha256())
                             .setRecoveryStage(r.getRecoveryStage()).setResult(switch (r.getOperation()) {
-                                case REVOKE_COMMAND -> DsUpgradeResult.COMMAND_REVOKED_QUIESCENT;
-                                case CLOSE_RECOVERY -> DsUpgradeResult.RECOVERY_CLOSED;
-                                default -> DsUpgradeResult.RECOVERY_FENCE_READY;
+                                case REVOKE_COMMAND -> ServiceUpgradeResult.COMMAND_REVOKED_QUIESCENT;
+                                case CLOSE_RECOVERY -> ServiceUpgradeResult.RECOVERY_CLOSED;
+                                default -> ServiceUpgradeResult.RECOVERY_FENCE_READY;
                             }).build();
                 });
         List<String> startedOrder = new ArrayList<>();
@@ -367,9 +367,9 @@ class StatelessDirectUpgradeStrategyTest {
             ServiceRoleInfo targetRole = role("ZkServer", ServiceRoleType.MASTER, 1);
             when(upgrades.sourceRoles(attempt)).thenReturn(new ArrayList<>(List.of(oldRole)));
             if (unsupported) {
-                when(upgrades.nodeRequest(attempt, DsUpgradeOperation.PREPARE_NODE, targetRole))
-                        .thenReturn(DsUpgradeRequest.getDefaultInstance());
-                when(workers.executeDsUpgrade(eq(HOST), any(), anyLong()))
+                when(upgrades.nodeRequest(attempt, ServiceUpgradeOperation.PREPARE_NODE, targetRole))
+                        .thenReturn(ServiceUpgradeRequest.getDefaultInstance());
+                when(workers.executeServiceUpgrade(eq(HOST), any(), anyLong()))
                         .thenThrow(io.grpc.Status.UNIMPLEMENTED.asRuntimeException());
                 doAnswer(inv -> {
                     attempt.setPhase(ServiceUpgradePhase.FAILED.name());
@@ -420,10 +420,10 @@ class StatelessDirectUpgradeStrategyTest {
         ServiceRoleInfo oldRole = role("ZkServer", ServiceRoleType.MASTER, 1);
         ServiceRoleInfo targetRole = role("ZkServer", ServiceRoleType.MASTER, 1);
         when(upgrades.sourceRoles(attempt)).thenReturn(new ArrayList<>(List.of(oldRole)));
-        when(upgrades.nodeRequest(attempt, DsUpgradeOperation.PREPARE_NODE, targetRole)).thenReturn(DsUpgradeRequest.getDefaultInstance());
-        when(workers.executeDsUpgrade(eq(HOST), any(), anyLong())).thenReturn(DsUpgradeReply.newBuilder()
-                .setUpgradeId(UPGRADE_ID).setTargetPackageSha256(SHA256).setResult(DsUpgradeResult.NODE_PREPARED).build());
-        when(upgrades.nodeReceiptMatches(eq(attempt), eq(HOST), eq(DsUpgradeOperation.PREPARE_NODE), any())).thenReturn(true);
+        when(upgrades.nodeRequest(attempt, ServiceUpgradeOperation.PREPARE_NODE, targetRole)).thenReturn(ServiceUpgradeRequest.getDefaultInstance());
+        when(workers.executeServiceUpgrade(eq(HOST), any(), anyLong())).thenReturn(ServiceUpgradeReply.newBuilder()
+                .setUpgradeId(UPGRADE_ID).setTargetPackageSha256(SHA256).setResult(ServiceUpgradeResult.NODE_PREPARED).build());
+        when(upgrades.nodeReceiptMatches(eq(attempt), eq(HOST), eq(ServiceUpgradeOperation.PREPARE_NODE), any())).thenReturn(true);
         ServiceNode node = new ServiceNode();
         node.setServiceName("ZOOKEEPER");
         node.setCommandId(COMMAND_ID);

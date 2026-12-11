@@ -5,45 +5,41 @@
 package com.datasophon.grpc.api;
 
 /**
- * Protobuf enum {@code com.datasophon.grpc.DsRecoveryStage}
+ * <pre>
+ * Node kind is explicit for new API callers; unspecified only supports legacy existing nodes.
+ * </pre>
+ *
+ * Protobuf enum {@code com.datasophon.grpc.ServiceNodeKind}
  */
-public enum DsRecoveryStage
+public enum ServiceNodeKind
     implements com.google.protobuf.ProtocolMessageEnum {
   /**
-   * <code>DS_RECOVERY_STAGE_UNSPECIFIED = 0;</code>
+   * <code>SERVICE_NODE_KIND_UNSPECIFIED = 0;</code>
    */
-  DS_RECOVERY_STAGE_UNSPECIFIED(0),
+  SERVICE_NODE_KIND_UNSPECIFIED(0),
   /**
-   * <code>RECOVERY_STOP = 1;</code>
+   * <code>EXISTING = 1;</code>
    */
-  RECOVERY_STOP(1),
+  EXISTING(1),
   /**
-   * <code>RECOVERY_RESTORE_AND_START = 2;</code>
+   * <code>ADDED = 2;</code>
    */
-  RECOVERY_RESTORE_AND_START(2),
-  /**
-   * <code>RECOVERY_STAGE_CLOSED = 3;</code>
-   */
-  RECOVERY_STAGE_CLOSED(3),
+  ADDED(2),
   UNRECOGNIZED(-1),
   ;
 
   /**
-   * <code>DS_RECOVERY_STAGE_UNSPECIFIED = 0;</code>
+   * <code>SERVICE_NODE_KIND_UNSPECIFIED = 0;</code>
    */
-  public static final int DS_RECOVERY_STAGE_UNSPECIFIED_VALUE = 0;
+  public static final int SERVICE_NODE_KIND_UNSPECIFIED_VALUE = 0;
   /**
-   * <code>RECOVERY_STOP = 1;</code>
+   * <code>EXISTING = 1;</code>
    */
-  public static final int RECOVERY_STOP_VALUE = 1;
+  public static final int EXISTING_VALUE = 1;
   /**
-   * <code>RECOVERY_RESTORE_AND_START = 2;</code>
+   * <code>ADDED = 2;</code>
    */
-  public static final int RECOVERY_RESTORE_AND_START_VALUE = 2;
-  /**
-   * <code>RECOVERY_STAGE_CLOSED = 3;</code>
-   */
-  public static final int RECOVERY_STAGE_CLOSED_VALUE = 3;
+  public static final int ADDED_VALUE = 2;
 
 
   public final int getNumber() {
@@ -60,7 +56,7 @@ public enum DsRecoveryStage
    * @deprecated Use {@link #forNumber(int)} instead.
    */
   @java.lang.Deprecated
-  public static DsRecoveryStage valueOf(int value) {
+  public static ServiceNodeKind valueOf(int value) {
     return forNumber(value);
   }
 
@@ -68,25 +64,24 @@ public enum DsRecoveryStage
    * @param value The numeric wire value of the corresponding enum entry.
    * @return The enum associated with the given numeric wire value.
    */
-  public static DsRecoveryStage forNumber(int value) {
+  public static ServiceNodeKind forNumber(int value) {
     switch (value) {
-      case 0: return DS_RECOVERY_STAGE_UNSPECIFIED;
-      case 1: return RECOVERY_STOP;
-      case 2: return RECOVERY_RESTORE_AND_START;
-      case 3: return RECOVERY_STAGE_CLOSED;
+      case 0: return SERVICE_NODE_KIND_UNSPECIFIED;
+      case 1: return EXISTING;
+      case 2: return ADDED;
       default: return null;
     }
   }
 
-  public static com.google.protobuf.Internal.EnumLiteMap<DsRecoveryStage>
+  public static com.google.protobuf.Internal.EnumLiteMap<ServiceNodeKind>
       internalGetValueMap() {
     return internalValueMap;
   }
   private static final com.google.protobuf.Internal.EnumLiteMap<
-      DsRecoveryStage> internalValueMap =
-        new com.google.protobuf.Internal.EnumLiteMap<DsRecoveryStage>() {
-          public DsRecoveryStage findValueByNumber(int number) {
-            return DsRecoveryStage.forNumber(number);
+      ServiceNodeKind> internalValueMap =
+        new com.google.protobuf.Internal.EnumLiteMap<ServiceNodeKind>() {
+          public ServiceNodeKind findValueByNumber(int number) {
+            return ServiceNodeKind.forNumber(number);
           }
         };
 
@@ -104,12 +99,12 @@ public enum DsRecoveryStage
   }
   public static final com.google.protobuf.Descriptors.EnumDescriptor
       getDescriptor() {
-    return com.datasophon.grpc.api.WorkerProto.getDescriptor().getEnumTypes().get(1);
+    return com.datasophon.grpc.api.WorkerProto.getDescriptor().getEnumTypes().get(2);
   }
 
-  private static final DsRecoveryStage[] VALUES = values();
+  private static final ServiceNodeKind[] VALUES = values();
 
-  public static DsRecoveryStage valueOf(
+  public static ServiceNodeKind valueOf(
       com.google.protobuf.Descriptors.EnumValueDescriptor desc) {
     if (desc.getType() != getDescriptor()) {
       throw new java.lang.IllegalArgumentException(
@@ -123,9 +118,10 @@ public enum DsRecoveryStage
 
   private final int value;
 
-  private DsRecoveryStage(int value) {
+  private ServiceNodeKind(int value) {
     this.value = value;
   }
 
-  // @@protoc_insertion_point(enum_scope:com.datasophon.grpc.DsRecoveryStage)
+  // @@protoc_insertion_point(enum_scope:com.datasophon.grpc.ServiceNodeKind)
 }
+

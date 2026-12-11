@@ -80,10 +80,10 @@ import com.datasophon.dao.entity.ClusterServiceRoleInstanceEntity;
 import com.datasophon.dao.entity.FrameServiceEntity;
 import com.datasophon.dao.entity.ServiceUpgradeAttemptEntity;
 import com.datasophon.dao.enums.NeedRestart;
-import com.datasophon.grpc.api.DsUpgradeOperation;
-import com.datasophon.grpc.api.DsUpgradeReply;
-import com.datasophon.grpc.api.DsUpgradeRequest;
-import com.datasophon.grpc.api.DsUpgradeResult;
+import com.datasophon.grpc.api.ServiceUpgradeOperation;
+import com.datasophon.grpc.api.ServiceUpgradeReply;
+import com.datasophon.grpc.api.ServiceUpgradeRequest;
+import com.datasophon.grpc.api.ServiceUpgradeResult;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -271,23 +271,23 @@ class DsTargetConfigurationLifecycleTest {
             doNothing().when(upgrades).advance(anyString(), any(), any(), anyString());
             doNothing().when(upgrades).finish(anyString(), any(), any(), anyString(), anyString());
             doNothing().when(upgrades).recordOperation(anyString(), anyString(), nullable(String.class),
-                    nullable(String.class), anyString(), nullable(DsUpgradeReply.class));
+                    nullable(String.class), anyString(), nullable(ServiceUpgradeReply.class));
             doNothing().when(upgrades).updateObservedSchema(anyString(), anyString(), anyString());
             doNothing().when(upgrades).stopWithFailure(anyString(), anyBoolean(), anyString(), anyString());
             doReturn(true).when(upgrades).nodeReceiptMatches(eq(attempt), anyString(), any(), any());
             doReturn(false).when(upgrades).beginTargetRoleMetadataSave(eq(attempt), any());
-            doAnswer(invocation -> DsUpgradeRequest.newBuilder()
+            doAnswer(invocation -> ServiceUpgradeRequest.newBuilder()
                     .setOperation(invocation.getArgument(1)).setUpgradeId(UPGRADE_ID).build())
                     .when(upgrades).nodeRequest(eq(attempt), any(), any());
-            when(worker.executeDsUpgrade(eq(HOST), any(), anyLong())).thenAnswer(invocation -> {
-                DsUpgradeOperation op = ((DsUpgradeRequest) invocation.getArgument(1)).getOperation();
-                DsUpgradeResult result = switch (op) {
-                    case PREPARE_NODE -> DsUpgradeResult.NODE_PREPARED;
-                    case MIGRATE_SCHEMA -> DsUpgradeResult.SCHEMA_MIGRATED;
-                    case INITIALIZE_SCHEMA -> DsUpgradeResult.SCHEMA_INITIALIZED;
-                    default -> DsUpgradeResult.SCHEMA_VERIFIED;
+            when(worker.executeServiceUpgrade(eq(HOST), any(), anyLong())).thenAnswer(invocation -> {
+                ServiceUpgradeOperation op = ((ServiceUpgradeRequest) invocation.getArgument(1)).getOperation();
+                ServiceUpgradeResult result = switch (op) {
+                    case PREPARE_NODE -> ServiceUpgradeResult.NODE_PREPARED;
+                    case MIGRATE_SCHEMA -> ServiceUpgradeResult.SCHEMA_MIGRATED;
+                    case INITIALIZE_SCHEMA -> ServiceUpgradeResult.SCHEMA_INITIALIZED;
+                    default -> ServiceUpgradeResult.SCHEMA_VERIFIED;
                 };
-                return DsUpgradeReply.newBuilder().setUpgradeId(UPGRADE_ID).setResult(result)
+                return ServiceUpgradeReply.newBuilder().setUpgradeId(UPGRADE_ID).setResult(result)
                         .setSchemaVersion("3.4.3").setSchemaFingerprint(FINGERPRINT).setTargetPackageSha256(PACKAGE_SHA).build();
             });
             when(worker.installServiceRole(eq(HOST), any())).thenReturn(ExecResult.success());

@@ -23,7 +23,7 @@
 package com.datasophon.worker.strategy;
 
 import com.datasophon.common.utils.Sha256Utils;
-import com.datasophon.grpc.api.DsUpgradeOperation;
+import com.datasophon.grpc.api.ServiceUpgradeOperation;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -178,7 +178,7 @@ class DsSchemaReceiptStore {
         boolean matchesQuiescence(DsSchemaMigration.RequestSpec spec) {
             return upgradeId.equals(spec.upgradeId()) && clusterId == spec.clusterId()
                     && serviceInstanceId == spec.serviceInstanceId()
-                    && operation.equals(DsUpgradeOperation.MIGRATE_SCHEMA.name())
+                    && operation.equals(ServiceUpgradeOperation.MIGRATE_SCHEMA.name())
                     && sourceProgramVersion.equals(spec.sourceProgramVersion())
                     && packageSha256.equals(spec.packageSha256())
                     && fingerprint.equalsIgnoreCase(spec.expectedFingerprint());

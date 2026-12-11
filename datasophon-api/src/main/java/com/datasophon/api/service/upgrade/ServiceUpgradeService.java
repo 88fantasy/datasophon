@@ -38,9 +38,9 @@ import com.datasophon.dao.entity.ClusterServiceInstanceEntity;
 import com.datasophon.dao.entity.ClusterServiceRoleGroupConfig;
 import com.datasophon.dao.entity.FrameServiceEntity;
 import com.datasophon.dao.entity.ServiceUpgradeAttemptEntity;
-import com.datasophon.grpc.api.DsUpgradeOperation;
-import com.datasophon.grpc.api.DsUpgradeReply;
-import com.datasophon.grpc.api.DsUpgradeRequest;
+import com.datasophon.grpc.api.ServiceUpgradeOperation;
+import com.datasophon.grpc.api.ServiceUpgradeReply;
+import com.datasophon.grpc.api.ServiceUpgradeRequest;
 
 import java.util.List;
 import java.util.Map;
@@ -153,14 +153,14 @@ public interface ServiceUpgradeService {
     Map<Generators, List<ServiceConfig>> targetConfigFileMap(ServiceUpgradeAttemptEntity attempt,
                                                              ClusterServiceRoleGroupConfig savedConfig);
 
-    DsUpgradeRequest nodeRequest(ServiceUpgradeAttemptEntity attempt, DsUpgradeOperation operation,
-                                 ServiceRoleInfo role);
+    ServiceUpgradeRequest nodeRequest(ServiceUpgradeAttemptEntity attempt, ServiceUpgradeOperation operation,
+                                      ServiceRoleInfo role);
 
-    boolean nodeReceiptMatches(ServiceUpgradeAttemptEntity attempt, String hostname, DsUpgradeOperation operation,
-                               DsUpgradeReply reply);
+    boolean nodeReceiptMatches(ServiceUpgradeAttemptEntity attempt, String hostname, ServiceUpgradeOperation operation,
+                               ServiceUpgradeReply reply);
 
     void recordOperation(String upgradeId, String operation, String hostname, String roleName,
-                         String result, DsUpgradeReply reply);
+                         String result, ServiceUpgradeReply reply);
 
     void stopWithFailure(String upgradeId, boolean indeterminate, String operation, String error);
 

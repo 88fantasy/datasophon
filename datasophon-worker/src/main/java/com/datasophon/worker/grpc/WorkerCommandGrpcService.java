@@ -37,17 +37,17 @@ import com.datasophon.common.utils.PkgInstallPathUtils;
 import com.datasophon.common.utils.PlaceholderUtils;
 import com.datasophon.common.utils.PropertyUtils;
 import com.datasophon.common.utils.ShellUtils;
-import com.datasophon.grpc.api.DsRecoveryStage;
-import com.datasophon.grpc.api.DsUpgradeOperation;
-import com.datasophon.grpc.api.DsUpgradeReply;
-import com.datasophon.grpc.api.DsUpgradeRequest;
-import com.datasophon.grpc.api.DsUpgradeResult;
 import com.datasophon.grpc.api.ExecResultPb;
 import com.datasophon.grpc.api.ExecuteCmdRequest;
 import com.datasophon.grpc.api.FileOperateRequest;
 import com.datasophon.grpc.api.GetLogRequest;
 import com.datasophon.grpc.api.PingRequest;
+import com.datasophon.grpc.api.ServiceRecoveryStage;
 import com.datasophon.grpc.api.ServiceRoleRequest;
+import com.datasophon.grpc.api.ServiceUpgradeOperation;
+import com.datasophon.grpc.api.ServiceUpgradeReply;
+import com.datasophon.grpc.api.ServiceUpgradeRequest;
+import com.datasophon.grpc.api.ServiceUpgradeResult;
 import com.datasophon.grpc.api.UnixGroupRequest;
 import com.datasophon.grpc.api.UnixUserRequest;
 import com.datasophon.grpc.api.WorkerCommandServiceGrpc;
@@ -486,8 +486,8 @@ public class WorkerCommandGrpcService extends WorkerCommandServiceGrpc.WorkerCom
     }
 
     @Override
-    public void inspectDsInstall(ServiceRoleRequest request, StreamObserver<DsUpgradeReply> observer) {
-        DsUpgradeReply result;
+    public void inspectServiceInstall(ServiceRoleRequest request, StreamObserver<ServiceUpgradeReply> observer) {
+        ServiceUpgradeReply result;
         String upgradeId = "";
         String commandId = "";
         try {
@@ -506,7 +506,7 @@ public class WorkerCommandGrpcService extends WorkerCommandServiceGrpc.WorkerCom
             result = commandJournal.execute(identity,
                     () -> dsSchemaMigration.inspectEmptyInstall(command, log, context::isCancelled), value -> value != null);
         } catch (Exception e) {
-            result = DsUpgradeReply.newBuilder().setResult(DsUpgradeResult.INDETERMINATE)
+            result = ServiceUpgradeReply.newBuilder().setResult(ServiceUpgradeResult.INDETERMINATE)
                     .setDetail("DS install admission is unconfirmed; no install action was performed").build();
         }
         observer.onNext(result.toBuilder().setUpgradeId(upgradeId).setCommandId(commandId).build());
@@ -514,70 +514,70 @@ public class WorkerCommandGrpcService extends WorkerCommandServiceGrpc.WorkerCom
     }
 
     @Override
-    public void executeDsUpgrade(DsUpgradeRequest request, StreamObserver<DsUpgradeReply> obs) {
+    public void executeServiceUpgrade(ServiceUpgradeRequest request, StreamObserver<ServiceUpgradeReply> obs) {
         Context context = Context.current();
-        if (request.getOperation() == DsUpgradeOperation.MIGRATE_SCHEMA
-                || request.getOperation() == DsUpgradeOperation.INITIALIZE_SCHEMA) {
+        if (request.getOperation() == ServiceUpgradeOperation.MIGRATE_SCHEMA
+                || request.getOperation() == ServiceUpgradeOperation.INITIALIZE_SCHEMA) {
             try {
-                dsMutationExecutor.execute(context.wrap(() -> replyToDsUpgrade(request, obs, context)));
+                dsMutationExecutor.execute(context.wrap(() -> replyToServiceUpgrade(request, obs, context)));
             } catch (RejectedExecutionException e) {
-                obs.onNext(DsUpgradeReply.newBuilder().setUpgradeId(request.getUpgradeId()).setCommandId(request.getCommandId())
+                obs.onNext(ServiceUpgradeReply.newBuilder().setUpgradeId(request.getUpgradeId()).setCommandId(request.getCommandId())
                         .setTargetPackageSha256(request.getTargetPackageSha256())
-                        .setResult(DsUpgradeResult.REJECTED).setDetail("Worker schema mutation executor is busy").build());
+                        .setResult(ServiceUpgradeResult.REJECTED).setDetail("Worker schema mutation executor is busy").build());
                 obs.onCompleted();
             }
             return;
         }
-        replyToDsUpgrade(request, obs, context);
+        replyToServiceUpgrade(request, obs, context);
     }
 
-    private void replyToDsUpgrade(DsUpgradeRequest request, StreamObserver<DsUpgradeReply> obs, Context context) {
-        DsUpgradeReply reply;
+    private void replyToServiceUpgrade(ServiceUpgradeRequest request, StreamObserver<ServiceUpgradeReply> obs, Context context) {
+        ServiceUpgradeReply reply;
         try {
-            if (request.getOperation() == DsUpgradeOperation.OPEN_COMMAND) {
+            if (request.getOperation() == ServiceUpgradeOperation.OPEN_COMMAND) {
                 commandJournal.open(commandIdentity(request));
-                reply = DsUpgradeReply.newBuilder().setUpgradeId(request.getUpgradeId())
+                reply = ServiceUpgradeReply.newBuilder().setUpgradeId(request.getUpgradeId())
                         .setTargetPackageSha256(request.getTargetPackageSha256())
-                        .setResult(DsUpgradeResult.COMMAND_FENCE_READY).setDetail("Durable command fence protocol v1 is ready").build();
-            } else if (request.getOperation() == DsUpgradeOperation.OPEN_RECOVERY || request.getOperation() == DsUpgradeOperation.ADVANCE_RECOVERY) {
+                        .setResult(ServiceUpgradeResult.COMMAND_FENCE_READY).setDetail("Durable command fence protocol v1 is ready").build();
+            } else if (request.getOperation() == ServiceUpgradeOperation.OPEN_RECOVERY || request.getOperation() == ServiceUpgradeOperation.ADVANCE_RECOVERY) {
                 var spec = DsCommandExecutionJournal.RecoveryGrantSpec.from(request);
-                if (request.getOperation() == DsUpgradeOperation.OPEN_RECOVERY && request.getRecoveryStage() != DsRecoveryStage.RECOVERY_STOP) {
+                if (request.getOperation() == ServiceUpgradeOperation.OPEN_RECOVERY && request.getRecoveryStage() != ServiceRecoveryStage.RECOVERY_STOP) {
                     throw new DsCommandExecutionJournal.RejectedException("OPEN_RECOVERY requires RECOVERY_STOP");
                 }
-                var grant = request.getOperation() == DsUpgradeOperation.OPEN_RECOVERY
+                var grant = request.getOperation() == ServiceUpgradeOperation.OPEN_RECOVERY
                         ? commandJournal.openRecovery(commandIdentity(request), spec)
                         : commandJournal.advanceRecovery(commandIdentity(request), spec, request.getRecoveryStage());
-                reply = DsUpgradeReply.newBuilder().setUpgradeId(request.getUpgradeId()).setTargetPackageSha256(spec.targetPackageSha256())
-                        .setOriginalCommandId(spec.originalCommandId()).setRecoveryStage(grant.stage()).setResult(DsUpgradeResult.RECOVERY_FENCE_READY).build();
-            } else if (request.getOperation() == DsUpgradeOperation.CLOSE_RECOVERY) {
+                reply = ServiceUpgradeReply.newBuilder().setUpgradeId(request.getUpgradeId()).setTargetPackageSha256(spec.targetPackageSha256())
+                        .setOriginalCommandId(spec.originalCommandId()).setRecoveryStage(grant.stage()).setResult(ServiceUpgradeResult.RECOVERY_FENCE_READY).build();
+            } else if (request.getOperation() == ServiceUpgradeOperation.CLOSE_RECOVERY) {
                 boolean closed = commandJournal.closeRecovery(commandIdentity(request), request.getOriginalCommandId());
-                reply = DsUpgradeReply.newBuilder().setUpgradeId(request.getUpgradeId()).setTargetPackageSha256(request.getTargetPackageSha256())
-                        .setOriginalCommandId(request.getOriginalCommandId()).setRecoveryStage(closed ? DsRecoveryStage.RECOVERY_STAGE_CLOSED : request.getRecoveryStage())
-                        .setResult(closed ? DsUpgradeResult.RECOVERY_CLOSED : DsUpgradeResult.INDETERMINATE).build();
-            } else if (request.getOperation() == DsUpgradeOperation.REVOKE_COMMAND) {
+                reply = ServiceUpgradeReply.newBuilder().setUpgradeId(request.getUpgradeId()).setTargetPackageSha256(request.getTargetPackageSha256())
+                        .setOriginalCommandId(request.getOriginalCommandId()).setRecoveryStage(closed ? ServiceRecoveryStage.RECOVERY_STAGE_CLOSED : request.getRecoveryStage())
+                        .setResult(closed ? ServiceUpgradeResult.RECOVERY_CLOSED : ServiceUpgradeResult.INDETERMINATE).build();
+            } else if (request.getOperation() == ServiceUpgradeOperation.REVOKE_COMMAND) {
                 boolean exited = commandJournal.revokeAndVerify(commandIdentity(request));
-                reply = DsUpgradeReply.newBuilder().setUpgradeId(request.getUpgradeId())
+                reply = ServiceUpgradeReply.newBuilder().setUpgradeId(request.getUpgradeId())
                         .setTargetPackageSha256(request.getTargetPackageSha256())
-                        .setResult(exited ? DsUpgradeResult.COMMAND_REVOKED_QUIESCENT : DsUpgradeResult.INDETERMINATE)
+                        .setResult(exited ? ServiceUpgradeResult.COMMAND_REVOKED_QUIESCENT : ServiceUpgradeResult.INDETERMINATE)
                         .setDetail(exited ? "Command revoked; admitted RPC chains exited" : "Command revoked; RPC-chain exit is unproven")
                         .build();
             } else if (isDsMutation(request.getOperation()) && request.getCommandId().isBlank()
-                    && (request.getOperation() == DsUpgradeOperation.RESTORE_NODE || serviceNodeDeployment.hasStateForUpgrade(request.getUpgradeId())
+                    && (request.getOperation() == ServiceUpgradeOperation.RESTORE_NODE || serviceNodeDeployment.hasStateForUpgrade(request.getUpgradeId())
                             || commandJournal.hasAnyJournalForUpgrade(request.getUpgradeId()))) {
                 throw new DsCommandExecutionJournal.RejectedException("Mutation requires a command identity");
             } else if (!request.getCommandId().isBlank() && commandJournal.isRecoveryIdentity(commandIdentity(request))) {
-                if (request.getOperation() != DsUpgradeOperation.RESTORE_NODE && request.getOperation() != DsUpgradeOperation.INSPECT_NODE
-                        && request.getOperation() != DsUpgradeOperation.INSPECT_SCHEMA && request.getOperation() != DsUpgradeOperation.VERIFY_SCHEMA
-                        && request.getOperation() != DsUpgradeOperation.VERIFY_MIGRATION_QUIESCENCE) {
+                if (request.getOperation() != ServiceUpgradeOperation.RESTORE_NODE && request.getOperation() != ServiceUpgradeOperation.INSPECT_NODE
+                        && request.getOperation() != ServiceUpgradeOperation.INSPECT_SCHEMA && request.getOperation() != ServiceUpgradeOperation.VERIFY_SCHEMA
+                        && request.getOperation() != ServiceUpgradeOperation.VERIFY_MIGRATION_QUIESCENCE) {
                     throw new DsCommandExecutionJournal.RejectedException("Operation forbidden for recovery identity");
                 }
-                if (request.getOperation() == DsUpgradeOperation.RESTORE_NODE) {
+                if (request.getOperation() == ServiceUpgradeOperation.RESTORE_NODE) {
                     reply = commandJournal.executeRecovery(commandIdentity(request), grant -> {
                         verifyRecoveryNode(request, grant);
-                        requireRecovery(grant.stage() == DsRecoveryStage.RECOVERY_RESTORE_AND_START);
+                        requireRecovery(grant.stage() == ServiceRecoveryStage.RECOVERY_RESTORE_AND_START);
                     }, () -> executeDsOperation(request, context, () -> {
                     }),
-                            value -> value != null && (value.getResult() == DsUpgradeResult.NODE_RESTORED || value.getResult() == DsUpgradeResult.REJECTED));
+                            value -> value != null && (value.getResult() == ServiceUpgradeResult.NODE_RESTORED || value.getResult() == ServiceUpgradeResult.REJECTED));
                 } else {
                     verifyRecoveryNode(request, commandJournal.recoveryGrant(commandIdentity(request)));
                     reply = executeDsOperation(request, context, () -> {
@@ -589,9 +589,9 @@ public class WorkerCommandGrpcService extends WorkerCommandServiceGrpc.WorkerCom
                     try {
                         return executeDsOperation(request, context, () -> failedMigrationExited.set(true));
                     } catch (ServiceNodeDeployment.RejectedException | DsCommandExecutionJournal.RejectedException e) {
-                        return DsUpgradeReply.newBuilder().setUpgradeId(request.getUpgradeId())
+                        return ServiceUpgradeReply.newBuilder().setUpgradeId(request.getUpgradeId())
                                 .setTargetPackageSha256(request.getTargetPackageSha256())
-                                .setResult(DsUpgradeResult.REJECTED)
+                                .setResult(ServiceUpgradeResult.REJECTED)
                                 .setDetail(StringUtils.defaultString(e.getMessage(), e.getClass().getSimpleName())).build();
                     }
                 }, result -> result != null && switch (result.getResult()) {
@@ -604,15 +604,15 @@ public class WorkerCommandGrpcService extends WorkerCommandServiceGrpc.WorkerCom
                 });
             }
         } catch (ServiceNodeDeployment.RejectedException | DsCommandExecutionJournal.RejectedException | IllegalArgumentException e) {
-            reply = DsUpgradeReply.newBuilder().setUpgradeId(request.getUpgradeId())
+            reply = ServiceUpgradeReply.newBuilder().setUpgradeId(request.getUpgradeId())
                     .setTargetPackageSha256(request.getTargetPackageSha256())
-                    .setResult(DsUpgradeResult.REJECTED)
+                    .setResult(ServiceUpgradeResult.REJECTED)
                     .setDetail(StringUtils.defaultString(e.getMessage(), e.getClass().getSimpleName())).build();
         } catch (Exception e) {
             log.error("DolphinScheduler upgrade RPC failed ({})", e.getClass().getSimpleName());
-            reply = DsUpgradeReply.newBuilder()
+            reply = ServiceUpgradeReply.newBuilder()
                     .setUpgradeId(request == null ? "" : request.getUpgradeId())
-                    .setResult(DsUpgradeResult.INDETERMINATE)
+                    .setResult(ServiceUpgradeResult.INDETERMINATE)
                     .setDetail("DolphinScheduler upgrade operation result is uncertain")
                     .build();
         }
@@ -620,18 +620,18 @@ public class WorkerCommandGrpcService extends WorkerCommandServiceGrpc.WorkerCom
         obs.onCompleted();
     }
 
-    private static DsCommandIdentity commandIdentity(DsUpgradeRequest request) {
+    private static DsCommandIdentity commandIdentity(ServiceUpgradeRequest request) {
         return new DsCommandIdentity(request.getClusterId(), request.getServiceInstanceId(),
                 request.getUpgradeId(), request.getCommandId());
     }
 
-    private static boolean isDsMutation(DsUpgradeOperation operation) {
-        return operation == DsUpgradeOperation.MIGRATE_SCHEMA || operation == DsUpgradeOperation.INITIALIZE_SCHEMA
-                || operation == DsUpgradeOperation.PREPARE_NODE || operation == DsUpgradeOperation.RESTORE_NODE;
+    private static boolean isDsMutation(ServiceUpgradeOperation operation) {
+        return operation == ServiceUpgradeOperation.MIGRATE_SCHEMA || operation == ServiceUpgradeOperation.INITIALIZE_SCHEMA
+                || operation == ServiceUpgradeOperation.PREPARE_NODE || operation == ServiceUpgradeOperation.RESTORE_NODE;
     }
 
-    private DsUpgradeReply executeDsOperation(DsUpgradeRequest request, Context context,
-                                              Runnable onFailedMigrationExit) throws Exception {
+    private ServiceUpgradeReply executeDsOperation(ServiceUpgradeRequest request, Context context,
+                                                   Runnable onFailedMigrationExit) throws Exception {
         return switch (request.getOperation()) {
             case PREPARE_NODE, RESTORE_NODE, INSPECT_NODE -> serviceNodeDeployment.execute(request, log, context::isCancelled);
             case INITIALIZE_SCHEMA, MIGRATE_SCHEMA -> serviceNodeDeployment.withInspectionSource(request,
@@ -755,7 +755,7 @@ public class WorkerCommandGrpcService extends WorkerCommandServiceGrpc.WorkerCom
         }
     }
 
-    private static void verifyRecoveryNode(DsUpgradeRequest request, DsCommandExecutionJournal.RecoveryGrant grant) throws Exception {
+    private static void verifyRecoveryNode(ServiceUpgradeRequest request, DsCommandExecutionJournal.RecoveryGrant grant) throws Exception {
         var spec = grant.spec();
         requireRecovery(request.getServiceName().equals(spec.serviceName()) && request.getTargetPackageSha256().equals(spec.targetPackageSha256())
                 && request.getNodeKind() == spec.nodeKind() && request.getCurrentInstallDir().equals(spec.currentInstallDir())
@@ -777,7 +777,7 @@ public class WorkerCommandGrpcService extends WorkerCommandServiceGrpc.WorkerCom
         var grant = commandJournal.recoveryGrant(command.getDsCommandIdentity());
         return serviceNodeDeployment.withRestoredRecoverySource(grant, () -> commandJournal.executeRecovery(command.getDsCommandIdentity(), actual -> {
             verifyRecoveryRoleScope(command, actual);
-            requireRecovery(actual.stage() == DsRecoveryStage.RECOVERY_RESTORE_AND_START
+            requireRecovery(actual.stage() == ServiceRecoveryStage.RECOVERY_RESTORE_AND_START
                     && command.getCommandType() == com.datasophon.common.enums.CommandType.START_SERVICE
                     && StrUtil.isBlank(command.getUpgradeId()) && StrUtil.isBlank(command.getExpectedPackageSha256())
                     && actual.spec().pinnedSourceRoles().contains(command.getServiceRoleName())
@@ -787,7 +787,7 @@ public class WorkerCommandGrpcService extends WorkerCommandServiceGrpc.WorkerCom
 
     private static void verifyRecoveryStop(ServiceRoleOperateCommand command, DsCommandExecutionJournal.RecoveryGrant grant) throws Exception {
         var spec = grant.spec();
-        requireRecovery(grant.stage() == DsRecoveryStage.RECOVERY_STOP && command.getServiceName().equals(spec.serviceName())
+        requireRecovery(grant.stage() == ServiceRecoveryStage.RECOVERY_STOP && command.getServiceName().equals(spec.serviceName())
                 && Objects.equals(command.getClusterId(), grant.identity().clusterId()));
         requireRecovery(command.getHooks() == null || command.getHooks().isEmpty());
         boolean target = grant.identity().upgradeId().equals(command.getUpgradeId())

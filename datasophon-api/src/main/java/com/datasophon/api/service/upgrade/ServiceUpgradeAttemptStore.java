@@ -27,7 +27,7 @@ import com.datasophon.common.enums.CommandType;
 import com.datasophon.dao.entity.ClusterServiceInstanceEntity;
 import com.datasophon.dao.entity.ServiceUpgradeAttemptEntity;
 import com.datasophon.dao.enums.CommandState;
-import com.datasophon.grpc.api.DsUpgradeReply;
+import com.datasophon.grpc.api.ServiceUpgradeReply;
 
 import java.util.Date;
 import java.util.List;
@@ -132,12 +132,12 @@ public interface ServiceUpgradeAttemptStore extends IService<ServiceUpgradeAttem
     void bindDeployment(String upgradeId, Integer targetFrameServiceId, String targetVersion,
                         String targetDdlMd5, String commandId);
 
-    void recordInstallPreflight(String upgradeId, String commandId, String hostname, DsUpgradeReply reply);
+    void recordInstallPreflight(String upgradeId, String commandId, String hostname, ServiceUpgradeReply reply);
 
     ReconciliationSnapshot reconciliationSnapshot(Integer clusterId, String upgradeId, String commandId);
 
     void finishReconciliation(ReconciliationSnapshot snapshot, String operator, Object checks,
-                              Map<String, DsUpgradeReply> nodeReplies);
+                              Map<String, ServiceUpgradeReply> nodeReplies);
 
     ServiceUpgradeAttemptEntity cancelPrepared(Integer clusterId, Integer instanceId, String upgradeId, String operator);
 
@@ -155,7 +155,7 @@ public interface ServiceUpgradeAttemptStore extends IService<ServiceUpgradeAttem
                         String receiptJson, String operation, String result, String error);
 
     void recordOperation(String upgradeId, String operation, String hostname, String roleName,
-                         String result, DsUpgradeReply reply);
+                         String result, ServiceUpgradeReply reply);
 
     void stopWithFailure(String upgradeId, boolean indeterminate, String operation, String error);
 
@@ -163,8 +163,8 @@ public interface ServiceUpgradeAttemptStore extends IService<ServiceUpgradeAttem
 
     void finalizeAutoAcceptance(String upgradeId, String username, Date acceptedAt);
 
-    boolean nodeReceiptMatches(String upgradeId, String hostname, com.datasophon.grpc.api.DsUpgradeOperation operation,
-                               DsUpgradeReply reply);
+    boolean nodeReceiptMatches(String upgradeId, String hostname, com.datasophon.grpc.api.ServiceUpgradeOperation operation,
+                               ServiceUpgradeReply reply);
 
     void updateRoleSnapshot(String upgradeId, String roleSnapshotJson);
 

@@ -33,8 +33,8 @@ import com.datasophon.common.command.remote.CreateUnixUserCommand;
 import com.datasophon.common.command.remote.DelUnixGroupCommand;
 import com.datasophon.common.command.remote.DelUnixUserCommand;
 import com.datasophon.common.utils.ExecResult;
-import com.datasophon.grpc.api.DsUpgradeReply;
-import com.datasophon.grpc.api.DsUpgradeRequest;
+import com.datasophon.grpc.api.ServiceUpgradeReply;
+import com.datasophon.grpc.api.ServiceUpgradeRequest;
 
 import org.springframework.context.annotation.Primary;
 import org.springframework.stereotype.Component;
@@ -99,14 +99,14 @@ public class GrpcWorkerCallAdapter implements WorkerCallAdapter {
     }
 
     @Override
-    public DsUpgradeReply executeDsUpgrade(String hostname, DsUpgradeRequest request, long deadlineSeconds) {
-        return client.executeDsUpgrade(hostname, DsCommandDispatchContext.attach(request), deadlineSeconds);
+    public ServiceUpgradeReply executeServiceUpgrade(String hostname, ServiceUpgradeRequest request, long deadlineSeconds) {
+        return client.executeServiceUpgrade(hostname, DsCommandDispatchContext.attach(request), deadlineSeconds);
     }
 
     @Override
-    public DsUpgradeReply inspectDsInstall(String hostname, GenerateServiceConfigCommand command) {
+    public ServiceUpgradeReply inspectServiceInstall(String hostname, GenerateServiceConfigCommand command) {
         DsCommandDispatchContext.attach(command);
-        return client.inspectDsInstall(hostname, command);
+        return client.inspectServiceInstall(hostname, command);
     }
 
     // ─── Phase 3 ──────────────────────────────────────────────────────────────

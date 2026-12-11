@@ -42,9 +42,9 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import DsUpgradePhaseTag, {
+import ServiceUpgradePhaseTag, {
   isAcceptedUpgrade,
-} from '@/components/DsUpgradePhaseTag';
+} from '@/components/ServiceUpgradePhaseTag';
 import ClusterContext from '@/context/ClusterContext';
 import { listClusters } from '@/services/cluster';
 import { listAllK8sInstances } from '@/services/k8s';
@@ -153,7 +153,7 @@ const ServiceMenuItem: React.FC<ServiceMenuItemProps> = ({ service }) => {
         </span>
         {summary && (
           <span className="ms-3.5 block">
-            <DsUpgradePhaseTag
+            <ServiceUpgradePhaseTag
               phase={summary.phase}
               operationKind={summary.operationKind}
               compact

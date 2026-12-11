@@ -25,7 +25,7 @@ package com.datasophon.worker.strategy;
 import com.datasophon.common.Constants;
 import com.datasophon.common.command.ServiceRoleOperateCommand;
 import com.datasophon.common.utils.ExecResult;
-import com.datasophon.grpc.api.DsRecoveryStage;
+import com.datasophon.grpc.api.ServiceRecoveryStage;
 
 import java.io.IOException;
 import java.nio.file.AccessDeniedException;
@@ -121,7 +121,7 @@ public final class OtelCollectorRoleStopVerifier {
     }
 
     private static boolean scopeMatches(ServiceRoleOperateCommand command, DsCommandExecutionJournal.RecoveryGrant grant) {
-        return supports(command) && grant != null && grant.stage() == DsRecoveryStage.RECOVERY_STOP
+        return supports(command) && grant != null && grant.stage() == ServiceRecoveryStage.RECOVERY_STOP
                 && Objects.equals(command.getDsCommandIdentity(), grant.identity())
                 && Objects.equals(command.getClusterId(), grant.identity().clusterId())
                 && command.getServiceName().equals(grant.spec().serviceName())

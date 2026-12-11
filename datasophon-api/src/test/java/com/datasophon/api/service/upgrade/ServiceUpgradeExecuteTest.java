@@ -71,8 +71,8 @@ import com.datasophon.dao.entity.dag.NodeDefinitionEntity;
 import com.datasophon.dao.enums.ClusterArchType;
 import com.datasophon.dao.enums.RoleType;
 import com.datasophon.dao.enums.ServiceState;
-import com.datasophon.grpc.api.DsUpgradeReply;
-import com.datasophon.grpc.api.DsUpgradeResult;
+import com.datasophon.grpc.api.ServiceUpgradeReply;
+import com.datasophon.grpc.api.ServiceUpgradeResult;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -384,10 +384,10 @@ class ServiceUpgradeExecuteTest {
         ServiceMigrationAdapter adapter = mock(ServiceMigrationAdapter.class);
         when(adapter.supports(any())).thenAnswer(call -> "DS".equalsIgnoreCase(call.getArgument(0)));
         when(adapter.inspectBeforeMutation(any(), any(), any(), any(), any(), any(), any(), any()))
-                .thenReturn(DsUpgradeReply.newBuilder()
+                .thenReturn(ServiceUpgradeReply.newBuilder()
                         .setSchemaVersion("3.4.1")
                         .setSchemaFingerprint("f".repeat(64))
-                        .setResult(DsUpgradeResult.SCHEMA_VERSION_READ)
+                        .setResult(ServiceUpgradeResult.SCHEMA_VERSION_READ)
                         .build());
         String dsJson = """
                 {"name":"DS","version":"3.4.3","schemaUpgrade":{"minimumSourceVersion":"3.0.0","packageSha256":"%s"}}

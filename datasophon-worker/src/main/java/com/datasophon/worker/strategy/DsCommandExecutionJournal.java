@@ -23,9 +23,9 @@
 package com.datasophon.worker.strategy;
 
 import com.datasophon.common.model.DsCommandIdentity;
-import com.datasophon.grpc.api.DsNodeKind;
-import com.datasophon.grpc.api.DsRecoveryStage;
-import com.datasophon.grpc.api.DsUpgradeRequest;
+import com.datasophon.grpc.api.ServiceNodeKind;
+import com.datasophon.grpc.api.ServiceRecoveryStage;
+import com.datasophon.grpc.api.ServiceUpgradeRequest;
 
 import java.io.IOException;
 import java.io.StringWriter;
@@ -141,7 +141,7 @@ public final class DsCommandExecutionJournal {
     }
 
     public record RecoveryGrantSpec(String originalCommandId, String operatorStopCommandId, String serviceName,
-                                    String targetPackageSha256, DsNodeKind nodeKind, String currentInstallDir,
+                                    String targetPackageSha256, ServiceNodeKind nodeKind, String currentInstallDir,
                                     String targetInstallDir, String stableLink, List<String> pinnedSourceRoles,
                                     List<String> pinnedTargetRoles, String nodePlanDigest) {
         public RecoveryGrantSpec {
@@ -152,16 +152,16 @@ public final class DsCommandExecutionJournal {
                     || serviceName == null || !serviceName.matches("[A-Za-z0-9_-]{1,64}")
                     || targetPackageSha256 == null || !targetPackageSha256.matches("[a-fA-F0-9]{64}")
                     || nodePlanDigest == null || !nodePlanDigest.matches("[a-fA-F0-9]{64}")
-                    || (nodeKind != DsNodeKind.EXISTING && nodeKind != DsNodeKind.ADDED)
+                    || (nodeKind != ServiceNodeKind.EXISTING && nodeKind != ServiceNodeKind.ADDED)
                     || !component(targetInstallDir) || !component(stableLink)
-                    || (nodeKind == DsNodeKind.EXISTING && !component(currentInstallDir))
-                    || (nodeKind == DsNodeKind.ADDED && (!"".equals(currentInstallDir) || !pinnedSourceRoles.isEmpty()))
+                    || (nodeKind == ServiceNodeKind.EXISTING && !component(currentInstallDir))
+                    || (nodeKind == ServiceNodeKind.ADDED && (!"".equals(currentInstallDir) || !pinnedSourceRoles.isEmpty()))
                     || targetInstallDir.equals(stableLink) || targetInstallDir.equals(currentInstallDir)) {
                 throw new IllegalArgumentException("Invalid recovery scope");
             }
         }
 
-        public static RecoveryGrantSpec from(DsUpgradeRequest request) {
+        public static RecoveryGrantSpec from(ServiceUpgradeRequest request) {
             return new RecoveryGrantSpec(request.getOriginalCommandId(), request.getOperatorStopCommandId(), request.getServiceName(),
                     request.getTargetPackageSha256(), request.getNodeKind(), request.getCurrentInstallDir(),
                     request.getTargetInstallDir(), request.getStableLink(), request.getPinnedSourceRolesList(),
@@ -181,7 +181,7 @@ public final class DsCommandExecutionJournal {
         }
     }
 
-    public record RecoveryGrant(DsCommandIdentity identity, RecoveryGrantSpec spec, DsRecoveryStage stage) {
+    public record RecoveryGrant(DsCommandIdentity identity, RecoveryGrantSpec spec, ServiceRecoveryStage stage) {
     }
 
     @FunctionalInterface
@@ -241,14 +241,14 @@ public final class DsCommandExecutionJournal {
             if (Files.exists(directory.resolve("recovery-grant.properties"), LinkOption.NOFOLLOW_LINKS)) {
                 return requireGrant(directory, identity, spec);
             }
-            RecoveryGrant grant = new RecoveryGrant(identity, spec, DsRecoveryStage.RECOVERY_STOP);
+            RecoveryGrant grant = new RecoveryGrant(identity, spec, ServiceRecoveryStage.RECOVERY_STOP);
             writeGrant(directory, grant);
             return grant;
         });
     }
 
-    public RecoveryGrant advanceRecovery(DsCommandIdentity identity, RecoveryGrantSpec spec, DsRecoveryStage stage) throws Exception {
-        if (stage != DsRecoveryStage.RECOVERY_RESTORE_AND_START) {
+    public RecoveryGrant advanceRecovery(DsCommandIdentity identity, RecoveryGrantSpec spec, ServiceRecoveryStage stage) throws Exception {
+        if (stage != ServiceRecoveryStage.RECOVERY_RESTORE_AND_START) {
             throw new RejectedException("Invalid recovery stage transition");
         }
         verifyOriginals(identity, spec);
@@ -261,7 +261,7 @@ public final class DsCommandExecutionJournal {
                 if (lock == null || Files.exists(directory.resolve("active"), LinkOption.NOFOLLOW_LINKS)) {
                     throw new RejectedException("Recovery RPC-chain exit is unproven");
                 }
-                if (grant.stage() == DsRecoveryStage.RECOVERY_STOP) {
+                if (grant.stage() == ServiceRecoveryStage.RECOVERY_STOP) {
                     grant = new RecoveryGrant(identity, spec, stage);
                     writeGrant(directory, grant);
                 }
@@ -356,11 +356,11 @@ public final class DsCommandExecutionJournal {
                 throw new IllegalArgumentException("identity mismatch");
             }
             RecoveryGrantSpec spec = new RecoveryGrantSpec(properties.getProperty("originalCommandId"), properties.getProperty("operatorStopCommandId"),
-                    properties.getProperty("serviceName"), properties.getProperty("targetPackageSha256"), DsNodeKind.valueOf(properties.getProperty("nodeKind")),
+                    properties.getProperty("serviceName"), properties.getProperty("targetPackageSha256"), ServiceNodeKind.valueOf(properties.getProperty("nodeKind")),
                     properties.getProperty("currentInstallDir"), properties.getProperty("targetInstallDir"), properties.getProperty("stableLink"),
                     roles(properties.getProperty("pinnedSourceRoles")), roles(properties.getProperty("pinnedTargetRoles")), properties.getProperty("nodePlanDigest"));
-            DsRecoveryStage stage = DsRecoveryStage.valueOf(properties.getProperty("stage"));
-            if (stage != DsRecoveryStage.RECOVERY_STOP && stage != DsRecoveryStage.RECOVERY_RESTORE_AND_START) {
+            ServiceRecoveryStage stage = ServiceRecoveryStage.valueOf(properties.getProperty("stage"));
+            if (stage != ServiceRecoveryStage.RECOVERY_STOP && stage != ServiceRecoveryStage.RECOVERY_RESTORE_AND_START) {
                 throw new IllegalArgumentException("stage mismatch");
             }
             return new RecoveryGrant(stored, spec, stage);

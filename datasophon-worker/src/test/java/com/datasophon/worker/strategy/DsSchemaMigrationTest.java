@@ -36,11 +36,11 @@ import static org.mockito.Mockito.when;
 
 import com.datasophon.common.Constants;
 import com.datasophon.common.model.DsCommandIdentity;
-import com.datasophon.grpc.api.DsSourceVersionRange;
-import com.datasophon.grpc.api.DsUpgradeOperation;
-import com.datasophon.grpc.api.DsUpgradeReply;
-import com.datasophon.grpc.api.DsUpgradeRequest;
-import com.datasophon.grpc.api.DsUpgradeResult;
+import com.datasophon.grpc.api.ServiceSourceVersionRange;
+import com.datasophon.grpc.api.ServiceUpgradeOperation;
+import com.datasophon.grpc.api.ServiceUpgradeReply;
+import com.datasophon.grpc.api.ServiceUpgradeRequest;
+import com.datasophon.grpc.api.ServiceUpgradeResult;
 
 import java.io.IOException;
 import java.net.URL;
@@ -104,7 +104,7 @@ class DsSchemaMigrationTest {
                 return action.execute(schemaConnection(empty ? List.of() : List.of("unrelated_table"), List.of()), "b".repeat(64));
             }, receiptRoot);
             var reply = migration.inspectEmptyInstall(command, LoggerFactory.getLogger(getClass()), () -> false);
-            assertThat(reply.getResult()).isEqualTo(empty ? DsUpgradeResult.SCHEMA_EMPTY : DsUpgradeResult.REJECTED);
+            assertThat(reply.getResult()).isEqualTo(empty ? ServiceUpgradeResult.SCHEMA_EMPTY : ServiceUpgradeResult.REJECTED);
             assertThat(reply.getDetail()).doesNotContain("secret");
         }
     }
@@ -127,22 +127,22 @@ class DsSchemaMigrationTest {
                     }
                     return new DsSchemaMigration.ScriptOutcome(true, false, -1);
                 }, new DsSchemaMigration.ReceiptStore(receiptRoot));
-        DsUpgradeRequest mutation = migrationRequest("3.4.1", "3.4.1").toBuilder()
+        ServiceUpgradeRequest mutation = migrationRequest("3.4.1", "3.4.1").toBuilder()
                 .setUpgradeId("lost-process-receipt")
                 .setCurrentInstallDir(sourceDir.getFileName().toString())
                 .clearBlockedSourceRanges().build();
 
-        DsUpgradeReply result = assertTimeoutPreemptively(Duration.ofSeconds(3),
+        ServiceUpgradeReply result = assertTimeoutPreemptively(Duration.ofSeconds(3),
                 () -> migration.execute(mutation, LoggerFactory.getLogger(getClass())));
-        assertThat(result.getResult()).isEqualTo(DsUpgradeResult.INDETERMINATE);
+        assertThat(result.getResult()).isEqualTo(ServiceUpgradeResult.INDETERMINATE);
         assertThat(result.getDetail()).contains("receipt could not be read");
         DsSchemaMigration rebuilt = readOnlyMigration(database, new DsSchemaMigration.ReceiptStore(receiptRoot));
         assertThat(rebuilt.verifyInstalledSchema(sourceDir.toFile(), LoggerFactory.getLogger(getClass())).isSuccess())
                 .isFalse();
-        DsUpgradeReply quiescence = rebuilt.execute(
+        ServiceUpgradeReply quiescence = rebuilt.execute(
                 quiescenceRequest(sourceDir.getFileName().toString(), mutation.getUpgradeId(), true),
                 LoggerFactory.getLogger(getClass()));
-        assertThat(quiescence.getResult()).isEqualTo(DsUpgradeResult.INDETERMINATE);
+        assertThat(quiescence.getResult()).isEqualTo(ServiceUpgradeResult.INDETERMINATE);
     }
 
     private final List<Path> installDirectories = new ArrayList<>();
@@ -170,13 +170,13 @@ class DsSchemaMigrationTest {
             return null;
         }, receiptRoot);
 
-        DsUpgradeReply missingVersion = migration.execute(inspectRequest(installDir.getFileName().toString(), ""),
+        ServiceUpgradeReply missingVersion = migration.execute(inspectRequest(installDir.getFileName().toString(), ""),
                 LoggerFactory.getLogger(getClass()));
-        DsUpgradeReply mismatchedMarker = migration.execute(
+        ServiceUpgradeReply mismatchedMarker = migration.execute(
                 inspectRequest(installDir.getFileName().toString(), "3.4.3"), LoggerFactory.getLogger(getClass()));
 
-        assertThat(missingVersion.getResult()).isEqualTo(DsUpgradeResult.REJECTED);
-        assertThat(mismatchedMarker.getResult()).isEqualTo(DsUpgradeResult.REJECTED);
+        assertThat(missingVersion.getResult()).isEqualTo(ServiceUpgradeResult.REJECTED);
+        assertThat(mismatchedMarker.getResult()).isEqualTo(ServiceUpgradeResult.REJECTED);
         assertThat(mismatchedMarker.getDetail()).contains("source program version");
         assertThat(databaseCalls).hasValue(0);
     }
@@ -192,10 +192,10 @@ class DsSchemaMigrationTest {
             return operation.execute(connection, fingerprint);
         }, receiptRoot);
 
-        DsUpgradeReply reply = migration.execute(
+        ServiceUpgradeReply reply = migration.execute(
                 inspectRequest(installDir.getFileName().toString(), "3.4.1"), LoggerFactory.getLogger(getClass()));
 
-        assertThat(reply.getResult()).isEqualTo(DsUpgradeResult.SCHEMA_EMPTY);
+        assertThat(reply.getResult()).isEqualTo(ServiceUpgradeResult.SCHEMA_EMPTY);
         assertThat(reply.getSchemaFingerprint()).isEqualTo(fingerprint);
     }
 
@@ -204,10 +204,10 @@ class DsSchemaMigrationTest {
         Path installDir = installedProgram("3.4.1");
         DsSchemaMigration migration = migration((settings, expected, operation) -> operation.execute(schemaConnection(coreTables(), List.of()), "b".repeat(64)), receiptRoot);
 
-        DsUpgradeReply zeroRows = migration.execute(
+        ServiceUpgradeReply zeroRows = migration.execute(
                 inspectRequest(installDir.getFileName().toString(), "3.4.1"), LoggerFactory.getLogger(getClass()));
 
-        assertThat(zeroRows.getResult()).isEqualTo(DsUpgradeResult.REJECTED);
+        assertThat(zeroRows.getResult()).isEqualTo(ServiceUpgradeResult.REJECTED);
         assertThat(zeroRows.getDetail()).contains("exactly one schema version row");
     }
 
@@ -225,10 +225,10 @@ class DsSchemaMigrationTest {
         when(connection.createStatement()).thenReturn(statement);
         DsSchemaMigration migration = migration((settings, expected, operation) -> operation.execute(connection, "c".repeat(64)), receiptRoot);
 
-        DsUpgradeReply reply = migration.execute(
+        ServiceUpgradeReply reply = migration.execute(
                 inspectRequest(installDir.getFileName().toString(), "3.4.1"), LoggerFactory.getLogger(getClass()));
 
-        assertThat(reply.getResult()).isEqualTo(DsUpgradeResult.REJECTED);
+        assertThat(reply.getResult()).isEqualTo(ServiceUpgradeResult.REJECTED);
         verify(statement).executeQuery("SELECT version FROM t_ds_version ORDER BY id DESC LIMIT 2");
     }
 
@@ -237,10 +237,10 @@ class DsSchemaMigrationTest {
         Path installDir = installedProgram("3.4.1");
         DsSchemaMigration migration = migration((settings, expected, operation) -> operation.execute(schemaConnection(coreTables(), List.of("3.4.1")), "e".repeat(64)), receiptRoot);
 
-        DsUpgradeReply reply = migration.execute(
+        ServiceUpgradeReply reply = migration.execute(
                 inspectRequest(installDir.getFileName().toString(), "3.4.1"), LoggerFactory.getLogger(getClass()));
 
-        assertThat(reply.getResult()).isEqualTo(DsUpgradeResult.SCHEMA_VERSION_READ);
+        assertThat(reply.getResult()).isEqualTo(ServiceUpgradeResult.SCHEMA_VERSION_READ);
         assertThat(reply.getSchemaVersion()).isEqualTo("3.4.1");
     }
 
@@ -251,10 +251,10 @@ class DsSchemaMigrationTest {
             DsSchemaMigration migration = migration((settings, expected, operation) -> operation.execute(
                     schemaConnection(coreTables(), List.of(version)), "f".repeat(64)), receiptRoot);
 
-            DsUpgradeReply reply = migration.execute(
+            ServiceUpgradeReply reply = migration.execute(
                     inspectRequest(installDir.getFileName().toString(), version), LoggerFactory.getLogger(getClass()));
 
-            assertThat(reply.getResult()).isEqualTo(DsUpgradeResult.SCHEMA_VERSION_READ);
+            assertThat(reply.getResult()).isEqualTo(ServiceUpgradeResult.SCHEMA_VERSION_READ);
             assertThat(reply.getSchemaVersion()).isEqualTo(version);
         }
     }
@@ -282,14 +282,14 @@ class DsSchemaMigrationTest {
                 },
                 new DsSchemaMigration.ReceiptStore(receiptRoot));
 
-        DsUpgradeReply partialLegacy = migration.execute(
+        ServiceUpgradeReply partialLegacy = migration.execute(
                 inspectRequest(legacyProgram.getFileName().toString(), "3.4.1"), LoggerFactory.getLogger(getClass()));
-        DsUpgradeReply unsupported = migration.execute(
+        ServiceUpgradeReply unsupported = migration.execute(
                 inspectRequest(unsupportedProgram.getFileName().toString(), "3.3.9"), LoggerFactory.getLogger(getClass()));
 
-        assertThat(partialLegacy.getResult()).isEqualTo(DsUpgradeResult.REJECTED);
+        assertThat(partialLegacy.getResult()).isEqualTo(ServiceUpgradeResult.REJECTED);
         assertThat(partialLegacy.getDetail()).contains("partial or contains 3.4.3 migration markers");
-        assertThat(unsupported.getResult()).isEqualTo(DsUpgradeResult.REJECTED);
+        assertThat(unsupported.getResult()).isEqualTo(ServiceUpgradeResult.REJECTED);
         assertThat(unsupported.getDetail()).contains("3.3.9", "no supported structure validator");
         assertThat(databaseCalls).hasValue(2);
     }
@@ -317,7 +317,7 @@ class DsSchemaMigrationTest {
                     }
                 },
                 receiptStore);
-        DsUpgradeRequest mutation = migrationRequest("3.4.1", "3.4.1").toBuilder()
+        ServiceUpgradeRequest mutation = migrationRequest("3.4.1", "3.4.1").toBuilder()
                 .setUpgradeId(upgradeId)
                 .setCurrentInstallDir(sourceDir.getFileName().toString())
                 .clearBlockedSourceRanges()
@@ -333,17 +333,17 @@ class DsSchemaMigrationTest {
                     (settings, expected, operation) -> operation.execute(
                             schemaConnectionUnchecked(coreTables(), "3.4.1"), "b".repeat(64)),
                     receiptStore);
-            DsUpgradeReply inspection = rebuilt.execute(
+            ServiceUpgradeReply inspection = rebuilt.execute(
                     inspectRequest(sourceDir.getFileName().toString(), "3.4.1").toBuilder()
                             .setUpgradeId(upgradeId)
                             .build(),
                     LoggerFactory.getLogger(getClass()));
-            DsUpgradeReply quiescence = rebuilt.execute(
+            ServiceUpgradeReply quiescence = rebuilt.execute(
                     quiescenceRequest(sourceDir.getFileName().toString(), upgradeId, true),
                     LoggerFactory.getLogger(getClass()));
 
-            assertThat(inspection.getResult()).isEqualTo(DsUpgradeResult.INDETERMINATE);
-            assertThat(quiescence.getResult()).isEqualTo(DsUpgradeResult.INDETERMINATE);
+            assertThat(inspection.getResult()).isEqualTo(ServiceUpgradeResult.INDETERMINATE);
+            assertThat(quiescence.getResult()).isEqualTo(ServiceUpgradeResult.INDETERMINATE);
             assertThat(rebuilt.verifyInstalledSchema(sourceDir.toFile(), LoggerFactory.getLogger(getClass()))
                     .isSuccess()).isFalse();
             assertThat(scriptRuns).hasValue(1);
@@ -373,12 +373,12 @@ class DsSchemaMigrationTest {
                     return new DsSchemaMigration.ScriptOutcome(true, true, 1);
                 },
                 receiptStore);
-        DsUpgradeRequest mutation = migrationRequest("3.4.1", "3.4.1").toBuilder()
+        ServiceUpgradeRequest mutation = migrationRequest("3.4.1", "3.4.1").toBuilder()
                 .setUpgradeId(upgradeId)
                 .setCurrentInstallDir(sourceDir.getFileName().toString())
                 .clearBlockedSourceRanges()
                 .build();
-        DsUpgradeReply failedMigration = migration.execute(mutation, LoggerFactory.getLogger(getClass()));
+        ServiceUpgradeReply failedMigration = migration.execute(mutation, LoggerFactory.getLogger(getClass()));
         DsSchemaMigration rebuilt = readOnlyMigration(
                 (settings, expected, operation) -> operation.execute(connection, "b".repeat(64)), receiptStore);
 
@@ -390,34 +390,34 @@ class DsSchemaMigrationTest {
                 Map.of("lock_session", 0, "USER", settings().username(), "DB", connection.getCatalog())));
         ResultSet quietSessions = rows(List.of(lockSession));
         doReturn(busySessions, quietSessions).when(statement).executeQuery(processList);
-        DsUpgradeReply writerSessionStillOpen = rebuilt.execute(
+        ServiceUpgradeReply writerSessionStillOpen = rebuilt.execute(
                 quiescenceRequest(sourceDir.getFileName().toString(), upgradeId, true),
                 LoggerFactory.getLogger(getClass()));
-        DsUpgradeReply quiescence = rebuilt.execute(
+        ServiceUpgradeReply quiescence = rebuilt.execute(
                 quiescenceRequest(sourceDir.getFileName().toString(), upgradeId, true),
                 LoggerFactory.getLogger(getClass()));
-        DsUpgradeReply inspection = rebuilt.execute(
+        ServiceUpgradeReply inspection = rebuilt.execute(
                 inspectRequest(sourceDir.getFileName().toString(), "3.4.1").toBuilder()
                         .setUpgradeId(upgradeId)
                         .build(),
                 LoggerFactory.getLogger(getClass()));
-        DsUpgradeReply mismatchedAttempt = rebuilt.execute(
+        ServiceUpgradeReply mismatchedAttempt = rebuilt.execute(
                 quiescenceRequest(sourceDir.getFileName().toString(), upgradeId, true).toBuilder()
                         .setClusterId(9)
                         .build(),
                 LoggerFactory.getLogger(getClass()));
-        DsUpgradeReply mutationMarkedNotDispatched = rebuilt.execute(
+        ServiceUpgradeReply mutationMarkedNotDispatched = rebuilt.execute(
                 quiescenceRequest(sourceDir.getFileName().toString(), upgradeId, false),
                 LoggerFactory.getLogger(getClass()));
 
-        assertThat(failedMigration.getResult()).isEqualTo(DsUpgradeResult.INDETERMINATE);
-        assertThat(writerSessionStillOpen.getResult()).isEqualTo(DsUpgradeResult.INDETERMINATE);
+        assertThat(failedMigration.getResult()).isEqualTo(ServiceUpgradeResult.INDETERMINATE);
+        assertThat(writerSessionStillOpen.getResult()).isEqualTo(ServiceUpgradeResult.INDETERMINATE);
         assertThat(writerSessionStillOpen.getDetail()).contains("database session exit");
-        assertThat(quiescence.getResult()).isEqualTo(DsUpgradeResult.MIGRATION_QUIESCENT);
+        assertThat(quiescence.getResult()).isEqualTo(ServiceUpgradeResult.MIGRATION_QUIESCENT);
         assertThat(quiescence.getDetail()).isNotBlank();
-        assertThat(inspection.getResult()).isEqualTo(DsUpgradeResult.REJECTED);
-        assertThat(mismatchedAttempt.getResult()).isEqualTo(DsUpgradeResult.REJECTED);
-        assertThat(mutationMarkedNotDispatched.getResult()).isEqualTo(DsUpgradeResult.REJECTED);
+        assertThat(inspection.getResult()).isEqualTo(ServiceUpgradeResult.REJECTED);
+        assertThat(mismatchedAttempt.getResult()).isEqualTo(ServiceUpgradeResult.REJECTED);
+        assertThat(mutationMarkedNotDispatched.getResult()).isEqualTo(ServiceUpgradeResult.REJECTED);
     }
 
     @Test
@@ -432,21 +432,21 @@ class DsSchemaMigrationTest {
                 (packageName, sha256, installDir, targetVersion, id, logger) -> stagedPackage(receiptRoot, installDir, targetVersion),
                 (target, configDir, settings, cancelled, observer) -> new DsSchemaMigration.ScriptOutcome(false, true, -1),
                 receiptStore);
-        DsUpgradeRequest mutation = migrationRequest("3.4.1", "3.4.1").toBuilder()
+        ServiceUpgradeRequest mutation = migrationRequest("3.4.1", "3.4.1").toBuilder()
                 .setUpgradeId(upgradeId)
                 .setCurrentInstallDir(sourceDir.getFileName().toString())
                 .clearBlockedSourceRanges()
                 .build();
-        DsUpgradeReply rejectedBeforeStart = migration.execute(mutation, LoggerFactory.getLogger(getClass()));
+        ServiceUpgradeReply rejectedBeforeStart = migration.execute(mutation, LoggerFactory.getLogger(getClass()));
         DsSchemaMigration rebuilt = readOnlyMigration(
                 (settings, expected, operation) -> operation.execute(connection, "b".repeat(64)), receiptStore);
 
-        DsUpgradeReply quiescence = rebuilt.execute(
+        ServiceUpgradeReply quiescence = rebuilt.execute(
                 quiescenceRequest(sourceDir.getFileName().toString(), upgradeId, false),
                 LoggerFactory.getLogger(getClass()));
 
-        assertThat(rejectedBeforeStart.getResult()).isEqualTo(DsUpgradeResult.REJECTED);
-        assertThat(quiescence.getResult()).isEqualTo(DsUpgradeResult.MIGRATION_QUIESCENT);
+        assertThat(rejectedBeforeStart.getResult()).isEqualTo(ServiceUpgradeResult.REJECTED);
+        assertThat(quiescence.getResult()).isEqualTo(ServiceUpgradeResult.MIGRATION_QUIESCENT);
     }
 
     @Test
@@ -457,16 +457,16 @@ class DsSchemaMigrationTest {
             databaseCalls.incrementAndGet();
             return operation.execute(schemaConnection(List.of(), List.of()), "b".repeat(64));
         }, new DsSchemaMigration.ReceiptStore(receiptRoot));
-        DsUpgradeRequest missingDispatchState = quiescenceRequest(
+        ServiceUpgradeRequest missingDispatchState = quiescenceRequest(
                 sourceDir.getFileName().toString(), "no-migration-receipt", null);
-        DsUpgradeRequest dispatchedWithoutReceipt = quiescenceRequest(
+        ServiceUpgradeRequest dispatchedWithoutReceipt = quiescenceRequest(
                 sourceDir.getFileName().toString(), "no-migration-receipt", true);
 
-        DsUpgradeReply missingState = migration.execute(missingDispatchState, LoggerFactory.getLogger(getClass()));
-        DsUpgradeReply missingReceipt = migration.execute(dispatchedWithoutReceipt, LoggerFactory.getLogger(getClass()));
+        ServiceUpgradeReply missingState = migration.execute(missingDispatchState, LoggerFactory.getLogger(getClass()));
+        ServiceUpgradeReply missingReceipt = migration.execute(dispatchedWithoutReceipt, LoggerFactory.getLogger(getClass()));
 
-        assertThat(missingState.getResult()).isEqualTo(DsUpgradeResult.REJECTED);
-        assertThat(missingReceipt.getResult()).isEqualTo(DsUpgradeResult.INDETERMINATE);
+        assertThat(missingState.getResult()).isEqualTo(ServiceUpgradeResult.REJECTED);
+        assertThat(missingReceipt.getResult()).isEqualTo(ServiceUpgradeResult.INDETERMINATE);
         assertThat(databaseCalls).hasValue(0);
     }
 
@@ -481,11 +481,11 @@ class DsSchemaMigrationTest {
             return operation.execute(schemaConnection(List.of(), List.of()), "b".repeat(64));
         }, new DsSchemaMigration.ReceiptStore(receiptRoot));
 
-        DsUpgradeReply reply = migration.execute(
+        ServiceUpgradeReply reply = migration.execute(
                 quiescenceRequest(sourceDir.getFileName().toString(), "not-dispatched", false),
                 LoggerFactory.getLogger(getClass()));
 
-        assertThat(reply.getResult()).isEqualTo(DsUpgradeResult.MIGRATION_QUIESCENT);
+        assertThat(reply.getResult()).isEqualTo(ServiceUpgradeResult.MIGRATION_QUIESCENT);
         assertThat(reply.getSchemaVersion()).isEmpty();
         assertThat(databaseCalls).hasValue(1);
     }
@@ -509,26 +509,26 @@ class DsSchemaMigrationTest {
                     throw new IOException("simulated Worker interruption after recording the writer");
                 },
                 receiptStore);
-        DsUpgradeRequest mutation = migrationRequest("3.4.1", "3.4.1").toBuilder()
+        ServiceUpgradeRequest mutation = migrationRequest("3.4.1", "3.4.1").toBuilder()
                 .setUpgradeId(upgradeId)
                 .setCurrentInstallDir(sourceDir.getFileName().toString())
                 .clearBlockedSourceRanges()
                 .build();
 
         try {
-            DsUpgradeReply failedMigration = migration.execute(mutation, LoggerFactory.getLogger(getClass()));
+            ServiceUpgradeReply failedMigration = migration.execute(mutation, LoggerFactory.getLogger(getClass()));
             DsSchemaMigration rebuilt = readOnlyMigration(
                     (settings, expected, operation) -> operation.execute(
                             schemaConnectionUnchecked(coreTables(), "3.4.1"), "b".repeat(64)),
                     receiptStore);
-            DsUpgradeReply quiescence = rebuilt.execute(
+            ServiceUpgradeReply quiescence = rebuilt.execute(
                     quiescenceRequest(sourceDir.getFileName().toString(), upgradeId, true),
                     LoggerFactory.getLogger(getClass()));
 
-            assertThat(failedMigration.getResult()).isEqualTo(DsUpgradeResult.INDETERMINATE);
+            assertThat(failedMigration.getResult()).isEqualTo(ServiceUpgradeResult.INDETERMINATE);
             assertThat(runningProcess.get()).isNotNull();
             assertThat(runningProcess.get().isAlive()).isTrue();
-            assertThat(quiescence.getResult()).isEqualTo(DsUpgradeResult.INDETERMINATE);
+            assertThat(quiescence.getResult()).isEqualTo(ServiceUpgradeResult.INDETERMINATE);
         } finally {
             Process process = runningProcess.get();
             if (process != null && process.isAlive()) {
@@ -562,15 +562,15 @@ class DsSchemaMigrationTest {
                 },
                 new DsSchemaMigration.ReceiptStore(receiptRoot));
 
-        DsUpgradeReply unsupportedSource = migration.execute(migrationRequest("3.3.9", "3.3.9"),
+        ServiceUpgradeReply unsupportedSource = migration.execute(migrationRequest("3.3.9", "3.3.9"),
                 LoggerFactory.getLogger(getClass()));
-        DsUpgradeReply unsupportedTarget = migration.execute(migrationRequest("3.4.1", "3.4.1").toBuilder()
+        ServiceUpgradeReply unsupportedTarget = migration.execute(migrationRequest("3.4.1", "3.4.1").toBuilder()
                 .setTargetVersion("3.4.2")
                 .build(), LoggerFactory.getLogger(getClass()));
 
-        assertThat(unsupportedSource.getResult()).isEqualTo(DsUpgradeResult.REJECTED);
+        assertThat(unsupportedSource.getResult()).isEqualTo(ServiceUpgradeResult.REJECTED);
         assertThat(unsupportedSource.getDetail()).contains("source schema version", "3.3.9", "no supported structure validator");
-        assertThat(unsupportedTarget.getResult()).isEqualTo(DsUpgradeResult.REJECTED);
+        assertThat(unsupportedTarget.getResult()).isEqualTo(ServiceUpgradeResult.REJECTED);
         assertThat(unsupportedTarget.getDetail()).contains("target schema version", "3.4.2", "no supported structure validator");
         assertThat(environmentCalls).hasValue(0);
         assertThat(packageCalls).hasValue(0);
@@ -593,12 +593,12 @@ class DsSchemaMigrationTest {
                 },
                 new DsSchemaMigration.ReceiptStore(receiptRoot));
 
-        DsUpgradeReply reply = migration.execute(migrationRequest("3.4.1", "3.4.1").toBuilder()
+        ServiceUpgradeReply reply = migration.execute(migrationRequest("3.4.1", "3.4.1").toBuilder()
                 .setCurrentInstallDir(sourceDir.getFileName().toString())
                 .clearBlockedSourceRanges()
                 .build(), LoggerFactory.getLogger(getClass()));
 
-        assertThat(reply.getResult()).isEqualTo(DsUpgradeResult.REJECTED);
+        assertThat(reply.getResult()).isEqualTo(ServiceUpgradeResult.REJECTED);
         assertThat(reply.getDetail()).contains("partial or contains 3.4.3 migration markers");
         assertThat(scriptRuns).hasValue(0);
         assertThat(receiptRoot.resolve(".ds-schema-upgrades")).doesNotExist();
@@ -627,10 +627,10 @@ class DsSchemaMigrationTest {
                 },
                 new DsSchemaMigration.ReceiptStore(receiptRoot));
 
-        DsUpgradeReply reply = migration.execute(migrationRequest("3.1.9", "3.4.1"),
+        ServiceUpgradeReply reply = migration.execute(migrationRequest("3.1.9", "3.4.1"),
                 LoggerFactory.getLogger(getClass()));
 
-        assertThat(reply.getResult()).isEqualTo(DsUpgradeResult.REJECTED);
+        assertThat(reply.getResult()).isEqualTo(ServiceUpgradeResult.REJECTED);
         assertThat(reply.getDetail()).contains("blocked");
         assertThat(environmentCalls).hasValue(0);
         assertThat(packageCalls).hasValue(0);
@@ -679,19 +679,19 @@ class DsSchemaMigrationTest {
                     return new DsSchemaMigration.ScriptOutcome(true, true, 0);
                 },
                 receiptStore);
-        DsUpgradeRequest request = migrationRequest(sourceVersion, sourceVersion).toBuilder()
+        ServiceUpgradeRequest request = migrationRequest(sourceVersion, sourceVersion).toBuilder()
                 .setCurrentInstallDir(sourceDir.getFileName().toString())
                 .clearBlockedSourceRanges()
                 .build();
 
-        DsUpgradeReply first = migration.execute(request, LoggerFactory.getLogger(getClass()));
-        DsUpgradeReply repeated = migration.execute(request, LoggerFactory.getLogger(getClass()));
+        ServiceUpgradeReply first = migration.execute(request, LoggerFactory.getLogger(getClass()));
+        ServiceUpgradeReply repeated = migration.execute(request, LoggerFactory.getLogger(getClass()));
 
-        assertThat(first.getResult()).isEqualTo(DsUpgradeResult.SCHEMA_MIGRATED);
+        assertThat(first.getResult()).isEqualTo(ServiceUpgradeResult.SCHEMA_MIGRATED);
         assertThat(first.getSchemaVersion()).isEqualTo("3.4.3");
         assertThat(first.getSchemaFingerprint()).isEqualTo("b".repeat(64));
         assertThat(first.getTargetPackageSha256()).isEqualTo("a".repeat(64));
-        assertThat(repeated.getResult()).isEqualTo(DsUpgradeResult.SCHEMA_MIGRATED);
+        assertThat(repeated.getResult()).isEqualTo(ServiceUpgradeResult.SCHEMA_MIGRATED);
         assertThat(scriptRuns).hasValue(1);
         assertThat(packageStages).hasValue(2);
         assertThat(lockHeld).isFalse();
@@ -709,7 +709,7 @@ class DsSchemaMigrationTest {
         AtomicInteger packageStages = new AtomicInteger();
         AtomicInteger scriptRuns = new AtomicInteger();
         Connection connection = mutableSchemaConnection(version, targetShape);
-        DsUpgradeRequest request = migrationRequest("3.4.1", "3.4.1").toBuilder()
+        ServiceUpgradeRequest request = migrationRequest("3.4.1", "3.4.1").toBuilder()
                 .setCurrentInstallDir(sourceDir.getFileName().toString())
                 .clearBlockedSourceRanges()
                 .build();
@@ -728,12 +728,12 @@ class DsSchemaMigrationTest {
                 },
                 new DsSchemaMigration.ReceiptStore(receiptRoot));
 
-        DsUpgradeReply first = migration.execute(request, LoggerFactory.getLogger(getClass()));
-        DsUpgradeReply repeated = migration.execute(request, LoggerFactory.getLogger(getClass()));
+        ServiceUpgradeReply first = migration.execute(request, LoggerFactory.getLogger(getClass()));
+        ServiceUpgradeReply repeated = migration.execute(request, LoggerFactory.getLogger(getClass()));
 
-        assertThat(first.getResult()).isEqualTo(DsUpgradeResult.INDETERMINATE);
+        assertThat(first.getResult()).isEqualTo(ServiceUpgradeResult.INDETERMINATE);
         assertThat(first.getDetail()).contains("target schema was not verified", "expected column and index structure");
-        assertThat(repeated.getResult()).isEqualTo(DsUpgradeResult.INDETERMINATE);
+        assertThat(repeated.getResult()).isEqualTo(ServiceUpgradeResult.INDETERMINATE);
         assertThat(packageStages).hasValue(1);
         assertThat(scriptRuns).hasValue(1);
     }
@@ -743,7 +743,7 @@ class DsSchemaMigrationTest {
     void failedMigrationAllowsRevocationOnlyAfterConfirmedProcessExit(boolean exited, @TempDir Path receiptRoot) throws Exception {
         Path sourceDir = installedProgram("3.4.1");
         Connection connection = mutableSchemaConnection(new AtomicReference<>("3.4.1"), new AtomicBoolean());
-        DsUpgradeRequest request = migrationRequest("3.4.1", "3.4.1").toBuilder()
+        ServiceUpgradeRequest request = migrationRequest("3.4.1", "3.4.1").toBuilder()
                 .setCurrentInstallDir(sourceDir.getFileName().toString())
                 .setCommandId("migration-command")
                 .build();
@@ -768,12 +768,12 @@ class DsSchemaMigrationTest {
                     new DsSchemaMigration.ReceiptStore(receiptRoot));
 
             AtomicBoolean exitRecorded = new AtomicBoolean();
-            DsUpgradeReply result = journal.execute(identity,
+            ServiceUpgradeReply result = journal.execute(identity,
                     () -> migration.execute(request, LoggerFactory.getLogger(getClass()), () -> false,
                             () -> exitRecorded.set(true)),
                     reply -> exitRecorded.get());
 
-            assertThat(result.getResult()).isEqualTo(DsUpgradeResult.INDETERMINATE);
+            assertThat(result.getResult()).isEqualTo(ServiceUpgradeResult.INDETERMINATE);
             assertThat(journal.revokeAndVerify(identity)).isEqualTo(exited);
             assertThatThrownBy(() -> journal.execute(identity, () -> "replayed", ignored -> true))
                     .hasMessageContaining("revoked");
@@ -788,8 +788,8 @@ class DsSchemaMigrationTest {
     void initializeSchemaNonZeroExitRecordsFailedMigrationExit(@TempDir Path receiptRoot) throws Exception {
         Path targetDir = installedProgram("3.4.3");
         Connection connection = schemaConnection(List.of(), List.of());
-        DsUpgradeRequest request = DsUpgradeRequest.newBuilder()
-                .setOperation(DsUpgradeOperation.INITIALIZE_SCHEMA)
+        ServiceUpgradeRequest request = ServiceUpgradeRequest.newBuilder()
+                .setOperation(ServiceUpgradeOperation.INITIALIZE_SCHEMA)
                 .setUpgradeId("initialize-343")
                 .setClusterId(1)
                 .setServiceInstanceId(2)
@@ -815,11 +815,11 @@ class DsSchemaMigrationTest {
                 new DsSchemaMigration.ReceiptStore(receiptRoot));
 
         AtomicBoolean exitRecorded = new AtomicBoolean();
-        DsUpgradeReply result = journal.execute(identity,
+        ServiceUpgradeReply result = journal.execute(identity,
                 () -> migration.execute(request, LoggerFactory.getLogger(getClass()), () -> false, () -> exitRecorded.set(true)),
                 reply -> exitRecorded.get());
 
-        assertThat(result.getResult()).isEqualTo(DsUpgradeResult.INDETERMINATE);
+        assertThat(result.getResult()).isEqualTo(ServiceUpgradeResult.INDETERMINATE);
         assertThat(exitRecorded).isTrue();
         assertThat(journal.revokeAndVerify(identity)).isTrue();
         assertThatThrownBy(() -> journal.execute(identity, () -> "replayed", ignored -> true))
@@ -831,7 +831,7 @@ class DsSchemaMigrationTest {
         Path sourceDir = installedProgram("3.4.1");
         AtomicReference<String> version = new AtomicReference<>("3.4.1");
         Connection connection = mutableSchemaConnection(version, new AtomicBoolean());
-        DsUpgradeRequest request = migrationRequest("3.4.1", "3.4.1").toBuilder()
+        ServiceUpgradeRequest request = migrationRequest("3.4.1", "3.4.1").toBuilder()
                 .setCurrentInstallDir(sourceDir.getFileName().toString())
                 .clearBlockedSourceRanges()
                 .build();
@@ -847,10 +847,10 @@ class DsSchemaMigrationTest {
                 new DsSchemaMigration.ReceiptStore(receiptRoot));
         AtomicBoolean exitRecorded = new AtomicBoolean();
 
-        DsUpgradeReply reply = migration.execute(request, LoggerFactory.getLogger(getClass()), () -> false,
+        ServiceUpgradeReply reply = migration.execute(request, LoggerFactory.getLogger(getClass()), () -> false,
                 () -> exitRecorded.set(true));
 
-        assertThat(reply.getResult()).isEqualTo(DsUpgradeResult.INDETERMINATE);
+        assertThat(reply.getResult()).isEqualTo(ServiceUpgradeResult.INDETERMINATE);
         assertThat(reply.getDetail()).contains("target schema was not verified");
         assertThat(exitRecorded).isTrue();
     }
@@ -858,12 +858,12 @@ class DsSchemaMigrationTest {
     @Test
     void lostSchemaLockAfterExitRecordsFailedMigrationExit(@TempDir Path receiptRoot) throws Exception {
         AtomicBoolean exitRecorded = new AtomicBoolean();
-        DsUpgradeReply reply = runInitialize(receiptRoot, lockLostOnSecondCheck(), (target, configDir, settings, cancelled, observer) -> {
+        ServiceUpgradeReply reply = runInitialize(receiptRoot, lockLostOnSecondCheck(), (target, configDir, settings, cancelled, observer) -> {
             observer.started(new DsSchemaMigration.ProcessIdentity(98766L, 1000L));
             return new DsSchemaMigration.ScriptOutcome(true, true, 0);
         }, exitRecorded, null);
 
-        assertThat(reply.getResult()).isEqualTo(DsUpgradeResult.INDETERMINATE);
+        assertThat(reply.getResult()).isEqualTo(ServiceUpgradeResult.INDETERMINATE);
         assertThat(reply.getDetail()).contains("schema lock ownership could not be confirmed");
         assertThat(exitRecorded).isTrue();
     }
@@ -871,13 +871,13 @@ class DsSchemaMigrationTest {
     @Test
     void awaitConfirmedProcessExitClearsActiveEvenWhenTheRunnerStillReportsRunning(@TempDir Path receiptRoot) throws Exception {
         AtomicBoolean exitRecorded = new AtomicBoolean();
-        DsUpgradeReply reply = runInitialize(receiptRoot, schemaConnection(List.of(), List.of()),
+        ServiceUpgradeReply reply = runInitialize(receiptRoot, schemaConnection(List.of(), List.of()),
                 (target, configDir, settings, cancelled, observer) -> {
                     observer.started(new DsSchemaMigration.ProcessIdentity(98766L, 1000L));
                     return new DsSchemaMigration.ScriptOutcome(true, false, -1);
                 }, exitRecorded, null);
 
-        assertThat(reply.getResult()).isEqualTo(DsUpgradeResult.INDETERMINATE);
+        assertThat(reply.getResult()).isEqualTo(ServiceUpgradeResult.INDETERMINATE);
         assertThat(reply.getDetail()).contains("schema script process did not exit");
         assertThat(exitRecorded).isTrue();
     }
@@ -896,7 +896,7 @@ class DsSchemaMigrationTest {
             }
         };
         Connection connection = schemaConnection(List.of(), List.of());
-        DsUpgradeReply reply = runInitialize(receiptRoot, connection, (target, configDir, settings, cancelled, observer) -> {
+        ServiceUpgradeReply reply = runInitialize(receiptRoot, connection, (target, configDir, settings, cancelled, observer) -> {
             scriptRan.set(true);
             observer.started(new DsSchemaMigration.ProcessIdentity(999_999_999L, 1000L));
             return new DsSchemaMigration.ScriptOutcome(true, false, -1);
@@ -904,28 +904,28 @@ class DsSchemaMigrationTest {
 
         assertThat(scriptRan).as("detail=%s", reply.getDetail()).isTrue();
         assertThat(exitRecorded).as("detail=%s", reply.getDetail()).isTrue();
-        assertThat(reply.getResult()).isEqualTo(DsUpgradeResult.INDETERMINATE);
+        assertThat(reply.getResult()).isEqualTo(ServiceUpgradeResult.INDETERMINATE);
         assertThat(reply.getDetail()).contains("schema operation failed after the official script started");
     }
 
     @Test
     void verifiedExitedReceiptBecomesCompletedWhenTheSchemaStillMatches(@TempDir Path receiptRoot) throws Exception {
-        DsUpgradeReply reply = rerunVerifiedReceipt(receiptRoot, "verified-ok", true);
+        ServiceUpgradeReply reply = rerunVerifiedReceipt(receiptRoot, "verified-ok", true);
 
-        assertThat(reply.getResult()).isEqualTo(DsUpgradeResult.SCHEMA_MIGRATED);
+        assertThat(reply.getResult()).isEqualTo(ServiceUpgradeResult.SCHEMA_MIGRATED);
         assertThat(reply.getSchemaVersion()).isEqualTo("3.4.3");
         assertThat(new DsSchemaReceiptStore(receiptRoot).read("verified-ok").state()).isEqualTo("COMPLETED");
     }
 
     @Test
     void verifiedExitedReceiptStaysVerifiedWhenRecheckRejectsTheSchema(@TempDir Path receiptRoot) throws Exception {
-        DsUpgradeReply reply = rerunVerifiedReceipt(receiptRoot, "verified-bad", false);
+        ServiceUpgradeReply reply = rerunVerifiedReceipt(receiptRoot, "verified-bad", false);
 
-        assertThat(reply.getResult()).isEqualTo(DsUpgradeResult.REJECTED);
+        assertThat(reply.getResult()).isEqualTo(ServiceUpgradeResult.REJECTED);
         assertThat(new DsSchemaReceiptStore(receiptRoot).read("verified-bad").state()).isEqualTo("VERIFIED");
     }
 
-    private DsUpgradeReply rerunVerifiedReceipt(Path receiptRoot, String upgradeId, boolean targetMatches) throws Exception {
+    private ServiceUpgradeReply rerunVerifiedReceipt(Path receiptRoot, String upgradeId, boolean targetMatches) throws Exception {
         Path sourceDir = installedProgram("3.4.1");
         String fingerprint = "b".repeat(64);
         DsSchemaReceiptStore store = new DsSchemaReceiptStore(receiptRoot);
@@ -934,7 +934,7 @@ class DsSchemaMigrationTest {
                 Set.of(), "3.4.3"));
         AtomicInteger scripts = new AtomicInteger();
         Connection connection = mutableSchemaConnection(new AtomicReference<>("3.4.3"), new AtomicBoolean(targetMatches));
-        DsUpgradeRequest request = migrationRequest("3.4.1", "3.4.1").toBuilder()
+        ServiceUpgradeRequest request = migrationRequest("3.4.1", "3.4.1").toBuilder()
                 .setUpgradeId(upgradeId)
                 .setCurrentInstallDir(sourceDir.getFileName().toString())
                 .clearBlockedSourceRanges()
@@ -948,7 +948,7 @@ class DsSchemaMigrationTest {
                     throw new AssertionError("a verified receipt must not run the schema script");
                 },
                 store);
-        DsUpgradeReply reply = migration.execute(request, LoggerFactory.getLogger(getClass()), () -> false, () -> {
+        ServiceUpgradeReply reply = migration.execute(request, LoggerFactory.getLogger(getClass()), () -> false, () -> {
             throw new AssertionError("rechecking a verified receipt is not a failed exit");
         });
         assertThat(scripts).hasValue(0);
@@ -961,7 +961,7 @@ class DsSchemaMigrationTest {
         AtomicBoolean targetShape = new AtomicBoolean();
         Connection connection = mutableSchemaConnection(version, targetShape);
         AtomicBoolean exitRecorded = new AtomicBoolean();
-        DsUpgradeReply reply = runSuccessfulMigration(receiptRoot, exitRecorded, version, targetShape,
+        ServiceUpgradeReply reply = runSuccessfulMigration(receiptRoot, exitRecorded, version, targetShape,
                 new DsSchemaReceiptStore(receiptRoot) {
                     private boolean verified;
 
@@ -982,7 +982,7 @@ class DsSchemaMigrationTest {
                     }
                 }, (settings, expected, operation) -> operation.execute(connection, "b".repeat(64)));
 
-        assertThat(reply.getResult()).isEqualTo(DsUpgradeResult.INDETERMINATE);
+        assertThat(reply.getResult()).isEqualTo(ServiceUpgradeResult.INDETERMINATE);
         assertThat(reply.getDetail()).contains("durable Worker receipt is missing");
         assertThat(exitRecorded).isTrue();
     }
@@ -993,7 +993,7 @@ class DsSchemaMigrationTest {
         AtomicBoolean targetShape = new AtomicBoolean();
         Connection connection = mutableSchemaConnection(version, targetShape);
         AtomicBoolean exitRecorded = new AtomicBoolean();
-        DsUpgradeReply reply = runSuccessfulMigration(receiptRoot, exitRecorded, version, targetShape,
+        ServiceUpgradeReply reply = runSuccessfulMigration(receiptRoot, exitRecorded, version, targetShape,
                 new DsSchemaReceiptStore(receiptRoot) {
                     @Override
                     synchronized void write(Receipt receipt) throws IOException {
@@ -1004,7 +1004,7 @@ class DsSchemaMigrationTest {
                     }
                 }, (settings, expected, operation) -> operation.execute(connection, "b".repeat(64)));
 
-        assertThat(reply.getResult()).isEqualTo(DsUpgradeResult.INDETERMINATE);
+        assertThat(reply.getResult()).isEqualTo(ServiceUpgradeResult.INDETERMINATE);
         assertThat(exitRecorded).isTrue();
     }
 
@@ -1014,13 +1014,13 @@ class DsSchemaMigrationTest {
         AtomicBoolean targetShape = new AtomicBoolean();
         Connection connection = mutableSchemaConnection(version, targetShape);
         AtomicBoolean exitRecorded = new AtomicBoolean();
-        DsUpgradeReply reply = runSuccessfulMigration(receiptRoot, exitRecorded, version, targetShape,
+        ServiceUpgradeReply reply = runSuccessfulMigration(receiptRoot, exitRecorded, version, targetShape,
                 new DsSchemaMigration.ReceiptStore(receiptRoot), (settings, expected, operation) -> {
                     operation.execute(connection, "b".repeat(64));
                     throw new DsMySqlLockSession.LockReleaseException("b".repeat(64), new SQLException("release failed"));
                 });
 
-        assertThat(reply.getResult()).isEqualTo(DsUpgradeResult.INDETERMINATE);
+        assertThat(reply.getResult()).isEqualTo(ServiceUpgradeResult.INDETERMINATE);
         assertThat(reply.getDetail()).contains("schema lock release is uncertain");
         assertThat(exitRecorded).isTrue();
     }
@@ -1043,13 +1043,13 @@ class DsSchemaMigrationTest {
         });
         AtomicBoolean exitRecorded = new AtomicBoolean();
 
-        DsUpgradeReply reply = runInitialize(receiptRoot, connection, (target, configDir, settings, cancelled, observer) -> {
+        ServiceUpgradeReply reply = runInitialize(receiptRoot, connection, (target, configDir, settings, cancelled, observer) -> {
             observer.started(new DsSchemaMigration.ProcessIdentity(98766L, 1000L));
             scriptDone.set(true);
             return new DsSchemaMigration.ScriptOutcome(true, true, 0);
         }, exitRecorded, null);
 
-        assertThat(reply.getResult()).isEqualTo(DsUpgradeResult.INDETERMINATE);
+        assertThat(reply.getResult()).isEqualTo(ServiceUpgradeResult.INDETERMINATE);
         assertThat(reply.getDetail()).contains("database verification failed");
         assertThat(exitRecorded).isTrue();
     }
@@ -1057,7 +1057,7 @@ class DsSchemaMigrationTest {
     @Test
     void incompleteProcessReceiptAfterExitRecordsFailedMigrationExit(@TempDir Path receiptRoot) throws Exception {
         AtomicBoolean exitRecorded = new AtomicBoolean();
-        DsUpgradeReply reply = runInitialize(receiptRoot, schemaConnection(List.of(), List.of()),
+        ServiceUpgradeReply reply = runInitialize(receiptRoot, schemaConnection(List.of(), List.of()),
                 (target, configDir, settings, cancelled, observer) -> {
                     observer.started(new DsSchemaMigration.ProcessIdentity(98766L, 1000L));
                     try {
@@ -1068,7 +1068,7 @@ class DsSchemaMigrationTest {
                     return new DsSchemaMigration.ScriptOutcome(true, true, 0);
                 }, exitRecorded, new ThirdWriteFails(receiptRoot));
 
-        assertThat(reply.getResult()).isEqualTo(DsUpgradeResult.INDETERMINATE);
+        assertThat(reply.getResult()).isEqualTo(ServiceUpgradeResult.INDETERMINATE);
         assertThat(reply.getDetail()).contains("process tree receipt was incomplete");
         assertThat(exitRecorded).isTrue();
     }
@@ -1243,12 +1243,12 @@ class DsSchemaMigrationTest {
                 },
                 new DsSchemaMigration.ReceiptStore(receiptRoot));
 
-        DsUpgradeReply reply = migration.execute(migrationRequest("3.4.1", "3.4.1").toBuilder()
+        ServiceUpgradeReply reply = migration.execute(migrationRequest("3.4.1", "3.4.1").toBuilder()
                 .setCurrentInstallDir(sourceDir.getFileName().toString())
                 .clearBlockedSourceRanges()
                 .build(), LoggerFactory.getLogger(getClass()));
 
-        assertThat(reply.getResult()).isEqualTo(DsUpgradeResult.INDETERMINATE);
+        assertThat(reply.getResult()).isEqualTo(ServiceUpgradeResult.INDETERMINATE);
         assertThat(reply.getDetail()).contains("without a successful Worker receipt");
         assertThat(scriptRuns).hasValue(0);
     }
@@ -1274,18 +1274,18 @@ class DsSchemaMigrationTest {
                     return new DsSchemaMigration.ScriptOutcome(true, true, 0);
                 },
                 new DsSchemaMigration.ReceiptStore(receiptRoot));
-        DsUpgradeRequest validRequest = migrationRequest("3.4.1", "3.4.1").toBuilder()
+        ServiceUpgradeRequest validRequest = migrationRequest("3.4.1", "3.4.1").toBuilder()
                 .setCurrentInstallDir(sourceDir.getFileName().toString())
                 .clearBlockedSourceRanges()
                 .build();
 
-        DsUpgradeReply invalidSha = migration.execute(validRequest.toBuilder()
+        ServiceUpgradeReply invalidSha = migration.execute(validRequest.toBuilder()
                 .setTargetPackageSha256("not-a-sha")
                 .build(), LoggerFactory.getLogger(getClass()));
-        DsUpgradeReply mismatch = migration.execute(validRequest, LoggerFactory.getLogger(getClass()));
+        ServiceUpgradeReply mismatch = migration.execute(validRequest, LoggerFactory.getLogger(getClass()));
 
-        assertThat(invalidSha.getResult()).isEqualTo(DsUpgradeResult.REJECTED);
-        assertThat(mismatch.getResult()).isEqualTo(DsUpgradeResult.REJECTED);
+        assertThat(invalidSha.getResult()).isEqualTo(ServiceUpgradeResult.REJECTED);
+        assertThat(mismatch.getResult()).isEqualTo(ServiceUpgradeResult.REJECTED);
         assertThat(packageStages).hasValue(1);
         assertThat(databaseCalls).hasValue(0);
         assertThat(scriptRuns).hasValue(0);
@@ -1357,7 +1357,7 @@ class DsSchemaMigrationTest {
                 },
                 new DsSchemaMigration.ReceiptStore(receiptRoot));
 
-        CompletableFuture<DsUpgradeReply> result = CompletableFuture.supplyAsync(() -> migration.execute(
+        CompletableFuture<ServiceUpgradeReply> result = CompletableFuture.supplyAsync(() -> migration.execute(
                 migrationRequest("3.4.1", "3.4.1").toBuilder()
                         .setCurrentInstallDir(sourceDir.getFileName().toString())
                         .clearBlockedSourceRanges()
@@ -1371,12 +1371,12 @@ class DsSchemaMigrationTest {
         assertThat(writer.get()).isNotNull();
         assertThat(lockHeld).isTrue();
         assertThat(writer.get().isAlive()).isTrue();
-        DsUpgradeReply reply = result.get(4, TimeUnit.SECONDS);
+        ServiceUpgradeReply reply = result.get(4, TimeUnit.SECONDS);
         writer.get().waitFor();
         assertThat(scriptRuns).hasValue(1);
         assertThat(lockHeld).isFalse();
         assertThat(writer.get().isAlive()).isFalse();
-        assertThat(reply.getResult()).isEqualTo(DsUpgradeResult.INDETERMINATE);
+        assertThat(reply.getResult()).isEqualTo(ServiceUpgradeResult.INDETERMINATE);
         assertThat(reply.getDetail()).contains("process did not exit");
     }
 
@@ -1511,9 +1511,9 @@ class DsSchemaMigrationTest {
                 "ds_user", "secret", System.getProperty("java.home"));
     }
 
-    private static DsUpgradeRequest inspectRequest(String currentDir, String sourceProgramVersion) {
-        return DsUpgradeRequest.newBuilder()
-                .setOperation(DsUpgradeOperation.INSPECT_SCHEMA)
+    private static ServiceUpgradeRequest inspectRequest(String currentDir, String sourceProgramVersion) {
+        return ServiceUpgradeRequest.newBuilder()
+                .setOperation(ServiceUpgradeOperation.INSPECT_SCHEMA)
                 .setUpgradeId("inspect-343")
                 .setClusterId(1)
                 .setServiceInstanceId(2)
@@ -1522,9 +1522,9 @@ class DsSchemaMigrationTest {
                 .build();
     }
 
-    private static DsUpgradeRequest quiescenceRequest(String currentDir, String upgradeId, Boolean dispatched) {
-        DsUpgradeRequest.Builder builder = DsUpgradeRequest.newBuilder()
-                .setOperation(DsUpgradeOperation.VERIFY_MIGRATION_QUIESCENCE)
+    private static ServiceUpgradeRequest quiescenceRequest(String currentDir, String upgradeId, Boolean dispatched) {
+        ServiceUpgradeRequest.Builder builder = ServiceUpgradeRequest.newBuilder()
+                .setOperation(ServiceUpgradeOperation.VERIFY_MIGRATION_QUIESCENCE)
                 .setUpgradeId(upgradeId)
                 .setClusterId(1)
                 .setServiceInstanceId(2)
@@ -1538,9 +1538,9 @@ class DsSchemaMigrationTest {
         return builder.build();
     }
 
-    private static DsUpgradeRequest migrationRequest(String sourceSchemaVersion, String sourceProgramVersion) {
-        DsUpgradeRequest.Builder builder = DsUpgradeRequest.newBuilder()
-                .setOperation(DsUpgradeOperation.MIGRATE_SCHEMA)
+    private static ServiceUpgradeRequest migrationRequest(String sourceSchemaVersion, String sourceProgramVersion) {
+        ServiceUpgradeRequest.Builder builder = ServiceUpgradeRequest.newBuilder()
+                .setOperation(ServiceUpgradeOperation.MIGRATE_SCHEMA)
                 .setUpgradeId("migrate-343")
                 .setClusterId(1)
                 .setServiceInstanceId(2)
@@ -1553,7 +1553,7 @@ class DsSchemaMigrationTest {
                 .setTargetPackageSha256("a".repeat(64))
                 .setExpectedSchemaFingerprint("b".repeat(64))
                 .setMinimumSourceVersion("3.0.0")
-                .addBlockedSourceRanges(DsSourceVersionRange.newBuilder()
+                .addBlockedSourceRanges(ServiceSourceVersionRange.newBuilder()
                         .setMinimumInclusive("3.0.0")
                         .setMaximumExclusive("3.2.0")
                         .setReason("resource center rebuild")
@@ -1571,12 +1571,12 @@ class DsSchemaMigrationTest {
         private static final long serialVersionUID = 1L;
     }
 
-    private DsUpgradeReply runSuccessfulMigration(Path receiptRoot, AtomicBoolean exitRecorded,
-                                                  AtomicReference<String> version, AtomicBoolean targetShape,
-                                                  DsSchemaReceiptStore receiptStore,
-                                                  DsSchemaMigration.DatabaseAccess databaseAccess) throws Exception {
+    private ServiceUpgradeReply runSuccessfulMigration(Path receiptRoot, AtomicBoolean exitRecorded,
+                                                       AtomicReference<String> version, AtomicBoolean targetShape,
+                                                       DsSchemaReceiptStore receiptStore,
+                                                       DsSchemaMigration.DatabaseAccess databaseAccess) throws Exception {
         Path sourceDir = installedProgram("3.4.1");
-        DsUpgradeRequest request = migrationRequest("3.4.1", "3.4.1").toBuilder()
+        ServiceUpgradeRequest request = migrationRequest("3.4.1", "3.4.1").toBuilder()
                 .setCurrentInstallDir(sourceDir.getFileName().toString())
                 .clearBlockedSourceRanges()
                 .build();
@@ -1602,11 +1602,11 @@ class DsSchemaMigrationTest {
         }
     }
 
-    private DsUpgradeReply runInitialize(Path receiptRoot, Connection connection, DsSchemaMigration.SchemaScriptRunner runner,
-                                         AtomicBoolean exitRecorded, DsSchemaReceiptStore receiptStore) throws Exception {
+    private ServiceUpgradeReply runInitialize(Path receiptRoot, Connection connection, DsSchemaMigration.SchemaScriptRunner runner,
+                                              AtomicBoolean exitRecorded, DsSchemaReceiptStore receiptStore) throws Exception {
         Path targetDir = installedProgram("3.4.3");
-        DsUpgradeRequest request = DsUpgradeRequest.newBuilder()
-                .setOperation(DsUpgradeOperation.INITIALIZE_SCHEMA)
+        ServiceUpgradeRequest request = ServiceUpgradeRequest.newBuilder()
+                .setOperation(ServiceUpgradeOperation.INITIALIZE_SCHEMA)
                 .setUpgradeId("initialize-343")
                 .setClusterId(1)
                 .setServiceInstanceId(2)

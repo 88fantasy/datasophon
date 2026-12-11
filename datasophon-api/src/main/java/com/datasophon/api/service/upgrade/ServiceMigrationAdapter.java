@@ -26,7 +26,7 @@ import com.datasophon.common.command.GenerateServiceConfigCommand;
 import com.datasophon.common.model.ServiceRoleInfo;
 import com.datasophon.common.model.ServiceUpgradePolicy;
 import com.datasophon.dao.entity.ServiceUpgradeAttemptEntity;
-import com.datasophon.grpc.api.DsUpgradeReply;
+import com.datasophon.grpc.api.ServiceUpgradeReply;
 
 import java.util.List;
 
@@ -36,31 +36,31 @@ public interface ServiceMigrationAdapter {
     boolean supports(String serviceName);
 
     /** Read-only source metadata / schema inspection during prepare admission. */
-    DsUpgradeReply inspectBeforeMutation(String hostname, String upgradeId, Integer clusterId,
-                                         Integer serviceInstanceId, String currentInstallDir,
-                                         String sourceProgramVersion, String expectedFingerprint,
-                                         ServiceUpgradePolicy policy);
+    ServiceUpgradeReply inspectBeforeMutation(String hostname, String upgradeId, Integer clusterId,
+                                              Integer serviceInstanceId, String currentInstallDir,
+                                              String sourceProgramVersion, String expectedFingerprint,
+                                              ServiceUpgradePolicy policy);
 
     /** Empty database admission check before initial installation. */
-    DsUpgradeReply inspectEmptyInstall(String hostname, GenerateServiceConfigCommand command);
+    ServiceUpgradeReply inspectEmptyInstall(String hostname, GenerateServiceConfigCommand command);
 
     /** Pre-mutation source recheck under execution lock before stopping old roles. */
     void verifySourceBeforeMutation(ServiceUpgradeAttemptEntity attempt, ServiceRoleInfo master,
                                     ServiceUpgradePolicy policy,
                                     OperationRecorder recorder);
 
-    /** Verifies schema and quiescence invariants before L06 acceptance or rollback backup restore. */
+    /** Verifies schema and quiescence invariants before manual acceptance or rollback backup restore. */
     void verifyPostMigration(ServiceUpgradeAttemptEntity attempt, List<ServiceRoleInfo> targetRoles,
                              ServiceUpgradePolicy policy, OperationRecorder recorder);
 
-    DsUpgradeReply verifyQuiescence(ServiceUpgradeAttemptEntity attempt, ServiceRoleInfo anchorRole,
-                                    ServiceUpgradePolicy policy);
+    ServiceUpgradeReply verifyQuiescence(ServiceUpgradeAttemptEntity attempt, ServiceRoleInfo anchorRole,
+                                         ServiceUpgradePolicy policy);
 
-    DsUpgradeReply verifyRollbackSource(ServiceUpgradeAttemptEntity attempt, ServiceRoleInfo anchorRole,
-                                        ServiceUpgradePolicy policy);
+    ServiceUpgradeReply verifyRollbackSource(ServiceUpgradeAttemptEntity attempt, ServiceRoleInfo anchorRole,
+                                             ServiceUpgradePolicy policy);
 
     @FunctionalInterface
     interface OperationRecorder {
-        void record(String upgradeId, String operation, String hostname, String roleName, String result, DsUpgradeReply reply);
+        void record(String upgradeId, String operation, String hostname, String roleName, String result, ServiceUpgradeReply reply);
     }
 }

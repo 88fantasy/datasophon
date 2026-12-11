@@ -25,9 +25,9 @@ package com.datasophon.api.service.upgrade;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.datasophon.api.dto.upgrade.ServiceUpgradePrepareRequest;
-import com.datasophon.grpc.api.DsNodeKind;
-import com.datasophon.grpc.api.DsUpgradeReply;
-import com.datasophon.grpc.api.DsUpgradeRequest;
+import com.datasophon.grpc.api.ServiceNodeKind;
+import com.datasophon.grpc.api.ServiceUpgradeReply;
+import com.datasophon.grpc.api.ServiceUpgradeRequest;
 
 import org.junit.jupiter.api.Test;
 
@@ -46,17 +46,17 @@ class DsRevisionContractTest {
 
     @Test
     void addedNodeAndOriginalStateSurviveWireRoundTripWithoutInventingOldDirectory() throws Exception {
-        DsUpgradeRequest added = DsUpgradeRequest.newBuilder().setUpgradeId("attempt")
-                .setNodeKind(DsNodeKind.ADDED).setTargetInstallDir("ds-new").build();
-        DsUpgradeRequest decoded = DsUpgradeRequest.parseFrom(added.toByteArray());
-        assertThat(decoded.getNodeKind()).isEqualTo(DsNodeKind.ADDED);
+        ServiceUpgradeRequest added = ServiceUpgradeRequest.newBuilder().setUpgradeId("attempt")
+                .setNodeKind(ServiceNodeKind.ADDED).setTargetInstallDir("ds-new").build();
+        ServiceUpgradeRequest decoded = ServiceUpgradeRequest.parseFrom(added.toByteArray());
+        assertThat(decoded.getNodeKind()).isEqualTo(ServiceNodeKind.ADDED);
         assertThat(decoded.getCurrentInstallDir()).isEmpty();
-        DsUpgradeRequest old = DsUpgradeRequest.parseFrom(DsUpgradeRequest.newBuilder()
+        ServiceUpgradeRequest old = ServiceUpgradeRequest.parseFrom(ServiceUpgradeRequest.newBuilder()
                 .setCurrentInstallDir("ds-old").build().toByteArray());
-        assertThat(old.getNodeKind()).isEqualTo(DsNodeKind.DS_NODE_KIND_UNSPECIFIED);
+        assertThat(old.getNodeKind()).isEqualTo(ServiceNodeKind.SERVICE_NODE_KIND_UNSPECIFIED);
         String state = "{\"sourceExisted\":false,\"stableLinkExisted\":false}";
-        DsUpgradeReply receipt = DsUpgradeReply.newBuilder().setNodeKind(DsNodeKind.ADDED)
+        ServiceUpgradeReply receipt = ServiceUpgradeReply.newBuilder().setNodeKind(ServiceNodeKind.ADDED)
                 .setNodeStateJson(state).build();
-        assertThat(DsUpgradeReply.parseFrom(receipt.toByteArray()).getNodeStateJson()).isEqualTo(state);
+        assertThat(ServiceUpgradeReply.parseFrom(receipt.toByteArray()).getNodeStateJson()).isEqualTo(state);
     }
 }

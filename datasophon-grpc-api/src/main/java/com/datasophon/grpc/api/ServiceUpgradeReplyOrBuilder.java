@@ -4,20 +4,20 @@
 // Protobuf Java Version: 3.25.5
 package com.datasophon.grpc.api;
 
-public interface DsUpgradeReplyOrBuilder extends
-    // @@protoc_insertion_point(interface_extends:com.datasophon.grpc.DsUpgradeReply)
+public interface ServiceUpgradeReplyOrBuilder extends
+    // @@protoc_insertion_point(interface_extends:com.datasophon.grpc.ServiceUpgradeReply)
     com.google.protobuf.MessageOrBuilder {
 
   /**
-   * <code>.com.datasophon.grpc.DsUpgradeResult result = 1;</code>
+   * <code>.com.datasophon.grpc.ServiceUpgradeResult result = 1;</code>
    * @return The enum numeric value on the wire for result.
    */
   int getResultValue();
   /**
-   * <code>.com.datasophon.grpc.DsUpgradeResult result = 1;</code>
+   * <code>.com.datasophon.grpc.ServiceUpgradeResult result = 1;</code>
    * @return The result.
    */
-  com.datasophon.grpc.api.DsUpgradeResult getResult();
+  com.datasophon.grpc.api.ServiceUpgradeResult getResult();
 
   /**
    * <code>string upgrade_id = 2;</code>
@@ -80,15 +80,15 @@ public interface DsUpgradeReplyOrBuilder extends
       getDetailBytes();
 
   /**
-   * <code>.com.datasophon.grpc.DsNodeKind node_kind = 7;</code>
+   * <code>.com.datasophon.grpc.ServiceNodeKind node_kind = 7;</code>
    * @return The enum numeric value on the wire for nodeKind.
    */
   int getNodeKindValue();
   /**
-   * <code>.com.datasophon.grpc.DsNodeKind node_kind = 7;</code>
+   * <code>.com.datasophon.grpc.ServiceNodeKind node_kind = 7;</code>
    * @return The nodeKind.
    */
-  com.datasophon.grpc.api.DsNodeKind getNodeKind();
+  com.datasophon.grpc.api.ServiceNodeKind getNodeKind();
 
   /**
    * <pre>
@@ -133,15 +133,15 @@ public interface DsUpgradeReplyOrBuilder extends
   boolean getTargetInstallReserved();
 
   /**
-   * <code>.com.datasophon.grpc.DsRecoveryStage recovery_stage = 11;</code>
+   * <code>.com.datasophon.grpc.ServiceRecoveryStage recovery_stage = 11;</code>
    * @return The enum numeric value on the wire for recoveryStage.
    */
   int getRecoveryStageValue();
   /**
-   * <code>.com.datasophon.grpc.DsRecoveryStage recovery_stage = 11;</code>
+   * <code>.com.datasophon.grpc.ServiceRecoveryStage recovery_stage = 11;</code>
    * @return The recoveryStage.
    */
-  com.datasophon.grpc.api.DsRecoveryStage getRecoveryStage();
+  com.datasophon.grpc.api.ServiceRecoveryStage getRecoveryStage();
 
   /**
    * <code>string original_command_id = 12;</code>

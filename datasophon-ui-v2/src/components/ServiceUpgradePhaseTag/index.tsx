@@ -12,7 +12,7 @@ export const isAcceptedUpgrade = (
   status: Pick<Props, 'phase' | 'operationKind'> | null | undefined,
 ) => status?.operationKind === 'UPGRADE' && status.phase === 'SUCCEEDED';
 
-export default function DsUpgradePhaseTag({
+export default function ServiceUpgradePhaseTag({
   phase,
   operationKind,
   compact,

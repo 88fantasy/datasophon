@@ -38,17 +38,17 @@ import com.datasophon.common.model.ConfigFileEntry;
 import com.datasophon.common.model.Generators;
 import com.datasophon.common.model.ServiceConfig;
 import com.datasophon.common.utils.ExecResult;
-import com.datasophon.grpc.api.DsNodeKind;
-import com.datasophon.grpc.api.DsUpgradeOperation;
-import com.datasophon.grpc.api.DsUpgradeReply;
-import com.datasophon.grpc.api.DsUpgradeRequest;
-import com.datasophon.grpc.api.DsUpgradeResult;
 import com.datasophon.grpc.api.ExecResultPb;
 import com.datasophon.grpc.api.ExecuteCmdRequest;
 import com.datasophon.grpc.api.FileOperateRequest;
 import com.datasophon.grpc.api.GetLogRequest;
 import com.datasophon.grpc.api.PingRequest;
+import com.datasophon.grpc.api.ServiceNodeKind;
 import com.datasophon.grpc.api.ServiceRoleRequest;
+import com.datasophon.grpc.api.ServiceUpgradeOperation;
+import com.datasophon.grpc.api.ServiceUpgradeReply;
+import com.datasophon.grpc.api.ServiceUpgradeRequest;
+import com.datasophon.grpc.api.ServiceUpgradeResult;
 import com.datasophon.grpc.api.UnixGroupRequest;
 import com.datasophon.grpc.api.UnixUserRequest;
 import com.datasophon.grpc.api.WorkerCommandServiceGrpc;
@@ -294,72 +294,72 @@ class WorkerCommandClientTest {
     void schemaOperationsUseIndependentConfiguredTimeouts() {
         org.springframework.test.util.ReflectionTestUtils.setField(client, "migrateSchemaTimeoutSeconds", 1234L);
         org.springframework.test.util.ReflectionTestUtils.setField(client, "initializeSchemaTimeoutSeconds", 2345L);
-        client.executeDsUpgrade(HOSTNAME, DsUpgradeRequest.newBuilder().setOperation(DsUpgradeOperation.MIGRATE_SCHEMA).build(), 60);
+        client.executeServiceUpgrade(HOSTNAME, ServiceUpgradeRequest.newBuilder().setOperation(ServiceUpgradeOperation.MIGRATE_SCHEMA).build(), 60);
         assertThat(fakeService.lastDeadlineSeconds).isBetween(1229L, 1234L);
-        client.executeDsUpgrade(HOSTNAME, DsUpgradeRequest.newBuilder().setOperation(DsUpgradeOperation.INITIALIZE_SCHEMA).build(), 60);
+        client.executeServiceUpgrade(HOSTNAME, ServiceUpgradeRequest.newBuilder().setOperation(ServiceUpgradeOperation.INITIALIZE_SCHEMA).build(), 60);
         assertThat(fakeService.lastDeadlineSeconds).isBetween(2340L, 2345L);
-        client.executeDsUpgrade(HOSTNAME, DsUpgradeRequest.newBuilder().setOperation(DsUpgradeOperation.PREPARE_NODE).build(), 17);
+        client.executeServiceUpgrade(HOSTNAME, ServiceUpgradeRequest.newBuilder().setOperation(ServiceUpgradeOperation.PREPARE_NODE).build(), 17);
         assertThat(fakeService.lastDeadlineSeconds).isBetween(12L, 17L);
     }
 
     @Test
-    @DisplayName("executeDsUpgrade 保留操作回执和固定的实例/尝试标识")
-    void executeDsUpgrade_sendsRequestAndReturnsReceipt() {
-        DsUpgradeRequest request = DsUpgradeRequest.newBuilder()
-                .setOperation(DsUpgradeOperation.INSPECT_SCHEMA)
+    @DisplayName("executeServiceUpgrade 保留操作回执和固定的实例/尝试标识")
+    void executeServiceUpgrade_sendsRequestAndReturnsReceipt() {
+        ServiceUpgradeRequest request = ServiceUpgradeRequest.newBuilder()
+                .setOperation(ServiceUpgradeOperation.INSPECT_SCHEMA)
                 .setUpgradeId("upgrade-123")
                 .setClusterId(7)
                 .setServiceInstanceId(12)
                 .setCurrentInstallDir("apache-dolphinscheduler-3.4.1-bin")
                 .build();
-        fakeService.dsUpgradeReply = DsUpgradeReply.newBuilder()
-                .setResult(DsUpgradeResult.SCHEMA_VERSION_READ)
+        fakeService.serviceUpgradeReply = ServiceUpgradeReply.newBuilder()
+                .setResult(ServiceUpgradeResult.SCHEMA_VERSION_READ)
                 .setUpgradeId("upgrade-123")
                 .setSchemaVersion("3.4.1")
                 .setSchemaFingerprint("mysql://host/database")
                 .build();
 
-        DsUpgradeReply reply = client.executeDsUpgrade(HOSTNAME, request, 10);
+        ServiceUpgradeReply reply = client.executeServiceUpgrade(HOSTNAME, request, 10);
 
-        assertThat(reply.getResult()).isEqualTo(DsUpgradeResult.SCHEMA_VERSION_READ);
+        assertThat(reply.getResult()).isEqualTo(ServiceUpgradeResult.SCHEMA_VERSION_READ);
         assertThat(reply.getSchemaVersion()).isEqualTo("3.4.1");
-        assertThat(fakeService.lastDsUpgradeRequest).isEqualTo(request);
+        assertThat(fakeService.lastServiceUpgradeRequest).isEqualTo(request);
     }
 
     @Test
     void quiescenceOperationPreservesExplicitFalseAndTheDedicatedResultOverRpc() {
-        DsUpgradeRequest request = DsUpgradeRequest.newBuilder()
-                .setOperation(DsUpgradeOperation.VERIFY_MIGRATION_QUIESCENCE)
+        ServiceUpgradeRequest request = ServiceUpgradeRequest.newBuilder()
+                .setOperation(ServiceUpgradeOperation.VERIFY_MIGRATION_QUIESCENCE)
                 .setUpgradeId("quiescence-17").setClusterId(7).setServiceInstanceId(17)
                 .setExpectedSchemaFingerprint("b".repeat(64)).setTargetPackageSha256("a".repeat(64))
                 .setSchemaMutationDispatched(false).build();
-        fakeService.dsUpgradeReply = DsUpgradeReply.newBuilder().setUpgradeId("quiescence-17")
-                .setResult(DsUpgradeResult.MIGRATION_QUIESCENT)
+        fakeService.serviceUpgradeReply = ServiceUpgradeReply.newBuilder().setUpgradeId("quiescence-17")
+                .setResult(ServiceUpgradeResult.MIGRATION_QUIESCENT)
                 .setSchemaFingerprint("b".repeat(64)).setTargetPackageSha256("a".repeat(64)).build();
 
-        DsUpgradeReply reply = client.executeDsUpgrade(HOSTNAME, request, 10);
+        ServiceUpgradeReply reply = client.executeServiceUpgrade(HOSTNAME, request, 10);
 
-        assertThat(fakeService.lastDsUpgradeRequest.hasSchemaMutationDispatched()).isTrue();
-        assertThat(fakeService.lastDsUpgradeRequest.getSchemaMutationDispatched()).isFalse();
-        assertThat(fakeService.lastDsUpgradeRequest.getOperation()).isEqualTo(DsUpgradeOperation.VERIFY_MIGRATION_QUIESCENCE);
-        assertThat(reply.getResult()).isEqualTo(DsUpgradeResult.MIGRATION_QUIESCENT);
+        assertThat(fakeService.lastServiceUpgradeRequest.hasSchemaMutationDispatched()).isTrue();
+        assertThat(fakeService.lastServiceUpgradeRequest.getSchemaMutationDispatched()).isFalse();
+        assertThat(fakeService.lastServiceUpgradeRequest.getOperation()).isEqualTo(ServiceUpgradeOperation.VERIFY_MIGRATION_QUIESCENCE);
+        assertThat(reply.getResult()).isEqualTo(ServiceUpgradeResult.MIGRATION_QUIESCENT);
         assertThat(reply.getSchemaFingerprint()).isEqualTo("b".repeat(64));
         assertThat(reply.getTargetPackageSha256()).isEqualTo("a".repeat(64));
     }
 
     @Test
     void addedNodeOriginalStateAndKindSurviveInProcessRpc() {
-        DsUpgradeRequest request = DsUpgradeRequest.newBuilder()
-                .setOperation(DsUpgradeOperation.PREPARE_NODE).setUpgradeId("added-attempt")
-                .setClusterId(7).setServiceInstanceId(12).setNodeKind(DsNodeKind.ADDED)
+        ServiceUpgradeRequest request = ServiceUpgradeRequest.newBuilder()
+                .setOperation(ServiceUpgradeOperation.PREPARE_NODE).setUpgradeId("added-attempt")
+                .setClusterId(7).setServiceInstanceId(12).setNodeKind(ServiceNodeKind.ADDED)
                 .setTargetInstallDir("apache-dolphinscheduler-3.4.3-bin").build();
         String state = "{\"nodeKind\":\"ADDED\",\"sourceExisted\":false,\"stableLinkExisted\":false}";
-        fakeService.dsUpgradeReply = DsUpgradeReply.newBuilder().setResult(DsUpgradeResult.NODE_PREPARED)
-                .setUpgradeId("added-attempt").setNodeKind(DsNodeKind.ADDED).setNodeStateJson(state).build();
-        DsUpgradeReply reply = client.executeDsUpgrade(HOSTNAME, request, 10);
-        assertThat(fakeService.lastDsUpgradeRequest.getNodeKind()).isEqualTo(DsNodeKind.ADDED);
-        assertThat(fakeService.lastDsUpgradeRequest.getCurrentInstallDir()).isEmpty();
-        assertThat(reply.getNodeKind()).isEqualTo(DsNodeKind.ADDED);
+        fakeService.serviceUpgradeReply = ServiceUpgradeReply.newBuilder().setResult(ServiceUpgradeResult.NODE_PREPARED)
+                .setUpgradeId("added-attempt").setNodeKind(ServiceNodeKind.ADDED).setNodeStateJson(state).build();
+        ServiceUpgradeReply reply = client.executeServiceUpgrade(HOSTNAME, request, 10);
+        assertThat(fakeService.lastServiceUpgradeRequest.getNodeKind()).isEqualTo(ServiceNodeKind.ADDED);
+        assertThat(fakeService.lastServiceUpgradeRequest.getCurrentInstallDir()).isEmpty();
+        assertThat(reply.getNodeKind()).isEqualTo(ServiceNodeKind.ADDED);
         assertThat(reply.getNodeStateJson()).isEqualTo(state);
     }
 
@@ -378,8 +378,8 @@ class WorkerCommandClientTest {
         config.setName("databaseUrl");
         config.setValue("jdbc:mysql://host/ds");
         cmd.setCofigFileMap(java.util.Map.of(generator, List.of(config)));
-        fakeService.dsUpgradeReply = DsUpgradeReply.newBuilder().setResult(DsUpgradeResult.SCHEMA_EMPTY).build();
-        assertThat(client.inspectDsInstall(HOSTNAME, cmd).getResult()).isEqualTo(DsUpgradeResult.SCHEMA_EMPTY);
+        fakeService.serviceUpgradeReply = ServiceUpgradeReply.newBuilder().setResult(ServiceUpgradeResult.SCHEMA_EMPTY).build();
+        assertThat(client.inspectServiceInstall(HOSTNAME, cmd).getResult()).isEqualTo(ServiceUpgradeResult.SCHEMA_EMPTY);
         ServiceRoleRequest request = fakeService.lastServiceRoleRequest;
         assertThat(request.getJsonPayload()).doesNotContain("cofigFileMap", "jdbc:mysql");
         assertThat(MAPPER.readValue(request.getJsonPayload(), GenerateServiceConfigCommand.class).getDsCommandIdentity()).isEqualTo(identity);
@@ -709,7 +709,7 @@ class WorkerCommandClientTest {
         ExecResultPb unixGroupResponse;
         ExecResultPb unixUserResponse;
         ExecResultPb fileOperateResponse;
-        DsUpgradeReply dsUpgradeReply;
+        ServiceUpgradeReply serviceUpgradeReply;
 
         ExecuteCmdRequest lastExecuteCmdRequest;
         GetLogRequest lastGetLogRequest;
@@ -717,7 +717,7 @@ class WorkerCommandClientTest {
         UnixGroupRequest lastUnixGroupRequest;
         UnixUserRequest lastUnixUserRequest;
         FileOperateRequest lastFileOperateRequest;
-        DsUpgradeRequest lastDsUpgradeRequest;
+        ServiceUpgradeRequest lastServiceUpgradeRequest;
         long lastDeadlineSeconds;
 
         @Override
@@ -784,17 +784,17 @@ class WorkerCommandClientTest {
         }
 
         @Override
-        public void inspectDsInstall(ServiceRoleRequest request, StreamObserver<DsUpgradeReply> observer) {
+        public void inspectServiceInstall(ServiceRoleRequest request, StreamObserver<ServiceUpgradeReply> observer) {
             lastServiceRoleRequest = request;
-            observer.onNext(dsUpgradeReply);
+            observer.onNext(serviceUpgradeReply);
             observer.onCompleted();
         }
 
         @Override
-        public void executeDsUpgrade(DsUpgradeRequest request, StreamObserver<DsUpgradeReply> obs) {
+        public void executeServiceUpgrade(ServiceUpgradeRequest request, StreamObserver<ServiceUpgradeReply> obs) {
             lastDeadlineSeconds = io.grpc.Context.current().getDeadline().timeRemaining(TimeUnit.SECONDS);
-            lastDsUpgradeRequest = request;
-            obs.onNext(dsUpgradeReply != null ? dsUpgradeReply : DsUpgradeReply.getDefaultInstance());
+            lastServiceUpgradeRequest = request;
+            obs.onNext(serviceUpgradeReply != null ? serviceUpgradeReply : ServiceUpgradeReply.getDefaultInstance());
             obs.onCompleted();
         }
 

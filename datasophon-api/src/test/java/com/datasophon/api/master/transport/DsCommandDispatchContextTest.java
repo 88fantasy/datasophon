@@ -49,8 +49,8 @@ import com.datasophon.common.model.DsCommandIdentity;
 import com.datasophon.common.model.ServiceRoleInfo;
 import com.datasophon.common.utils.ExecResult;
 import com.datasophon.dao.entity.ClusterHostDO;
-import com.datasophon.grpc.api.DsUpgradeOperation;
-import com.datasophon.grpc.api.DsUpgradeRequest;
+import com.datasophon.grpc.api.ServiceUpgradeOperation;
+import com.datasophon.grpc.api.ServiceUpgradeRequest;
 
 import java.util.List;
 import java.util.Map;
@@ -111,11 +111,11 @@ class DsCommandDispatchContextTest {
         anchor.setHostname("host");
         DsCommandDispatchContext.runRecovery(new DsCommandIdentity(5, 17, "upgrade", "recovery"),
                 () -> adapter.verifyQuiescence(attempt, anchor, null));
-        var captured = ArgumentCaptor.forClass(DsUpgradeRequest.class);
-        verify(client).executeDsUpgrade(eq("host"), captured.capture(), anyLong());
+        var captured = ArgumentCaptor.forClass(ServiceUpgradeRequest.class);
+        verify(client).executeServiceUpgrade(eq("host"), captured.capture(), anyLong());
         var request = captured.getValue();
         assertThat(request.getCommandId()).isEqualTo("recovery");
-        assertThat(request.getNodeKind()).isEqualTo(com.datasophon.grpc.api.DsNodeKind.EXISTING);
+        assertThat(request.getNodeKind()).isEqualTo(com.datasophon.grpc.api.ServiceNodeKind.EXISTING);
         assertThat(request.getCurrentInstallDir()).isEqualTo("ds-3.4.1");
         assertThat(request.getTargetInstallDir()).isEqualTo("ds-3.4.3");
         assertThat(request.getStableLink()).isEqualTo("ds");
@@ -129,12 +129,12 @@ class DsCommandDispatchContextTest {
             DsCommandDispatchContext.runRecovery(recovery, () -> {
                 assertThat(DsCommandDispatchContext.current()).isNull();
                 assertThat(DsCommandDispatchContext.currentForWorker()).isEqualTo(recovery);
-                for (var op : List.of(DsUpgradeOperation.OPEN_RECOVERY, DsUpgradeOperation.ADVANCE_RECOVERY,
-                        DsUpgradeOperation.CLOSE_RECOVERY, DsUpgradeOperation.REVOKE_COMMAND)) {
+                for (var op : List.of(ServiceUpgradeOperation.OPEN_RECOVERY, ServiceUpgradeOperation.ADVANCE_RECOVERY,
+                        ServiceUpgradeOperation.CLOSE_RECOVERY, ServiceUpgradeOperation.REVOKE_COMMAND)) {
                     assertThat(DsCommandDispatchContext.attach(request(op).toBuilder().setCommandId("explicit").build())
                             .getCommandId()).isEqualTo("explicit");
                 }
-                assertThat(DsCommandDispatchContext.attach(request(DsUpgradeOperation.RESTORE_NODE)).getCommandId())
+                assertThat(DsCommandDispatchContext.attach(request(ServiceUpgradeOperation.RESTORE_NODE)).getCommandId())
                         .isEqualTo("recovery");
             });
             assertThat(DsCommandDispatchContext.current()).isEqualTo(identity);
@@ -151,18 +151,18 @@ class DsCommandDispatchContextTest {
     void adapterTagsOnlyMatchingSchemaAndNodeMutations() {
         WorkerCommandClient client = mock(WorkerCommandClient.class);
         GrpcWorkerCallAdapter adapter = new GrpcWorkerCallAdapter(client);
-        for (DsUpgradeOperation operation : List.of(DsUpgradeOperation.INITIALIZE_SCHEMA, DsUpgradeOperation.MIGRATE_SCHEMA,
-                DsUpgradeOperation.PREPARE_NODE, DsUpgradeOperation.RESTORE_NODE)) {
-            DsUpgradeRequest request = request(operation);
-            DsCommandDispatchContext.run(identity, () -> adapter.executeDsUpgrade("host", request, 60));
+        for (ServiceUpgradeOperation operation : List.of(ServiceUpgradeOperation.INITIALIZE_SCHEMA, ServiceUpgradeOperation.MIGRATE_SCHEMA,
+                ServiceUpgradeOperation.PREPARE_NODE, ServiceUpgradeOperation.RESTORE_NODE)) {
+            ServiceUpgradeRequest request = request(operation);
+            DsCommandDispatchContext.run(identity, () -> adapter.executeServiceUpgrade("host", request, 60));
         }
-        ArgumentCaptor<DsUpgradeRequest> request = ArgumentCaptor.forClass(DsUpgradeRequest.class);
-        verify(client, org.mockito.Mockito.times(4)).executeDsUpgrade(eq("host"), request.capture(), anyLong());
+        ArgumentCaptor<ServiceUpgradeRequest> request = ArgumentCaptor.forClass(ServiceUpgradeRequest.class);
+        verify(client, org.mockito.Mockito.times(4)).executeServiceUpgrade(eq("host"), request.capture(), anyLong());
         assertThat(request.getAllValues()).allSatisfy(value -> assertThat(value.getCommandId()).isEqualTo("command"));
-        DsUpgradeRequest inspect = request(DsUpgradeOperation.VERIFY_MIGRATION_QUIESCENCE);
+        ServiceUpgradeRequest inspect = request(ServiceUpgradeOperation.VERIFY_MIGRATION_QUIESCENCE);
         DsCommandDispatchContext.run(identity, () -> assertThat(DsCommandDispatchContext.attach(inspect).getCommandId()).isEmpty());
         DsCommandDispatchContext.run(identity, () -> assertThatThrownBy(() -> DsCommandDispatchContext.attach(
-                request(DsUpgradeOperation.MIGRATE_SCHEMA).toBuilder().setServiceInstanceId(18).build()))
+                request(ServiceUpgradeOperation.MIGRATE_SCHEMA).toBuilder().setServiceInstanceId(18).build()))
                 .hasMessageContaining("does not match"));
     }
 
@@ -290,7 +290,7 @@ class DsCommandDispatchContextTest {
         return role;
     }
 
-    private static DsUpgradeRequest request(DsUpgradeOperation operation) {
-        return DsUpgradeRequest.newBuilder().setOperation(operation).setClusterId(5).setServiceInstanceId(17).setUpgradeId("upgrade").build();
+    private static ServiceUpgradeRequest request(ServiceUpgradeOperation operation) {
+        return ServiceUpgradeRequest.newBuilder().setOperation(operation).setClusterId(5).setServiceInstanceId(17).setUpgradeId("upgrade").build();
     }
 }

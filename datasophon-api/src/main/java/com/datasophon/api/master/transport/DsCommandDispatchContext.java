@@ -25,8 +25,8 @@ package com.datasophon.api.master.transport;
 import com.datasophon.common.command.BaseCommand;
 import com.datasophon.common.command.GenerateServiceConfigCommand;
 import com.datasophon.common.model.DsCommandIdentity;
-import com.datasophon.grpc.api.DsUpgradeOperation;
-import com.datasophon.grpc.api.DsUpgradeRequest;
+import com.datasophon.grpc.api.ServiceUpgradeOperation;
+import com.datasophon.grpc.api.ServiceUpgradeRequest;
 
 import java.util.Objects;
 
@@ -99,15 +99,15 @@ public final class DsCommandDispatchContext {
         command.setDsCommandIdentity(identity);
     }
 
-    static DsUpgradeRequest attach(DsUpgradeRequest request) {
+    static ServiceUpgradeRequest attach(ServiceUpgradeRequest request) {
         Scope scope = CURRENT.get();
-        DsUpgradeOperation operation = request.getOperation();
+        ServiceUpgradeOperation operation = request.getOperation();
         boolean attach = scope != null && (scope.kind() == Kind.DAG
-                ? operation == DsUpgradeOperation.INITIALIZE_SCHEMA || operation == DsUpgradeOperation.MIGRATE_SCHEMA
-                        || operation == DsUpgradeOperation.PREPARE_NODE || operation == DsUpgradeOperation.RESTORE_NODE
-                : operation == DsUpgradeOperation.RESTORE_NODE || operation == DsUpgradeOperation.INSPECT_NODE
-                        || operation == DsUpgradeOperation.INSPECT_SCHEMA || operation == DsUpgradeOperation.VERIFY_SCHEMA
-                        || operation == DsUpgradeOperation.VERIFY_MIGRATION_QUIESCENCE);
+                ? operation == ServiceUpgradeOperation.INITIALIZE_SCHEMA || operation == ServiceUpgradeOperation.MIGRATE_SCHEMA
+                        || operation == ServiceUpgradeOperation.PREPARE_NODE || operation == ServiceUpgradeOperation.RESTORE_NODE
+                : operation == ServiceUpgradeOperation.RESTORE_NODE || operation == ServiceUpgradeOperation.INSPECT_NODE
+                        || operation == ServiceUpgradeOperation.INSPECT_SCHEMA || operation == ServiceUpgradeOperation.VERIFY_SCHEMA
+                        || operation == ServiceUpgradeOperation.VERIFY_MIGRATION_QUIESCENCE);
         if (!attach) {
             return request;
         }

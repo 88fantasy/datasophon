@@ -1,7 +1,7 @@
 import { Alert, Badge, Space, Tag } from 'antd';
-import DsUpgradePhaseTag, {
+import ServiceUpgradePhaseTag, {
   isAcceptedUpgrade,
-} from '@/components/DsUpgradePhaseTag';
+} from '@/components/ServiceUpgradePhaseTag';
 import { serviceStatePresentation } from '@/utils/serviceState';
 import { useUpgradeText } from '@/utils/upgradeText';
 
@@ -44,7 +44,7 @@ export default function ServiceInfoHeader({
           </Tag>
         )}
         {summary && (
-          <DsUpgradePhaseTag
+          <ServiceUpgradePhaseTag
             phase={summary.phase}
             operationKind={summary.operationKind}
           />

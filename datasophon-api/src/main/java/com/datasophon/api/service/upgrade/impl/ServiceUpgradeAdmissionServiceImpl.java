@@ -93,11 +93,11 @@ import com.datasophon.dao.enums.ClusterArchType;
 import com.datasophon.dao.enums.ClusterState;
 import com.datasophon.dao.enums.CommandState;
 import com.datasophon.dao.enums.ServiceState;
-import com.datasophon.grpc.api.DsSourceVersionRange;
-import com.datasophon.grpc.api.DsUpgradeOperation;
-import com.datasophon.grpc.api.DsUpgradeReply;
-import com.datasophon.grpc.api.DsUpgradeRequest;
-import com.datasophon.grpc.api.DsUpgradeResult;
+import com.datasophon.grpc.api.ServiceSourceVersionRange;
+import com.datasophon.grpc.api.ServiceUpgradeOperation;
+import com.datasophon.grpc.api.ServiceUpgradeReply;
+import com.datasophon.grpc.api.ServiceUpgradeRequest;
+import com.datasophon.grpc.api.ServiceUpgradeResult;
 
 import org.apache.commons.lang3.StringUtils;
 
@@ -354,7 +354,7 @@ public class ServiceUpgradeAdmissionServiceImpl implements ServiceUpgradeAdmissi
                     .filter(item -> "MASTER".equalsIgnoreCase(item.roleType()))
                     .findFirst()
                     .orElse(sourceSnapshot.getFirst());
-            DsUpgradeReply reply = adapter.inspectBeforeMutation(
+            ServiceUpgradeReply reply = adapter.inspectBeforeMutation(
                     masterItem.hostname(),
                     upgradeId,
                     clusterId,
@@ -1051,8 +1051,8 @@ public class ServiceUpgradeAdmissionServiceImpl implements ServiceUpgradeAdmissi
         List<String> hosts = plan.keySet().stream().sorted().toList();
         for (String hostname : hosts) {
             attempts.assertExecutionLockHeld(attempt.getServiceInstanceId());
-            DsUpgradeRequest request = DsUpgradeRequest.newBuilder()
-                    .setOperation(DsUpgradeOperation.OPEN_COMMAND)
+            ServiceUpgradeRequest request = ServiceUpgradeRequest.newBuilder()
+                    .setOperation(ServiceUpgradeOperation.OPEN_COMMAND)
                     .setServiceName(attempt.getServiceName())
                     .setUpgradeId(attempt.getUpgradeId())
                     .setCommandId(commandId)
@@ -1060,16 +1060,16 @@ public class ServiceUpgradeAdmissionServiceImpl implements ServiceUpgradeAdmissi
                     .setServiceInstanceId(attempt.getServiceInstanceId())
                     .setTargetPackageSha256(attempt.getTargetPackageSha256())
                     .build();
-            DsUpgradeReply reply;
+            ServiceUpgradeReply reply;
             try {
-                reply = workerCalls.executeDsUpgrade(hostname, request, 30);
+                reply = workerCalls.executeServiceUpgrade(hostname, request, 30);
             } catch (io.grpc.StatusRuntimeException e) {
                 if (e.getStatus().getCode() == io.grpc.Status.Code.UNIMPLEMENTED) {
                     throw new BusinessException("Worker 不支持命令围栏协议，请先升级 Worker：" + hostname, e);
                 }
                 throw e;
             }
-            if (reply == null || reply.getResult() != DsUpgradeResult.COMMAND_FENCE_READY
+            if (reply == null || reply.getResult() != ServiceUpgradeResult.COMMAND_FENCE_READY
                     || !Objects.equals(reply.getCommandId(), commandId)
                     || !Objects.equals(reply.getUpgradeId(), attempt.getUpgradeId())
                     || !StringUtils.equalsIgnoreCase(reply.getTargetPackageSha256(), attempt.getTargetPackageSha256())) {
@@ -1118,15 +1118,15 @@ public class ServiceUpgradeAdmissionServiceImpl implements ServiceUpgradeAdmissi
     }
 
     @Override
-    public DsUpgradeRequest nodeRequest(ServiceUpgradeAttemptEntity attempt, DsUpgradeOperation operation,
-                                        ServiceRoleInfo role) {
+    public ServiceUpgradeRequest nodeRequest(ServiceUpgradeAttemptEntity attempt, ServiceUpgradeOperation operation,
+                                             ServiceRoleInfo role) {
         Map<String, NodePlanEntry> plan = UpgradeJson.fromJson(attempt.getNodePlanJson(), new TypeReference<>() {
         });
         NodePlanEntry entry = plan == null || role == null ? null : plan.get(role.getHostname());
         if (entry == null || StringUtils.isBlank(entry.nodeKind())) {
             throw new BusinessException("服务节点缺少固定节点计划：" + (role == null ? null : role.getHostname()));
         }
-        DsUpgradeRequest.Builder builder = DsUpgradeRequest.newBuilder()
+        ServiceUpgradeRequest.Builder builder = ServiceUpgradeRequest.newBuilder()
                 .setOperation(operation)
                 .setServiceName(attempt.getServiceName())
                 .setUpgradeId(attempt.getUpgradeId())
@@ -1141,9 +1141,9 @@ public class ServiceUpgradeAdmissionServiceImpl implements ServiceUpgradeAdmissi
                 .setSourceSchemaVersion(StringUtils.defaultString(attempt.getSourceSchemaVersion()))
                 .setExpectedSchemaFingerprint(StringUtils.defaultString(attempt.getSchemaFingerprint()))
                 .setNodeKind("ADDED".equalsIgnoreCase(entry.nodeKind())
-                        ? com.datasophon.grpc.api.DsNodeKind.ADDED
-                        : com.datasophon.grpc.api.DsNodeKind.EXISTING);
-        if (operation == DsUpgradeOperation.RESTORE_NODE && StringUtils.isNotBlank(attempt.getRecoveryCommandId())) {
+                        ? com.datasophon.grpc.api.ServiceNodeKind.ADDED
+                        : com.datasophon.grpc.api.ServiceNodeKind.EXISTING);
+        if (operation == ServiceUpgradeOperation.RESTORE_NODE && StringUtils.isNotBlank(attempt.getRecoveryCommandId())) {
             builder.setCommandId(attempt.getRecoveryCommandId());
         } else if (StringUtils.isNotBlank(attempt.getCommandId())) {
             builder.setCommandId(attempt.getCommandId());
@@ -1151,8 +1151,8 @@ public class ServiceUpgradeAdmissionServiceImpl implements ServiceUpgradeAdmissi
         FrameServiceEntity target = attempt.getTargetFrameServiceId() == null
                 ? null
                 : frameServices.getById(attempt.getTargetFrameServiceId());
-        if (operation == DsUpgradeOperation.INITIALIZE_SCHEMA || operation == DsUpgradeOperation.MIGRATE_SCHEMA
-                || operation == DsUpgradeOperation.VERIFY_SCHEMA) {
+        if (operation == ServiceUpgradeOperation.INITIALIZE_SCHEMA || operation == ServiceUpgradeOperation.MIGRATE_SCHEMA
+                || operation == ServiceUpgradeOperation.VERIFY_SCHEMA) {
             if (target == null || !Objects.equals(target.getServiceJsonMd5(), attempt.getTargetDdlMd5())) {
                 throw new BusinessException("目标服务 DDL 已变化或不可读");
             }
@@ -1169,7 +1169,7 @@ public class ServiceUpgradeAdmissionServiceImpl implements ServiceUpgradeAdmissi
             }
             if (policy.getBlockedSourceRanges() != null) {
                 policy.getBlockedSourceRanges().stream()
-                        .map(range -> DsSourceVersionRange.newBuilder()
+                        .map(range -> ServiceSourceVersionRange.newBuilder()
                                 .setMinimumInclusive(StringUtils.defaultString(range.getMinimumInclusive()))
                                 .setMaximumExclusive(StringUtils.defaultString(range.getMaximumExclusive()))
                                 .setReason(StringUtils.defaultString(range.getReason()))

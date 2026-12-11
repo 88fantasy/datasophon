@@ -4,20 +4,20 @@
 // Protobuf Java Version: 3.25.5
 package com.datasophon.grpc.api;
 
-public interface DsUpgradeRequestOrBuilder extends
-    // @@protoc_insertion_point(interface_extends:com.datasophon.grpc.DsUpgradeRequest)
+public interface ServiceUpgradeRequestOrBuilder extends
+    // @@protoc_insertion_point(interface_extends:com.datasophon.grpc.ServiceUpgradeRequest)
     com.google.protobuf.MessageOrBuilder {
 
   /**
-   * <code>.com.datasophon.grpc.DsUpgradeOperation operation = 1;</code>
+   * <code>.com.datasophon.grpc.ServiceUpgradeOperation operation = 1;</code>
    * @return The enum numeric value on the wire for operation.
    */
   int getOperationValue();
   /**
-   * <code>.com.datasophon.grpc.DsUpgradeOperation operation = 1;</code>
+   * <code>.com.datasophon.grpc.ServiceUpgradeOperation operation = 1;</code>
    * @return The operation.
    */
-  com.datasophon.grpc.api.DsUpgradeOperation getOperation();
+  com.datasophon.grpc.api.ServiceUpgradeOperation getOperation();
 
   /**
    * <code>string upgrade_id = 2;</code>
@@ -164,27 +164,27 @@ public interface DsUpgradeRequestOrBuilder extends
       getMinimumSourceVersionBytes();
 
   /**
-   * <code>repeated .com.datasophon.grpc.DsSourceVersionRange blocked_source_ranges = 15;</code>
+   * <code>repeated .com.datasophon.grpc.ServiceSourceVersionRange blocked_source_ranges = 15;</code>
    */
-  java.util.List<com.datasophon.grpc.api.DsSourceVersionRange> 
+  java.util.List<com.datasophon.grpc.api.ServiceSourceVersionRange> 
       getBlockedSourceRangesList();
   /**
-   * <code>repeated .com.datasophon.grpc.DsSourceVersionRange blocked_source_ranges = 15;</code>
+   * <code>repeated .com.datasophon.grpc.ServiceSourceVersionRange blocked_source_ranges = 15;</code>
    */
-  com.datasophon.grpc.api.DsSourceVersionRange getBlockedSourceRanges(int index);
+  com.datasophon.grpc.api.ServiceSourceVersionRange getBlockedSourceRanges(int index);
   /**
-   * <code>repeated .com.datasophon.grpc.DsSourceVersionRange blocked_source_ranges = 15;</code>
+   * <code>repeated .com.datasophon.grpc.ServiceSourceVersionRange blocked_source_ranges = 15;</code>
    */
   int getBlockedSourceRangesCount();
   /**
-   * <code>repeated .com.datasophon.grpc.DsSourceVersionRange blocked_source_ranges = 15;</code>
+   * <code>repeated .com.datasophon.grpc.ServiceSourceVersionRange blocked_source_ranges = 15;</code>
    */
-  java.util.List<? extends com.datasophon.grpc.api.DsSourceVersionRangeOrBuilder> 
+  java.util.List<? extends com.datasophon.grpc.api.ServiceSourceVersionRangeOrBuilder> 
       getBlockedSourceRangesOrBuilderList();
   /**
-   * <code>repeated .com.datasophon.grpc.DsSourceVersionRange blocked_source_ranges = 15;</code>
+   * <code>repeated .com.datasophon.grpc.ServiceSourceVersionRange blocked_source_ranges = 15;</code>
    */
-  com.datasophon.grpc.api.DsSourceVersionRangeOrBuilder getBlockedSourceRangesOrBuilder(
+  com.datasophon.grpc.api.ServiceSourceVersionRangeOrBuilder getBlockedSourceRangesOrBuilder(
       int index);
 
   /**
@@ -192,7 +192,7 @@ public interface DsUpgradeRequestOrBuilder extends
    * ADDED requires no original directory and an absent target directory and stable link.
    * </pre>
    *
-   * <code>.com.datasophon.grpc.DsNodeKind node_kind = 16;</code>
+   * <code>.com.datasophon.grpc.ServiceNodeKind node_kind = 16;</code>
    * @return The enum numeric value on the wire for nodeKind.
    */
   int getNodeKindValue();
@@ -201,10 +201,10 @@ public interface DsUpgradeRequestOrBuilder extends
    * ADDED requires no original directory and an absent target directory and stable link.
    * </pre>
    *
-   * <code>.com.datasophon.grpc.DsNodeKind node_kind = 16;</code>
+   * <code>.com.datasophon.grpc.ServiceNodeKind node_kind = 16;</code>
    * @return The nodeKind.
    */
-  com.datasophon.grpc.api.DsNodeKind getNodeKind();
+  com.datasophon.grpc.api.ServiceNodeKind getNodeKind();
 
   /**
    * <pre>
@@ -247,7 +247,7 @@ public interface DsUpgradeRequestOrBuilder extends
 
   /**
    * <pre>
-   * Generic physical service name; empty defaults to "DS" for backward compatibility.
+   * Physical service name supplied by the caller.
    * </pre>
    *
    * <code>string service_name = 19;</code>
@@ -256,7 +256,7 @@ public interface DsUpgradeRequestOrBuilder extends
   java.lang.String getServiceName();
   /**
    * <pre>
-   * Generic physical service name; empty defaults to "DS" for backward compatibility.
+   * Physical service name supplied by the caller.
    * </pre>
    *
    * <code>string service_name = 19;</code>
@@ -290,15 +290,15 @@ public interface DsUpgradeRequestOrBuilder extends
       getOperatorStopCommandIdBytes();
 
   /**
-   * <code>.com.datasophon.grpc.DsRecoveryStage recovery_stage = 22;</code>
+   * <code>.com.datasophon.grpc.ServiceRecoveryStage recovery_stage = 22;</code>
    * @return The enum numeric value on the wire for recoveryStage.
    */
   int getRecoveryStageValue();
   /**
-   * <code>.com.datasophon.grpc.DsRecoveryStage recovery_stage = 22;</code>
+   * <code>.com.datasophon.grpc.ServiceRecoveryStage recovery_stage = 22;</code>
    * @return The recoveryStage.
    */
-  com.datasophon.grpc.api.DsRecoveryStage getRecoveryStage();
+  com.datasophon.grpc.api.ServiceRecoveryStage getRecoveryStage();
 
   /**
    * <code>repeated string pinned_source_roles = 23;</code>

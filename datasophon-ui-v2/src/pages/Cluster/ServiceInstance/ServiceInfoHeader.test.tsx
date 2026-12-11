@@ -1,6 +1,6 @@
 import { render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import DsUpgradePhaseTag from '@/components/DsUpgradePhaseTag';
+import ServiceUpgradePhaseTag from '@/components/ServiceUpgradePhaseTag';
 import ServiceInfoHeader from './ServiceInfoHeader';
 
 vi.mock('@umijs/max', () => ({
@@ -82,7 +82,7 @@ describe('service info header', () => {
     true,
   ])('hides the completed upgrade phase when compact=%s', (compact) => {
     render(
-      <DsUpgradePhaseTag
+      <ServiceUpgradePhaseTag
         phase="SUCCEEDED"
         operationKind="UPGRADE"
         compact={compact}
@@ -197,7 +197,11 @@ describe('service info header', () => {
     ['NEW_PHASE', 'UPGRADE', '异常需处理', 'error'],
   ])('maps phase %s/%s independently of runtime health', (phase, operationKind, text, color) => {
     render(
-      <DsUpgradePhaseTag phase={phase} operationKind={operationKind} compact />,
+      <ServiceUpgradePhaseTag
+        phase={phase}
+        operationKind={operationKind}
+        compact
+      />,
     );
     expect(screen.getByText(text)).toHaveClass(`ant-tag-${color}`);
   });
