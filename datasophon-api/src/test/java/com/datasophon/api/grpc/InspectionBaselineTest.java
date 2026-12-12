@@ -60,8 +60,6 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
-import org.springframework.test.util.ReflectionTestUtils;
-import org.springframework.util.ClassUtils;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -201,26 +199,9 @@ class InspectionBaselineTest {
                 String.join("|", writes), String.join("|", alarms)));
     }
 
-    // #54 删除旧静态方法并增加独立服务。只在测试中按当前类路径选择实际入口。
     private void runInspection(ClusterServiceRoleInstanceEntity entity, ServiceRoleInfo definition,
                                ClusterServiceInstanceService services, ClusterServiceRoleInstanceService roles,
-                               ClusterAlertHistoryService alerts) throws Exception {
-        String service = "com.datasophon.api.master.service.ServiceRoleStatusCheckService";
-        if (ClassUtils.isPresent(service, getClass().getClassLoader())) {
-            Class<?> resolver = Class.forName("com.datasophon.api.service.frame.ServiceDefinitionResolver");
-            Class<?> store = Class.forName("com.datasophon.api.service.upgrade.ServiceUpgradeAttemptStore");
-            Object definitions = mock(resolver, call -> {
-                if (call.getMethod().getName().equals("resolveRoleInfoForInstance")) {
-                    return definition;
-                }
-                throw new AssertionError(call.getMethod());
-            });
-            Object inspector = Class.forName(service).getConstructor(resolver, ClusterServiceInstanceService.class,
-                    store, WorkerCommandClient.class, ClusterServiceRoleInstanceService.class, ClusterAlertHistoryService.class)
-                    .newInstance(definitions, services, mock(store), client, roles, alerts);
-            ReflectionTestUtils.invokeMethod(inspector, "checkStatusRunner", entity);
-            return;
-        }
+                               ClusterAlertHistoryService alerts) {
         try (
                 var application = mockStatic(Application.class);
                 var config = mockStatic(ServiceConfigUtils.class);
@@ -233,7 +214,7 @@ class InspectionBaselineTest {
             application.when(() -> Application.getBean(ClusterServiceInstanceService.class)).thenReturn(services);
             application.when(() -> Application.getBean(ClusterServiceRoleInstanceService.class)).thenReturn(roles);
             application.when(() -> Application.getBean(ClusterAlertHistoryService.class)).thenReturn(alerts);
-            ReflectionTestUtils.invokeMethod(CheckUtils.class, "handlerServiceRoleStatusRunnerCheck", entity, Map.of());
+            CheckUtils.handlerServiceRoleStatusRunnerCheck(entity, Map.of());
         }
     }
 }

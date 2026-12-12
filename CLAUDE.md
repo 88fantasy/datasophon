@@ -199,7 +199,7 @@ Datasophon 是典型的「控制面 + 工作面」结构:
 - **Master 启动预热**:`WorkerRegistryPrewarmer` 在 `@PostConstruct` 从 DB 加载已知主机预填注册表,给 Worker 90s 窗口完成真实注册。**新加任何"Master 重启后立刻向 Worker 派命令"的逻辑前,先确认预热窗口覆盖到对应 hostname**,否则会出现"Master 重启 → 命令全部失败"。
 - **Worker 启动顺序**(`WorkerApplicationServer.main`):`createDefaultUser` → `WorkerGrpcServer.start()` → `MasterCallbackClient.init()` → `MasterRegistryClient.register()` → `awaitTermination`。顺序不可换;OLAP 策略的 `MasterCallbackClient.getInstance()` 必须在 register 前 init。
 - **Worker 离线事件**:任何"移除 Worker"的路径都必须最终触发 `WorkerOfflineEvent`(`registry.unregister` / `registry.remove`),由 `WorkerCommandClient` 监听并 `channel.shutdown()`,否则会泄漏 gRPC Channel 句柄。
-- **测试默认行为**:根 `pom.xml` surefire `skipTests=${skipTests}`,**不传参时执行测试**;父 pom 不再硬编码跳过。`-DskipTests=true` 跳过。`datasophon-api` 强排除 `MetaUtilsTaskTest` / `NexusUtilsTaskTest`(本机路径依赖,CI 上等同于不存在)。
+- **测试默认行为**:根 `pom.xml` surefire `skipTests=${skipTests}`,**不传参时执行测试**;父 pom 不再硬编码跳过。`-DskipTests=true` 跳过。默认排除依赖外部环境的测试:根 pom 排除 `**/*ExternalTest.java`,`datasophon-api` 额外排除 `DataSophonMySQLStartupTest`(需本机 MySQL 3306)及历史本机路径测试 `MetaUtilsTaskTest` / `NexusUtilsTaskTest`;仅在显式传 `-Pintegration-tests` 或 `-Dtest=DataSophonMySQLStartupTest` 时才运行外部依赖测试。
 - **`datasophon-api` 全量测试端口冲突**:多个 `@SpringBootTest` 上下文并存时会争抢 gRPC `18081`,全量测试必现失败,**报错表象常被误判为 MySQL 连接问题**。已用 `@DirtiesContext` 修复;新增 `@SpringBootTest` 集成测试时须沿用同样处理,不要让两个上下文同时占用 18081。
 - **Maven Central 国内镜像**:根 pom 配 `google-mirror` profile(`-Pgoogle-mirror`),直连 Maven Central 失败时优先切到 GCS 镜像。
 

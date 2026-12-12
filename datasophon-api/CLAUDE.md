@@ -108,11 +108,12 @@ JSON 字段决定：
 ### 测试
 
 - 默认行为：`pom.xml` 中 surefire `skipTests=${skipTests}`，**不传参时执行测试**，传 `-DskipTests=true` 跳过。父 pom 不再硬编码跳过。
-- 强制排除（pom 中已配 `<excludes>`）：
-  - `MetaUtilsTaskTest`：本机路径依赖。
-  - `NexusUtilsTaskTest`：本机 Nexus 仓库路径依赖。
-  任何对这两个文件的修改都不会被 surefire 跑——CI 上等同于不存在。
-- 集成测试：`@ActiveProfiles("integration")` + `src/test/resources/application-integration.yml`，连真实 MySQL（`127.0.0.1:3306/datasophon`，账号 `root/localmysql`），同时跑 `datasophon.migration.enable=true`。CI 本地无 MySQL 时请用 `-Dtest=...` 只跑纯单元测试。
+- 默认排除（pom `<excludes>`，不参与默认全量 `./mvnw test`）：
+  - `DataSophonMySQLStartupTest`：需本机真实 MySQL（`127.0.0.1:3306/datasophon`），仅在显式加 `-Pintegration-tests` 或 `-Dtest=DataSophonMySQLStartupTest` 时运行。
+  - `**/*ExternalTest.java`（根 pom 继承）：后续新增依赖外部服务的测试统一以此后缀命名，默认跳过，`-Pintegration-tests` 或 `-Dtest=...` 才运行。
+  - `MetaUtilsTaskTest`：本机路径依赖（硬编码路径）。
+  - `NexusUtilsTaskTest`：本机 Nexus 仓库路径依赖（硬编码路径）。
+- 集成测试：`@ActiveProfiles("integration")` + `src/test/resources/application-integration.yml`，连真实 MySQL（`127.0.0.1:3306/datasophon`，账号 `root/localmysql`），同时跑 `datasophon.migration.enable=true`；有 MySQL 时用 `-Pintegration-tests` 或 `-Dtest=DataSophonMySQLStartupTest` 单独触发。
 - 测试文件位置：
   - `src/test/java/com/datasophon/api/grpc/WorkerRegistryTest.java`：纯 Java 单元测试，覆盖注册/心跳/注销/超时与 `WorkerOfflineEvent` 时机。**新增 gRPC 行为改动时请同步此测试。**
   - `src/test/java/com/datasophon/api/grpc/WorkerCommandClientTest.java`：用 `grpc-inprocess` 走 in-process Channel，无需真实 TCP。

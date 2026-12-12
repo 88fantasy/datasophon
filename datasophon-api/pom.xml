@@ -166,14 +166,16 @@
               覆盖父 pom 的 skipTests 硬编码，改为读取 ${skipTests} 属性：
               - 默认（不传 -DskipTests）：false → 测试执行
               - 传 -DskipTests=true：跳过（兼容 CI 全局跳过逻辑）
-              同时排除有本机路径依赖的历史遗留测试，避免在 CI 中失败。
+              同时默认排除依赖外部 MySQL / 本机路径的测试，避免无外部环境时全量 ./mvnw test 阻塞或失败；
+              需要运行时通过 -Pintegration-tests 或显式 -Dtest=DataSophonMySQLStartupTest 触发。
             -->
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-surefire-plugin</artifactId>
                 <configuration>
                     <skipTests>${skipTests}</skipTests>
-                    <excludes>
+                    <excludes combine.children="append">
+                        <exclude>${surefire.mysqlTestExclude}</exclude>
                         <exclude>**/MetaUtilsTaskTest.java</exclude>
                         <exclude>**/NexusUtilsTaskTest.java</exclude>
                     </excludes>

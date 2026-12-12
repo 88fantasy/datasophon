@@ -44,6 +44,8 @@ def summarize(path):
         print(group, n, len(rows), len(waits), percentile, elapsed, peak, rejected, pending, heap)
     result = median(p95["normal"]), max(p95["normal"]), median(p95["slow"])
     print("normal_median_us, normal_max_us, slow_median_us =", result)
+    # 同一次运行内慢组与正常组的差值，抵消跨机器、跨负载的整体偏移。
+    print("slow_minus_normal_median_us =", result[2] - result[0])
     return result, order
 
 
@@ -58,4 +60,4 @@ if __name__ == "__main__":
         if current_order != prior_order:
             parser.error("submission order changed")
         print("normal_median_within_baseline_max =", current[0] <= prior[1])
-        print("slow_median_delta_us =", current[2] - prior[2])
+        print("slow_minus_normal_delta_us =", (current[2] - current[0]) - (prior[2] - prior[0]))
