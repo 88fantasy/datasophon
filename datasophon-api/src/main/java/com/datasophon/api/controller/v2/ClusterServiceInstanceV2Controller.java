@@ -25,10 +25,13 @@ package com.datasophon.api.controller.v2;
 import com.datasophon.api.controller.ApiController;
 import com.datasophon.api.dto.ApiResponse;
 import com.datasophon.api.dto.v2.ServiceInstanceResponse;
+import com.datasophon.api.security.ClusterManagerGuard;
+import com.datasophon.api.security.ImportedReadOnly;
 import com.datasophon.api.service.ClusterServiceInstanceService;
 import com.datasophon.common.Constants;
 import com.datasophon.common.utils.Result;
 import com.datasophon.dao.entity.ClusterServiceInstanceEntity;
+import com.datasophon.dao.entity.UserInfoEntity;
 
 import java.util.List;
 import java.util.Objects;
@@ -37,6 +40,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RequestAttribute;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -55,14 +59,18 @@ public class ClusterServiceInstanceV2Controller extends ApiController {
     @Autowired
     private ClusterServiceInstanceService clusterServiceInstanceService;
 
+    @Autowired
+    private ClusterManagerGuard clusterManagerGuard;
+
     /**
      * 获取集群服务实例列表（含 catalog / 告警数 / dashboardUrl 等运行时信息）。
      */
     @GetMapping("/list")
     public ApiResponse<List<ServiceInstanceResponse>> list(
-                                                           @PathVariable Integer clusterId) {
-        List<ClusterServiceInstanceEntity> list = clusterServiceInstanceService.listAll(clusterId);
-        return ApiResponse.ok(ServiceInstanceResponse.fromList(list));
+                                                           @PathVariable Integer clusterId,
+                                                           @RequestAttribute(value = Constants.SESSION_USER, required = false) UserInfoEntity user) {
+        clusterManagerGuard.requireAuthenticated(clusterId, user);
+        return ApiResponse.ok(clusterServiceInstanceService.listResponses(clusterId));
     }
 
     /**
@@ -71,12 +79,14 @@ public class ClusterServiceInstanceV2Controller extends ApiController {
     @GetMapping("/{instanceId}")
     public ApiResponse<ServiceInstanceResponse> info(
                                                      @PathVariable Integer clusterId,
-                                                     @PathVariable Integer instanceId) {
-        ClusterServiceInstanceEntity entity = clusterServiceInstanceService.getById(instanceId);
-        if (entity == null || !Objects.equals(clusterId, entity.getClusterId())) {
+                                                     @PathVariable Integer instanceId,
+                                                     @RequestAttribute(value = Constants.SESSION_USER, required = false) UserInfoEntity user) {
+        clusterManagerGuard.requireAuthenticated(clusterId, user);
+        ServiceInstanceResponse response = clusterServiceInstanceService.infoResponse(clusterId, instanceId);
+        if (response == null) {
             return ApiResponse.fail(404, "服务实例不存在");
         }
-        return ApiResponse.ok(ServiceInstanceResponse.from(entity));
+        return ApiResponse.ok(response);
     }
 
     /**
@@ -84,9 +94,13 @@ public class ClusterServiceInstanceV2Controller extends ApiController {
      *
      * <p>仍有 RUNNING 状态的角色实例时会被拒绝，需先停止全部角色实例。
      */
+    @ImportedReadOnly("删除集群服务实例")
     @DeleteMapping("/{instanceId}")
-    public ApiResponse<Void> delete(@PathVariable Integer clusterId,
-                                    @PathVariable Integer instanceId) {
+    public ApiResponse<Void> delete(
+                                    @PathVariable Integer clusterId,
+                                    @PathVariable Integer instanceId,
+                                    @RequestAttribute(value = Constants.SESSION_USER, required = false) UserInfoEntity user) {
+        clusterManagerGuard.requireClusterManager(clusterId, user);
         ClusterServiceInstanceEntity entity = clusterServiceInstanceService.getById(instanceId);
         if (entity == null || !Objects.equals(clusterId, entity.getClusterId())) {
             return ApiResponse.fail(404, "服务实例不存在");

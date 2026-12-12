@@ -5,6 +5,7 @@ import com.datasophon.api.dag.model.NodeDefinition;
 import com.datasophon.api.dto.extrepo.DeploymentDTO;
 import com.datasophon.api.dto.extrepo.RunDagDto;
 import com.datasophon.api.dto.extrepo.ServiceRoleQueryDTO;
+import com.datasophon.api.exceptions.BusinessException;
 import com.datasophon.api.exceptions.BusinessHintException;
 import com.datasophon.api.master.DAGExecutor;
 import com.datasophon.api.service.ClusterServiceInstanceService;
@@ -20,6 +21,7 @@ import com.datasophon.api.service.extrepo.ctx.ProductCmdSrvMappingContext;
 import com.datasophon.api.service.extrepo.ctx.ProductDeployDAGBuildContext;
 import com.datasophon.api.service.extrepo.ctx.SimpleServiceResource;
 import com.datasophon.api.service.host.ClusterHostService;
+import com.datasophon.api.service.upgrade.ServiceUpgradeService;
 import com.datasophon.api.strategy.ServiceRoleStrategyContext;
 import com.datasophon.api.utils.ServiceCommandUtils;
 import com.datasophon.api.utils.ServicePkgNameUtils;
@@ -33,7 +35,6 @@ import com.datasophon.common.command.dag.DAGExecCommand;
 import com.datasophon.common.enums.CommandType;
 import com.datasophon.common.enums.ServiceRoleType;
 import com.datasophon.common.model.DAG;
-import com.datasophon.common.model.ServiceConfig;
 import com.datasophon.common.model.ServiceInfo;
 import com.datasophon.common.model.ServiceNode;
 import com.datasophon.common.model.ServiceRoleHostMapping;
@@ -45,6 +46,7 @@ import com.datasophon.dao.entity.ClusterServiceInstanceEntity;
 import com.datasophon.dao.entity.ClusterServiceRoleInstanceEntity;
 import com.datasophon.dao.entity.FrameServiceEntity;
 import com.datasophon.dao.entity.FrameServiceRoleEntity;
+import com.datasophon.dao.entity.ServiceUpgradeAttemptEntity;
 import com.datasophon.dao.entity.cmd.ClusterServiceCommandEntity;
 import com.datasophon.dao.entity.cmd.ClusterServiceCommandHostCommandEntity;
 import com.datasophon.dao.entity.cmd.ClusterServiceCommandHostEntity;
@@ -59,6 +61,7 @@ import com.datasophon.dao.model.extrepo.DeploymentModel;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.Date;
@@ -117,6 +120,8 @@ public class PhysicalProductInstallServiceImpl extends ProductDeployHandlerSuppo
     private final ClusterHostService clusterHostService;
 
     private final FrameServiceService frameService;
+
+    private final ServiceUpgradeService upgradeService;
 
     private final DAGExecutor dagExecutor;
 
@@ -200,27 +205,32 @@ public class PhysicalProductInstallServiceImpl extends ProductDeployHandlerSuppo
                     hostMapping.setServiceRole(role.getName());
                     hostMappings.add(hostMapping);
                 });
-        serviceInstallService.saveServiceRoleHostMapping(dto.getClusterId(), hostMappings);
-        log.info("缓存存角色和host映射成功, 总共{}个映射", hostMappings.size());
-
-        // 保存应用的启动配置
-        apps.forEach(app -> {
-            List<ServiceConfig> configs = serviceInstallService.getServiceConfigFromDdl(dto.getClusterId(), app.getName());
-            serviceInstallService.saveServiceConfig(dto.getClusterId(), app.getName(), configs, -1);
-        });
-        log.info("保存部署VOS格式的制品配置项成功");
-
         ClusterInfoEntity clusterInfo = clusterInfoService.getById(dto.getClusterId());
         List<FrameServiceEntity> serviceList = frameService.getFrameServiceList(clusterInfo.getId());
-        Map<String, FrameServiceEntity> srvDefMap = CollectionUtil.toMap(serviceList, new HashMap<>(), srv -> srv.getServiceName() + ":" + srv.getServiceVersion());
-        List<String> commandIds = new ArrayList<>(apps.size());
-        apps.forEach(srv -> {
-            String cmdId = doGenerateInstallCmd(clusterInfo, srvDefMap.get(srv.getName() + ":" + srv.getVersion()));
+        ProductDeployDAGBuildContext ctx = new ProductDeployDAGBuildContext(serviceList);
+        Map<String, FrameServiceEntity> targets = new HashMap<>();
+        for (DeploySrvModel app : apps) {
+            FrameServiceEntity target = ctx.getSrvEntity(app);
+            if (target == null) {
+                throw new BusinessException("部署目标版本不属于当前框架或不存在：" + app.getName() + " " + app.getVersion());
+            }
+            if (targets.putIfAbsent(app.getName(), target) != null) {
+                throw new BusinessException("单次部署只能指定一个服务版本：" + app.getName());
+            }
+        }
+        serviceInstallService.saveDeploymentRoleHostMapping(dto.getClusterId(), hostMappings, targets);
+        List<DeploySrvModel> orderedApps = orderAppsByInstanceId(dto.getClusterId(), apps);
+        orderedApps.forEach(app -> serviceInstallService.saveDeploymentServiceConfig(
+                dto.getClusterId(), app.getName(), targets.get(app.getName()).getId()));
+        log.info("保存部署VOS格式的制品配置项成功");
+
+        List<String> commandIds = new ArrayList<>(orderedApps.size());
+        orderedApps.forEach(srv -> {
+            String cmdId = doGenerateInstallCmd(clusterInfo, targets.get(srv.getName()));
             commandIds.add(cmdId);
         });
         log.info("保存安装命令成功, 共需要安装{}个应用", commandIds.size());
 
-        ProductDeployDAGBuildContext ctx = new ProductDeployDAGBuildContext(serviceList);
         DAG<String, DAGNode, Integer> dag = ctx.buildDeployDAG(apps, t -> {
             DeploySrvModel srvModel = t.unwrap();
             DAGNode node = new DAGNode();
@@ -238,21 +248,33 @@ public class PhysicalProductInstallServiceImpl extends ProductDeployHandlerSuppo
      * 统一模板，消除三处复制粘贴的匿名 TransactionSynchronization。
      */
     private void invokeCommandsAfterCommit(String dagId, List<String> commandIds) {
+        invokeCommandsAfterCommit(dagId, false, commandIds);
+    }
+
+    private void invokeCommandsAfterCommit(String dagId, boolean restart, List<String> commandIds) {
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
 
             @Override
             public void afterCommit() {
-                invokeCommands(dagId, false, commandIds);
+                invokeCommands(dagId, restart, commandIds);
             }
         });
     }
 
     private String doGenerateInstallCmd(ClusterInfoEntity cluster, FrameServiceEntity frameService) {
-        ClusterServiceInstanceEntity serviceInstance = clusterServiceInstanceService.getServiceInstanceByClusterIdAndServiceName(cluster.getId(), frameService.getServiceName());
+        ClusterServiceInstanceEntity serviceInstance = clusterServiceInstanceService
+                .getServiceInstanceByClusterIdAndServiceName(cluster.getId(), frameService.getServiceName());
+        serviceInstance = upgradeService.lockInstanceForCommand(serviceInstance);
         CommandType commandType = ServiceState.WAIT_INSTALL.equals(serviceInstance.getServiceState()) ? CommandType.INSTALL_SERVICE : CommandType.UPGRADE_SERVICE;
+        if (commandType == CommandType.INSTALL_SERVICE && serviceInstance.getFrameServiceId() != null
+                && !Objects.equals(serviceInstance.getFrameServiceId(), frameService.getId())) {
+            throw new BusinessException("新装命令与服务实例固定的目标定义不一致");
+        }
         ClusterServiceCommandEntity cmd = ServiceCommandUtils.generateCommandEntity(cluster.getId(), commandType, frameService.getServiceName());
         cmd.setServiceInstanceId(serviceInstance.getId());
+        upgradeService.assertDeploymentAdmission(serviceInstance, frameService, commandType);
         commandService.save(cmd);
+        upgradeService.registerDeployment(serviceInstance, frameService, commandType, cmd.getCommandId());
         log.info("保存{}{}命令成功, 命令ID:{}", commandType.getCommandName(Constants.CN), frameService.getServiceName(), cmd.getCommandId());
 
         @SuppressWarnings("unchecked")
@@ -345,33 +367,76 @@ public class PhysicalProductInstallServiceImpl extends ProductDeployHandlerSuppo
 
             List<ClusterServiceCommandHostCommandEntity> hostCommands = context.getCmdHostList(cmd.getCommandId());
             hostCommands.sort(Comparator.comparing(ClusterServiceCommandHostCommandEntity::getSort, Comparator.nullsLast(Comparator.naturalOrder())));
-            for (ClusterServiceCommandHostCommandEntity hostCommand : hostCommands) {
-                FrameServiceRoleEntity frameServiceRoleEntity = srvRoleMap.get(hostCommand.getServiceRoleName());
+            ServiceUpgradeAttemptEntity operatorStop = CommandType.STOP_SERVICE.equals(CommandType.ofCode(cmd.getCommandType()))
+                    ? upgradeService.operatorStopAttempt(cmd.getServiceInstanceId(), cmd.getCommandId())
+                    : null;
+            if (operatorStop != null) {
+                List<ServiceRoleInfo> targetStopRoles = upgradeService.targetRolesForOperatorStop(operatorStop,
+                        hostCommands.stream().map(hostCommand -> hostCommand.getServiceRoleName() + "@"
+                                + hostCommand.getHostname()).toList());
+                if (targetStopRoles.isEmpty()) {
+                    throw new BusinessHintException("DS 普通停止没有固定目标角色");
+                }
+                Map<String, ServiceRoleInfo> targetRoleMap = targetStopRoles.stream()
+                        .collect(Collectors.toMap(role -> role.getName() + "@" + role.getHostname(), role -> role));
+                for (ClusterServiceCommandHostCommandEntity hostCommand : hostCommands) {
+                    ServiceRoleInfo serviceRoleInfo = targetRoleMap.get(
+                            hostCommand.getServiceRoleName() + "@" + hostCommand.getHostname());
+                    if (serviceRoleInfo == null) {
+                        throw new BusinessHintException("DS 普通停止命令与固定目标角色快照不匹配");
+                    }
+                    serviceRoleInfo.setClusterId(clusterInfo.getId());
+                    serviceRoleInfo.setHostCommandId(hostCommand.getHostCommandId());
+                    serviceRoleInfo.setParentName(cmd.getServiceName());
+                    serviceRoleInfo.setCommandType(CommandType.STOP_SERVICE);
+                    serviceRoleInfo.setServiceInstanceId(cmd.getServiceInstanceId());
+                    if (ServiceRoleType.MASTER.equals(serviceRoleInfo.getRoleType())) {
+                        masterRoles.add(serviceRoleInfo);
+                    } else if (ServiceRoleType.WORKER.equals(serviceRoleInfo.getRoleType())) {
+                        workerRoles.add(serviceRoleInfo);
+                    } else if (ServiceRoleType.CLIENT.equals(serviceRoleInfo.getRoleType())) {
+                        clientRoles.add(serviceRoleInfo);
+                    }
+                }
+            } else {
+                for (ClusterServiceCommandHostCommandEntity hostCommand : hostCommands) {
+                    FrameServiceRoleEntity frameServiceRoleEntity = srvRoleMap.get(hostCommand.getServiceRoleName());
 
-                ServiceRoleInfo serviceRoleInfo = JSONObject.parseObject(frameServiceRoleEntity.getServiceRoleJson(), ServiceRoleInfo.class);
-                serviceRoleInfo.setClusterId(clusterInfo.getId());
+                    ServiceRoleInfo serviceRoleInfo = JSONObject.parseObject(frameServiceRoleEntity.getServiceRoleJson(), ServiceRoleInfo.class);
+                    serviceRoleInfo.setClusterId(clusterInfo.getId());
 
-                serviceRoleInfo.setHostname(hostCommand.getHostname());
-                serviceRoleInfo.setHostCommandId(hostCommand.getHostCommandId());
+                    serviceRoleInfo.setHostname(hostCommand.getHostname());
+                    serviceRoleInfo.setHostCommandId(hostCommand.getHostCommandId());
 
-                serviceRoleInfo.setParentName(cmd.getServiceName());
-                serviceRoleInfo.setCommandType(CommandType.ofCode(hostCommand.getCommandType()));
-                serviceRoleInfo.setServiceInstanceId(cmd.getServiceInstanceId());
+                    serviceRoleInfo.setParentName(cmd.getServiceName());
+                    serviceRoleInfo.setCommandType(CommandType.ofCode(hostCommand.getCommandType()));
+                    serviceRoleInfo.setServiceInstanceId(cmd.getServiceInstanceId());
 
-                serviceRoleInfo.setArchInfoMap(ServicePkgNameUtils.getArchInfo(serviceEntity));
-                serviceRoleInfo.setFrameCode(serviceEntity.getFrameCode());
+                    serviceRoleInfo.setArchInfoMap(ServicePkgNameUtils.getArchInfo(serviceEntity));
+                    serviceRoleInfo.setFrameCode(serviceEntity.getFrameCode());
+                    serviceRoleInfo.setMetaPath(serviceEntity.getMetaPath());
+                    serviceRoleInfo.setFrameServiceId(serviceEntity.getId());
 
-                serviceRoleInfo.setCreateDecompressDir(serviceInfo.getCreateDecompressDir());
+                    serviceRoleInfo.setCreateDecompressDir(serviceInfo.getCreateDecompressDir());
 
-                Optional.ofNullable(ServiceRoleStrategyContext.getServiceRoleHandler(serviceRoleInfo.getName()))
-                        .ifPresent(ha -> ha.handlerServiceRoleInfo(serviceRoleInfo, hostCommand.getHostname()));
+                    String upgradeId = upgradeService.upgradeIdForCommand(cmd.getCommandId());
+                    if (upgradeId != null) {
+                        serviceRoleInfo.setExpectedPackageSha256(upgradeService.packageShaForCommand(cmd.getCommandId()));
+                        if (upgradeService.isUpgradeCommand(cmd.getCommandId())) {
+                            serviceRoleInfo.setUpgradeId(upgradeId);
+                        }
+                    }
 
-                if (ServiceRoleType.MASTER.equals(serviceRoleInfo.getRoleType())) {
-                    masterRoles.add(serviceRoleInfo);
-                } else if (ServiceRoleType.WORKER.equals(serviceRoleInfo.getRoleType())) {
-                    workerRoles.add(serviceRoleInfo);
-                } else if (ServiceRoleType.CLIENT.equals(serviceRoleInfo.getRoleType())) {
-                    clientRoles.add(serviceRoleInfo);
+                    Optional.ofNullable(ServiceRoleStrategyContext.getServiceRoleHandler(serviceRoleInfo.getName()))
+                            .ifPresent(ha -> ha.handlerServiceRoleInfo(serviceRoleInfo, hostCommand.getHostname()));
+
+                    if (ServiceRoleType.MASTER.equals(serviceRoleInfo.getRoleType())) {
+                        masterRoles.add(serviceRoleInfo);
+                    } else if (ServiceRoleType.WORKER.equals(serviceRoleInfo.getRoleType())) {
+                        workerRoles.add(serviceRoleInfo);
+                    } else if (ServiceRoleType.CLIENT.equals(serviceRoleInfo.getRoleType())) {
+                        clientRoles.add(serviceRoleInfo);
+                    }
                 }
             }
 
@@ -379,6 +444,15 @@ public class PhysicalProductInstallServiceImpl extends ProductDeployHandlerSuppo
             serviceNode.setWorkerRoles(workerRoles);
             serviceNode.setClientRoles(clientRoles);
             serviceNode.setServiceHooks(serviceInfo.getServiceHooks());
+
+            String upgradeId = upgradeService.upgradeIdForCommand(cmd.getCommandId());
+            if (upgradeId != null) {
+                List<ServiceRoleInfo> boundRoles = new ArrayList<>();
+                boundRoles.addAll(masterRoles);
+                boundRoles.addAll(workerRoles);
+                boundRoles.addAll(clientRoles);
+                upgradeService.bindTargetRoles(upgradeId, boundRoles);
+            }
 
             NodeDefinitionEntity node = new NodeDefinitionEntity();
             node.setNodeName(info.getName());
@@ -481,31 +555,60 @@ public class PhysicalProductInstallServiceImpl extends ProductDeployHandlerSuppo
     }
 
     @Override
+    @Transactional
     public void redeploy(RunDagDto dto) {
-        List<NodeDefinition> nodes = dagService.getNodesByDagId(dto.getDagId(), true);
+        List<NodeDefinition> nodes = new ArrayList<>(dagService.getNodesByDagId(dto.getDagId(), true));
+        nodes.sort(Comparator.comparing(this::firstReplayInstanceId, Comparator.nullsLast(Integer::compareTo)));
         List<String> commandIds = new ArrayList<>();
         for (NodeDefinition node : nodes) {
             ServiceNode serviceNode = JSONObject.parseObject((String) node.getNodeConfig(), ServiceNode.class);
+            upgradeService.assertReplayAdmission(serviceNode);
 
             if (dto.isRestart() && !node.getStatus().equals(NodeStatus.SUCCESS)) {
-                serviceNode.getMasterRoles().forEach(role -> {
-                    Integer roleGroupId = (Integer) CacheUtils.get("UseRoleGroup_" + role.getServiceInstanceId());
-                    if (roleGroupId == null) {
-                        throw new BusinessHintException("系统已经重启，内存缓存数据已经丢失，当前任务无法恢复，请重新上传部署VOS格式的制品清单安装");
-                    }
-                });
+                List<ServiceRoleInfo> masterRoles = serviceNode.getMasterRoles();
+                if (masterRoles != null) {
+                    masterRoles.forEach(role -> {
+                        Integer roleGroupId = (Integer) CacheUtils.get("UseRoleGroup_" + role.getServiceInstanceId());
+                        if (roleGroupId == null) {
+                            throw new BusinessHintException("系统已经重启，内存缓存数据已经丢失，当前任务无法恢复，请重新上传部署VOS格式的制品清单安装");
+                        }
+                    });
+                }
             }
             commandIds.add(serviceNode.getCommandId());
         }
 
         for (NodeDefinition node : nodes) {
             if (dto.isRestart() && !NodeStatus.SUCCESS.equals(node.getStatus())) {
-                updateNode(node);
+                ServiceNode serviceNode = JSONObject.parseObject((String) node.getNodeConfig(), ServiceNode.class);
+                if (upgradeService.findByCommandId(serviceNode.getCommandId()) == null) {
+                    updateNode(node);
+                }
             }
         }
 
         commandIds.forEach(cmd -> updateCommandState(cmd, CommandState.RUNNING, dto.isRestart()));
-        invokeCommands(dto.getDagId(), dto.isRestart(), commandIds);
+        invokeCommandsAfterCommit(dto.getDagId(), dto.isRestart(), commandIds);
+    }
+
+    private Integer firstReplayInstanceId(NodeDefinition node) {
+        ServiceNode serviceNode = JSONObject.parseObject((String) node.getNodeConfig(), ServiceNode.class);
+        if (serviceNode == null) {
+            return null;
+        }
+        for (List<ServiceRoleInfo> roles : List.of(rolesOf(serviceNode.getMasterRoles()),
+                rolesOf(serviceNode.getWorkerRoles()), rolesOf(serviceNode.getClientRoles()))) {
+            for (ServiceRoleInfo role : roles) {
+                if (role != null && role.getServiceInstanceId() != null) {
+                    return role.getServiceInstanceId();
+                }
+            }
+        }
+        return null;
+    }
+
+    private static List<ServiceRoleInfo> rolesOf(List<ServiceRoleInfo> roles) {
+        return roles == null ? List.of() : roles;
     }
 
     /**
@@ -525,14 +628,34 @@ public class PhysicalProductInstallServiceImpl extends ProductDeployHandlerSuppo
             roleInfoList.addAll(serviceNode.getClientRoles());
         }
         if (!roleInfoList.isEmpty()) {
+            Set<Integer> pinnedIds = new HashSet<>();
+            for (ServiceRoleInfo role : roleInfoList) {
+                if (role.getFrameServiceId() != null) {
+                    pinnedIds.add(role.getFrameServiceId());
+                }
+            }
+            if (pinnedIds.size() > 1) {
+                throw new BusinessException("同一节点的角色绑定了多个服务定义");
+            }
             String frameCode = roleInfoList.get(0).getFrameCode();
             Integer clusterId = roleInfoList.get(0).getClusterId();
-
-            FrameServiceEntity serviceEntity = frameService.getNewestDefByName(frameCode, serviceNode.getServiceName());
+            ClusterServiceInstanceEntity srvInstance = serviceInstanceService.getServiceInstanceByClusterIdAndServiceName(clusterId, serviceNode.getServiceName());
+            Integer pinnedFrameServiceId = pinnedIds.isEmpty() ? null : pinnedIds.iterator().next();
+            if (pinnedFrameServiceId == null && srvInstance != null) {
+                pinnedFrameServiceId = srvInstance.getFrameServiceId();
+            }
+            FrameServiceEntity serviceEntity = pinnedFrameServiceId != null
+                    ? frameService.getById(pinnedFrameServiceId)
+                    : frameService.getNewestDefByName(frameCode, serviceNode.getServiceName());
+            if (serviceEntity == null
+                    || !Objects.equals(frameCode, serviceEntity.getFrameCode())
+                    || serviceEntity.getServiceName() == null
+                    || !serviceEntity.getServiceName().equalsIgnoreCase(serviceNode.getServiceName())) {
+                throw new BusinessException("重试节点绑定的服务定义与框架或服务名称不一致");
+            }
             List<FrameServiceRoleEntity> srvRoles = frameServiceRoleService.getAllServiceRoleList(serviceEntity.getId());
             Map<String, FrameServiceRoleEntity> srvRoleMap = CollectionUtil.toMap(srvRoles, new HashMap<>(), FrameServiceRoleEntity::getServiceRoleName);
             Map<String, ClusterServiceRoleInstanceEntity> roleInstanceMap = new HashMap<>();
-            ClusterServiceInstanceEntity srvInstance = serviceInstanceService.getServiceInstanceByClusterIdAndServiceName(clusterId, serviceNode.getServiceName());
             if (srvInstance != null) {
                 List<ClusterServiceRoleInstanceEntity> instances = roleInstanceService.getServiceRoleInstanceListByServiceId(srvInstance.getId());
                 instances.forEach(instance -> {
@@ -563,6 +686,8 @@ public class PhysicalProductInstallServiceImpl extends ProductDeployHandlerSuppo
 
                 oldOne.setCreateDecompressDir(serviceDef.getCreateDecompressDir());
                 oldOne.setArchInfoMap(ServicePkgNameUtils.getArchInfo(serviceEntity));
+                oldOne.setMetaPath(serviceEntity.getMetaPath());
+                oldOne.setFrameServiceId(serviceEntity.getId());
 
                 Optional.ofNullable(ServiceRoleStrategyContext.getServiceRoleHandler(newOne.getName()))
                         .ifPresent(ha -> ha.handlerServiceRoleInfo(oldOne, oldOne.getHostname()));
@@ -575,6 +700,7 @@ public class PhysicalProductInstallServiceImpl extends ProductDeployHandlerSuppo
     }
 
     @Override
+    @Transactional
     public String generateGenericInstallCommand(Integer clusterId, List<String> serviceNames) {
         ClusterInfoEntity clusterInfo = clusterInfoService.getById(clusterId);
         List<FrameServiceEntity> serviceList = frameService.getFrameServiceList(clusterInfo.getId());
@@ -582,12 +708,22 @@ public class PhysicalProductInstallServiceImpl extends ProductDeployHandlerSuppo
         List<String> commandIds = new ArrayList<>(serviceNames.size());
 
         List<SimpleServiceResource> resources = new ArrayList<>();
-        serviceNames.forEach(srv -> {
-            FrameServiceEntity entity = ctx.getHighestVersionSrv(srv);
-            SimpleServiceResource resource = new SimpleServiceResource(entity.getServiceName(), entity.getServiceVersion());
-            resources.add(resource);
-            String cmdId = doGenerateInstallCmd(clusterInfo, ctx.getHighestVersionSrv(srv));
-            commandIds.add(cmdId);
+        orderServiceNamesByInstanceId(clusterId, serviceNames).forEach(srv -> {
+            ClusterServiceInstanceEntity instance = clusterServiceInstanceService
+                    .getServiceInstanceByClusterIdAndServiceName(clusterId, srv);
+            Integer boundId = instance == null ? null : instance.getFrameServiceId();
+            FrameServiceEntity entity = boundId == null ? ctx.getHighestVersionSrv(srv)
+                    : ctx.getMap().getOrDefault(srv, List.of()).stream()
+                            .filter(definition -> boundId.equals(definition.getId())).findFirst().orElse(null);
+            if (entity == null) {
+                throw new BusinessException("找不到待安装服务的版本定义：" + srv);
+            }
+            if (instance == null || boundId == null) {
+                serviceInstallService.saveServiceConfig(clusterId, srv,
+                        serviceInstallService.getServiceConfigFromDdl(clusterId, srv, entity.getId()), -1, entity.getId());
+            }
+            resources.add(new SimpleServiceResource(entity.getServiceName(), entity.getServiceVersion()));
+            commandIds.add(doGenerateInstallCmd(clusterInfo, entity));
         });
 
         DAG<String, DAGNode, Integer> dag = ctx.buildDeployDAG(resources, rs -> {
@@ -603,12 +739,13 @@ public class PhysicalProductInstallServiceImpl extends ProductDeployHandlerSuppo
     public String generateAndExecSrvInstCmd(Integer clusterId, CommandType commandType, List<Integer> serviceInstanceIds) {
         List<Integer> serviceFrameworkIds = new ArrayList<>();
         List<String> commandIds = new ArrayList<>();
-        serviceInstanceIds.forEach(instId -> {
+        ascendingIds(serviceInstanceIds).forEach(instId -> {
             List<ClusterServiceRoleInstanceEntity> roleInstances = roleInstanceService.getServiceRoleInstanceListByServiceId(instId);
             if (CollectionUtil.isEmpty(roleInstances)) {
                 return;
             }
             ClusterServiceInstanceEntity serviceInstance = clusterServiceInstanceService.getById(instId);
+            serviceInstance = upgradeService.lockInstanceForCommand(serviceInstance);
             serviceFrameworkIds.add(serviceInstance.getFrameServiceId());
 
             String cmdId = doGenerateSrvInstOpCommand(serviceInstance, roleInstances, commandType);
@@ -645,10 +782,36 @@ public class PhysicalProductInstallServiceImpl extends ProductDeployHandlerSuppo
     private String doGenerateSrvInstOpCommand(ClusterServiceInstanceEntity serviceInstance, List<ClusterServiceRoleInstanceEntity> roleInstanceList, CommandType commandType) {
         ClusterServiceCommandEntity command = ServiceCommandUtils.generateCommandEntity(serviceInstance.getClusterId(), commandType, serviceInstance.getServiceName());
         command.setServiceInstanceId(serviceInstance.getId());
+        upgradeService.assertCommandAdmission(serviceInstance, commandType, command.getCommandId());
         commandService.save(command);
 
         List<ClusterServiceCommandHostCommandEntity> hostCommands = new ArrayList<>();
         Map<String, ClusterServiceCommandHostEntity> map = new HashMap<>();
+        ServiceUpgradeAttemptEntity operatorStop = upgradeService.operatorStopAttempt(
+                serviceInstance.getId(), command.getCommandId());
+        if (operatorStop != null) {
+            List<String> selectedRoleHosts = roleInstanceList.stream()
+                    .map(role -> role.getServiceRoleName() + "@" + role.getHostname())
+                    .toList();
+            List<ServiceRoleInfo> targetRoles = upgradeService.targetRolesForOperatorStop(
+                    operatorStop, selectedRoleHosts);
+            if (targetRoles.isEmpty()) {
+                throw new BusinessHintException("DS 待验收停止没有固定目标角色");
+            }
+            for (ServiceRoleInfo role : targetRoles) {
+                ClusterServiceCommandHostEntity commandHost = map.computeIfAbsent(
+                        role.getHostname(), host -> ServiceCommandUtils.generateCommandHostEntity(
+                                command.getCommandId(), host));
+                ClusterServiceCommandHostCommandEntity hostCommand = ServiceCommandUtils.generateCommandHostCommandEntity(
+                        commandType, command.getCommandId(), role.getName(),
+                        RoleType.valueOf(role.getRoleType().name()), commandHost);
+                hostCommand.setSort(0);
+                hostCommands.add(hostCommand);
+            }
+            commandHostService.saveBatch(map.values());
+            hostCommandService.saveBatch(hostCommands);
+            return command.getCommandId();
+        }
         for (ClusterServiceRoleInstanceEntity roleInstance : roleInstanceList) {
             ClusterServiceCommandHostEntity commandHost = map.computeIfAbsent(
                     roleInstance.getHostname(),
@@ -681,6 +844,7 @@ public class PhysicalProductInstallServiceImpl extends ProductDeployHandlerSuppo
         }
 
         ClusterServiceInstanceEntity serviceInstance = clusterServiceInstanceService.getById(instId);
+        serviceInstance = upgradeService.lockInstanceForCommand(serviceInstance);
         serviceFrameworkIds.add(serviceInstance.getFrameServiceId());
 
         String cmdId = doGenerateSrvInstOpCommand(serviceInstance, roleInstances, commandType);
@@ -710,16 +874,50 @@ public class PhysicalProductInstallServiceImpl extends ProductDeployHandlerSuppo
     }
 
     @Override
+    @Transactional
     public void generateAndExecSrvRoleCommands(Integer clusterId, CommandType commandType, Map<Integer, List<Integer>> instanceIdMap) {
-        instanceIdMap.forEach((instId, roleInstIds) -> generateAndExecSrvRoleCmd(clusterId, commandType, instId, roleInstIds));
+        for (Integer instId : ascendingIds(instanceIdMap.keySet())) {
+            generateAndExecSrvRoleCmd(clusterId, commandType, instId, instanceIdMap.get(instId));
+        }
+    }
+
+    private List<DeploySrvModel> orderAppsByInstanceId(Integer clusterId, List<DeploySrvModel> apps) {
+        Map<String, Integer> ids = instanceIdsByName(clusterId, apps.stream().map(DeploySrvModel::getName).toList());
+        List<DeploySrvModel> ordered = new ArrayList<>(apps);
+        ordered.sort(Comparator.comparing(app -> ids.get(app.getName()), Comparator.nullsLast(Integer::compareTo)));
+        return ordered;
+    }
+
+    private List<String> orderServiceNamesByInstanceId(Integer clusterId, List<String> serviceNames) {
+        Map<String, Integer> ids = instanceIdsByName(clusterId, serviceNames);
+        List<String> ordered = new ArrayList<>(serviceNames);
+        ordered.sort(Comparator.comparing(name -> ids.get(name), Comparator.nullsLast(Integer::compareTo)));
+        return ordered;
+    }
+
+    private Map<String, Integer> instanceIdsByName(Integer clusterId, List<String> serviceNames) {
+        Map<String, Integer> ids = new HashMap<>();
+        for (String name : serviceNames) {
+            ClusterServiceInstanceEntity instance = clusterServiceInstanceService
+                    .getServiceInstanceByClusterIdAndServiceName(clusterId, name);
+            if (instance != null && instance.getId() != null) {
+                ids.put(name, instance.getId());
+            }
+        }
+        return ids;
+    }
+
+    private static List<Integer> ascendingIds(Collection<Integer> ids) {
+        return ids.stream().filter(Objects::nonNull).distinct().sorted().toList();
     }
 
     @Override
     public List<FrameServiceEntity> listNewestByDeployment(DeploymentDTO dto) {
         DeploymentModel model = doParseDeploymentFile(dto);
-        List<String> serviceList = getTargetApps(model).stream().map(DeploySrvModel::getName).toList();
-        List<FrameServiceEntity> list = frameService.listNewest(dto.getClusterId(), true);
-        list.forEach(et -> et.setSelected(serviceList.contains(et.getServiceName())));
+        Map<String, String> preferredVersions = new HashMap<>();
+        getTargetApps(model).forEach(app -> preferredVersions.putIfAbsent(app.getName(), app.getVersion()));
+        List<FrameServiceEntity> list = frameService.listNewest(dto.getClusterId(), true, preferredVersions);
+        list.forEach(et -> et.setSelected(preferredVersions.containsKey(et.getServiceName())));
         return list;
     }
 

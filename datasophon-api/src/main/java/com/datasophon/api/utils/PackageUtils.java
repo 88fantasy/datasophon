@@ -28,14 +28,18 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 public class PackageUtils {
-    
+
     static Map<String, String> map = new ConcurrentHashMap<>();
-    
+
     public static void putServicePackageName(String frameCode, String serviceName, String dcPackageName) {
         map.put(frameCode + Constants.UNDERLINE + serviceName, dcPackageName);
     }
-    
+
     public static String getServiceDcPackageName(String frameCode, String serviceName) {
         return map.get(frameCode + Constants.UNDERLINE + serviceName);
+    }
+
+    public static void removeServicePackageName(String frameCode, String serviceName) {
+        map.remove(frameCode + Constants.UNDERLINE + serviceName);
     }
 }

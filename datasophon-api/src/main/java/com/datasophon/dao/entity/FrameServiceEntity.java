@@ -22,24 +22,24 @@
 
 package com.datasophon.dao.entity;
 
-import io.swagger.v3.oas.annotations.media.Schema;
-
 import java.io.Serializable;
-
-import lombok.Data;
-import lombok.experimental.Accessors;
+import java.util.List;
 
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 
+import io.swagger.v3.oas.annotations.media.Schema;
+import lombok.Data;
+import lombok.experimental.Accessors;
+
 @TableName("t_ddh_frame_service")
 @Data
 @Accessors(chain = true)
 public class FrameServiceEntity implements Serializable {
-    
+
     private static final long serialVersionUID = 1L;
-    
+
     /**
      * 主键
      */
@@ -53,50 +53,58 @@ public class FrameServiceEntity implements Serializable {
      * 服务名称
      */
     private String serviceName;
-    
+
     private String label;
     /**
      * 服务版本
      */
     private String serviceVersion;
+
+    private String metaPath;
     /**
      * 服务描述
      */
     private String serviceDesc;
-    
+
     // package_name DB 列保留但停用：包名统一通过 arch 字段按主机架构解析，此处不再映射。
     @Deprecated
     @TableField(exist = false)
     private String packageName;
-    
+
     private String arch;
-    
+
     private String dependencies;
-    
+
     private String serviceJson;
-    
+
     private String serviceJsonMd5;
-    
+
     private String serviceConfig;
-    
+
     private String frameCode;
-    
+
     private String configFileJson;
-    
+
     private String configFileJsonMd5;
-    
+
     private String decompressPackageName;
-    
+
     @Deprecated
     private Integer sortNum;
-    
+
     private String type;
-    
+
     @TableField(exist = false)
     private Boolean installed;
-    
+
     @Schema(description = "是否被选中")
     @TableField(exist = false)
     private Boolean selected;
-    
+
+    @TableField(exist = false)
+    private List<VersionOption> availableVersions;
+
+    public record VersionOption(Integer frameServiceId, String serviceVersion, String serviceDesc, boolean isLatest) {
+    }
+
 }

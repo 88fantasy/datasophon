@@ -27,6 +27,7 @@ import com.datasophon.utils.EnhanceBaseMapper;
 
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
 
 /**
  * 集群信息表
@@ -35,6 +36,9 @@ import org.apache.ibatis.annotations.Param;
  */
 @Mapper
 public interface ClusterInfoMapper extends EnhanceBaseMapper<ClusterInfoEntity> {
-    
+
     ClusterInfoEntity getClusterByClusterCode(@Param("clusterCode") String clusterCode);
+
+    @Select("SELECT * FROM t_ddh_cluster_info WHERE id = #{id} FOR UPDATE")
+    ClusterInfoEntity selectByIdForUpdate(@Param("id") Integer id);
 }

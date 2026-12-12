@@ -26,28 +26,41 @@ import com.datasophon.common.model.ServiceConfig;
 import com.datasophon.common.model.ServiceRoleHostMapping;
 import com.datasophon.common.utils.Result;
 
-import jakarta.servlet.http.HttpServletResponse;
-
 import java.io.IOException;
 import java.util.List;
 
+import jakarta.servlet.http.HttpServletResponse;
+
 public interface ServiceInstallService {
-    
+
     List<ServiceConfig> getServiceConfigOption(Integer clusterId, String serviceName);
-    
+
     List<ServiceConfig> getServiceConfigFromDdl(Integer clusterId, String serviceName);
-    
+
+    List<ServiceConfig> getServiceConfigFromDdl(Integer clusterId, String serviceName, Integer frameServiceId);
+
     void saveServiceConfig(Integer clusterId, String serviceName, List<ServiceConfig> configJson,
                            Integer roleGroupId);
-    
+
+    void saveServiceConfig(Integer clusterId, String serviceName, List<ServiceConfig> configJson,
+                           Integer roleGroupId, Integer frameServiceId);
+
+    void saveDeploymentServiceConfig(Integer clusterId, String serviceName, Integer frameServiceId);
+
     void saveServiceRoleHostMapping(Integer clusterId, List<ServiceRoleHostMapping> list);
-    
+
+    void saveDeploymentRoleHostMapping(Integer clusterId, List<ServiceRoleHostMapping> list,
+                                       java.util.Map<String, com.datasophon.dao.entity.FrameServiceEntity> targets);
+
     Result getServiceRoleDeployOverview(Integer clusterId);
-    
-    void downloadTemplate(String frameCode, String serviceName, String templateName, HttpServletResponse response)
-        throws IOException;
-    
+
+    default void downloadTemplate(String frameCode, String serviceName, String templateName, HttpServletResponse response) throws IOException {
+        downloadTemplate(frameCode, serviceName, templateName, null, response);
+    }
+
+    void downloadTemplate(String frameCode, String serviceName, String templateName, String metaPath, HttpServletResponse response) throws IOException;
+
     Result getServiceRoleHostMapping(Integer clusterId);
-    
+
     Result checkServiceDependency(Integer clusterId, List<Integer> serviceIds);
 }

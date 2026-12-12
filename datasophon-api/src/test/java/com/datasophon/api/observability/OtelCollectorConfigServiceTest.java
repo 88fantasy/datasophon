@@ -166,7 +166,7 @@ class OtelCollectorConfigServiceTest {
         OtelCollectorConfigService svc = new OtelCollectorConfigService(adapter, installService, builder,
                 mock(ClusterServiceInstanceService.class),
                 mock(ClusterServiceInstanceRoleGroupService.class),
-                mock(ClusterServiceRoleGroupConfigService.class));
+                mock(ClusterServiceRoleGroupConfigService.class), null);
 
         svc.pushNodeConfig(1, "app1", new HashMap<>());
 
@@ -196,7 +196,7 @@ class OtelCollectorConfigServiceTest {
         OtelCollectorConfigService svc = new OtelCollectorConfigService(adapter, installService, builder,
                 mock(ClusterServiceInstanceService.class),
                 mock(ClusterServiceInstanceRoleGroupService.class),
-                mock(ClusterServiceRoleGroupConfigService.class));
+                mock(ClusterServiceRoleGroupConfigService.class), null);
 
         svc.pushNodeConfig(1, "app1", new HashMap<>());
 
@@ -219,7 +219,7 @@ class OtelCollectorConfigServiceTest {
         OtelCollectorConfigService svc = new OtelCollectorConfigService(adapter, installService, builder,
                 mock(ClusterServiceInstanceService.class),
                 mock(ClusterServiceInstanceRoleGroupService.class),
-                mock(ClusterServiceRoleGroupConfigService.class));
+                mock(ClusterServiceRoleGroupConfigService.class), null);
 
         svc.pushNodeConfig(1, "app1", new HashMap<>());
 
@@ -267,7 +267,7 @@ class OtelCollectorConfigServiceTest {
         return new OtelCollectorConfigService(adapter, installService, builder,
                 mock(ClusterServiceInstanceService.class),
                 mock(ClusterServiceInstanceRoleGroupService.class),
-                mock(ClusterServiceRoleGroupConfigService.class));
+                mock(ClusterServiceRoleGroupConfigService.class), null);
     }
 
     /**
@@ -300,7 +300,7 @@ class OtelCollectorConfigServiceTest {
         config.setConfigJson(JSONObject.toJSONString(List.of(existing)));
         when(roleGroupConfigService.getConfigByRoleGroupId(3)).thenReturn(config);
         OtelCollectorConfigService svc = new OtelCollectorConfigService(adapter, installService, builder,
-                serviceInstanceService, roleGroupService, roleGroupConfigService);
+                serviceInstanceService, roleGroupService, roleGroupConfigService, null);
 
         Map<String, String> params = new HashMap<>();
         params.put("exporterMode", "doris");
@@ -327,7 +327,7 @@ class OtelCollectorConfigServiceTest {
         OtelCollectorConfigService svc = new OtelCollectorConfigService(adapter, installService, builder,
                 mock(ClusterServiceInstanceService.class),
                 mock(ClusterServiceInstanceRoleGroupService.class),
-                roleGroupConfigService);
+                roleGroupConfigService, null);
 
         Map<String, String> params = new HashMap<>();
         params.put("exporterMode", "doris");

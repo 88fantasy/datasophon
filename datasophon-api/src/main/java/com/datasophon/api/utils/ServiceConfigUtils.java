@@ -49,8 +49,10 @@ import org.slf4j.LoggerFactory;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
+import com.alibaba.fastjson2.JSON;
 import com.alibaba.fastjson2.JSONArray;
 import com.alibaba.fastjson2.JSONObject;
+import com.alibaba.fastjson2.TypeReference;
 
 /** 服务配置与集群变量工具:配置合并、占位符替换、变量落库(原 ProcessUtils 拆出)。 */
 public class ServiceConfigUtils {
@@ -104,24 +106,28 @@ public class ServiceConfigUtils {
      */
     public static void generateConfigFileMap(Map<Generators, List<ServiceConfig>> configFileMap,
                                              ClusterServiceRoleGroupConfig config, Integer clusterId) {
-        String configFileJson = config.getConfigFileJson();
+        parseConfigFileMap(config.getConfigFileJson()).forEach((generator, configs) -> addConfigFile(configFileMap, config, clusterId, generator, configs));
+    }
+
+    public static Map<Generators, List<ServiceConfig>> parseConfigFileMap(String configFileJson) {
+        Map<Generators, List<ServiceConfig>> result = new HashMap<>();
         if (configFileJson.stripLeading().startsWith("[")) {
             JSONArray entries = JSONArray.parseArray(configFileJson);
             for (Object value : entries) {
                 JSONObject entry = (JSONObject) value;
                 Generators generators = entry.getObject("generator", Generators.class);
                 List<ServiceConfig> serviceConfigs = entry.getJSONArray("configs").toJavaList(ServiceConfig.class);
-                addConfigFile(configFileMap, config, clusterId, generators, serviceConfigs);
+                result.put(generators, serviceConfigs);
             }
-            return;
+            return result;
         }
 
-        Map<JSONObject, JSONArray> map = JSONObject.parseObject(config.getConfigFileJson(), Map.class);
-        for (JSONObject fileJson : map.keySet()) {
-            Generators generators = fileJson.toJavaObject(Generators.class);
-            List<ServiceConfig> serviceConfigs = map.get(fileJson).toJavaList(ServiceConfig.class);
-            addConfigFile(configFileMap, config, clusterId, generators, serviceConfigs);
-        }
+        Map<Object, List<ServiceConfig>> map = JSON.parseObject(configFileJson,
+                new TypeReference<Map<Object, List<ServiceConfig>>>() {
+                });
+        map.forEach((generatorJson, configs) -> result.put(
+                JSON.parseObject(generatorJson.toString(), Generators.class), configs));
+        return result;
     }
 
     public static String serializeConfigFileMap(Map<Generators, List<ServiceConfig>> configFileMap) {

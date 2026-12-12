@@ -25,7 +25,6 @@ package com.datasophon.api.utils;
 import com.datasophon.api.exceptions.BusinessException;
 import com.datasophon.api.load.Application;
 import com.datasophon.api.load.GlobalVariables;
-import com.datasophon.api.load.ServiceConfigMap;
 import com.datasophon.api.master.service.ServiceCommandService;
 import com.datasophon.api.service.ClusterInfoService;
 import com.datasophon.api.service.ClusterServiceInstanceConfigService;
@@ -34,7 +33,9 @@ import com.datasophon.api.service.ClusterServiceInstanceService;
 import com.datasophon.api.service.ClusterServiceRoleInstanceService;
 import com.datasophon.api.service.ClusterServiceRoleInstanceWebuisService;
 import com.datasophon.api.service.ClusterZkService;
+import com.datasophon.api.service.FrameServiceService;
 import com.datasophon.api.service.cmd.ClusterServiceCommandHostCommandService;
+import com.datasophon.api.service.frame.ServiceDefinitionResolver;
 import com.datasophon.api.service.host.ClusterHostService;
 import com.datasophon.common.Constants;
 import com.datasophon.common.cache.CacheUtils;
@@ -42,7 +43,6 @@ import com.datasophon.common.enums.CommandType;
 import com.datasophon.common.enums.ServiceRoleType;
 import com.datasophon.common.model.ArchInfo;
 import com.datasophon.common.model.ExternalLink;
-import com.datasophon.common.model.ServiceConfig;
 import com.datasophon.common.model.ServiceRoleInfo;
 import com.datasophon.common.model.StartWorkerMessage;
 import com.datasophon.common.model.UpdateCommandHostMessage;
@@ -56,6 +56,7 @@ import com.datasophon.dao.entity.ClusterServiceInstanceRoleGroup;
 import com.datasophon.dao.entity.ClusterServiceRoleInstanceEntity;
 import com.datasophon.dao.entity.ClusterServiceRoleInstanceWebuis;
 import com.datasophon.dao.entity.ClusterZk;
+import com.datasophon.dao.entity.FrameServiceEntity;
 import com.datasophon.dao.entity.cmd.ClusterServiceCommandEntity;
 import com.datasophon.dao.entity.cmd.ClusterServiceCommandHostCommandEntity;
 import com.datasophon.dao.entity.cmd.ClusterServiceCommandHostEntity;
@@ -70,13 +71,10 @@ import com.datasophon.domain.host.enums.MANAGED;
 import org.apache.commons.lang3.StringUtils;
 
 import java.util.Date;
-import java.util.List;
 import java.util.Objects;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-
-import com.alibaba.fastjson2.JSON;
 
 import cn.hutool.core.bean.BeanUtil;
 import cn.hutool.core.util.IdUtil;
@@ -114,7 +112,17 @@ public class ServiceCommandUtils {
                 serviceInstanceService.getServiceInstanceByClusterIdAndServiceName(serviceRoleInfo.getClusterId(),
                         serviceRoleInfo.getParentName());
         if (Objects.isNull(clusterServiceInstance)) {
+            Integer frameServiceId = serviceRoleInfo.getFrameServiceId();
+            FrameServiceEntity definition = frameServiceId == null
+                    ? Application.getBean(ServiceDefinitionResolver.class)
+                            .resolveForClusterAndService(clusterInfo.getId(), serviceRoleInfo.getParentName())
+                    : Application.getBean(FrameServiceService.class).getById(frameServiceId);
+            if (definition == null || !Objects.equals(definition.getFrameCode(), clusterInfo.getClusterFrame())
+                    || !Objects.equals(definition.getServiceName(), serviceRoleInfo.getParentName())) {
+                throw new BusinessException("安装角色的服务定义与当前集群不匹配");
+            }
             clusterServiceInstance = new ClusterServiceInstanceEntity();
+            clusterServiceInstance.setFrameServiceId(definition.getId());
             clusterServiceInstance.setClusterId(serviceRoleInfo.getClusterId());
             clusterServiceInstance.setServiceName(serviceRoleInfo.getParentName());
             clusterServiceInstance.setServiceState(ServiceState.RUNNING);
@@ -122,9 +130,7 @@ public class ServiceCommandUtils {
             clusterServiceInstance.setUpdateTime(new Date());
             serviceInstanceService.save(clusterServiceInstance);
             // save config
-            List<ServiceConfig> list = ServiceConfigMap.get(clusterInfo.getClusterCode() + Constants.UNDERLINE
-                    + serviceRoleInfo.getParentName() + Constants.CONFIG);
-            String config = JSON.toJSONString(list);
+            String config = StringUtils.defaultIfBlank(definition.getServiceConfig(), "[]");
             ClusterServiceInstanceConfigEntity clusterServiceInstanceConfig = new ClusterServiceInstanceConfigEntity();
             clusterServiceInstanceConfig.setClusterId(serviceRoleInfo.getClusterId());
             clusterServiceInstanceConfig.setServiceId(clusterServiceInstance.getId());

@@ -90,18 +90,18 @@ public class FreemakerUtils {
 
     public static void generateConfigFile(Generators generators, List<ServiceConfig> configs,
                                           String serviceInstallHome) throws IOException, TemplateException {
-        generateConfigFile(generators, configs, serviceInstallHome, null, null, null);
+        generateConfigFile(generators, configs, serviceInstallHome, null, null, null, null);
     }
 
     public static void generateConfigFile(Generators generators, List<ServiceConfig> configs,
                                           String serviceInstallHome, String extPath) throws IOException, TemplateException {
-        generateConfigFile(generators, configs, serviceInstallHome, extPath, null, null);
+        generateConfigFile(generators, configs, serviceInstallHome, extPath, null, null, null);
     }
 
     public static void generateConfigFile(Generators generators, List<ServiceConfig> configs,
                                           String serviceInstallHome, String extPath, String frameCode,
-                                          String serviceName) throws IOException, TemplateException {
-        Configuration config = initConfiguration(extPath, frameCode, serviceName);
+                                          String serviceName, String metaPath) throws IOException, TemplateException {
+        Configuration config = initConfiguration(extPath, frameCode, serviceName, metaPath);
 
         // 获取模板的名称
         String tplName = determinateTplName(generators);
@@ -122,7 +122,7 @@ public class FreemakerUtils {
 
     }
 
-    private static Configuration initConfiguration(String extPath, String frameCode, String serviceName) throws IOException {
+    private static Configuration initConfiguration(String extPath, String frameCode, String serviceName, String metaPath) throws IOException {
         // 创建核心配置对象
         Configuration config = new Configuration(Configuration.getVersion());
         List<TemplateLoader> loaderList = new ArrayList<>();
@@ -135,7 +135,7 @@ public class FreemakerUtils {
             loaderList.add(new FileTemplateLoader(new File(extPath)));
         }
         // master的下发的模板优先，服务级模板从 meta 存储按 frameCode/serviceName 坐标解析
-        loaderList.add(new RemoteTemplateLoader(String.format("http://%s:%s", masterHost, masterPort), frameCode, serviceName));
+        loaderList.add(new RemoteTemplateLoader(String.format("http://%s:%s", masterHost, masterPort), frameCode, serviceName, metaPath));
         loaderList.add(new ClassTemplateLoader(FreemakerUtils.class, "/templates"));
 
         MultiTemplateLoader loader = new MultiTemplateLoader(loaderList.toArray(new TemplateLoader[0]));

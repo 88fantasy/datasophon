@@ -218,3 +218,47 @@ describe('DsDagGraph incremental refresh vs structure change', () => {
     ).not.toBeInTheDocument();
   });
 });
+
+describe('DsDagGraph historical positions', () => {
+  const dagAt = (second: { x: number; y: number }): DATASOPHON.DsDag => ({
+    instance,
+    nodes: [1, 2].map((taskCode) => ({
+      taskCode,
+      name: `task-${taskCode}`,
+      taskType: 'SHELL',
+      flowType: 'BATCH',
+      durationSeconds: 0,
+      retryTimes: 0,
+    })),
+    edges: [{ from: 1, to: 2 }],
+    locations: [
+      { taskCode: 1, x: 100, y: 100 },
+      { taskCode: 2, ...second },
+    ],
+  });
+
+  it.each([
+    { x: 100, y: 220 },
+    { x: 350, y: 100 },
+  ])('uses automatic layout when historical cards overlap at %j', (position) => {
+    render(<DsDagGraph dag={dagAt(position)} />);
+    expect(graphOptions.current?.layout).toMatchObject({
+      type: 'antv-dagre',
+      rankdir: 'LR',
+    });
+    expect(graphOptions.current?.data.edges).toEqual([
+      expect.objectContaining({ source: '1', target: '2' }),
+    ]);
+  });
+
+  it('preserves complete historical positions when the cards do not overlap', () => {
+    render(<DsDagGraph dag={dagAt({ x: 500, y: 100 })} />);
+    expect(graphOptions.current?.layout).toBeUndefined();
+    expect(
+      graphOptions.current?.data.nodes.map((node: any) => node.style),
+    ).toEqual([
+      { x: 100, y: 100 },
+      { x: 500, y: 100 },
+    ]);
+  });
+});

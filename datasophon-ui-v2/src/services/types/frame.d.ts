@@ -47,6 +47,7 @@ declare namespace DATASOPHON {
     serviceVersion?: string;
     serviceDesc?: string;
     installed?: boolean;
+    metaPath?: string;
   }
 
   interface FrameK8sServiceItemResponse {

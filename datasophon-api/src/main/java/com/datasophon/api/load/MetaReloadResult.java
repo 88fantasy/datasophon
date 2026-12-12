@@ -43,5 +43,9 @@ public class MetaReloadResult {
 
     private List<String> errors = new ArrayList<>();
 
+    private List<String> created = new ArrayList<>();
+
+    private List<String> updated = new ArrayList<>();
+
     private boolean metaStorageAvailable = true;
 }

@@ -62,6 +62,17 @@ public class ServiceInfo {
 
     private Map<String, ArchInfo> arch;
 
+    private DsSchemaUpgradePolicy schemaUpgrade;
+
+    private ServiceUpgradePolicy upgradePolicy;
+
+    public ServiceUpgradePolicy resolveUpgradePolicy() {
+        if (upgradePolicy != null) {
+            return upgradePolicy;
+        }
+        return ServiceUpgradePolicy.fromLegacy(schemaUpgrade);
+    }
+
     private ExternalLink externalLink;
 
     /**

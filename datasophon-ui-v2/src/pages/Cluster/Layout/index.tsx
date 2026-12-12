@@ -15,9 +15,17 @@ import {
   UploadOutlined,
 } from '@ant-design/icons';
 import { PageContainer } from '@ant-design/pro-components';
-import { history, Outlet, useIntl, useLocation, useParams } from '@umijs/max';
+import {
+  history,
+  Outlet,
+  useIntl,
+  useLocation,
+  useModel,
+  useParams,
+} from '@umijs/max';
 import {
   Alert,
+  App,
   Badge,
   Breadcrumb,
   Button,
@@ -27,11 +35,27 @@ import {
   Spin,
   Tag,
 } from 'antd';
-import React, { useEffect, useMemo, useState } from 'react';
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import ServiceUpgradePhaseTag, {
+  isAcceptedUpgrade,
+} from '@/components/ServiceUpgradePhaseTag';
 import ClusterContext from '@/context/ClusterContext';
 import { listClusters } from '@/services/cluster';
 import { listAllK8sInstances } from '@/services/k8s';
 import { listClusterServices } from '@/services/service';
+import {
+  refreshRepositoryVersions,
+  upgradeError,
+} from '@/services/serviceUpgrade';
+import { isSystemAdmin } from '@/utils/clusterPermission';
+import { serviceStatePresentation } from '@/utils/serviceState';
+import { isUpgradePhase, useUpgradeText } from '@/utils/upgradeText';
 import AddServiceModal from '../AddService/AddServiceModal';
 import UploadManifestModal from '../Deploy/UploadManifestModal';
 import UploadPackageModal from '../Deploy/UploadPackageModal';
@@ -72,6 +96,7 @@ interface K8sInstanceMenuItemProps {
 const K8sInstanceMenuItem: React.FC<K8sInstanceMenuItemProps> = ({
   instance,
 }) => {
+  const t = useUpgradeText();
   // 轻对账发现 release 已从集群消失时，状态色让位给失联提示
   const badgeStatus = instance.missing
     ? 'error'
@@ -86,14 +111,10 @@ const K8sInstanceMenuItem: React.FC<K8sInstanceMenuItemProps> = ({
           textOverflow: 'ellipsis',
           whiteSpace: 'nowrap',
         }}
-        title={
-          instance.missing
-            ? '该服务的 Helm release 已不在集群中，登记仍保留'
-            : undefined
-        }
+        title={instance.missing ? t('helmReleaseMissing') : undefined}
       >
         {instance.serviceName}
-        {instance.missing ? '（已失联）' : ''}
+        {instance.missing ? t('helmReleaseMissingSuffix') : ''}
       </span>
     </div>
   );
@@ -104,54 +125,60 @@ interface ServiceMenuItemProps {
 }
 
 const ServiceMenuItem: React.FC<ServiceMenuItemProps> = ({ service }) => {
+  const t = useUpgradeText();
   const badgeStatus = STATE_BADGE_COLOR[service.serviceStateCode] ?? 'default';
+  const attempt = service.serviceUpgrade;
+  const summary = !isAcceptedUpgrade(attempt) ? attempt : null;
+  const runtime = serviceStatePresentation(service.serviceStateCode);
+  const tooltip = t('sidebarTooltip', {
+    name: service.label || service.serviceName,
+    runtime: t('runtime', { state: t(runtime.textKey) }),
+    alerts: t('alertCount', { count: service.alertNum ?? 0 }),
+    restart: service.needRestart ? t('needsRestartSuffix') : '',
+    upgrade: summary
+      ? t('sidebarUpgradeSuffix', {
+          phase: isUpgradePhase(summary.phase)
+            ? t(summary.phase)
+            : t('unknownPhase', { phase: summary.phase }),
+          time: summary.updateTime ?? t('unknown'),
+        })
+      : '',
+  });
   return (
-    <div
-      style={{
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        width: '100%',
-      }}
-    >
-      <span
-        style={{
-          overflow: 'hidden',
-          textOverflow: 'ellipsis',
-          whiteSpace: 'nowrap',
-          flex: 1,
-        }}
-      >
-        <Badge status={badgeStatus} />
-        <span style={{ marginLeft: 8 }}>
-          {service.label || service.serviceName}
+    <div className="flex w-full items-center justify-between" title={tooltip}>
+      <span className="min-w-0 flex-1 leading-5">
+        <span className="block truncate">
+          <Badge status={badgeStatus} />
+          <span className="ms-2">{service.label || service.serviceName}</span>
         </span>
+        {summary && (
+          <span className="ms-3.5 block">
+            <ServiceUpgradePhaseTag
+              phase={summary.phase}
+              operationKind={summary.operationKind}
+              compact
+            />
+          </span>
+        )}
+        {service.upgradeAvailable && service.latestAvailableVersion && (
+          <span className="ms-3.5 block truncate">
+            <Tag color="blue">
+              {t('badge', { version: service.latestAvailableVersion })}
+            </Tag>
+          </span>
+        )}
       </span>
       <span
-        style={{
-          display: 'inline-flex',
-          alignItems: 'center',
-          gap: 4,
-          marginLeft: 8,
-          flexShrink: 0,
-        }}
+        className="ms-2 inline-flex shrink-0 items-center gap-1"
         onClick={(e) => e.stopPropagation()}
       >
         {service.alertNum > 0 && (
-          <Tag
-            color="orange"
-            style={{
-              margin: 0,
-              fontSize: 10,
-              lineHeight: '16px',
-              padding: '0 4px',
-            }}
-          >
+          <Tag className="m-0 px-1 text-xs" color="orange">
             {service.alertNum}
           </Tag>
         )}
         {service.needRestart && (
-          <ReloadOutlined style={{ color: '#999', fontSize: 11 }} />
+          <ReloadOutlined className="text-xs opacity-60" />
         )}
       </span>
     </div>
@@ -161,6 +188,12 @@ const ServiceMenuItem: React.FC<ServiceMenuItemProps> = ({ service }) => {
 const ClusterLayout: React.FC = () => {
   const { styles } = useStyles();
   const intl = useIntl();
+  const t = useUpgradeText();
+  const serviceRefreshFailed = t('serviceRefreshFailed');
+  const { initialState } = useModel('@@initialState');
+  const { message } = App.useApp();
+  const [syncing, setSyncing] = useState(false);
+  const syncingRef = useRef(false);
   const location = useLocation();
   const { clusterId } = useParams<{ clusterId: string }>();
   const numericClusterId = Number(clusterId);
@@ -221,6 +254,38 @@ const ClusterLayout: React.FC = () => {
   const [servicesError, setServicesError] = useState(false);
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
 
+  const serviceRefresh = useRef<{
+    clusterId: number;
+    run: () => Promise<void>;
+  } | null>(null);
+  const refreshServices = useCallback(async () => {
+    if (serviceRefresh.current?.clusterId === numericClusterId) {
+      await serviceRefresh.current.run();
+    }
+  }, [numericClusterId]);
+
+  const syncRepository = async () => {
+    if (syncingRef.current || !isSystemAdmin(initialState?.currentUser)) return;
+    syncingRef.current = true;
+    setSyncing(true);
+    try {
+      const result = await refreshRepositoryVersions();
+      await refreshServices();
+      if (!result.metaStorageAvailable || result.errors?.length) {
+        message.warning(
+          [t('syncPartial'), ...(result.errors ?? [])].join(' · '),
+        );
+      } else {
+        message.success(t('synced'));
+      }
+    } catch (cause) {
+      message.error(upgradeError(cause, t('syncFailed')));
+    } finally {
+      syncingRef.current = false;
+      setSyncing(false);
+    }
+  };
+
   useEffect(() => {
     setServiceList([]);
     setK8sInstances([]);
@@ -229,37 +294,54 @@ const ClusterLayout: React.FC = () => {
     if (!clusterInfo || clusterInfo.id !== numericClusterId) return;
 
     let cancelled = false;
-    let pending = false;
-    const refresh = async () => {
-      if (cancelled || pending || document.hidden) return;
-      pending = true;
-      try {
-        if (clusterInfo.archType === 'k8s') {
-          const res = await listAllK8sInstances(numericClusterId);
-          if (cancelled) return;
-          setK8sInstances(Array.isArray(res) ? res : (res.data ?? []));
-        } else {
-          const res = await listClusterServices(numericClusterId);
-          if (cancelled) return;
-          setServiceList(Array.isArray(res) ? res : (res.data ?? []));
+    let pending: Promise<void> | null = null;
+    const refresh = (force = false): Promise<void> => {
+      if (cancelled || (!force && document.hidden)) return Promise.resolve();
+      // A forced read must start after an in-flight poll, which may predate acceptance.
+      if (pending)
+        return force
+          ? pending.catch(() => {}).then(() => refresh(true))
+          : pending;
+      pending = (async () => {
+        try {
+          if (clusterInfo.archType === 'k8s') {
+            const res = await listAllK8sInstances(numericClusterId);
+            if (cancelled) return;
+            setK8sInstances(Array.isArray(res) ? res : (res.data ?? []));
+          } else {
+            const res = await listClusterServices(numericClusterId);
+            if (cancelled) return;
+            if (!Array.isArray(res) && !res.success)
+              throw new Error(serviceRefreshFailed);
+            setServiceList(Array.isArray(res) ? res : (res.data ?? []));
+          }
+          setServicesError(false);
+          setLastUpdated(new Date());
+        } catch (error) {
+          if (!cancelled) setServicesError(true);
+          throw error;
+        } finally {
+          pending = null;
         }
-        setServicesError(false);
-        setLastUpdated(new Date());
-      } catch {
-        if (!cancelled) setServicesError(true);
-      } finally {
-        pending = false;
-      }
+      })();
+      return pending;
     };
-    void refresh();
-    const timer = setInterval(refresh, 3000);
-    document.addEventListener('visibilitychange', refresh);
+    // Errors remain visible above the child page; automatic polling can retry GET only.
+    const poll = () => {
+      void refresh().catch(() => {});
+    };
+    const manual = { clusterId: numericClusterId, run: () => refresh(true) };
+    serviceRefresh.current = manual;
+    poll();
+    const timer = setInterval(poll, 3000);
+    document.addEventListener('visibilitychange', poll);
     return () => {
       cancelled = true;
+      if (serviceRefresh.current === manual) serviceRefresh.current = null;
       clearInterval(timer);
-      document.removeEventListener('visibilitychange', refresh);
+      document.removeEventListener('visibilitychange', poll);
     };
-  }, [numericClusterId, clusterInfo]);
+  }, [clusterInfo, numericClusterId, serviceRefreshFailed]);
 
   // ── 按 catalog 分组 ────────────────────────────────────
   const groupedServices = useMemo(() => {
@@ -401,6 +483,11 @@ const ClusterLayout: React.FC = () => {
         children: services.map((s) => ({
           key: `/cluster/${numericClusterId}/service/${s.id}`,
           label: <ServiceMenuItem service={s} />,
+          className:
+            s.upgradeAvailable ||
+            (s.serviceUpgrade && !isAcceptedUpgrade(s.serviceUpgrade))
+              ? '!h-auto !min-h-[60px] !py-1 !leading-5'
+              : undefined,
         })),
       });
     }
@@ -431,14 +518,14 @@ const ClusterLayout: React.FC = () => {
 
   if (clusterError) {
     return (
-      <PageContainer title="集群加载失败">
+      <PageContainer title={t('clusterLoadFailed')}>
         <Alert
           type="error"
           showIcon
-          title="集群加载失败，请检查网络后重试"
+          title={t('clusterLoadFailedDetail')}
           action={
             <Button onClick={() => setClusterRetry((value) => value + 1)}>
-              重试
+              {t('retry')}
             </Button>
           }
         />
@@ -472,7 +559,12 @@ const ClusterLayout: React.FC = () => {
 
   return (
     <ClusterContext.Provider
-      value={{ clusterId: numericClusterId, clusterInfo, serviceList }}
+      value={{
+        clusterId: numericClusterId,
+        clusterInfo,
+        serviceList,
+        refreshServices,
+      }}
     >
       {clusterInfo.archType !== 'k8s' && (
         <>
@@ -609,6 +701,15 @@ const ClusterLayout: React.FC = () => {
                 </div>
                 {clusterInfo.archType !== 'k8s' && (
                   <div className={styles.clusterActions}>
+                    {isSystemAdmin(initialState?.currentUser) && (
+                      <Button
+                        icon={<ReloadOutlined />}
+                        loading={syncing}
+                        onClick={() => void syncRepository()}
+                      >
+                        {t('sync')}
+                      </Button>
+                    )}
                     <Dropdown
                       menu={{
                         items: [
@@ -641,11 +742,13 @@ const ClusterLayout: React.FC = () => {
                 <Alert
                   type="warning"
                   showIcon
-                  title="服务状态刷新失败"
+                  title={t('serviceRefreshFailed')}
                   description={
                     lastUpdated
-                      ? `当前显示旧数据，最近成功更新于 ${lastUpdated.toLocaleTimeString()}`
-                      : '尚未获取到服务状态，将自动重试'
+                      ? t('serviceRefreshStale', {
+                          time: lastUpdated.toLocaleTimeString(),
+                        })
+                      : t('serviceRefreshEmpty')
                   }
                   style={{ marginBottom: 16 }}
                 />

@@ -43,6 +43,7 @@ import com.datasophon.api.observability.RustfsEndpointProvider;
 import com.datasophon.api.service.ClusterInfoService;
 import com.datasophon.api.service.ClusterServiceInstanceService;
 import com.datasophon.api.service.ClusterServiceRoleInstanceService;
+import com.datasophon.api.service.FrameServiceService;
 import com.datasophon.api.service.ServiceInstallService;
 import com.datasophon.api.service.cmd.ClusterServiceCommandService;
 import com.datasophon.api.service.extrepo.ExtRepoInstallDelegateService;
@@ -54,6 +55,7 @@ import com.datasophon.dao.entity.ClusterHostDO;
 import com.datasophon.dao.entity.ClusterInfoEntity;
 import com.datasophon.dao.entity.ClusterServiceInstanceEntity;
 import com.datasophon.dao.entity.ClusterServiceRoleInstanceEntity;
+import com.datasophon.dao.entity.FrameServiceEntity;
 import com.datasophon.dao.entity.cmd.ClusterServiceCommandEntity;
 import com.datasophon.dao.enums.ClusterArchType;
 import com.datasophon.dao.enums.ClusterState;
@@ -83,11 +85,13 @@ class PhysicalClusterInitializationServiceImplTest {
             mock(ClusterServiceRoleInstanceService.class);
     private final OtelSelfMetricsClient metricsClient = mock(OtelSelfMetricsClient.class);
     private final RustfsEndpointProvider rustfsEndpointProvider = mock(RustfsEndpointProvider.class);
+    private final FrameServiceService frameServiceService = mock(FrameServiceService.class);
 
     private final PhysicalClusterInitializationServiceImpl service =
             new PhysicalClusterInitializationServiceImpl(clusterInfoService, clusterHostService, workerRegistry,
                     workerCommandClient, serviceInstallService, installDelegateService, commandService,
-                    serviceInstanceService, roleInstanceService, metricsClient, rustfsEndpointProvider, Runnable::run);
+                    serviceInstanceService, roleInstanceService, metricsClient, rustfsEndpointProvider,
+                    frameServiceService, Runnable::run);
 
     private ClusterInfoEntity cluster;
     private ClusterHostDO host;
@@ -111,12 +115,21 @@ class PhysicalClusterInitializationServiceImplTest {
 
     @Test
     void startsCollectorInstallAfterWorkerIpPingAndUsesIpEndpoint() {
+        host.setCpuArchitecture("x86_64");
+        cluster.setClusterFrame("DDH");
+        FrameServiceEntity selected = new FrameServiceEntity();
+        selected.setId(156);
+        selected.setServiceName("OTELCOLLECTOR");
+        selected.setServiceVersion("0.156.0");
+        selected.setArch("{\"x86_64\":{\"packageName\":\"otelcol-contrib_0.156.0_linux_amd64.tar.gz\","
+                + "\"decompressPackageName\":\"otelcol-contrib_0.156.0\"}}");
+        when(frameServiceService.getAllFrameServiceByFrameCode("DDH")).thenReturn(List.of(selected));
         when(workerRegistry.getEndpoint("ddh-01"))
                 .thenReturn(Optional.of(new WorkerEndpoint("ddh-01", "192.168.10.131", 18082, "x86_64", 7)));
         when(workerCommandClient.ping("ddh-01")).thenReturn(ExecResult.success());
         when(commandService.getLatestCommand(7, "OTELCOLLECTOR")).thenReturn(null);
         ServiceConfig endpoint = config("s3Endpoint", "http://192.168.10.131:9040");
-        when(serviceInstallService.getServiceConfigFromDdl(7, "OTELCOLLECTOR"))
+        when(serviceInstallService.getServiceConfigFromDdl(7, "OTELCOLLECTOR", 156))
                 .thenReturn(List.of(endpoint));
         when(installDelegateService.generateGenericInstallCommand(7, List.of("OTELCOLLECTOR")))
                 .thenReturn("dag-1");
@@ -131,7 +144,7 @@ class PhysicalClusterInitializationServiceImplTest {
             assertThat(mapping.getServiceRole()).isEqualTo("OtelCollector");
             assertThat(mapping.getHosts()).containsExactly("ddh-01");
         });
-        verify(serviceInstallService).saveServiceConfig(7, "OTELCOLLECTOR", List.of(endpoint), -1);
+        verify(serviceInstallService).saveServiceConfig(7, "OTELCOLLECTOR", List.of(endpoint), -1, 156);
         ArgumentCaptor<RunDagDto> runDag = ArgumentCaptor.forClass(RunDagDto.class);
         verify(installDelegateService).redeploy(runDag.capture());
         assertThat(runDag.getValue().getDagId()).isEqualTo("dag-1");

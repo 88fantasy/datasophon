@@ -146,11 +146,16 @@ func TestCollectorHomeName(t *testing.T) {
 	require.Error(t, err)
 }
 
-func TestEmbeddedCollectorControlScriptMatchesPackageTemplate(t *testing.T) {
-	canonical, err := os.ReadFile("../../../package/raw/meta/datacluster-physical/OTELCOLLECTOR/script/control.sh")
-	require.NoError(t, err)
-	assert.Equal(t, string(canonical), baseOtelCollectorControlScript,
-		"embedded control.sh drifted from the package template")
+func TestEmbeddedCollectorControlScriptMatchesPackageTemplates(t *testing.T) {
+	for _, version := range []string{"0.156.0", "0.157.0"} {
+		t.Run(version, func(t *testing.T) {
+			canonical, err := os.ReadFile("../../../package/raw/meta/datacluster-physical/OTELCOLLECTOR/" + version + "/script/control.sh")
+			require.NoError(t, err)
+			assert.Equal(t, string(canonical), baseOtelCollectorControlScript,
+				"embedded control.sh drifted from the package template")
+			assert.Contains(t, string(canonical), "9>&- &")
+		})
+	}
 }
 
 func TestBuildBaseOtelCollector(t *testing.T) {

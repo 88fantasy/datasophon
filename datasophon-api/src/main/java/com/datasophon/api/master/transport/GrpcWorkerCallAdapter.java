@@ -33,6 +33,8 @@ import com.datasophon.common.command.remote.CreateUnixUserCommand;
 import com.datasophon.common.command.remote.DelUnixGroupCommand;
 import com.datasophon.common.command.remote.DelUnixUserCommand;
 import com.datasophon.common.utils.ExecResult;
+import com.datasophon.grpc.api.ServiceUpgradeReply;
+import com.datasophon.grpc.api.ServiceUpgradeRequest;
 
 import org.springframework.context.annotation.Primary;
 import org.springframework.stereotype.Component;
@@ -46,13 +48,13 @@ import org.springframework.stereotype.Component;
 @Primary
 @Component
 public class GrpcWorkerCallAdapter implements WorkerCallAdapter {
-    
+
     private final WorkerCommandClient client;
-    
+
     public GrpcWorkerCallAdapter(WorkerCommandClient client) {
         this.client = client;
     }
-    
+
     @Override
     public ExecResult executeCmd(String hostname, ExecuteCmdCommand cmd) {
         if (cmd.getCommandLine() != null && !cmd.getCommandLine().isEmpty()) {
@@ -60,59 +62,75 @@ public class GrpcWorkerCallAdapter implements WorkerCallAdapter {
         }
         return client.executeCmd(hostname, cmd.getCommands());
     }
-    
+
     @Override
     public ExecResult installServiceRole(String hostname, InstallServiceRoleCommand cmd) {
+        DsCommandDispatchContext.attach(cmd);
         return client.installServiceRole(hostname, cmd);
     }
-    
+
     @Override
     public ExecResult configureServiceRole(String hostname, GenerateServiceConfigCommand cmd) {
+        DsCommandDispatchContext.attach(cmd);
         return client.configureServiceRole(hostname, cmd);
     }
-    
+
     @Override
     public ExecResult startServiceRole(String hostname, ServiceRoleOperateCommand cmd) {
+        DsCommandDispatchContext.attach(cmd);
         return client.startServiceRole(hostname, cmd);
     }
-    
+
     @Override
     public ExecResult stopServiceRole(String hostname, ServiceRoleOperateCommand cmd) {
+        DsCommandDispatchContext.attach(cmd);
         return client.stopServiceRole(hostname, cmd);
     }
-    
+
     @Override
     public ExecResult restartServiceRole(String hostname, ServiceRoleOperateCommand cmd) {
+        DsCommandDispatchContext.attach(cmd);
         return client.restartServiceRole(hostname, cmd);
     }
-    
+
     @Override
     public ExecResult serviceRoleStatus(String hostname, ServiceRoleOperateCommand cmd) {
         return client.serviceRoleStatus(hostname, cmd);
     }
-    
+
+    @Override
+    public ServiceUpgradeReply executeServiceUpgrade(String hostname, ServiceUpgradeRequest request, long deadlineSeconds) {
+        return client.executeServiceUpgrade(hostname, DsCommandDispatchContext.attach(request), deadlineSeconds);
+    }
+
+    @Override
+    public ServiceUpgradeReply inspectServiceInstall(String hostname, GenerateServiceConfigCommand command) {
+        DsCommandDispatchContext.attach(command);
+        return client.inspectServiceInstall(hostname, command);
+    }
+
     // ─── Phase 3 ──────────────────────────────────────────────────────────────
-    
+
     @Override
     public ExecResult createUnixGroup(String hostname, CreateUnixGroupCommand cmd) {
         return client.createUnixGroup(hostname, cmd);
     }
-    
+
     @Override
     public ExecResult deleteUnixGroup(String hostname, DelUnixGroupCommand cmd) {
         return client.deleteUnixGroup(hostname, cmd);
     }
-    
+
     @Override
     public ExecResult createUnixUser(String hostname, CreateUnixUserCommand cmd) {
         return client.createUnixUser(hostname, cmd);
     }
-    
+
     @Override
     public ExecResult deleteUnixUser(String hostname, DelUnixUserCommand cmd) {
         return client.deleteUnixUser(hostname, cmd);
     }
-    
+
     @Override
     public ExecResult operateFile(String hostname, FileOperateCommand cmd) {
         return client.operateFile(hostname, cmd);

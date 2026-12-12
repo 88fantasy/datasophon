@@ -29,15 +29,19 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.datasophon.api.exceptions.BusinessException;
 import com.datasophon.api.load.ServiceInfoMap;
 import com.datasophon.api.load.ServiceRoleMap;
 import com.datasophon.api.service.ClusterInfoService;
+import com.datasophon.api.service.ClusterServiceInstanceService;
 import com.datasophon.api.service.ClusterServiceRoleGroupConfigService;
 import com.datasophon.api.service.ClusterServiceRoleInstanceService;
+import com.datasophon.api.service.frame.ServiceDefinitionResolver;
 import com.datasophon.common.model.ServiceConfig;
 import com.datasophon.common.model.ServiceInfo;
 import com.datasophon.common.model.ServiceRoleInfo;
 import com.datasophon.dao.entity.ClusterInfoEntity;
+import com.datasophon.dao.entity.ClusterServiceInstanceEntity;
 import com.datasophon.dao.entity.ClusterServiceRoleGroupConfig;
 import com.datasophon.dao.entity.ClusterServiceRoleInstanceEntity;
 import com.datasophon.dao.enums.NeedRestart;
@@ -288,6 +292,39 @@ class OtelScrapeConfigBuilderTest {
         ServiceRoleInfo meta = new ServiceRoleInfo();
         meta.setJmxPortParam(jmxPortParam);
         ServiceRoleMap.put(key, meta);
+    }
+
+    @Test
+    void roleWithUnresolvableVersionedDefinitionIsSkippedWithoutFailingTheHost() {
+        givenClusterFrame("FRAME_V");
+        ClusterServiceInstanceService instances = mock(ClusterServiceInstanceService.class);
+        ServiceDefinitionResolver resolver = mock(ServiceDefinitionResolver.class);
+        ClusterServiceInstanceEntity instance = new ClusterServiceInstanceEntity();
+        instance.setId(5);
+        instance.setFrameServiceId(3);
+        when(instances.getById(5)).thenReturn(instance);
+        // 新版 DDL 删掉了 NameNode：按实例绑定版本解析该角色会抛业务异常
+        when(resolver.resolveRoleInfoForInstance(instance, "NameNode"))
+                .thenThrow(new BusinessException("服务定义中不存在角色 NameNode"));
+        ServiceRoleInfo dataNode = new ServiceRoleInfo();
+        dataNode.setJmxPortParam("datanodeJmxPort");
+        when(resolver.resolveRoleInfoForInstance(instance, "DataNode")).thenReturn(dataNode);
+        ServiceInfo info = new ServiceInfo();
+        info.setParameters(new ArrayList<>(List.of(param("datanodeJmxPort", "9302"))));
+        when(resolver.resolveServiceInfoForInstance(instance)).thenReturn(info);
+        ClusterServiceRoleInstanceEntity nameNode = role("HDFS", "NameNode", ServiceRoleState.RUNNING);
+        nameNode.setServiceId(5);
+        ClusterServiceRoleInstanceEntity dataNodeRole = role("HDFS", "DataNode", ServiceRoleState.RUNNING);
+        dataNodeRole.setServiceId(5);
+        when(roleService.getServiceRoleListByHostnameAndClusterId("worker-v", 11))
+                .thenReturn(List.of(nameNode, dataNodeRole));
+
+        String yaml = new OtelScrapeConfigBuilder(roleService, clusterInfoService, roleGroupConfigService,
+                instances, resolver).build(11, "worker-v");
+
+        assertThat(yaml).doesNotContain("NameNode");
+        assertThat(yaml).contains("        - job_name: 'DataNode'");
+        assertThat(yaml).contains("            - targets: ['127.0.0.1:9302']");
     }
 
     private static ServiceConfig param(String name, String defaultValue) {

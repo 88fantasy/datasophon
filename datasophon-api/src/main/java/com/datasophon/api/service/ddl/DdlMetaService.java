@@ -11,14 +11,26 @@ import java.util.List;
  * @author zhanghuangbin
  */
 public interface DdlMetaService {
-    
+
     FrameInfoEntity initFramework(String frameCode);
-    
+
     FrameServiceEntity loadServicePhysicalDdl(List<ClusterInfoEntity> clusters, FrameInfoEntity frameInfo, String serviceName, String serviceDdl);
-    
+
+    FrameServiceEntity loadServicePhysicalDdl(List<ClusterInfoEntity> clusters, FrameInfoEntity frameInfo, String serviceName, String serviceDdl, String metaPath);
+
     FrameK8sServiceEntity loadServiceK8sDdl(FrameInfoEntity frameInfo, String serviceName, String serviceDdl);
-    
+
     void updateServicePhysicalDdl(Integer serviceId, String serviceDdl);
-    
+
+    /**
+     * 用仍存在的定义回填最新版本静态缓存。调用方已处于提交之后。
+     */
+    void republishPhysicalCaches(List<ClusterInfoEntity> clusters, FrameInfoEntity frameInfo, FrameServiceEntity service);
+
+    /**
+     * 删除该服务名下的框架级缓存。已安装实例的安装目录变量保留。
+     */
+    void clearPhysicalCaches(String frameCode, String serviceName, List<ClusterInfoEntity> clusters);
+
     String getServicePhysicalDdl(Integer serviceId);
 }
