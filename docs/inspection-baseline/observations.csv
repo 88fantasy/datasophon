@@ -1,0 +1,9 @@
+operation,mode,alive,ready,events,role_write,alert
+01,success,true,true,request execute effect reply,RUNNING,
+02,unsent,true,true,,STOP,Echo Survive
+03,timeout,true,true,request,STOP,Echo Survive
+04,failure,true,true,request execute reply,STOP,Echo Survive
+05,lost,true,true,request execute effect,STOP,Echo Survive
+06,success,true,true,request execute effect reply,RUNNING,
+07,success,true,true,request execute effect reply,RUNNING,
+08,stopped,false,false,request execute reply,STOP,Echo Survive
