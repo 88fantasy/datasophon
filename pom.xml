@@ -85,6 +85,9 @@
         <bc.version>1.78.1</bc.version>
         <zip4j.version>2.11.5</zip4j.version>
         <httpclient.version>4.5.14</httpclient.version>
+        <!-- 默认排除依赖外部服务（MySQL/远端集群等）的测试；激活 -Pintegration-tests 或显式 -Dtest=... 才运行 -->
+        <surefire.externalTestExclude>**/*ExternalTest.java</surefire.externalTestExclude>
+        <surefire.mysqlTestExclude>**/DataSophonMySQLStartupTest.java</surefire.mysqlTestExclude>
     </properties>
     <dependencyManagement>
         <dependencies>
@@ -421,6 +424,11 @@
                 <version>${maven-surefire-plugin.version}</version>
                 <configuration>
                     <skipTests>${skipTests}</skipTests>
+                    <excludes>
+                        <!-- 保留 Surefire 默认内部类排除，避免 @Nested 类绕过外部类 @BeforeAll 被单独执行 -->
+                        <exclude>**/*$*</exclude>
+                        <exclude>${surefire.externalTestExclude}</exclude>
+                    </excludes>
                 </configuration>
             </plugin>
 
@@ -621,6 +629,14 @@
                 <mavenCentralId>gcs-maven-central-mirror</mavenCentralId>
                 <mavenCentralName>GCS Maven Central mirror</mavenCentralName>
                 <mavenCentralUrl>https://maven-central.storage-download.googleapis.com/maven2</mavenCentralUrl>
+            </properties>
+        </profile>
+        <profile>
+            <id>integration-tests</id>
+            <properties>
+                <!-- 仅在显式启用该 profile 时纳入 MySQL 与 *ExternalTest 外部依赖测试 -->
+                <surefire.externalTestExclude>__NONE__</surefire.externalTestExclude>
+                <surefire.mysqlTestExclude>__NONE__</surefire.mysqlTestExclude>
             </properties>
         </profile>
     </profiles>
