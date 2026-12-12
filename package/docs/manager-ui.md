@@ -23,7 +23,7 @@ python3 package/verify_manager_ui.py --dist datasophon-ui-v2/dist \
 
 只有完整包时也可单独传 `--full`。完整构建的两种包必须通过同一份 UI 输出核对。只在采集制品时跳过 Maven 测试。执行 `python3 -B -m unittest discover -s package/tests -p test_verify_manager_ui.py -v` 可在临时目录生成两种布局的正反样例，无需执行 Maven。
 
-[UI POM](../../datasophon-ui-v2/pom.xml) 将入口复制为 `static/index.html`，其余文件进入 `static/static/`。[Manager](../../datasophon-api/src/main/resources/assembly.xml) 根为 `datasophon-manager-<版本>/`，[完整包](../../datasophon-assembly/assembly/assembly.xml) 还多一层 `datasophon-<版本>/`。脚本核对版本、入口中脚本和样式等引用的 `/ddh/static/` 挂载路径，逐文件比较静态目录和 dist，按 Manager 内相对路径输出 SHA-256。未被入口直接引用的异步分块也要匹配。脚本无法证明 dist 自身包含每条运行期路由所需的全部分块，仍需浏览器验证。
+[UI POM](../../datasophon-ui-v2/pom.xml) 将入口复制为 `static/index.html`，其余文件进入 `static/static/`。[Manager](../../datasophon-api/src/main/resources/assembly.xml) 根为 `datasophon-manager-<版本>/`，[完整包](../../datasophon-assembly/assembly/assembly.xml) 还多一层 `datasophon-<版本>/`。脚本核对版本、入口中脚本和样式等引用的 `/ddh/static/` 挂载路径，逐文件比较静态目录和 dist，按 Manager 内相对路径输出 SHA-256。未被入口直接引用的异步分块也要匹配。Manager 根以外任何含 `static/` 层级的文件（如 `datasophon-<版本>/static/`、`lib/static/` 或其他版本的 Manager 目录）一律报 `unexpected`，避免错层级的残留随包发布。脚本无法证明 dist 自身包含每条运行期路由所需的全部分块，仍需浏览器验证。
 
 以下是两种布局分别注入单项错误时的诊断示例，均返回 1。
 
@@ -32,11 +32,12 @@ missing: static/static/pages/lazy.js
 SHA-256 mismatch: static/index.html
 SHA-256 mismatch: static/static/main.js
 unexpected: static/static/obsolete.js
+unexpected: datasophon-3.0-SNAPSHOT/static/static/obsolete.js
 ```
 
 ## 构建与网络基线
 
-在 main `0350419c` 的两个干净本地副本并行采集。Wrapper 3.8.4、GraalVM 21.0.7，Maven 安装 Node 22.14.0、npm 10.9.2，先执行 npm install 再执行 npm run build。依赖安装报告 EBADENGINE 警告，仓库忽略 package-lock.json。linked worktree 的 Spotless 无法识别 Git 目录，本次使用普通 clone 运行原检查。耗时含依赖安装，仅供定位步骤。
+在 main `0350419c` 的两个干净本地副本并行采集。Wrapper 3.8.4、GraalVM 21.0.7，Maven 安装 Node 22.14.0、npm 10.9.2，先执行 npm install 再执行 npm run build。依赖安装报告 EBADENGINE 警告，仓库忽略 package-lock.json。linked worktree 的 Spotless 无法识别 Git 目录，本次使用普通 clone 运行原检查。若在 linked worktree 中采集制品，需加 `-Dspotless.check.skip=true -Dmaven.gitcommitid.nativegit=true`（git-commit-id 插件同样经 JGit 读不到 HEAD），二者不影响前端制品。耗时含依赖安装，仅供定位步骤。
 
 | 构建 | Maven 总耗时 | UI 耗时 | 文件数 | 清单文件 SHA-256 |
 |---|---:|---:|---:|---|

@@ -65,12 +65,16 @@ def archive_manifest(archive, full):
     pattern = re.compile(layout + r"/(static/.+)")
     versions = set()
     files = {}
+    strays = []
     with tarfile.open(archive, "r|gz") as tar:
         for member in tar:
             if member.isdir():
                 continue
             match = pattern.fullmatch(member.name)
             if not match:
+                # A static tree at any other level would ship without being served.
+                if "static" in member.name.split("/"):
+                    strays.append(member.name)
                 continue
             version, name = match.groups()
             versions.add(version)
@@ -80,7 +84,7 @@ def archive_manifest(archive, full):
                 files[name] = digest(stream)
     if len(versions) != 1:
         raise ValueError(f"{archive}: missing or ambiguous Manager static layout")
-    return files, versions.pop()
+    return files, versions.pop(), strays
 
 
 def main():
@@ -98,8 +102,9 @@ def main():
     for archive, full in [(args.manager, False), (args.full, True)]:
         if not archive:
             continue
-        actual, version = archive_manifest(archive, full)
+        actual, version, strays = archive_manifest(archive, full)
         versions.add(version)
+        errors.extend(f"{archive}: unexpected: {name}" for name in strays)
         for name in sorted(expected.keys() | actual.keys()):
             if name not in actual:
                 errors.append(f"{archive}: missing: {name}")

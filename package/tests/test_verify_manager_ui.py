@@ -32,11 +32,12 @@ class VerifyManagerUiTest(unittest.TestCase):
             path.parent.mkdir(exist_ok=True)
             path.write_bytes(data)
 
-    def archive(self, prefix, files):
+    def archive(self, prefix, files, extra=()):
         path = self.root / ("manager.tar.gz" if prefix == MANAGER else "full.tar.gz")
         with tarfile.open(path, "w:gz") as tar:
-            for name, data in files.items():
-                entry = tarfile.TarInfo(f"{prefix}/static/{name}")
+            entries = [(f"{prefix}/static/{name}", data) for name, data in files.items()]
+            for name, data in [*entries, *((name, b"old") for name in extra)]:
+                entry = tarfile.TarInfo(name)
                 entry.size = len(data)
                 tar.addfile(entry, io.BytesIO(data))
         return str(path)
@@ -89,6 +90,18 @@ class VerifyManagerUiTest(unittest.TestCase):
                                 "--full", self.archive(FULL.replace("3.0", "3.1"), self.files))
         self.assertEqual(1, result.returncode)
         self.assertIn("version mismatch", result.stderr)
+
+    def test_static_files_outside_manager_root_are_rejected(self):
+        for flag, prefix, stray in [
+            ("--manager", MANAGER, MANAGER + "/lib/static/old.js"),
+            ("--full", FULL, "datasophon-3.0-SNAPSHOT/static/static/old.js"),
+            ("--full", FULL, "datasophon-3.0-SNAPSHOT/datasophon-manager-2.9/static/old.js"),
+        ]:
+            with self.subTest(flag=flag, stray=stray):
+                result = self.run_check(flag, self.archive(prefix, self.files, [stray]))
+                self.assertEqual(1, result.returncode)
+                self.assertIn(f"unexpected: {stray}", result.stderr)
+                self.assertEqual("", result.stdout)
 
     def test_wrong_layout_is_not_accepted(self):
         result = self.run_check("--full", self.archive(MANAGER, self.files))
