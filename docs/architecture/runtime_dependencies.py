@@ -11,7 +11,11 @@ import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
 
-CONSUMERS = ("api", "worker", "k8s-agent")
+CONSUMERS = {
+    "api": ("datasophon-manager-{version}.tar.gz", "src/main/resources/assembly.xml"),
+    "worker": ("datasophon-worker.tar.gz", "src/main/resources/assembly.xml"),
+    "k8s-agent": ("datasophon-k8s-agent-{version}.tar.gz", "assemble/assembly.xml"),
+}
 PROBE = Path(__file__).with_name("RuntimeProbe.java").resolve()
 
 
@@ -42,7 +46,11 @@ def services(jar):
     with zipfile.ZipFile(jar) as archive:
         for name in archive.namelist():
             if name.startswith("META-INF/services/") and not name.endswith("/"):
-                for line in archive.read(name).decode("utf-8").splitlines():
+                try:
+                    content = archive.read(name).decode("utf-8")
+                except UnicodeDecodeError as error:
+                    raise ValueError(f"Invalid UTF-8 in {jar.name}!/{name}") from error
+                for line in content.splitlines():
                     provider = line.partition("#")[0].strip()
                     if provider:
                         yield f"{jar.name}\t{name.split('/')[-1]}\t{provider}"
@@ -63,8 +71,10 @@ def libraries(package, directory):
 def probe(work, role, omit):
     jars = sorted((work / role).glob("*.jar"))
     if omit:
-        candidate, = (work / role).glob("freemarker-*.jar")
-        jars.remove(candidate)
+        candidates = [jar for jar in jars if jar.match("freemarker-*.jar")]
+        if len(candidates) != 1:
+            raise ValueError(f"{role}: FreeMarker comparison requires exactly one freemarker-*.jar")
+        jars.remove(candidates[0])
     variant = "without-freemarker" if omit else "baseline"
     cwd = work / f"{role}-{variant}"
     cwd.mkdir()
@@ -75,18 +85,30 @@ def probe(work, role, omit):
                          env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=90)
     lines = [line for line in run.stdout.splitlines() if line.startswith("probe ")]
     if omit and role == "worker":
-        if not run.returncode or "NoClassDefFoundError: freemarker/template/" not in run.stdout:
-            raise RuntimeError("Expected missing Worker template class\n" + run.stdout)
+        if (not run.returncode or "NoClassDefFoundError: freemarker/template/Template\n" not in run.stdout
+                or "at RuntimeProbe$Worker.render(" not in run.stdout):
+            raise RuntimeError("Expected missing FreeMarker class in probe fixture\n" + run.stdout)
         lines.append("probe worker-template=missing-class")
     elif run.returncode or not lines:
         raise RuntimeError(f"{role} {variant} failed\n{run.stdout}")
     return [f"{role}\t{variant}\t{line}" for line in lines]
 
 
-def collect(output):
+def run_probes(work, mode):
+    if not os.environ.get("JAVA_HOME"):
+        raise ValueError("Set JAVA_HOME to JDK 21 to run JVM probes")
+    cp = os.pathsep.join(str(work / role / "*") for role in CONSUMERS)
+    javac = Path(os.environ["JAVA_HOME"]) / "bin" / "javac"
+    subprocess.run([javac, "-proc:none", "-cp", cp, "-d", work, PROBE], check=True)
+    variants = (False, True) if mode == "freemarker" else (False,)
+    return [row for role in CONSUMERS for omit in variants for row in probe(work, role, omit)]
+
+
+def collect(output, probes=None):
     output.mkdir(parents=True, exist_ok=False)
-    version = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+    commit = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
     poms = [Path("pom.xml")]
+    descriptors = []
     paths = []
     with tempfile.TemporaryDirectory(dir=output) as tmp:
         work = Path(tmp).resolve()
@@ -95,12 +117,18 @@ def collect(output):
             poms.append(module / "pom.xml")
             target = module / "target"
             tree = (target / "runtime-tree.txt").read_text(encoding="utf-8")
-            if not tree.startswith(f"com.datasophon:{module}:jar:") or "org.freemarker:freemarker:jar:" not in tree:
-                raise ValueError(f"Wrong module or changed candidate for {module}")
+            root = tree.partition("\n")[0]
+            match = re.fullmatch(rf"com.datasophon:{module}:jar:([\w.-]+)", root)
+            if not match:
+                raise ValueError(f"Unexpected dependency tree root for {module}: {root}")
             paths.extend(dependency_paths(tree))
             if role == "common":
                 continue
-            package, = target.glob("*.tar.gz")
+            filename, descriptor = CONSUMERS[role]
+            descriptors.append(module / descriptor)
+            package = target / filename.format(version=match[1])
+            if not package.is_file():
+                raise FileNotFoundError(f"Missing release package {package}; build with the default Maven profile")
             files = sorted(libraries(package, work / role))
             if not any("/lib/datasophon-common-" in name for name in files):
                 raise ValueError(f"Missing common JAR in {package}")
@@ -110,19 +138,20 @@ def collect(output):
 
         (output / "paths.txt").write_text("\n".join(sorted(paths)) + "\n", encoding="utf-8")
         excludes = [row for pom in poms for row in exclusions(pom)]
-        for descriptor in [Path("datasophon-" + role, "src/main/resources/assembly.xml") for role in ("worker", "api")]:
+        for descriptor in descriptors:
             for item in ET.parse(descriptor).findall(".//{*}dependencySet/{*}excludes/{*}exclude"):
                 excludes.append(f"{descriptor}\tassembly\t{item.text}")
         (output / "exclusions.tsv").write_text("\n".join(sorted(excludes)) + "\n", encoding="utf-8")
-        cp = os.pathsep.join(str(work / role / "*") for role in CONSUMERS)
-        javac = Path(os.environ["JAVA_HOME"]) / "bin" / "javac"
-        subprocess.run([javac, "-proc:none", "-cp", cp, "-d", work, PROBE], check=True)
-        rows = [row for role in CONSUMERS for omit in (False, True) for row in probe(work, role, omit)]
-        (output / "probes.tsv").write_text("\n".join(rows) + "\n", encoding="utf-8")
-    (output / "commit.txt").write_text(version + "\n", encoding="utf-8")
+        if probes:
+            rows = run_probes(work, probes)
+            (output / "probes.tsv").write_text("\n".join(rows) + "\n", encoding="utf-8")
+    (output / "commit.txt").write_text(commit + "\n", encoding="utf-8")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path, help="new report directory")
-    collect(parser.parse_args().output)
+    parser.add_argument("--probes", choices=("baseline", "freemarker"),
+                        help="probe each release as built, or also compare without FreeMarker (default: inventory only)")
+    args = parser.parse_args()
+    collect(args.output, args.probes)

@@ -1,11 +1,14 @@
+import io
 import os
 import subprocess
+import tarfile
 import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from unittest.mock import patch
 
-from runtime_dependencies import dependency_paths, services
+from runtime_dependencies import collect, dependency_paths, services
 
 
 class DependencyTest(unittest.TestCase):
@@ -24,6 +27,62 @@ class DependencyTest(unittest.TestCase):
     def test_missing_parent_cannot_be_silently_attached(self):
         with self.assertRaisesRegex(ValueError, "Missing parent"):
             list(dependency_paths("example:api:jar:1\n|  +- example:extra:jar:2:compile"))
+
+    def test_inventory_without_freemarker_uses_release_packages_and_all_assemblies(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.addCleanup(os.chdir, Path.cwd())
+        os.chdir(tmp.name)
+        Path("pom.xml").write_text("<project/>")
+        packages = {"api": "datasophon-manager-1", "worker": "datasophon-worker",
+                    "k8s-agent": "datasophon-k8s-agent-1"}
+        for role in ("common", *packages):
+            module = Path("datasophon-" + role)
+            target = module / "target"
+            target.mkdir(parents=True)
+            (module / "pom.xml").write_text("<project/>")
+            (target / "runtime-tree.txt").write_text(f"com.datasophon:{module}:jar:1\n")
+            if role == "common":
+                continue
+            descriptor = module / ("assemble" if role == "k8s-agent" else "src/main/resources") / "assembly.xml"
+            descriptor.parent.mkdir(parents=True)
+            descriptor.write_text(
+                "<assembly><dependencySets><dependencySet><excludes>"
+                f"<exclude>example:{role}</exclude>"
+                "</excludes></dependencySet></dependencySets></assembly>"
+            )
+            jar = io.BytesIO()
+            with zipfile.ZipFile(jar, "w") as archive:
+                archive.writestr("META-INF/services/example.Service", "example.Provider")
+            with tarfile.open(target / (packages[role] + ".tar.gz"), "w:gz") as archive:
+                member = tarfile.TarInfo("release/lib/datasophon-common-1.jar")
+                member.size = jar.tell()
+                jar.seek(0)
+                archive.addfile(member, jar)
+
+        agent = Path("datasophon-k8s-agent/target")
+        (agent / "datasophon-k8s-agent-docker.tar.gz").touch()
+        report = Path("report")
+        with patch("runtime_dependencies.subprocess.check_output", return_value="fixture\n"):
+            collect(report)
+            self.assertEqual((report / "commit.txt").read_text(), "fixture\n")
+            self.assertFalse((report / "probes.tsv").exists())
+            rows = (report / "exclusions.tsv").read_text().splitlines()
+            self.assertEqual(sorted(row.split("\t")[-1] for row in rows),
+                             ["example:api", "example:k8s-agent", "example:worker"])
+            self.assertIn("example.Provider", (report / "k8s-agent.spi").read_text())
+            (agent / "datasophon-k8s-agent-1.tar.gz").unlink()
+            with self.assertRaisesRegex(FileNotFoundError, "datasophon-k8s-agent-1.tar.gz"):
+                collect(Path("docker-only"))
+            self.assertFalse(Path("docker-only/commit.txt").exists())
+
+    def test_invalid_spi_identifies_jar_and_descriptor(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            jar = Path(tmp) / "broken.jar"
+            with zipfile.ZipFile(jar, "w") as archive:
+                archive.writestr("META-INF/services/example.Service", b"bad\xff")
+            with self.assertRaisesRegex(ValueError, "broken.jar.*META-INF/services/example.Service"):
+                list(services(jar))
 
     def test_spi_only_jar_changes_runtime_discovery_without_any_client_import(self):
         with tempfile.TemporaryDirectory() as tmp:

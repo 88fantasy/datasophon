@@ -1,5 +1,6 @@
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.security.KeyPairGenerator;
 import java.sql.Driver;
 import java.util.Base64;
@@ -63,7 +64,8 @@ public class RuntimeProbe {
             var key = KeyPairGenerator.getInstance("RSA").generateKeyPair().getPublic();
             Files.createDirectories(Path.of("conf"));
             Files.writeString(Path.of("conf", "api.properties"), "k8s.agent.auth.enabled=true\n"
-                    + "k8s.agent.auth.public.key=" + Base64.getEncoder().encodeToString(key.getEncoded()));
+                    + "k8s.agent.auth.public.key=" + Base64.getEncoder().encodeToString(key.getEncoded()),
+                    StandardOpenOption.CREATE_NEW);
             try (var context = SpringApplication.run(DatasophonK8sAgentApplication.class,
                     "--server.address=127.0.0.1", "--server.port=0", "--spring.main.banner-mode=off")) {
                 if (!context.isActive() || !context.containsBean("healthController")) {
