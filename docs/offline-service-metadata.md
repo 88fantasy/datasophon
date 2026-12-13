@@ -21,7 +21,7 @@ java -cp "$metadata_cp" "$metadata_cli" report datacluster "$physical" > datasop
 java -cp "$metadata_cp" "$metadata_cli" strict datacluster "$physical" > datasophon-api/target/metadata-strict.json
 ```
 
-`report` 与 `strict` 向标准输出写相同的 JSON 数组。前者在扫描结束时返回 0，后者遇到至少一处 `ERROR` 返回 1。参数错误、目录无法读取或没有 DDL 时两种模式都返回非零。只扫描已有的 DDL，核对发布清单时还需对照 Git 路径，以发现整包缺失。
+`report` 与 `strict` 向标准输出写相同的 JSON 数组。前者在扫描结束时返回 0，后者遇到至少一处 `ERROR` 返回 1。参数错误（包括空白目录参数）、目录无法读取或没有 DDL 时，两种模式都返回 2，并向标准错误写入原因。只扫描已有的 DDL，核对发布清单时还需对照 Git 路径，以发现整包缺失。
 
 ## 如何看报告
 
@@ -45,7 +45,11 @@ java -cp "$metadata_cp" "$metadata_cli" strict datacluster "$physical" > datasop
 - `UNVERIFIED` 包含目录外依赖、无法确定目标版本的引用、依赖 Worker 的通用模板和动态模板。多版本依赖边缺乏选版证据时不用于推断依赖环。自定义模板默认需要随当前服务版本交付，若依赖外部模板需单独复核。
 - `runtimeVariables` 列出 DDL 中的占位符名称，不包含实际配置值。它们需要在部署时再核验。退出码 0 仍可能有待验证项。
 
-[OfflineServiceMetadataTest](../datasophon-api/src/test/java/com/datasophon/api/service/ddl/OfflineServiceMetadataTest.java) 在临时目录生成独立正反样例，覆盖模板缺失、错误类型、悬空角色、非法探测、真实环和选版不确定的依赖。
+报告按使用 `/` 的相对路径排序。每份定义内相同的发现只保留一次，按字段、规则、严重度排序，仍列出所有不同的变量名。同一框架内，若 `A/service_ddl.json` 和 `A/1/service_ddl.json` 都声明服务 A 的版本 1，两份定义各自报告 `DUPLICATE_SERVICE_VERSION`。其他版本可并存。
+
+省略 `statusRunner` 时不检查探测。显式声明时必须是 JSON 对象，数组、`null` 和字符串化的 JSON 都报告 `STATUS_RUNNER`，其他服务继续扫描。`program` 应为字符串，客户端缺少或留空时保留警告。`args` 必须是字符串数组，允许空数组。退出码映射键忽略大小写、下划线和连字符，例如 `successExitCode`、`success_exit_code` 和 `exit-code` 都会报错，`exitCodeDescription` 不会。
+
+[OfflineServiceMetadataTest](../datasophon-api/src/test/java/com/datasophon/api/service/ddl/OfflineServiceMetadataTest.java) 在临时目录生成独立正反样例，覆盖模板缺失、错误类型、悬空角色、非法探测、重复版本、真实环、选版不确定的依赖和 CLI 输出及退出码。
 
 ## 兼容性基线
 

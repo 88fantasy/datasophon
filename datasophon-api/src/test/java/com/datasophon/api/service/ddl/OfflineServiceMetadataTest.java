@@ -27,7 +27,10 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -36,8 +39,10 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import com.alibaba.fastjson2.JSON;
+import com.alibaba.fastjson2.JSONWriter;
 
 class OfflineServiceMetadataTest {
 
@@ -102,11 +107,78 @@ class OfflineServiceMetadataTest {
         assertEquals("1", entry.version());
     }
 
-    @Test
-    void rejectsExitCodeOverridesIgnoredByWorker() throws IOException {
-        write("A", DDL.replace("\"timeout\"", "\"successExitCode\":1,\"timeout\""));
+    @ParameterizedTest
+    @ValueSource(strings = {"successExitCode", "exit_code", "success_exit_code", "exit-code", "SUCCESS_EXIT_CODES"})
+    void rejectsExitCodeOverridesIgnoredByWorker(String key) throws IOException {
+        write("A", DDL.replace("\"timeout\"", "\"" + key + "\":1,\"timeout\""));
         assertEquals(List.of(new OfflineServiceMetadata.Finding("ERROR", "UNSUPPORTED_EXIT_CODE",
-                "roles[0].statusRunner.successExitCode")), scan().getFirst().findings());
+                "roles[0].statusRunner." + key)), scan().getFirst().findings());
+    }
+
+    @Test
+    void allowsOmittedProbesAndExitCodeDescriptions() throws IOException {
+        var json = JSON.parseObject(DDL);
+        var role = json.getJSONArray("roles").getJSONObject(0);
+        role.remove("statusRunner");
+        write("A", json.toJSONString());
+        write("B", dependent("B", "A").replace("\"timeout\"", "\"exitCodeDescription\":\"ok\",\"timeout\""));
+        assertTrue(scan().stream().allMatch(entry -> entry.findings().isEmpty()));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"[]", "[{}]", "true", "null", "\"{}\"", "\"not-json\""})
+    void rejectsNonObjectProbesWithoutLosingOtherDefinitions(String value) throws IOException {
+        var json = JSON.parseObject(DDL);
+        json.getJSONArray("roles").getJSONObject(0).put("statusRunner", JSON.parse(value));
+        write("A", JSON.toJSONString(json, JSONWriter.Feature.WriteNulls));
+        write("B", dependent("B", "A"));
+        var entries = scan();
+        assertEquals(2, entries.size());
+        assertEquals(List.of(new OfflineServiceMetadata.Finding("ERROR", "STATUS_RUNNER", "roles[0].statusRunner")),
+                entries.getFirst().findings());
+        assertEquals("1", entries.getFirst().version());
+        assertTrue(entries.getLast().findings().isEmpty());
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "program|{}|STATUS_PROGRAM",
+            "program|false|STATUS_PROGRAM",
+            "args|{}|STATUS_ARGS",
+            "args|\"status\"|STATUS_ARGS",
+            "args|[42]|STATUS_ARGS",
+            "args|[null]|STATUS_ARGS"
+    })
+    void checksProbeTypesBeforeCoercion(String key, String value, String rule) throws IOException {
+        var json = JSON.parseObject(DDL);
+        json.getJSONArray("roles").getJSONObject(0).getJSONObject("statusRunner").put(key, JSON.parse(value));
+        write("A", json.toJSONString());
+        assertEquals(List.of(new OfflineServiceMetadata.Finding("ERROR", rule, "roles[0].statusRunner." + key)),
+                scan().getFirst().findings());
+    }
+
+    @Test
+    void marksBothCopiesOfTheSameVersionButAllowsOtherVersions() throws IOException {
+        write("A", DDL);
+        write("A/2", DDL.replace("\"1\"", "\"2\""));
+        write("A/1", DDL);
+        var entries = scan();
+        assertEquals(List.of("A/1/service_ddl.json", "A/2/service_ddl.json", "A/service_ddl.json"),
+                entries.stream().map(OfflineServiceMetadata.Entry::file).toList());
+        var conflict = new OfflineServiceMetadata.Finding("ERROR", "DUPLICATE_SERVICE_VERSION", "version");
+        assertEquals(List.of(conflict), entries.getFirst().findings());
+        assertTrue(entries.get(1).findings().isEmpty());
+        assertEquals(List.of(conflict), entries.getLast().findings());
+        assertEquals(1, OfflineServiceMetadata.exitCode(entries, true));
+    }
+
+    @Test
+    void collapsesIdenticalFindingsButRetainsBothVariableNames() throws IOException {
+        write("A", DDL.replace("${A.Server.__host__}:${ROOT.Port}", "${A.X.__host__}:${A.Y.__host__}"));
+        var entry = scan().getFirst();
+        assertEquals(List.of(new OfflineServiceMetadata.Finding("ERROR", "UNKNOWN_ROLE", "parameters[1].defaultValue")),
+                entry.findings());
+        assertEquals(List.of("A.X.__host__", "A.Y.__host__"), entry.runtimeVariables());
     }
 
     @Test
@@ -164,6 +236,61 @@ class OfflineServiceMetadataTest {
         assertEquals("ROLE_TARGET", result.getFirst().findings().getFirst().rule());
         assertEquals(0, OfflineServiceMetadata.exitCode(result, true));
         assertFalse(JSON.toJSONString(result).contains("sensitive-literal"));
+    }
+
+    @Test
+    void cliPrintsTheCompleteReportEvenForMalformedProbes() throws IOException {
+        var json = JSON.parseObject(DDL);
+        json.getJSONArray("roles").getJSONObject(0).put("statusRunner", List.of());
+        write("A", json.toJSONString());
+        write("B", dependent("B", "A"));
+
+        var report = run("report", "test", root.toString());
+        var strict = run("strict", "test", root.toString());
+        assertEquals(0, report.code());
+        assertEquals(1, strict.code());
+        assertEquals("", report.err());
+        assertEquals("", strict.err());
+        assertEquals(report.out(), strict.out());
+        var entries = JSON.parseArray(report.out());
+        assertEquals(2, entries.size());
+        assertEquals("A/service_ddl.json", entries.getJSONObject(0).getString("file"));
+        var finding = entries.getJSONObject(0).getJSONArray("findings").getJSONObject(0);
+        assertEquals("STATUS_RUNNER", finding.getString("rule"));
+        assertEquals("roles[0].statusRunner", finding.getString("field"));
+        assertEquals("B/service_ddl.json", entries.getJSONObject(1).getString("file"));
+        assertTrue(entries.getJSONObject(1).getJSONArray("findings").isEmpty());
+    }
+
+    @Test
+    void cliReturnsTwoWithOnlyStderrForUsageAndDirectoryErrors() throws IOException {
+        String dir = root.toString();
+        for (var result : List.of(run(), run("bad", "test", dir), run("report", " ", dir),
+                run("strict", "test", ""), run("report", "test", "  "), run("strict", "test", dir),
+                run("report", "test", root.resolve("missing").toString()))) {
+            assertEquals(2, result.code());
+            assertEquals("", result.out());
+            assertFalse(result.err().isBlank());
+        }
+        write("A", DDL);
+        var valid = run("strict", "test", dir);
+        assertEquals(0, valid.code());
+        assertEquals("", valid.err());
+        assertEquals(JSON.toJSONString(scan()), valid.out().strip());
+    }
+
+    private record Result(int code, String out, String err) {
+    }
+
+    private Result run(String... args) {
+        var stdout = new ByteArrayOutputStream();
+        var stderr = new ByteArrayOutputStream();
+        try (
+                var out = new PrintStream(stdout, true, StandardCharsets.UTF_8);
+                var err = new PrintStream(stderr, true, StandardCharsets.UTF_8)) {
+            int code = OfflineServiceMetadata.run(args, out, err);
+            return new Result(code, stdout.toString(StandardCharsets.UTF_8), stderr.toString(StandardCharsets.UTF_8));
+        }
     }
 
     @Test

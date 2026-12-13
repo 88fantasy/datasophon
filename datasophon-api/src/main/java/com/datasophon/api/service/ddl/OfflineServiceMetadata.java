@@ -26,7 +26,10 @@ import com.datasophon.common.Constants;
 import com.datasophon.common.model.ServiceInfo;
 
 import java.io.IOException;
+import java.io.PrintStream;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -71,7 +74,7 @@ public final class OfflineServiceMetadata {
             try {
                 json = JSON.parseObject(Files.readString(file), JSONReader.Feature.DisableReferenceDetect);
                 if (json != null) {
-                    model = json.toJavaObject(ServiceInfo.class);
+                    model = PhysicalDdlChecks.bindServiceInfo(json);
                 }
             } catch (JSONException | IllegalArgumentException e) {
                 // Do not include parser messages. They can contain credentials from the input.
@@ -91,17 +94,31 @@ public final class OfflineServiceMetadata {
         }
         List<OfflineServiceMetadata> inputs = new ArrayList<>();
         try (var files = Files.walk(root)) {
-            for (Path file : files.filter(path -> path.endsWith(Constants.SERVICE_DDL)).sorted().toList()) {
+            for (Path file : files.filter(path -> path.endsWith(Constants.SERVICE_DDL)).toList()) {
                 inputs.add(new OfflineServiceMetadata(root, file));
             }
         }
         if (inputs.isEmpty()) {
             throw new IOException("No service_ddl.json found");
         }
+        inputs.sort(Comparator.comparing(input -> input.relative));
         Map<String, List<OfflineServiceMetadata>> index = inputs.stream()
                 .filter(input -> input.info != null && input.info.getName() != null)
                 .collect(Collectors.groupingBy(input -> input.info.getName()));
+        index.values().forEach(OfflineServiceMetadata::markDuplicateVersions);
         return inputs.stream().map(input -> input.check(framework, index)).toList();
+    }
+
+    // Each scan covers one framework. Both flat and versioned paths can declare the same version.
+    private static void markDuplicateVersions(List<OfflineServiceMetadata> service) {
+        var versions = service.stream()
+                .filter(input -> input.info.getVersion() != null && !input.info.getVersion().isBlank())
+                .collect(Collectors.groupingBy(input -> input.info.getVersion()));
+        for (var definitions : versions.values()) {
+            if (definitions.size() > 1) {
+                definitions.forEach(input -> input.findings.add(new Finding("ERROR", "DUPLICATE_SERVICE_VERSION", "version")));
+            }
+        }
     }
 
     private Entry check(String framework, Map<String, List<OfflineServiceMetadata>> index) {
@@ -132,10 +149,12 @@ public final class OfflineServiceMetadata {
             }
             visitVariables(raw, "", index);
         }
-        findings.sort(Comparator.comparing(Finding::field).thenComparing(Finding::rule));
+        var ordered = findings.stream().distinct()
+                .sorted(Comparator.comparing(Finding::field).thenComparing(Finding::rule).thenComparing(Finding::severity))
+                .toList();
         String service = info == null || info.getName() == null ? path[0] : info.getName();
         String version = info == null || info.getVersion() == null ? (path.length == 3 ? path[1] : "") : info.getVersion();
-        return new Entry(framework, relative, service, version, List.copyOf(findings), List.copyOf(variables));
+        return new Entry(framework, relative, service, version, ordered, List.copyOf(variables));
     }
 
     // Name-only edges cannot select a version. Do not join dependencies across alternate versions.
@@ -189,17 +208,21 @@ public final class OfflineServiceMetadata {
     }
 
     public static void main(String[] args) {
-        if (args.length != 3 || !Set.of("report", "strict").contains(args[0]) || args[1].isBlank()) {
-            System.err.println("Usage: OfflineServiceMetadata report|strict FRAMEWORK PHYSICAL_ROOT");
-            System.exit(2);
+        System.exit(run(args, System.out, System.err));
+    }
+
+    static int run(String[] args, PrintStream out, PrintStream err) {
+        if (args.length != 3 || !Set.of("report", "strict").contains(args[0]) || args[1].isBlank() || args[2].isBlank()) {
+            err.println("Usage: OfflineServiceMetadata report|strict FRAMEWORK PHYSICAL_ROOT");
+            return 2;
         }
         try {
             var entries = scan(Path.of(args[2]), args[1]);
-            System.out.println(JSON.toJSONString(entries));
-            System.exit(exitCode(entries, "strict".equals(args[0])));
-        } catch (IOException e) {
-            System.err.println("Cannot scan service definitions: " + e.getMessage());
-            System.exit(2);
+            out.println(JSON.toJSONString(entries));
+            return exitCode(entries, "strict".equals(args[0]));
+        } catch (IOException | UncheckedIOException | InvalidPathException e) {
+            err.println("Cannot scan service definitions: " + e.getMessage());
+            return 2;
         }
     }
 }

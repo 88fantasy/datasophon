@@ -27,7 +27,6 @@ import com.datasophon.common.Constants;
 import com.datasophon.common.enums.ServiceRoleType;
 import com.datasophon.common.model.Generators;
 import com.datasophon.common.model.ServiceInfo;
-import com.datasophon.common.model.ServiceRoleInfo;
 
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
@@ -37,6 +36,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 
+import com.alibaba.fastjson2.JSONArray;
 import com.alibaba.fastjson2.JSONObject;
 
 /** Static rules for one service version. Does not invoke runners, render templates or contact storage. */
@@ -46,6 +46,8 @@ final class PhysicalDdlChecks {
             "slider", "number", "switch", "multiple", "multipleWithKey", "multipleWithMap");
     private static final Set<String> BUILTINS = Set.of(Constants.XML, Constants.PROPERTIES, Constants.PROPERTIES2,
             Constants.PROPERTIES3);
+    private static final Set<String> EXIT_CODE_KEYS = Set.of("exitcode", "exitcodes", "successexitcode", "successexitcodes",
+            "failureexitcode", "failureexitcodes", "exitcodemap", "exitcodemapping");
     private final List<Finding> findings;
     private final Set<String> parameters = new HashSet<>();
 
@@ -59,6 +61,30 @@ final class PhysicalDdlChecks {
 
     private static boolean blank(String text) {
         return text == null || text.isBlank();
+    }
+
+    // fastjson can coerce malformed runners or reject the entire model. Bind the other fields
+    // separately so the original probe and its variables remain available for field-level checks.
+    static ServiceInfo bindServiceInfo(JSONObject raw) {
+        if (raw.get("roles") == null) {
+            return raw.toJavaObject(ServiceInfo.class);
+        }
+        if (!(raw.get("roles") instanceof JSONArray roles)) {
+            throw new IllegalArgumentException("Expected a roles array");
+        }
+        var model = new JSONObject(raw);
+        var copies = new JSONArray(roles.size());
+        for (Object item : roles) {
+            if (item instanceof JSONObject role && role.containsKey("statusRunner")) {
+                var copy = new JSONObject(role);
+                copy.remove("statusRunner");
+                copies.add(copy);
+            } else {
+                copies.add(item);
+            }
+        }
+        model.put("roles", copies);
+        return model.toJavaObject(ServiceInfo.class);
     }
 
     void check(Path dir, ServiceInfo info, JSONObject raw) {
@@ -156,34 +182,40 @@ final class PhysicalDdlChecks {
                     }
                 }
             }
-            if (role.getStatusRunner() != null) {
-                checkRunner(role, raw.getJSONArray("roles").getJSONObject(i).getJSONObject("statusRunner"), field + ".statusRunner");
+            if (raw.getJSONArray("roles").get(i) instanceof JSONObject definition && definition.containsKey("statusRunner")) {
+                checkRunner(role.getRoleType(), definition.get("statusRunner"), field + ".statusRunner");
             }
         }
     }
 
-    private void checkRunner(ServiceRoleInfo role, JSONObject raw, String field) {
-        var runner = role.getStatusRunner();
-        if (blank(runner.getProgram())) {
-            if (role.getRoleType() == ServiceRoleType.CLIENT) {
+    private void checkRunner(ServiceRoleType roleType, Object value, String field) {
+        if (!(value instanceof JSONObject raw)) {
+            error("STATUS_RUNNER", field);
+            return;
+        }
+        Object program = raw.get("program");
+        if (program != null && !(program instanceof String)) {
+            error("STATUS_PROGRAM", field + ".program");
+        } else if (blank((String) program)) {
+            if (roleType == ServiceRoleType.CLIENT) {
                 findings.add(new Finding("WARNING", "CLIENT_WITHOUT_PROBE", field + ".program"));
             } else {
                 error("STATUS_PROGRAM", field + ".program");
             }
         }
         try {
-            if (Long.parseLong(runner.getTimeout()) <= 0) {
+            if (Long.parseLong(String.valueOf(raw.get("timeout"))) <= 0) {
                 error("STATUS_TIMEOUT", field + ".timeout");
             }
         } catch (NumberFormatException e) {
             error("STATUS_TIMEOUT", field + ".timeout");
         }
-        if (runner.getArgs() == null || runner.getArgs().contains(null)) {
+        if (!(raw.get("args") instanceof List<?> args) || !args.stream().allMatch(String.class::isInstance)) {
             error("STATUS_ARGS", field + ".args");
         }
         // ServiceRoleRunner has no exit-code mapping. ShellUtils accepts only exit 0.
         for (String key : raw.keySet()) {
-            if (key.toLowerCase(Locale.ROOT).contains("exitcode")) {
+            if (EXIT_CODE_KEYS.contains(key.replace("_", "").replace("-", "").toLowerCase(Locale.ROOT))) {
                 error("UNSUPPORTED_EXIT_CODE", field + "." + key);
             }
         }
