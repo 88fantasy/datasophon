@@ -24,7 +24,10 @@ import settings from './zh-CN/settings';
 import valkeyMonitor from './zh-CN/valkeyMonitor';
 import zookeeperMonitor from './zh-CN/zookeeperMonitor';
 
+import serviceUpgrade from './zh-CN/serviceUpgrade';
+
 export default {
+  ...serviceUpgrade,
   'navBar.lang': '语言',
   'layout.user.link.help': '帮助',
   'layout.user.link.privacy': '隐私',

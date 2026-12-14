@@ -53,7 +53,10 @@ describe('loadTopology', () => {
     vi.mocked(listClusterHosts).mockResolvedValue({
       data: { records: [host(1)], total: 1 },
     });
-    vi.mocked(listClusterServices).mockResolvedValue({ data: [] });
+    vi.mocked(listClusterServices).mockResolvedValue({
+      success: true,
+      data: [],
+    });
     vi.mocked(listAllK8sInstances).mockResolvedValue({ data: [] } as never);
     vi.mocked(listServiceRoleInstances).mockResolvedValue({
       data: { data: [], total: 0 },
@@ -255,7 +258,10 @@ describe('loadTopology', () => {
   it('rejects critical source failures and non-progressing pagination', async () => {
     vi.mocked(listClusterServices).mockRejectedValue(new Error('offline'));
     await expect(loadTopology(cluster)).rejects.toThrow();
-    vi.mocked(listClusterServices).mockResolvedValue({ data: [] });
+    vi.mocked(listClusterServices).mockResolvedValue({
+      success: true,
+      data: [],
+    });
     vi.mocked(listClusterHosts).mockResolvedValue({
       data: { records: [host(1)], total: 2 },
     });

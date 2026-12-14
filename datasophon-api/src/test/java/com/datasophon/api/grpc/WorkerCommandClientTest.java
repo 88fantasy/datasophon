@@ -43,7 +43,12 @@ import com.datasophon.grpc.api.ExecuteCmdRequest;
 import com.datasophon.grpc.api.FileOperateRequest;
 import com.datasophon.grpc.api.GetLogRequest;
 import com.datasophon.grpc.api.PingRequest;
+import com.datasophon.grpc.api.ServiceNodeKind;
 import com.datasophon.grpc.api.ServiceRoleRequest;
+import com.datasophon.grpc.api.ServiceUpgradeOperation;
+import com.datasophon.grpc.api.ServiceUpgradeReply;
+import com.datasophon.grpc.api.ServiceUpgradeRequest;
+import com.datasophon.grpc.api.ServiceUpgradeResult;
 import com.datasophon.grpc.api.UnixGroupRequest;
 import com.datasophon.grpc.api.UnixUserRequest;
 import com.datasophon.grpc.api.WorkerCommandServiceGrpc;
@@ -228,9 +233,13 @@ class WorkerCommandClientTest {
         // JSON payload 应包含服务名
         assertThat(fakeService.lastServiceRoleRequest.getJsonPayload()).contains("ZOOKEEPER");
         assertThat(fakeService.lastServiceRoleRequest.getJsonPayload()).doesNotContain("cofigFileMap");
+        assertThat(fakeService.lastServiceRoleRequest.getJsonPayload()).doesNotContain("upgradeId");
+        assertThat(fakeService.lastServiceRoleRequest.getJsonPayload()).doesNotContain("expectedPackageSha256");
         InstallServiceRoleCommand decoded = MAPPER.readValue(
                 fakeService.lastServiceRoleRequest.getJsonPayload(), InstallServiceRoleCommand.class);
         assertThat(decoded.getCofigFileMap()).isNull();
+        assertThat(decoded.getUpgradeId()).isNull();
+        assertThat(decoded.getExpectedPackageSha256()).isNull();
         List<ConfigFileEntry> entries = MAPPER.readValue(
                 fakeService.lastServiceRoleRequest.getConfigMapJson(),
                 new TypeReference<List<ConfigFileEntry>>() {
@@ -239,6 +248,145 @@ class WorkerCommandClientTest {
             assertThat(entry.getGenerators().getFilename()).isEqualTo("zoo.cfg");
             assertThat(entry.getConfigs()).singleElement().extracting(ServiceConfig::getValue).isEqualTo("2181");
         });
+    }
+
+    @Test
+    @DisplayName("DS 安装命令会传递尝试 ID 和 SHA-256，普通服务不携带 DS 字段")
+    void installServiceRole_serializesDsOwnershipFields() throws Exception {
+        fakeService.serviceRoleResponse = ExecResultPb.newBuilder()
+                .setExecResult(true).setExecOut("installed").build();
+
+        InstallServiceRoleCommand cmd = new InstallServiceRoleCommand();
+        cmd.setServiceName("DS");
+        cmd.setServiceRoleName("MasterServer");
+        cmd.setUpgradeId("upgrade-123");
+        cmd.setExpectedPackageSha256("a".repeat(64));
+
+        ExecResult result = client.installServiceRole(HOSTNAME, cmd);
+
+        assertThat(result.getExecResult()).isTrue();
+        InstallServiceRoleCommand decoded = MAPPER.readValue(
+                fakeService.lastServiceRoleRequest.getJsonPayload(), InstallServiceRoleCommand.class);
+        assertThat(decoded.getUpgradeId()).isEqualTo("upgrade-123");
+        assertThat(decoded.getExpectedPackageSha256()).isEqualTo("a".repeat(64));
+    }
+
+    @Test
+    void pinnedInstallsUseTheConfiguredUpgradeTimeoutForEveryService() {
+        InstallServiceRoleCommand ordinary = new InstallServiceRoleCommand();
+        ordinary.setServiceName("ZOOKEEPER");
+        client.installServiceRole(HOSTNAME, ordinary);
+        assertThat(fakeService.lastDeadlineSeconds).isBetween(175L, 180L);
+        InstallServiceRoleCommand pinned = new InstallServiceRoleCommand();
+        pinned.setServiceName("ZOOKEEPER");
+        pinned.setExpectedPackageSha256("a".repeat(64));
+        client.installServiceRole(HOSTNAME, pinned);
+        assertThat(fakeService.lastDeadlineSeconds).isBetween(895L, 900L);
+        org.springframework.test.util.ReflectionTestUtils.setField(client, "upgradeInstallTimeoutSeconds", 1200L);
+        InstallServiceRoleCommand owned = new InstallServiceRoleCommand();
+        owned.setServiceName("OTELCOLLECTOR");
+        owned.setUpgradeId("upgrade-timeout");
+        client.installServiceRole(HOSTNAME, owned);
+        assertThat(fakeService.lastDeadlineSeconds).isBetween(1195L, 1200L);
+    }
+
+    @Test
+    void schemaOperationsUseIndependentConfiguredTimeouts() {
+        org.springframework.test.util.ReflectionTestUtils.setField(client, "migrateSchemaTimeoutSeconds", 1234L);
+        org.springframework.test.util.ReflectionTestUtils.setField(client, "initializeSchemaTimeoutSeconds", 2345L);
+        client.executeServiceUpgrade(HOSTNAME, ServiceUpgradeRequest.newBuilder().setOperation(ServiceUpgradeOperation.MIGRATE_SCHEMA).build(), 60);
+        assertThat(fakeService.lastDeadlineSeconds).isBetween(1229L, 1234L);
+        client.executeServiceUpgrade(HOSTNAME, ServiceUpgradeRequest.newBuilder().setOperation(ServiceUpgradeOperation.INITIALIZE_SCHEMA).build(), 60);
+        assertThat(fakeService.lastDeadlineSeconds).isBetween(2340L, 2345L);
+        client.executeServiceUpgrade(HOSTNAME, ServiceUpgradeRequest.newBuilder().setOperation(ServiceUpgradeOperation.PREPARE_NODE).build(), 17);
+        assertThat(fakeService.lastDeadlineSeconds).isBetween(12L, 17L);
+    }
+
+    @Test
+    @DisplayName("executeServiceUpgrade 保留操作回执和固定的实例/尝试标识")
+    void executeServiceUpgrade_sendsRequestAndReturnsReceipt() {
+        ServiceUpgradeRequest request = ServiceUpgradeRequest.newBuilder()
+                .setOperation(ServiceUpgradeOperation.INSPECT_SCHEMA)
+                .setUpgradeId("upgrade-123")
+                .setClusterId(7)
+                .setServiceInstanceId(12)
+                .setCurrentInstallDir("apache-dolphinscheduler-3.4.1-bin")
+                .build();
+        fakeService.serviceUpgradeReply = ServiceUpgradeReply.newBuilder()
+                .setResult(ServiceUpgradeResult.SCHEMA_VERSION_READ)
+                .setUpgradeId("upgrade-123")
+                .setSchemaVersion("3.4.1")
+                .setSchemaFingerprint("mysql://host/database")
+                .build();
+
+        ServiceUpgradeReply reply = client.executeServiceUpgrade(HOSTNAME, request, 10);
+
+        assertThat(reply.getResult()).isEqualTo(ServiceUpgradeResult.SCHEMA_VERSION_READ);
+        assertThat(reply.getSchemaVersion()).isEqualTo("3.4.1");
+        assertThat(fakeService.lastServiceUpgradeRequest).isEqualTo(request);
+    }
+
+    @Test
+    void quiescenceOperationPreservesExplicitFalseAndTheDedicatedResultOverRpc() {
+        ServiceUpgradeRequest request = ServiceUpgradeRequest.newBuilder()
+                .setOperation(ServiceUpgradeOperation.VERIFY_MIGRATION_QUIESCENCE)
+                .setUpgradeId("quiescence-17").setClusterId(7).setServiceInstanceId(17)
+                .setExpectedSchemaFingerprint("b".repeat(64)).setTargetPackageSha256("a".repeat(64))
+                .setSchemaMutationDispatched(false).build();
+        fakeService.serviceUpgradeReply = ServiceUpgradeReply.newBuilder().setUpgradeId("quiescence-17")
+                .setResult(ServiceUpgradeResult.MIGRATION_QUIESCENT)
+                .setSchemaFingerprint("b".repeat(64)).setTargetPackageSha256("a".repeat(64)).build();
+
+        ServiceUpgradeReply reply = client.executeServiceUpgrade(HOSTNAME, request, 10);
+
+        assertThat(fakeService.lastServiceUpgradeRequest.hasSchemaMutationDispatched()).isTrue();
+        assertThat(fakeService.lastServiceUpgradeRequest.getSchemaMutationDispatched()).isFalse();
+        assertThat(fakeService.lastServiceUpgradeRequest.getOperation()).isEqualTo(ServiceUpgradeOperation.VERIFY_MIGRATION_QUIESCENCE);
+        assertThat(reply.getResult()).isEqualTo(ServiceUpgradeResult.MIGRATION_QUIESCENT);
+        assertThat(reply.getSchemaFingerprint()).isEqualTo("b".repeat(64));
+        assertThat(reply.getTargetPackageSha256()).isEqualTo("a".repeat(64));
+    }
+
+    @Test
+    void addedNodeOriginalStateAndKindSurviveInProcessRpc() {
+        ServiceUpgradeRequest request = ServiceUpgradeRequest.newBuilder()
+                .setOperation(ServiceUpgradeOperation.PREPARE_NODE).setUpgradeId("added-attempt")
+                .setClusterId(7).setServiceInstanceId(12).setNodeKind(ServiceNodeKind.ADDED)
+                .setTargetInstallDir("apache-dolphinscheduler-3.4.3-bin").build();
+        String state = "{\"nodeKind\":\"ADDED\",\"sourceExisted\":false,\"stableLinkExisted\":false}";
+        fakeService.serviceUpgradeReply = ServiceUpgradeReply.newBuilder().setResult(ServiceUpgradeResult.NODE_PREPARED)
+                .setUpgradeId("added-attempt").setNodeKind(ServiceNodeKind.ADDED).setNodeStateJson(state).build();
+        ServiceUpgradeReply reply = client.executeServiceUpgrade(HOSTNAME, request, 10);
+        assertThat(fakeService.lastServiceUpgradeRequest.getNodeKind()).isEqualTo(ServiceNodeKind.ADDED);
+        assertThat(fakeService.lastServiceUpgradeRequest.getCurrentInstallDir()).isEmpty();
+        assertThat(reply.getNodeKind()).isEqualTo(ServiceNodeKind.ADDED);
+        assertThat(reply.getNodeStateJson()).isEqualTo(state);
+    }
+
+    @Test
+    void installAdmissionSerializesResolvedConfigSeparatelyAndPreservesExecutionIdentity() throws Exception {
+        GenerateServiceConfigCommand cmd = new GenerateServiceConfigCommand();
+        cmd.setClusterId(5);
+        cmd.setServiceName("DS");
+        cmd.setServiceRoleName("MasterServer");
+        var identity = new com.datasophon.common.model.DsCommandIdentity(5, 17, "upgrade", "command");
+        cmd.setDsCommandIdentity(identity);
+        cmd.setExpectedPackageSha256("a".repeat(64));
+        Generators generator = new Generators();
+        generator.setFilename("env.sh");
+        ServiceConfig config = new ServiceConfig();
+        config.setName("databaseUrl");
+        config.setValue("jdbc:mysql://host/ds");
+        cmd.setCofigFileMap(java.util.Map.of(generator, List.of(config)));
+        fakeService.serviceUpgradeReply = ServiceUpgradeReply.newBuilder().setResult(ServiceUpgradeResult.SCHEMA_EMPTY).build();
+        assertThat(client.inspectServiceInstall(HOSTNAME, cmd).getResult()).isEqualTo(ServiceUpgradeResult.SCHEMA_EMPTY);
+        ServiceRoleRequest request = fakeService.lastServiceRoleRequest;
+        assertThat(request.getJsonPayload()).doesNotContain("cofigFileMap", "jdbc:mysql");
+        assertThat(MAPPER.readValue(request.getJsonPayload(), GenerateServiceConfigCommand.class).getDsCommandIdentity()).isEqualTo(identity);
+        List<ConfigFileEntry> entries = MAPPER.readValue(request.getConfigMapJson(), new TypeReference<List<ConfigFileEntry>>() {
+        });
+        assertThat(entries.getFirst().getConfigs().getFirst().getValue()).isEqualTo(config.getValue());
+        assertThat(cmd.getCofigFileMap()).hasSize(1);
     }
 
     // ─── Phase 2: configureServiceRole ───────────────────────────────────────
@@ -273,6 +421,43 @@ class WorkerCommandClientTest {
         assertThat(entries).isNullOrEmpty();
     }
 
+    @Test
+    @DisplayName("DS 配置、启动和回滚停止命令携带同一尝试 ID 与制品 SHA")
+    void ownershipFieldsPassThroughConfigureStartAndStop() throws Exception {
+        String upgradeId = "upgrade-123";
+        String sha256 = "b".repeat(64);
+        fakeService.serviceRoleResponse = ExecResultPb.newBuilder()
+                .setExecResult(true).setExecOut("ok").build();
+
+        GenerateServiceConfigCommand configure = new GenerateServiceConfigCommand();
+        configure.setServiceName("DS");
+        configure.setServiceRoleName("MasterServer");
+        configure.setUpgradeId(upgradeId);
+        configure.setExpectedPackageSha256(sha256);
+        client.configureServiceRole(HOSTNAME, configure);
+        GenerateServiceConfigCommand decodedConfigure = MAPPER.readValue(
+                fakeService.lastServiceRoleRequest.getJsonPayload(), GenerateServiceConfigCommand.class);
+        assertThat(decodedConfigure.getUpgradeId()).isEqualTo(upgradeId);
+        assertThat(decodedConfigure.getExpectedPackageSha256()).isEqualTo(sha256);
+
+        ServiceRoleOperateCommand operate = new ServiceRoleOperateCommand();
+        operate.setServiceName("DS");
+        operate.setServiceRoleName("MasterServer");
+        operate.setUpgradeId(upgradeId);
+        operate.setExpectedPackageSha256(sha256);
+        client.startServiceRole(HOSTNAME, operate);
+        ServiceRoleOperateCommand decodedStart = MAPPER.readValue(
+                fakeService.lastServiceRoleRequest.getJsonPayload(), ServiceRoleOperateCommand.class);
+        assertThat(decodedStart.getUpgradeId()).isEqualTo(upgradeId);
+        assertThat(decodedStart.getExpectedPackageSha256()).isEqualTo(sha256);
+
+        client.stopServiceRole(HOSTNAME, operate);
+        ServiceRoleOperateCommand decodedStop = MAPPER.readValue(
+                fakeService.lastServiceRoleRequest.getJsonPayload(), ServiceRoleOperateCommand.class);
+        assertThat(decodedStop.getUpgradeId()).isEqualTo(upgradeId);
+        assertThat(decodedStop.getExpectedPackageSha256()).isEqualTo(sha256);
+    }
+
     // ─── Phase 2: startServiceRole ───────────────────────────────────────────
 
     @Test
@@ -290,6 +475,8 @@ class WorkerCommandClientTest {
         assertThat(result.getExecResult()).isTrue();
         assertThat(result.getExecOut()).isEqualTo("started");
         assertThat(fakeService.lastServiceRoleRequest.getServiceName()).isEqualTo("YARN");
+        assertThat(fakeService.lastServiceRoleRequest.getJsonPayload()).doesNotContain("upgradeId");
+        assertThat(fakeService.lastServiceRoleRequest.getJsonPayload()).doesNotContain("expectedPackageSha256");
         assertThat(fakeService.lastServiceRoleRequest.getServiceRoleName()).isEqualTo("ResourceManager");
     }
 
@@ -522,6 +709,7 @@ class WorkerCommandClientTest {
         ExecResultPb unixGroupResponse;
         ExecResultPb unixUserResponse;
         ExecResultPb fileOperateResponse;
+        ServiceUpgradeReply serviceUpgradeReply;
 
         ExecuteCmdRequest lastExecuteCmdRequest;
         GetLogRequest lastGetLogRequest;
@@ -529,6 +717,8 @@ class WorkerCommandClientTest {
         UnixGroupRequest lastUnixGroupRequest;
         UnixUserRequest lastUnixUserRequest;
         FileOperateRequest lastFileOperateRequest;
+        ServiceUpgradeRequest lastServiceUpgradeRequest;
+        long lastDeadlineSeconds;
 
         @Override
         public void ping(PingRequest request, StreamObserver<ExecResultPb> obs) {
@@ -552,6 +742,7 @@ class WorkerCommandClientTest {
 
         @Override
         public void installServiceRole(ServiceRoleRequest request, StreamObserver<ExecResultPb> obs) {
+            lastDeadlineSeconds = io.grpc.Context.current().getDeadline().timeRemaining(TimeUnit.SECONDS);
             lastServiceRoleRequest = request;
             obs.onNext(serviceRoleResponse != null ? serviceRoleResponse : ExecResultPb.getDefaultInstance());
             obs.onCompleted();
@@ -589,6 +780,21 @@ class WorkerCommandClientTest {
         public void serviceRoleStatus(ServiceRoleRequest request, StreamObserver<ExecResultPb> obs) {
             lastServiceRoleRequest = request;
             obs.onNext(serviceRoleResponse != null ? serviceRoleResponse : ExecResultPb.getDefaultInstance());
+            obs.onCompleted();
+        }
+
+        @Override
+        public void inspectServiceInstall(ServiceRoleRequest request, StreamObserver<ServiceUpgradeReply> observer) {
+            lastServiceRoleRequest = request;
+            observer.onNext(serviceUpgradeReply);
+            observer.onCompleted();
+        }
+
+        @Override
+        public void executeServiceUpgrade(ServiceUpgradeRequest request, StreamObserver<ServiceUpgradeReply> obs) {
+            lastDeadlineSeconds = io.grpc.Context.current().getDeadline().timeRemaining(TimeUnit.SECONDS);
+            lastServiceUpgradeRequest = request;
+            obs.onNext(serviceUpgradeReply != null ? serviceUpgradeReply : ServiceUpgradeReply.getDefaultInstance());
             obs.onCompleted();
         }
 

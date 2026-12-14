@@ -169,8 +169,9 @@ public class ClusterAddServiceV2Controller extends ApiController {
     @GetMapping("/config-from-ddl")
     public ApiResponse<List<ServiceConfig>> configFromDdl(
                                                           @PathVariable Integer clusterId,
-                                                          @RequestParam String serviceName) {
-        return ApiResponse.ok(serviceInstallService.getServiceConfigFromDdl(clusterId, serviceName));
+                                                          @RequestParam String serviceName,
+                                                          @RequestParam(required = false) Integer frameServiceId) {
+        return ApiResponse.ok(serviceInstallService.getServiceConfigFromDdl(clusterId, serviceName, frameServiceId));
     }
 
     /** 保存单个服务的配置（请求体形态与 ClusterServiceConfigV2Controller 一致）。 */
@@ -180,7 +181,7 @@ public class ClusterAddServiceV2Controller extends ApiController {
                                         @PathVariable Integer clusterId,
                                         @RequestBody @Valid SaveConfigRequest req) {
         Integer roleGroupId = req.getRoleGroupId() != null ? req.getRoleGroupId() : -1;
-        serviceInstallService.saveServiceConfig(clusterId, req.getServiceName(), req.getServiceConfig(), roleGroupId);
+        serviceInstallService.saveServiceConfig(clusterId, req.getServiceName(), req.getServiceConfig(), roleGroupId, req.getFrameServiceId());
         return ApiResponse.ok();
     }
 
@@ -250,10 +251,11 @@ public class ClusterAddServiceV2Controller extends ApiController {
     public static class SaveConfigRequest {
         @NotNull(message = "服务名不能为空")
         private String serviceName;
-        @NotEmpty(message = "服务配置不能为空")
+        @NotNull(message = "服务配置不能为空")
         private List<ServiceConfig> serviceConfig;
         /** 角色组ID，新装服务传 -1（默认）。 */
         private Integer roleGroupId;
+        private Integer frameServiceId;
     }
 
     /** 安装请求体。 */

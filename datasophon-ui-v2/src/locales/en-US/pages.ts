@@ -1,4 +1,12 @@
 export default {
+  'pages.addService.version': 'Version',
+  'pages.addService.selectVersion': 'Select version for {service}',
+  'pages.addService.configUnavailable':
+    'Service configuration is unavailable. Reload this step and try again.',
+  'pages.frame.metaPath': 'Metadata path',
+  'pages.frame.flatMetaPath': 'Service root',
+  'pages.frame.deletePhysicalVersion': 'Delete {service} {version}?',
+
   'pages.layouts.userLayout.title':
     'Big Data Cluster Automation & Operations Platform',
   'pages.login.accountLogin.tab': 'Account Login',

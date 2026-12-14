@@ -22,17 +22,58 @@
 
 package com.datasophon.api.utils;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
+import com.datasophon.api.load.GlobalVariables;
+import com.datasophon.common.model.Generators;
 import com.datasophon.common.model.ServiceConfig;
+import com.datasophon.dao.entity.ClusterServiceRoleGroupConfig;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
+
+import com.alibaba.fastjson2.JSON;
 
 class ServiceConfigUtilsTest {
+
+    @ParameterizedTest
+    @MethodSource("persistedConfigMaps")
+    void readsPersistedGeneratorFormatsAndResolvesValuesWithoutChangingTheSnapshot(String json) {
+        ClusterServiceRoleGroupConfig config = new ClusterServiceRoleGroupConfig();
+        config.setServiceName("DS");
+        config.setConfigFileJson(json);
+        GlobalVariables.put(98765, Map.of("${endpoint}", "live-endpoint"));
+        try {
+            Map<Generators, List<ServiceConfig>> result = new HashMap<>();
+
+            ServiceConfigUtils.generateConfigFileMap(result, config, 98765);
+
+            assertThat(result.keySet()).singleElement().extracting(Generators::getFilename).isEqualTo("service.conf");
+            assertThat(result.values().iterator().next()).singleElement()
+                    .extracting(ServiceConfig::getName, ServiceConfig::getValue)
+                    .containsExactly("database", "live-endpoint");
+            assertThat(config.getConfigFileJson()).isEqualTo(json);
+        } finally {
+            GlobalVariables.put(98765, Map.of());
+        }
+    }
+
+    private static Stream<String> persistedConfigMaps() {
+        String generatorJson = "{\"filename\":\"service.conf\",\"outputDirectory\":\"conf\"}";
+        ServiceConfig template = config("database", "${endpoint}");
+        return Stream.of(
+                "{" + generatorJson + ":[{\"name\":\"database\",\"value\":\"${endpoint}\",\"type\":\"input\"}]}",
+                JSON.toJSONString(Map.of(generatorJson, List.of(template))),
+                "[{\"generator\":" + generatorJson + ",\"configs\":[{\"name\":\"database\",\"value\":\"${endpoint}\",\"type\":\"input\"}]}]");
+    }
 
     @Test
     void projectsCurrentRootCredentialsWheneverDsConfigIsGenerated() {
@@ -81,6 +122,7 @@ class ServiceConfigUtilsTest {
         ServiceConfig config = new ServiceConfig();
         config.setName(name);
         config.setValue(value);
+        config.setType("input");
         return config;
     }
 

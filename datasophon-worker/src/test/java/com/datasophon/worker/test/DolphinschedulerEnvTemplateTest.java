@@ -1,13 +1,20 @@
 package com.datasophon.worker.test;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.StringWriter;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
+import org.junit.jupiter.api.io.TempDir;
 
 import freemarker.cache.FileTemplateLoader;
 import freemarker.template.Configuration;
@@ -18,9 +25,9 @@ public class DolphinschedulerEnvTemplateTest {
 
     private Configuration buildCfg() throws Exception {
         Configuration cfg = new Configuration(Configuration.VERSION_2_3_30);
-        // 模板已随迁移搬到 package/raw/meta/datacluster-physical/DS/templates/
+        // 模板已随迁移搬到 package/raw/meta/datacluster-physical/DS/3.4.3/templates/
         cfg.setTemplateLoader(new FileTemplateLoader(
-                Path.of("..", "package", "raw", "meta", "datacluster-physical", "DS", "templates").toFile()));
+                Path.of("..", "package", "raw", "meta", "datacluster-physical", "DS", "3.4.3", "templates").toFile()));
         cfg.setDefaultEncoding("UTF-8");
         cfg.setTemplateExceptionHandler(TemplateExceptionHandler.RETHROW_HANDLER);
         return cfg;
@@ -74,5 +81,43 @@ public class DolphinschedulerEnvTemplateTest {
         assertTrue(env.contains("-Dotel.traces.exporter=otlp"));
         assertTrue(env.contains("-Dotel.metrics.exporter=none"));
         assertTrue(env.contains("-Dotel.logs.exporter=none"));
+    }
+
+    @Test
+    @EnabledOnOs({OS.LINUX, OS.MAC})
+    void usesDefaultWorkerTenantUnlessExplicitlyDisabled(@TempDir Path tempDir) throws Exception {
+        StringWriter out = new StringWriter();
+        buildCfg().getTemplate("dolphinscheduler_env.ftl").process(baseData(), out);
+        Path script = Files.writeString(tempDir.resolve("dolphinscheduler_env.sh"), out.toString());
+
+        assertEquals("true", readWorkerTenantSetting(script, null));
+        assertEquals("false", readWorkerTenantSetting(script, "false"));
+    }
+
+    private String readWorkerTenantSetting(Path script, String override) throws Exception {
+        String setting = "WORKER_TENANT_CONFIG_DEFAULT_TENANT_ENABLED";
+        ProcessBuilder builder = new ProcessBuilder("bash", "-c",
+                "source \"$1\" && printf '%s' \"$WORKER_TENANT_CONFIG_DEFAULT_TENANT_ENABLED\"",
+                "ds-env-test", script.toString());
+        Map<String, String> environment = builder.environment();
+        environment.remove("API_HOME");
+        environment.remove("MASTER_HOME");
+        environment.remove("ALERT_HOME");
+        environment.remove("BASH_ENV");
+        environment.put("WORKER_HOME", script.getParent().toString());
+        environment.put("OTEL_JAVAAGENT_ENABLED", "false");
+        if (override == null) {
+            environment.remove(setting);
+        } else {
+            environment.put(setting, override);
+        }
+        Process process = builder.redirectErrorStream(true).start();
+        if (!process.waitFor(5, TimeUnit.SECONDS)) {
+            process.destroyForcibly();
+            throw new AssertionError("DolphinScheduler environment script timed out");
+        }
+        String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        assertEquals(0, process.exitValue(), output);
+        return output;
     }
 }

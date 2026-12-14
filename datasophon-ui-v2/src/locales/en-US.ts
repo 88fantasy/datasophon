@@ -24,7 +24,10 @@ import settings from './en-US/settings';
 import valkeyMonitor from './en-US/valkeyMonitor';
 import zookeeperMonitor from './en-US/zookeeperMonitor';
 
+import serviceUpgrade from './en-US/serviceUpgrade';
+
 export default {
+  ...serviceUpgrade,
   'navBar.lang': 'Languages',
   'layout.user.link.help': 'Help',
   'layout.user.link.privacy': 'Privacy',

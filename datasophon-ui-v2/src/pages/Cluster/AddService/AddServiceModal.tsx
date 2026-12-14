@@ -1,7 +1,7 @@
 import type { ProFormInstance } from '@ant-design/pro-components';
 import { StepsForm } from '@ant-design/pro-components';
-import { history } from '@umijs/max';
-import { Button, Modal, message } from 'antd';
+import { history, useIntl } from '@umijs/max';
+import { App, Button, Modal } from 'antd';
 import React, { useContext, useRef, useState } from 'react';
 import ClusterContext from '@/context/ClusterContext';
 import { invokeFormatTemplateData } from '@/pages/Cluster/ServiceInstance/Setting/configTransform';
@@ -28,6 +28,8 @@ interface Props {
  * 分配 Worker 角色 → 服务配置 → 安装并启动（跳 DAG 全屏图）。
  */
 const AddServiceModal: React.FC<Props> = ({ open, onClose }) => {
+  const intl = useIntl();
+  const { message } = App.useApp();
   const ctx = useContext(ClusterContext);
   const clusterId = ctx?.clusterId ?? 0;
 
@@ -43,7 +45,7 @@ const AddServiceModal: React.FC<Props> = ({ open, onClose }) => {
   const [services, setServices] = useState<DATASOPHON.FrameService[]>([]);
   const masterRolesRef = useRef<DATASOPHON.FrameServiceRole[]>([]);
   const workerRolesRef = useRef<DATASOPHON.FrameServiceRole[]>([]);
-  const rawConfigMapRef = useRef<Record<string, DATASOPHON.ConfigField[]>>({});
+  const rawConfigMapRef = useRef<Record<number, DATASOPHON.ConfigField[]>>({});
 
   // ── 步骤 1：校验清单并记录上下文 ────────────────────────────
   const handleManifestFinish = async (values: Record<string, unknown>) => {
@@ -75,6 +77,7 @@ const AddServiceModal: React.FC<Props> = ({ open, onClose }) => {
     } catch {
       return false;
     }
+    setServices([]);
     setManifest({ deployFileId, contentDecodePasswd });
     return true;
   };
@@ -121,11 +124,16 @@ const AddServiceModal: React.FC<Props> = ({ open, onClose }) => {
 
   // ── 步骤 5：逐服务保存配置 ──────────────────────────────────
   const handleConfigFinish = async (values: Record<string, unknown>) => {
+    if (services.some((svc) => !rawConfigMapRef.current[svc.id])) {
+      message.warning(
+        intl.formatMessage({ id: 'pages.addService.configUnavailable' }),
+      );
+      return false;
+    }
     try {
       for (const svc of services) {
-        const raw = rawConfigMapRef.current[svc.serviceName];
-        if (!raw?.length) continue;
-        const svcValues = (values[svc.serviceName] ?? {}) as Record<
+        const raw = rawConfigMapRef.current[svc.id];
+        const svcValues = (values[String(svc.id)] ?? {}) as Record<
           string,
           unknown
         >;
@@ -134,6 +142,7 @@ const AddServiceModal: React.FC<Props> = ({ open, onClose }) => {
           serviceName: svc.serviceName,
           serviceConfig: formatted,
           roleGroupId: -1,
+          frameServiceId: svc.id,
         });
       }
       return true;

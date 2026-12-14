@@ -62,7 +62,8 @@ export async function getInitialState(): Promise<{
       const msg = await queryCurrentUser({
         skipErrorHandler: true,
       });
-      return msg.data;
+      const user = msg.data;
+      return user?.userid != null ? { ...user, id: user.userid } : user;
     } catch (_error) {
       const { pathname, search, hash } = history.location;
       history.replace(

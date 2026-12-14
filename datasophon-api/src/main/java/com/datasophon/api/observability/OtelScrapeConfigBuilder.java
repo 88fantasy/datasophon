@@ -22,16 +22,20 @@
 
 package com.datasophon.api.observability;
 
+import com.datasophon.api.exceptions.BusinessException;
 import com.datasophon.api.load.ServiceInfoMap;
 import com.datasophon.api.load.ServiceRoleMap;
 import com.datasophon.api.service.ClusterInfoService;
+import com.datasophon.api.service.ClusterServiceInstanceService;
 import com.datasophon.api.service.ClusterServiceRoleGroupConfigService;
 import com.datasophon.api.service.ClusterServiceRoleInstanceService;
+import com.datasophon.api.service.frame.ServiceDefinitionResolver;
 import com.datasophon.common.Constants;
 import com.datasophon.common.model.ServiceConfig;
 import com.datasophon.common.model.ServiceInfo;
 import com.datasophon.common.model.ServiceRoleInfo;
 import com.datasophon.dao.entity.ClusterInfoEntity;
+import com.datasophon.dao.entity.ClusterServiceInstanceEntity;
 import com.datasophon.dao.entity.ClusterServiceRoleGroupConfig;
 import com.datasophon.dao.entity.ClusterServiceRoleInstanceEntity;
 import com.datasophon.dao.enums.NeedRestart;
@@ -45,6 +49,8 @@ import java.util.Map;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Component;
 
 import com.alibaba.fastjson2.JSON;
@@ -75,13 +81,26 @@ public class OtelScrapeConfigBuilder {
     private final ClusterServiceRoleInstanceService roleService;
     private final ClusterInfoService clusterInfoService;
     private final ClusterServiceRoleGroupConfigService roleGroupConfigService;
+    private final ClusterServiceInstanceService serviceInstanceService;
+    private final ServiceDefinitionResolver definitionResolver;
 
     public OtelScrapeConfigBuilder(ClusterServiceRoleInstanceService roleService,
                                    ClusterInfoService clusterInfoService,
                                    ClusterServiceRoleGroupConfigService roleGroupConfigService) {
+        this(roleService, clusterInfoService, roleGroupConfigService, null, null);
+    }
+
+    @Autowired
+    public OtelScrapeConfigBuilder(ClusterServiceRoleInstanceService roleService,
+                                   ClusterInfoService clusterInfoService,
+                                   ClusterServiceRoleGroupConfigService roleGroupConfigService,
+                                   @Lazy ClusterServiceInstanceService serviceInstanceService,
+                                   @Lazy ServiceDefinitionResolver definitionResolver) {
         this.roleService = roleService;
         this.clusterInfoService = clusterInfoService;
         this.roleGroupConfigService = roleGroupConfigService;
+        this.serviceInstanceService = serviceInstanceService;
+        this.definitionResolver = definitionResolver;
     }
 
     public String build(Integer clusterId, String hostname) {
@@ -91,11 +110,21 @@ public class OtelScrapeConfigBuilder {
 
         List<ClusterServiceRoleInstanceEntity> roles =
                 roleService.getServiceRoleListByHostnameAndClusterId(hostname, clusterId);
+        Map<Integer, ClusterServiceInstanceEntity> instanceCache = new LinkedHashMap<>();
+        Map<Integer, ServiceInfo> serviceInfoCache = new LinkedHashMap<>();
         for (ClusterServiceRoleInstanceEntity role : roles) {
             if (!ServiceRoleState.RUNNING.equals(role.getServiceRoleState())) {
                 continue;
             }
-            String jmxPort = port(clusterFrame, role);
+            String jmxPort;
+            try {
+                jmxPort = port(clusterFrame, role, instanceCache, serviceInfoCache);
+            } catch (BusinessException e) {
+                // 单个角色的版本定义缺失或不匹配不能拖垮整台主机的采集配置
+                logger.warn("跳过主机 {} 角色 {} 的采集任务，版本定义解析失败: {}",
+                        hostname, role.getServiceRoleName(), e.getMessage());
+                continue;
+            }
             if (StringUtils.isBlank(jmxPort)) {
                 continue;
             }
@@ -112,13 +141,16 @@ public class OtelScrapeConfigBuilder {
      * 不再有独立的静态 jmxPort 字段。没有声明 jmxPortParam 的角色（如从未暴露过监控端口的角色）
      * 直接返回 null，不生成抓取任务。
      */
-    private String port(String clusterFrame, ClusterServiceRoleInstanceEntity role) {
+    private String port(String clusterFrame, ClusterServiceRoleInstanceEntity role,
+                        Map<Integer, ClusterServiceInstanceEntity> instanceCache,
+                        Map<Integer, ServiceInfo> serviceInfoCache) {
         if (StringUtils.isAnyBlank(clusterFrame, role.getServiceName(), role.getServiceRoleName())) {
             return null;
         }
         String key = clusterFrame + Constants.UNDERLINE + role.getServiceName()
                 + Constants.UNDERLINE + role.getServiceRoleName();
-        ServiceRoleInfo meta = ServiceRoleMap.get(key);
+        ClusterServiceInstanceEntity instance = resolveInstance(role.getServiceId(), instanceCache);
+        ServiceRoleInfo meta = resolveRoleMeta(instance, key, role);
         if (meta == null || StringUtils.isBlank(meta.getJmxPortParam())) {
             return null;
         }
@@ -126,7 +158,28 @@ public class OtelScrapeConfigBuilder {
         if (StringUtils.isNotBlank(livePort)) {
             return livePort;
         }
-        return defaultPortFromDdl(clusterFrame, role.getServiceName(), meta.getJmxPortParam());
+        return defaultPortFromDdl(instance, clusterFrame, role.getServiceName(), meta.getJmxPortParam(), serviceInfoCache);
+    }
+
+    private ClusterServiceInstanceEntity resolveInstance(Integer serviceId,
+                                                         Map<Integer, ClusterServiceInstanceEntity> instanceCache) {
+        if (serviceId == null || serviceInstanceService == null) {
+            return null;
+        }
+        if (instanceCache.containsKey(serviceId)) {
+            return instanceCache.get(serviceId);
+        }
+        ClusterServiceInstanceEntity instance = serviceInstanceService.getById(serviceId);
+        instanceCache.put(serviceId, instance);
+        return instance;
+    }
+
+    private ServiceRoleInfo resolveRoleMeta(ClusterServiceInstanceEntity instance, String key,
+                                            ClusterServiceRoleInstanceEntity role) {
+        if (instance != null && definitionResolver != null) {
+            return definitionResolver.resolveRoleInfoForInstance(instance, role.getServiceRoleName());
+        }
+        return ServiceRoleMap.get(key);
     }
 
     /**
@@ -182,8 +235,21 @@ public class OtelScrapeConfigBuilder {
      * 覆盖两种场景：① 老集群升级后角色组 configJson 尚未回填新参数（正常情况下 DdlMetaServiceImpl 在 Master
      * 启动时会自动回填，这里是防御性兜底）；② 该角色从未走过配置向导、roleGroupId 为空。
      */
-    private String defaultPortFromDdl(String clusterFrame, String serviceName, String jmxPortParam) {
-        ServiceInfo serviceInfo = ServiceInfoMap.get(clusterFrame + Constants.UNDERLINE + serviceName);
+    private String defaultPortFromDdl(ClusterServiceInstanceEntity instance, String clusterFrame,
+                                      String serviceName, String jmxPortParam,
+                                      Map<Integer, ServiceInfo> serviceInfoCache) {
+        ServiceInfo serviceInfo = null;
+        if (instance != null && instance.getId() != null && definitionResolver != null) {
+            if (serviceInfoCache.containsKey(instance.getId())) {
+                serviceInfo = serviceInfoCache.get(instance.getId());
+            } else {
+                serviceInfo = definitionResolver.resolveServiceInfoForInstance(instance);
+                serviceInfoCache.put(instance.getId(), serviceInfo);
+            }
+        }
+        if (serviceInfo == null && (instance == null || instance.getFrameServiceId() == null)) {
+            serviceInfo = ServiceInfoMap.get(clusterFrame + Constants.UNDERLINE + serviceName);
+        }
         if (serviceInfo == null || serviceInfo.getParameters() == null) {
             return null;
         }

@@ -25,7 +25,9 @@ package com.datasophon.api.dto.v2;
 import com.datasophon.dao.entity.FrameServiceEntity;
 
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 import lombok.Data;
 
@@ -47,6 +49,13 @@ public class AlertCategoryResponse {
         if (list == null) {
             return Collections.emptyList();
         }
-        return list.stream().map(AlertCategoryResponse::from).toList();
+        Map<String, AlertCategoryResponse> ordered = new LinkedHashMap<>();
+        for (FrameServiceEntity entity : list) {
+            if (entity == null || entity.getServiceName() == null) {
+                continue;
+            }
+            ordered.putIfAbsent(entity.getServiceName(), from(entity));
+        }
+        return List.copyOf(ordered.values());
     }
 }

@@ -60,11 +60,19 @@ public class ServiceRoleInfo implements Serializable, ServiceRoleResource {
 
     private String hostCommandId;
 
+    private String upgradeId;
+
+    private String expectedPackageSha256;
+
     private Integer clusterId;
 
     private String parentName;
 
     private String frameCode;
+
+    private String metaPath;
+
+    private Integer frameServiceId;
 
     private Map<String, ArchInfo> archInfoMap;
 

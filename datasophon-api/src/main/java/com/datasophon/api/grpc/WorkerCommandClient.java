@@ -38,6 +38,8 @@ import com.datasophon.grpc.api.FileOperateRequest;
 import com.datasophon.grpc.api.GetLogRequest;
 import com.datasophon.grpc.api.PingRequest;
 import com.datasophon.grpc.api.ServiceRoleRequest;
+import com.datasophon.grpc.api.ServiceUpgradeReply;
+import com.datasophon.grpc.api.ServiceUpgradeRequest;
 import com.datasophon.grpc.api.UnixGroupRequest;
 import com.datasophon.grpc.api.UnixUserRequest;
 import com.datasophon.grpc.api.WorkerCommandServiceGrpc;
@@ -48,6 +50,7 @@ import java.util.concurrent.TimeUnit;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
 
@@ -73,6 +76,12 @@ public class WorkerCommandClient {
 
     private final WorkerRegistry workerRegistry;
     private final ObjectMapper objectMapper;
+    @Value("${datasophon.upgrade.install-timeout-seconds:900}")
+    private long upgradeInstallTimeoutSeconds = 900;
+    @Value("${datasophon.upgrade.migrate-schema-timeout-seconds:900}")
+    private long migrateSchemaTimeoutSeconds = 900;
+    @Value("${datasophon.upgrade.initialize-schema-timeout-seconds:900}")
+    private long initializeSchemaTimeoutSeconds = 900;
     private final ConcurrentHashMap<String, ManagedChannel> channelCache = new ConcurrentHashMap<>();
 
     public WorkerCommandClient(WorkerRegistry workerRegistry, ObjectMapper objectMapper) {
@@ -141,7 +150,11 @@ public class WorkerCommandClient {
                     .setConfigMapJson(configMapJson)
                     .build();
             return getStub(hostname)
-                    .withDeadlineAfter(180, TimeUnit.SECONDS)
+                    .withDeadlineAfter(org.apache.commons.lang3.StringUtils.isNotBlank(cmd.getExpectedPackageSha256())
+                            || org.apache.commons.lang3.StringUtils.isNotBlank(cmd.getUpgradeId())
+                                    ? upgradeInstallTimeoutSeconds
+                                    : 180,
+                            TimeUnit.SECONDS)
                     .installServiceRole(req);
         });
     }
@@ -196,6 +209,29 @@ public class WorkerCommandClient {
         return callWorker(hostname, "serviceRoleStatus", () -> getStub(hostname)
                 .withDeadlineAfter(180, TimeUnit.SECONDS)
                 .serviceRoleStatus(buildServiceRoleRequest(cmd)));
+    }
+
+    /** 执行 DS schema/节点升级操作；RPC 失败必须由调用方作为结果不确定处理。 */
+    public ServiceUpgradeReply executeServiceUpgrade(String hostname, ServiceUpgradeRequest request, long deadlineSeconds) {
+        long timeout = switch (request.getOperation()) {
+            case MIGRATE_SCHEMA -> migrateSchemaTimeoutSeconds;
+            case INITIALIZE_SCHEMA -> initializeSchemaTimeoutSeconds;
+            default -> deadlineSeconds;
+        };
+        return getStub(hostname)
+                .withDeadlineAfter(timeout, TimeUnit.SECONDS)
+                .executeServiceUpgrade(request);
+    }
+
+    public ServiceUpgradeReply inspectServiceInstall(String hostname, GenerateServiceConfigCommand command) {
+        try {
+            ServiceRoleRequest request = ServiceRoleRequest.newBuilder().setServiceName(nullToEmpty(command.getServiceName()))
+                    .setServiceRoleName(nullToEmpty(command.getServiceRoleName())).setJsonPayload(objectMapper.writeValueAsString(command))
+                    .setConfigMapJson(objectMapper.writeValueAsString(ConfigFileEntry.fromMap(command.getCofigFileMap()))).build();
+            return getStub(hostname).withDeadlineAfter(30, TimeUnit.SECONDS).inspectServiceInstall(request);
+        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+            throw new IllegalArgumentException("DS install admission configuration could not be serialized");
+        }
     }
 
     // ─── Phase 3 API ─────────────────────────────────────────────────────────

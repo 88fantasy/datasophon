@@ -28,7 +28,7 @@
 
 
     <select id="getServiceName" resultType="java.lang.String">
-        select tdfs.service_name
+        select distinct tdfs.service_name
         from t_ddh_frame_service_role tdfsr
                  inner join t_ddh_frame_service tdfs on
             tdfs.id = tdfsr.service_id

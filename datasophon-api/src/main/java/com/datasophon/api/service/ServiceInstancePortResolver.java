@@ -23,6 +23,7 @@
 package com.datasophon.api.service;
 
 import com.datasophon.api.load.ServiceInfoMap;
+import com.datasophon.api.service.frame.ServiceDefinitionResolver;
 import com.datasophon.api.service.host.ClusterHostService;
 import com.datasophon.common.Constants;
 import com.datasophon.common.model.ServiceConfig;
@@ -30,6 +31,7 @@ import com.datasophon.common.model.ServiceInfo;
 import com.datasophon.common.model.ServiceRoleInfo;
 import com.datasophon.dao.entity.ClusterHostDO;
 import com.datasophon.dao.entity.ClusterInfoEntity;
+import com.datasophon.dao.entity.ClusterServiceInstanceEntity;
 import com.datasophon.dao.entity.ClusterServiceRoleGroupConfig;
 import com.datasophon.dao.entity.ClusterServiceRoleInstanceEntity;
 import com.datasophon.dao.enums.NeedRestart;
@@ -44,6 +46,8 @@ import java.util.Objects;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Component;
 
 import com.alibaba.fastjson2.JSON;
@@ -82,15 +86,29 @@ public class ServiceInstancePortResolver {
     private final ClusterInfoService clusterInfoService;
     private final ClusterServiceRoleInstanceService roleService;
     private final ClusterServiceRoleGroupConfigService roleGroupConfigService;
+    private final ClusterServiceInstanceService serviceInstanceService;
+    private final ServiceDefinitionResolver definitionResolver;
 
     public ServiceInstancePortResolver(ClusterHostService hostService,
                                        ClusterInfoService clusterInfoService,
                                        ClusterServiceRoleInstanceService roleService,
                                        ClusterServiceRoleGroupConfigService roleGroupConfigService) {
+        this(hostService, clusterInfoService, roleService, roleGroupConfigService, null, null);
+    }
+
+    @Autowired
+    public ServiceInstancePortResolver(ClusterHostService hostService,
+                                       ClusterInfoService clusterInfoService,
+                                       ClusterServiceRoleInstanceService roleService,
+                                       ClusterServiceRoleGroupConfigService roleGroupConfigService,
+                                       @Lazy ClusterServiceInstanceService serviceInstanceService,
+                                       @Lazy ServiceDefinitionResolver definitionResolver) {
         this.hostService = hostService;
         this.clusterInfoService = clusterInfoService;
         this.roleService = roleService;
         this.roleGroupConfigService = roleGroupConfigService;
+        this.serviceInstanceService = serviceInstanceService;
+        this.definitionResolver = definitionResolver;
     }
 
     /**
@@ -139,8 +157,9 @@ public class ServiceInstancePortResolver {
         if (roles == null) {
             return null;
         }
+        Map<Integer, ServiceInfo> serviceInfoCache = new LinkedHashMap<>();
         for (ClusterServiceRoleInstanceEntity role : roles) {
-            for (RolePort rolePort : portsOf(clusterFrame, role)) {
+            for (RolePort rolePort : portsOf(clusterFrame, role, serviceInfoCache)) {
                 if (rolePort.port() == port) {
                     return role.getServiceName().toLowerCase();
                 }
@@ -156,7 +175,7 @@ public class ServiceInstancePortResolver {
         if (role == null || role.getClusterId() == null) {
             return List.of();
         }
-        return portsOf(clusterFrameOf(role.getClusterId()), role);
+        return portsOf(clusterFrameOf(role.getClusterId()), role, new LinkedHashMap<>());
     }
 
     /**
@@ -170,6 +189,7 @@ public class ServiceInstancePortResolver {
         // clusterFrame 可能合法地为 null（集群不存在或未配置 clusterFrame），computeIfAbsent 对返回 null
         // 的映射函数不会缓存结果，会导致同一 clusterId 反复重查；改用 containsKey 显式判断已缓存过。
         Map<Integer, String> clusterFrameCache = new LinkedHashMap<>();
+        Map<Integer, ServiceInfo> serviceInfoCache = new LinkedHashMap<>();
         List<List<RolePort>> result = new ArrayList<>(roles.size());
         for (ClusterServiceRoleInstanceEntity role : roles) {
             if (role == null || role.getClusterId() == null) {
@@ -184,7 +204,7 @@ public class ServiceInstancePortResolver {
                 clusterFrame = clusterFrameOf(clusterId);
                 clusterFrameCache.put(clusterId, clusterFrame);
             }
-            result.add(portsOf(clusterFrame, role));
+            result.add(portsOf(clusterFrame, role, serviceInfoCache));
         }
         return result;
     }
@@ -194,11 +214,12 @@ public class ServiceInstancePortResolver {
         return cluster == null ? null : cluster.getClusterFrame();
     }
 
-    private List<RolePort> portsOf(String clusterFrame, ClusterServiceRoleInstanceEntity role) {
+    private List<RolePort> portsOf(String clusterFrame, ClusterServiceRoleInstanceEntity role,
+                                   Map<Integer, ServiceInfo> serviceInfoCache) {
         if (StringUtils.isAnyBlank(clusterFrame, role.getServiceName())) {
             return List.of();
         }
-        ServiceInfo serviceInfo = ServiceInfoMap.get(clusterFrame + Constants.UNDERLINE + role.getServiceName());
+        ServiceInfo serviceInfo = resolveServiceInfo(clusterFrame, role, serviceInfoCache);
         if (serviceInfo == null || serviceInfo.getParameters() == null) {
             return List.of();
         }
@@ -229,6 +250,26 @@ public class ServiceInstancePortResolver {
             }
         }
         return List.copyOf(ports.values());
+    }
+
+    private ServiceInfo resolveServiceInfo(String clusterFrame, ClusterServiceRoleInstanceEntity role,
+                                           Map<Integer, ServiceInfo> serviceInfoCache) {
+        Integer serviceId = role.getServiceId();
+        if (serviceId != null && definitionResolver != null && serviceInstanceService != null) {
+            if (serviceInfoCache.containsKey(serviceId)) {
+                return serviceInfoCache.get(serviceId);
+            }
+            ServiceInfo resolved = null;
+            ClusterServiceInstanceEntity instance = serviceInstanceService.getById(serviceId);
+            if (instance != null) {
+                resolved = definitionResolver.resolveServiceInfoForInstance(instance);
+            }
+            serviceInfoCache.put(serviceId, resolved);
+            if (resolved != null) {
+                return resolved;
+            }
+        }
+        return ServiceInfoMap.get(clusterFrame + Constants.UNDERLINE + role.getServiceName());
     }
 
     private List<String> portParamNames(ServiceInfo serviceInfo, String serviceRoleName) {

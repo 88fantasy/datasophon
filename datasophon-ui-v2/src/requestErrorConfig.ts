@@ -18,7 +18,26 @@ interface ResponseStructure {
   data: unknown;
   errorCode?: number;
   errorMessage?: string;
+  msg?: string;
   showType?: ErrorShowType;
+}
+
+function extractResponseErrorMessage(data: unknown): string | undefined {
+  if (typeof data !== 'object' || data === null || Array.isArray(data)) {
+    return undefined;
+  }
+  const prototype = Object.getPrototypeOf(data);
+  if (prototype !== Object.prototype && prototype !== null) {
+    return undefined;
+  }
+  const body = data as Record<string, unknown>;
+  for (const field of ['errorMessage', 'msg']) {
+    const value = body[field];
+    if (typeof value === 'string' && value.trim()) {
+      return value.trim();
+    }
+  }
+  return undefined;
 }
 
 /**
@@ -31,12 +50,17 @@ export const errorConfig: RequestConfig = {
   errorConfig: {
     // 错误抛出
     errorThrower: (res) => {
-      const { success, data, errorCode, errorMessage, showType } =
+      const { success, data, errorCode, errorMessage, msg, showType } =
         res as unknown as ResponseStructure;
       if (!success) {
-        const error: any = new Error(errorMessage);
+        const error: any = new Error(errorMessage || msg);
         error.name = 'BizError';
-        error.info = { errorCode, errorMessage, showType, data };
+        error.info = {
+          errorCode,
+          errorMessage: errorMessage || msg,
+          showType,
+          data,
+        };
         throw error; // 抛出自制的错误
       }
     },
@@ -81,7 +105,10 @@ export const errorConfig: RequestConfig = {
       } else if (error.response) {
         // Axios 的错误
         // 请求成功发出且服务器也响应了状态码，但状态代码超出了 2xx 的范围
-        message.error(`Response status:${error.response.status}`);
+        const serverMessage = extractResponseErrorMessage(error.response.data);
+        message.error(
+          serverMessage ?? `Response status:${error.response.status}`,
+        );
       } else if (typeof navigator !== 'undefined' && !navigator.onLine) {
         message.error(
           getIntl().formatMessage({

@@ -28,15 +28,26 @@ import com.datasophon.common.storage.StorageUtils;
 import com.datasophon.common.storage.vo.DownloadResult;
 import com.datasophon.common.utils.ExecResult;
 import com.datasophon.common.utils.PkgInstallPathUtils;
-import com.datasophon.common.utils.ShellUtils;
+import com.datasophon.common.utils.Sha256Utils;
 import com.datasophon.common.utils.ZipUtils;
+import com.datasophon.worker.strategy.ServiceNodeDeployment;
+import com.datasophon.worker.utils.ActionOutcome;
 import com.datasophon.worker.utils.TaskConstants;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.IOException;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.TimeUnit;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -76,13 +87,27 @@ public class InstallServiceHandler {
     }
 
     public ExecResult install(InstallServiceRoleCommand command) {
-        String linkName = getLinkName(command);
-        if (command.getNormalPkgDir().equals(linkName)) {
-            throw new IllegalStateException(String.format("软件%s安装目录和软链目录名字一致，无法解压", command.getServiceName()));
-        }
+        return installDefault(command).result();
+    }
 
+    public ActionOutcome installWithOutcome(InstallServiceRoleCommand command) {
+        // Specialized installers may execute arbitrary actions outside this method's subprocess boundaries.
+        return getClass() == InstallServiceHandler.class ? installDefault(command) : ActionOutcome.uncertain(install(command));
+    }
+
+    private ActionOutcome installDefault(InstallServiceRoleCommand command) {
+        boolean exitConfirmed = true;
         ExecResult execResult = new ExecResult();
+        Path hashDirectory = null;
         try {
+            String linkName = getLinkName(command);
+            if (command.getNormalPkgDir().equals(linkName)) {
+                throw new IllegalStateException(String.format("软件%s安装目录和软链目录名字一致，无法解压", command.getServiceName()));
+            }
+            String upgradeId = command.getUpgradeId();
+            String expectedSha256 = command.getExpectedPackageSha256();
+            validatePinnedInstall(command, upgradeId, expectedSha256);
+
             logger.info("开始下载安装包{}....", command.getPackageName());
             DownloadResult downloadResult = StorageUtils.getPackageStorage().downloadPackageToLocal(command.getPackageName());
             if (downloadResult.isChange()) {
@@ -91,11 +116,32 @@ public class InstallServiceHandler {
                 logger.info("安装包{}没有变更，无需下载", command.getPackageName());
             }
 
+            if (expectedSha256 != null && !expectedSha256.isBlank()) {
+                Path sourcePackage = Paths.get(downloadResult.getTarget());
+                hashDirectory = Files.createTempDirectory(sourcePackage.getParent(), ".pkg-hash-");
+                Path isolated = isolatePackage(sourcePackage, hashDirectory);
+                String actualSha256 = sha256(isolated.toString());
+                if (!Sha256Utils.constantTimeEquals(expectedSha256, actualSha256)) {
+                    throw new IllegalStateException("安装包 SHA-256 与升级尝试固定摘要不匹配");
+                }
+                downloadResult.setTarget(isolated.toString());
+            }
+            if (upgradeId != null && !upgradeId.isBlank()) {
+                Path installDir = Paths.get(Constants.INSTALL_PATH, command.getNormalPkgDir());
+                if (!ServiceNodeDeployment.isOwnedTarget(installDir, upgradeId, expectedSha256)) {
+                    throw new IllegalStateException("安装目标不属于当前升级尝试");
+                }
+            }
+
             boolean goon = true;
             boolean unpackPkg = needDecompressPkg(command, downloadResult);
             if (unpackPkg) {
                 logger.info("开始解压安装包{}->{}", command.getPackageName(), command.getNormalPkgDir());
+                exitConfirmed = "zip".equals(FileUtil.getSuffix(command.getPackageName()));
                 goon = decompressPkg(command, downloadResult);
+                if (goon) {
+                    exitConfirmed = true;
+                }
                 if (!goon) {
                     logger.error("解压安装包{}失败，请查看解压命令的输出提示信息", command.getPackageName());
                     execResult.setExecOut(String.format("解压安装包%s失败，请查看日志", command.getPackageName()));
@@ -105,26 +151,176 @@ public class InstallServiceHandler {
             }
             if (goon) {
                 String normalPkgDir = PkgInstallPathUtils.getInstallHomeName(command);
+                String installHome = Constants.INSTALL_PATH + Constants.SLASH + normalPkgDir;
                 if (command.getRunAs() != null && command.getRunAs().hasOwner()) {
-                    ExecResult chownResult = ShellUtils.execShell(" chown -R " + command.getRunAs().getOwner() + " " + Constants.INSTALL_PATH + Constants.SLASH + normalPkgDir);
+                    exitConfirmed = false;
+                    ExecResult chownResult = runCommand(List.of("chown", "-R", command.getRunAs().getOwner(), installHome));
                     if (chownResult.isSuccess()) {
+                        exitConfirmed = true;
                         logger.info("chown {} success", normalPkgDir);
                     } else {
                         logger.warn("chown {} fail", normalPkgDir);
+                        execResult = chownResult;
+                        goon = false;
                     }
                 }
-                ExecResult chmodResult = ShellUtils.execShell(" chmod -R 775 " + Constants.INSTALL_PATH + Constants.SLASH + normalPkgDir);
-                logger.info("chmod {} {}", normalPkgDir, chmodResult.getExecResult() ? "success" : "fail");
-                execResult = chmodResult;
+                if (goon) {
+                    exitConfirmed = false;
+                    ExecResult chmodResult = runCommand(List.of("chmod", "-R", "775", installHome));
+                    logger.info("chmod {} {}", normalPkgDir, chmodResult.getExecResult() ? "success" : "fail");
+                    execResult = chmodResult;
+                    exitConfirmed = chmodResult.isSuccess();
+                }
             }
         } catch (Exception e) {
             logger.error("安装服务{} {}失败,  {}", command.getServiceName(), command.getServiceRoleName(), e.getMessage(), e);
             execResult.setExecOut(e.getMessage());
+        } finally {
+            if (hashDirectory != null) {
+                deleteTree(hashDirectory);
+            }
         }
-        return execResult;
+        return new ActionOutcome(execResult, exitConfirmed);
+    }
+
+    private static Path isolatePackage(Path source, Path directory) throws IOException {
+        Path isolated = directory.resolve(source.getFileName()).normalize();
+        if (!isolated.startsWith(directory)) {
+            throw new IOException("安装包隔离路径越界");
+        }
+        try {
+            Files.createLink(isolated, source);
+        } catch (UnsupportedOperationException | IOException e) {
+            Files.copy(source, isolated);
+        }
+        return isolated;
+    }
+
+    private static void deleteTree(Path root) {
+        if (root == null || !Files.exists(root, LinkOption.NOFOLLOW_LINKS)) {
+            return;
+        }
+        try {
+            if (Files.isSymbolicLink(root)) {
+                Files.deleteIfExists(root);
+                return;
+            }
+            try (var children = Files.walk(root)) {
+                children.sorted(java.util.Comparator.reverseOrder()).forEach(path -> {
+                    try {
+                        Files.deleteIfExists(path);
+                    } catch (IOException e) {
+                        throw new java.io.UncheckedIOException(e);
+                    }
+                });
+            }
+        } catch (Exception ignored) {
+            // 隔离副本清理失败不掩盖安装结果。
+        }
+    }
+
+    private static final long COMMAND_TIMEOUT_SECONDS = 120L;
+    private static final int MAX_COMMAND_OUTPUT_BYTES = 64 * 1024;
+
+    protected ExecResult runCommand(List<String> command) {
+        return runCommand(command, COMMAND_TIMEOUT_SECONDS);
+    }
+
+    protected ExecResult runCommand(List<String> command, long timeoutSeconds) {
+        ExecResult result = new ExecResult();
+        Process process = null;
+        Thread drainer = null;
+        ByteArrayOutputStream output = new ByteArrayOutputStream();
+        try {
+            process = new ProcessBuilder(command).redirectErrorStream(true).start();
+            InputStream stream = process.getInputStream();
+            drainer = new Thread(() -> drainCommandOutput(stream, output), "install-cmd-output");
+            drainer.setDaemon(true);
+            drainer.start();
+            boolean finished = process.waitFor(timeoutSeconds, TimeUnit.SECONDS);
+            if (!finished) {
+                destroyProcessTree(process);
+                drainer.join(2_000);
+                result.setExecOut("command timed out: " + command.get(0));
+                return result;
+            }
+            drainer.join(2_000);
+            String commandOutput = output.toString(StandardCharsets.UTF_8).trim();
+            result.setExecResult(process.exitValue() == 0);
+            if (!result.isSuccess()) {
+                String message = commandOutput.isEmpty()
+                        ? command.get(0) + " exited " + process.exitValue()
+                        : command.get(0) + " exited " + process.exitValue() + ": " + commandOutput;
+                if (logger != null) {
+                    logger.error("Command {} failed: {}", command.get(0), message);
+                }
+                result.setExecOut(message);
+            }
+            return result;
+        } catch (InterruptedException e) {
+            destroyProcessTree(process);
+            Thread.currentThread().interrupt();
+            result.setExecOut("command interrupted: " + command.get(0));
+            return result;
+        } catch (Exception e) {
+            destroyProcessTree(process);
+            result.setExecOut(e.getMessage());
+            return result;
+        }
+    }
+
+    private static void drainCommandOutput(InputStream stream, ByteArrayOutputStream output) {
+        byte[] buffer = new byte[4096];
+        int captured = 0;
+        try (InputStream in = stream) {
+            int read;
+            while ((read = in.read(buffer)) != -1) {
+                if (captured < MAX_COMMAND_OUTPUT_BYTES) {
+                    int toWrite = Math.min(read, MAX_COMMAND_OUTPUT_BYTES - captured);
+                    output.write(buffer, 0, toWrite);
+                    captured += toWrite;
+                }
+            }
+        } catch (IOException ignored) {
+            // 进程终止关闭管道后结束排空即可。
+        }
+    }
+
+    private static void destroyProcessTree(Process process) {
+        if (process == null) {
+            return;
+        }
+        try {
+            process.toHandle().descendants().forEach(ProcessHandle::destroyForcibly);
+            process.destroyForcibly();
+            process.waitFor(5, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     protected boolean needDecompressPkg(InstallServiceRoleCommand command, DownloadResult downloadResult) {
+        String upgradeId = command.getUpgradeId();
+        String expectedSha256 = command.getExpectedPackageSha256();
+        if (upgradeId != null && !upgradeId.isBlank()) {
+            try {
+                Path installDir = Paths.get(Constants.INSTALL_PATH, command.getNormalPkgDir());
+                String state = ServiceNodeDeployment.getTargetOwnerState(installDir);
+                if ("INSTALLED".equals(state)) {
+                    return false;
+                }
+                if ("RESERVED".equals(state)) {
+                    return true;
+                }
+            } catch (Exception e) {
+                throw new IllegalStateException("安装目标的升级归属状态不可读", e);
+            }
+        } else if (expectedSha256 != null && !expectedSha256.isBlank()) {
+            File installHome = new File(Constants.INSTALL_PATH + Constants.SLASH + command.getNormalPkgDir());
+            if (!installHome.isDirectory() || isEmptyDirectory(installHome.toPath())) {
+                return true;
+            }
+        }
         if (downloadResult.isChange()) {
             return true;
         }
@@ -139,6 +335,35 @@ public class InstallServiceHandler {
         String content = FileUtil.readString(metaFile, StandardCharsets.UTF_8);
         String md5 = getInstallMetaSign(downloadResult, command);
         return !md5.equalsIgnoreCase(content);
+    }
+
+    private void validatePinnedInstall(InstallServiceRoleCommand command, String upgradeId, String expectedSha256) throws IOException {
+        boolean hasUpgradeId = upgradeId != null && !upgradeId.isBlank();
+        boolean hasExpectedSha = expectedSha256 != null && !expectedSha256.isBlank();
+        if (hasUpgradeId && !hasExpectedSha) {
+            throw new IllegalArgumentException("升级安装必须同时提供 upgradeId 和 expectedPackageSha256");
+        }
+        if (hasExpectedSha && !Sha256Utils.isValidHex(expectedSha256)) {
+            throw new IllegalArgumentException("expectedPackageSha256 必须是 64 位十六进制 SHA-256");
+        }
+        ServiceNodeDeployment.rejectMissingUpgradeIdForAttempt(Paths.get(Constants.INSTALL_PATH),
+                command.getServiceName(), upgradeId, expectedSha256, command.getNormalPkgDir());
+    }
+
+    private boolean isEmptyDirectory(Path directory) {
+        try (java.util.stream.Stream<Path> children = Files.list(directory)) {
+            return children.findAny().isEmpty();
+        } catch (Exception e) {
+            throw new IllegalStateException("无法读取安装目标目录", e);
+        }
+    }
+
+    private String sha256(String path) throws Exception {
+        Path packagePath = Paths.get(path);
+        if (!Files.isRegularFile(packagePath)) {
+            throw new IllegalStateException("下载的安装包不是普通文件");
+        }
+        return Sha256Utils.sha256Hex(packagePath);
     }
 
     private File getMetaDir() {
@@ -192,7 +417,7 @@ public class InstallServiceHandler {
                     command.add("--strip-components=1");
                 }
                 logger.info("exec decompress cmd :{}", StrUtil.join(" ", command));
-                execResult = ShellUtils.execWithStatus(Constants.INSTALL_PATH, command, 120, logger);
+                execResult = runCommand(command);
             } else if ("zip".equals(suffix)) {
                 try {
                     ZipUtils.unzip(sourceFile, serviceDecompressDir, needTrimDirName ? 1 : 0);
@@ -208,6 +433,7 @@ public class InstallServiceHandler {
             success = execResult.getExecResult();
             if (success) {
                 String targetDir = Constants.INSTALL_PATH + Constants.SLASH + instCmd.getNormalPkgDir();
+                checkIfPathOutOfBox(Constants.INSTALL_PATH, targetDir);
                 FileUtil.mkdir(targetDir);
                 // 将临时目录，重命名为安装目录
                 FileUtil.moveContent(new File(serviceDecompressDir), new File(targetDir), true);
@@ -229,7 +455,9 @@ public class InstallServiceHandler {
      *
      */
     protected void checkIfPathOutOfBox(String baseTempDir, String innerDir) {
-        if (!Paths.get(innerDir).startsWith(Paths.get(baseTempDir))) {
+        Path base = Paths.get(baseTempDir).toAbsolutePath().normalize();
+        Path inner = Paths.get(innerDir).toAbsolutePath().normalize();
+        if (!inner.startsWith(base)) {
             throw new SecurityException(String.format("can operation dir %s out of %s", innerDir, baseTempDir));
         }
     }
@@ -254,17 +482,40 @@ public class InstallServiceHandler {
     }
 
     protected ExecResult doCreateLink(String linkPath, String targetPath) {
-        File linkFile = new File(linkPath);
-        if (linkFile.exists()) {
-            if (Files.isSymbolicLink(linkFile.toPath())) {
-                ShellUtils.execShell("unlink " + linkPath);
-            } else {
+        Path link = Paths.get(linkPath);
+        Path target = Paths.get(targetPath);
+        Path temporary = null;
+        try {
+            if (Files.exists(link, LinkOption.NOFOLLOW_LINKS) && !Files.isSymbolicLink(link)) {
                 throw new IllegalStateException(String.format(" %s exist but  not a link file, it is that true?", linkPath));
             }
+            Path parent = link.getParent();
+            if (parent != null) {
+                Files.createDirectories(parent);
+            }
+            temporary = Files.createTempFile(parent, ".link-", ".tmp");
+            Files.delete(temporary);
+            Files.createSymbolicLink(temporary, target);
+            try {
+                Files.move(temporary, link, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            } catch (AtomicMoveNotSupportedException e) {
+                Files.move(temporary, link, StandardCopyOption.REPLACE_EXISTING);
+            }
+            temporary = null;
+            logger.info("创建软链：{} -> {} 成功", linkPath, targetPath);
+            return ExecResult.success();
+        } catch (Exception e) {
+            logger.error("创建软链失败：{} -> {}", linkPath, targetPath, e);
+            return ExecResult.error(e.getMessage());
+        } finally {
+            if (temporary != null) {
+                try {
+                    Files.deleteIfExists(temporary);
+                } catch (IOException ignored) {
+                    // 临时软链清理失败不影响已经返回的结果。
+                }
+            }
         }
-        ExecResult execResult = ShellUtils.execShell("ln -s " + targetPath + " " + linkPath);
-        logger.info("创建软链：{} -> {} {}", linkPath, targetPath, execResult.isSuccess() ? "成功" : "失败");
-        return execResult;
     }
 
     protected String getLinkName(InstallServiceRoleCommand command) {

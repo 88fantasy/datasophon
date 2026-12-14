@@ -8,13 +8,17 @@ import com.datasophon.common.utils.PathUtils;
 
 import java.io.File;
 import java.io.FileNotFoundException;
-import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.OutputStream;
+import java.nio.channels.FileChannel;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.SimpleFileVisitor;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -23,7 +27,6 @@ import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
-import cn.hutool.core.io.FileUtil;
 import cn.hutool.crypto.digest.DigestUtil;
 import lombok.extern.slf4j.Slf4j;
 
@@ -143,39 +146,65 @@ public class NexusPackageStorage extends NexusStorageSupport implements PackageS
         // 锁对象常驻不回收（数量以包名为界）：解锁前 remove 会让后到线程拿到新锁，与仍在等旧锁的线程同时进入临界区
         Lock lock = LOCK_MAP.computeIfAbsent(resourceName, k -> new ReentrantLock());
         lock.lock();
+        Path temporary = null;
         try {
             DownloadResult result = new DownloadResult();
-            result.setMd5(remoteResourceMd5.get());
-            File file = Paths.get(localPackageDir, resourceName).toFile();
-            boolean needDownload;
-            if (!file.exists()) {
-                needDownload = true;
-            } else {
-                String md5 = DigestUtil.md5Hex(file);
-                needDownload = !md5.equalsIgnoreCase(result.getMd5());
+            String remoteMd5 = remoteResourceMd5.get();
+            result.setMd5(remoteMd5);
+            Path base = Path.of(localPackageDir).toAbsolutePath().normalize();
+            Path target = base.resolve(resourceName).toAbsolutePath().normalize();
+            if (!target.startsWith(base)) {
+                throw new IllegalArgumentException("resource path escapes package directory: " + resourceName);
+            }
+            boolean remoteMd5Present = remoteMd5 != null && !remoteMd5.isBlank();
+            boolean needDownload = !Files.exists(target);
+            if (!needDownload && remoteMd5Present) {
+                needDownload = !DigestUtil.md5Hex(target.toFile()).equalsIgnoreCase(remoteMd5);
             }
             if (needDownload) {
                 String path = "packages/" + resourceName;
                 log.info("download package: {}, path is {}", resourceName, path);
-                if (file.exists()) {
-                    file.delete();
-                }
-                FileUtil.mkParentDirs(file);
-                try (FileOutputStream out = new FileOutputStream(file)) {
+                Files.createDirectories(target.getParent());
+                temporary = Files.createTempFile(target.getParent(), target.getFileName().toString(), ".download");
+                try (OutputStream out = Files.newOutputStream(temporary)) {
                     NexusFileUtils.downStream(NexusFileUtils.getNexusRawObjectUrl(path), out);
                 } catch (FileNotFoundException e) {
                     throw new IllegalStateException(String.format("package %s does not exists at %s", resourceName, NexusFileUtils.getNexusRawObjectUrl(path)), e);
-                } catch (IOException e) {
-                    throw new RuntimeException(e);
                 }
+                if (remoteMd5Present && !remoteMd5.equalsIgnoreCase(DigestUtil.md5Hex(temporary.toFile()))) {
+                    throw new IllegalStateException("package md5 mismatch: " + resourceName);
+                }
+                try (FileChannel channel = FileChannel.open(temporary, StandardOpenOption.WRITE)) {
+                    channel.force(true);
+                } catch (UnsupportedOperationException ignored) {
+                    // 个别文件系统不支持对普通文件 force。
+                }
+                try {
+                    Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+                } catch (AtomicMoveNotSupportedException e) {
+                    Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING);
+                }
+                temporary = null;
             } else {
                 log.info("package {} exists, we do need to download", resourceName);
             }
 
             result.setChange(needDownload);
-            result.setTarget(file.getAbsolutePath());
+            result.setTarget(target.toFile().getAbsolutePath());
             return result;
+        } catch (FileNotFoundException e) {
+            throw new IllegalStateException(String.format("package %s does not exists at %s", resourceName,
+                    NexusFileUtils.getNexusRawObjectUrl("packages/" + resourceName)), e);
+        } catch (IOException e) {
+            throw new RuntimeException(e);
         } finally {
+            if (temporary != null) {
+                try {
+                    Files.deleteIfExists(temporary);
+                } catch (IOException ignored) {
+                    log.warn("清理安装包临时文件失败: {}", temporary);
+                }
+            }
             lock.unlock();
         }
     }
