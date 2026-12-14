@@ -21,13 +21,14 @@ def pack(version, dist, archive):
                 bundle.write(path, "dist/" + path.relative_to(dist).as_posix())
     with archive.open("rb") as stream:
         sha = digest(stream)
-    archive.with_suffix(".zip.sha256").write_text(sha + "\n", encoding="ascii")
+    archive.with_name(archive.name + ".sha256").write_text(sha + "\n", encoding="ascii")
     print(f"UI {version}: {archive} SHA-256 {sha}")
 
 
 def stage(version, archive, expected, build_dir):
     if not archive.is_absolute() or not archive.is_file():
         raise ValueError("set -Dui.archive to an existing absolute UI ZIP path")
+    expected = expected.strip().lower()
     if not re.fullmatch("[0-9a-f]{64}", expected):
         raise ValueError("set -Dui.sha256 to the UI build's SHA-256")
 

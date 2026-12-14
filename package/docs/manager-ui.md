@@ -17,14 +17,18 @@
 ```bash
 set -eu
 ./mvnw -Pbuild-ui -pl datasophon-ui-v2 clean package
+(cd datasophon-ui-v2 && npm run lint && npm run test)
 ui="$PWD/datasophon-ui-v2/target/datasophon-ui-v2-3.0-SNAPSHOT.zip"
 sha=$(cat "$ui.sha256")
-(cd datasophon-ui-v2 && npm run lint && npm run test)
 ```
 
 `build-ui` 只用于独立生产任务。Maven 在模块内安装 Node 和 npm，运行 `npm install`、`npm run build`，检查入口引用后将 `VERSION` 和 `dist/` 写入 ZIP。前端检查命令使用 PATH 中的 Node 22.22.2 和 npm。仓库未跟踪锁文件，不能假设干净副本可用 `npm ci`。
 
+CI 仅在构建、lint 和测试全部通过后归档 ZIP、同名追加 `.sha256` 的摘要文件和原始 `dist/`。请直接使用本任务生成的 ZIP，重新打包时额外写入的 `dist/` 等独立目录条目会被拒绝。
+
 ### 3. 发布组装
+
+`-Dui.sha256` 接受 64 位十六进制摘要，忽略大小写和首尾空白。不要传入带文件名的校验行。
 
 在单机可沿用上一步的 `ui` 和 `sha`。拆分流水线时，UI 任务归档 ZIP、摘要和原始 `dist/`，以同一源码提交和构建编号关联。发布任务只下载指定构建的 ZIP，将 `ui` 设为其绝对路径，`sha` 取自受信任的上游任务输出。不要在消费端重新计算期望值。以下校验用的 `dist/` 也取自同一构建，组装本身不读该目录。旧流水线的单条 `mvnw package` 需替换为上述生产任务和以下任一发布任务，后端测试可独立运行。
 

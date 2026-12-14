@@ -34,6 +34,18 @@ class UiBundleTest(unittest.TestCase):
         else:
             self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_checksum_appends_to_full_archive_name(self):
+        archive = self.root / "ui-3.0-SNAPSHOT"
+        self.invoke("pack", "3.0-SNAPSHOT", self.dist, archive)
+        checksum = self.root / "ui-3.0-SNAPSHOT.sha256"
+        self.assertTrue(checksum.is_file())
+        self.assertEqual(checksum.read_text(), hashlib.sha256(archive.read_bytes()).hexdigest() + "\n")
+        self.assertFalse((self.root / "ui-3.zip.sha256").exists())
+
+    def test_stage_accepts_uppercase_checksum_with_surrounding_whitespace(self):
+        self.invoke("stage", "1.2", self.archive, f" \t{self.sha.upper()}\r\n", self.target.parent)
+        self.assertEqual((self.target / "static/pages/lazy.js").read_bytes(), b"render()")
+
     def test_replaces_previous_stage_and_preserves_nested_assets(self):
         self.assertEqual(self.sha, hashlib.sha256(self.archive.read_bytes()).hexdigest())
         self.target.mkdir(parents=True)
@@ -53,6 +65,10 @@ class UiBundleTest(unittest.TestCase):
             ("1.2", self.root / "absent.zip", self.sha, "ui.archive"),
             ("2.0", self.archive, self.sha, "version mismatch"),
             ("1.2", self.archive, "", "ui.sha256"),
+            ("1.2", self.archive, " \n", "ui.sha256"),
+            ("1.2", self.archive, self.sha[:32] + " " + self.sha[32:], "ui.sha256"),
+            ("1.2", self.archive, "G" * 64, "ui.sha256"),
+            ("1.2", self.archive, " " + "A" * 64 + "\n", "SHA-256 mismatch"),
             ("1.2", self.archive, "0" * 64, "SHA-256 mismatch"),
         ]:
             with self.subTest(error=error):
