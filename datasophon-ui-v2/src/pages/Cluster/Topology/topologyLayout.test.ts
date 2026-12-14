@@ -57,9 +57,9 @@ describe('topology world layout', () => {
           undefined,
           expect.any(Function),
         );
-        expect(
-          (icon?.material as THREE.MeshBasicMaterial).map?.colorSpace,
-        ).toBe(THREE.SRGBColorSpace);
+        expect(icon?.material).toMatchObject({
+          map: { colorSpace: THREE.SRGBColorSpace },
+        });
       }
       expect(load).toHaveBeenCalledTimes(3);
       expect(loaded).toHaveBeenCalledTimes(3);

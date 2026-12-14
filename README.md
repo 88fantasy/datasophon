@@ -62,7 +62,7 @@ flowchart LR
 | `datasophon-cli-go` | 节点初始化、基础设施安装和制品上传 | `datasophon-cli` 单二进制 | — |
 | `datasophon-ui-v2` | 当前默认 Web 前端 | Umi Max 静态资源，内嵌到 Manager 包 | 开发端口 `8000` |
 | `datasophon-k8s-agent` | 集群内签名鉴权执行边界 | Spring Boot Pod、Docker 镜像和 Helm Chart | HTTP `12552`，默认 NodePort `32552` |
-| `datasophon-assembly` | 汇总 Manager、Worker 和 CLI 交付物 | `datasophon-<version>-package.tar.gz` | — |
+| `datasophon-assembly` | 汇总 Manager、Worker 和 CLI 交付物 | `datasophon-<version>.tar.gz` | — |
 | `datasophon-flink-metrics-otel` | 将 Flink 1.20.x 指标通过 OTLP/gRPC 导出到 OTel Collector | Flink metrics plugin shaded jar | — |
 
 `datasophon-ai-agent`、`datasophon-lineage-emitter` 和 `datasophon-flink-metrics-otel` 是独立工程，不在根 Maven reactor 中。详细设计见 [系统架构文档](./docs/ARCHITECTURE.md)。
@@ -88,20 +88,25 @@ flowchart LR
 |---|---|
 | JDK | 21 |
 | Maven | 使用仓库自带 `./mvnw`（3.8.4） |
-| Node.js | `>=22`；Maven 前端构建固定 Node `22.14.0` / npm `10.9.2` |
+| Node.js | `>=22.22.2`，Maven 前端构建固定 Node `22.22.2` / npm `10.9.2` |
+| Python | 3.9+，仅 UI 制品与发布组装需要，使用标准库 |
 | Go | `1.21+`（仅构建 CLI 时需要） |
 | MySQL | 8.0+ |
 
 ### 构建
 
 ```bash
-# 全量构建：包含 UI、API、Worker、CLI、K8s Agent 和最终 assembly
+# API 单测只需后端工具链
 export JAVA_HOME=/path/to/jdk-21
-./mvnw clean package -DskipTests
+./mvnw -pl datasophon-api -am test
 
-# API 及其依赖；跳过前端 npm 安装和构建
-./mvnw -pl datasophon-common,datasophon-grpc-api,datasophon-ui-v2,datasophon-api \
-  -Dskip.installnodenpm -Dskip.npm -DskipTests package
+# 单独构建 UI，读取本轮制品和摘要
+./mvnw -Pbuild-ui -pl datasophon-ui-v2 clean package
+ui="$PWD/datasophon-ui-v2/target/datasophon-ui-v2-3.0-SNAPSHOT.zip"
+sha=$(cat "$ui.sha256")
+
+# 完整发布。只打 Manager 时在相同命令中加 -pl datasophon-api -am
+./mvnw clean package -DskipTests -Dui.archive="$ui" -Dui.sha256="$sha"
 
 # 单元测试
 ./mvnw test
@@ -109,6 +114,8 @@ export JAVA_HOME=/path/to/jdk-21
 # Java 格式检查/修复
 ./mvnw spotless:apply
 ```
+
+发布必须指定 UI ZIP 绝对路径和对应的 SHA-256。修改 `revision` 时两步使用同一版本并更新文件名。跨任务传递制品、双包校验和回退见[发布说明](./package/docs/manager-ui.md)。
 
 国内网络环境可追加 `-Pgoogle-mirror`，或使用本地 Maven `settings.xml`。
 
@@ -136,10 +143,9 @@ make vet
 
 ### Docker Compose 本地环境
 
-先完成 API/Worker 打包，再启动基础联调环境：
+先按上面的完整发布步骤完成 API 和 Worker 打包，再启动基础联调环境。
 
 ```bash
-./mvnw clean package -DskipTests
 docker compose -f deploy/compose/docker-compose.yml up --build
 ```
 

@@ -191,10 +191,7 @@ describe('toG6Data', () => {
     });
     // 两条边指向同一张目标表，不应该在 outputs 里重复计一份——否则 hasMultipleDestinations
     // 会被误判为 true，节点自身的统计也会被错误地置空。
-    expect(jobNodeData?.outputs).toHaveLength(1);
-    expect(
-      (jobNodeData?.outputs as Array<{ dstNodeId: number }>)[0].dstNodeId,
-    ).toBe(2);
+    expect(jobNodeData?.outputs).toMatchObject([{ dstNodeId: 2 }]);
   });
 
   it('adds a dashed placeholder node for each collapsed entry, oriented by direction', () => {
