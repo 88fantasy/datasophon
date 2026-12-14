@@ -36,7 +36,6 @@
         <module>datasophon-grpc-api</module>
         <module>datasophon-worker</module>
         <module>datasophon-cli-go</module>
-        <module>datasophon-ui-v2</module>
         <module>datasophon-api</module>
         <module>datasophon-k8s-agent</module>
         <module>datasophon-assembly</module>
@@ -468,12 +467,6 @@
                 <configuration>
                     <filesets>
                         <fileset>
-                            <directory>static</directory>
-                            <includes>
-                                <include>**</include>
-                            </includes>
-                        </fileset>
-                        <fileset>
                             <directory>${project.basedir}</directory>
                             <includes>
                                 <include>datasophon-manager-*.tar.gz</include>
@@ -623,6 +616,13 @@
     </licenses>
 
     <profiles>
+        <!-- The UI producer runs separately from backend tests and release assembly. -->
+        <profile>
+            <id>build-ui</id>
+            <modules>
+                <module>datasophon-ui-v2</module>
+            </modules>
+        </profile>
         <profile>
             <id>google-mirror</id>
             <properties>

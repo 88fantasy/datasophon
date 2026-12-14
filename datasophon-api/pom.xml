@@ -106,13 +106,6 @@
             <artifactId>commons-lang3</artifactId>
         </dependency>
 
-        <!-- ui 工程打包是一个空包，这里依赖主要是让 ui 先编译，这样前端就能自动打包到 tar 介质中-->
-        <dependency>
-            <groupId>com.datasophon</groupId>
-            <artifactId>datasophon-ui-v2</artifactId>
-            <version>${project.version}</version>
-        </dependency>
-
         <dependency>
             <groupId>org.springdoc</groupId>
             <artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>
@@ -271,6 +264,32 @@
                                     <destFileName>opentelemetry-javaagent.jar</destFileName>
                                 </artifactItem>
                             </artifactItems>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+            <plugin>
+                <groupId>org.codehaus.mojo</groupId>
+                <artifactId>exec-maven-plugin</artifactId>
+                <version>3.3.0</version>
+                <executions>
+                    <execution>
+                        <id>stage-ui</id>
+                        <goals>
+                            <goal>exec</goal>
+                        </goals>
+                        <phase>prepare-package</phase>
+                        <configuration>
+                            <executable>python3</executable>
+                            <arguments>
+                                <argument>-B</argument>
+                                <argument>${project.parent.basedir}/package/ui_bundle.py</argument>
+                                <argument>stage</argument>
+                                <argument>${project.version}</argument>
+                                <argument>${ui.archive}</argument>
+                                <argument>${ui.sha256}</argument>
+                                <argument>${project.build.directory}</argument>
+                            </arguments>
                         </configuration>
                     </execution>
                 </executions>
