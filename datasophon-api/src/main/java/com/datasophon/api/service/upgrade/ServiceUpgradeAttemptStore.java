@@ -129,6 +129,8 @@ public interface ServiceUpgradeAttemptStore extends IService<ServiceUpgradeAttem
 
     void createInstallAfterAdmission(ServiceUpgradeAttemptEntity attempt);
 
+    void unbindFailedDeployment(String upgradeId, String commandId);
+
     void bindDeployment(String upgradeId, Integer targetFrameServiceId, String targetVersion,
                         String targetDdlMd5, String commandId);
 
@@ -159,7 +161,7 @@ public interface ServiceUpgradeAttemptStore extends IService<ServiceUpgradeAttem
 
     void stopWithFailure(String upgradeId, boolean indeterminate, String operation, String error);
 
-    void retainInstallBeforeDispatchFailure(String upgradeId, String error);
+    void retainBeforeDispatchFailure(String upgradeId, String commandId, String error);
 
     void finalizeAutoAcceptance(String upgradeId, String username, Date acceptedAt);
 

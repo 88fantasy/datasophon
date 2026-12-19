@@ -428,6 +428,24 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
 
     @Override
     @Transactional(propagation = Propagation.MANDATORY, rollbackFor = Exception.class)
+    public void unbindFailedDeployment(String upgradeId, String commandId) {
+        ServiceUpgradeAttemptEntity attempt = requireExecutionAttempt(upgradeId);
+        if (!"UPGRADE".equals(attempt.getOperationKind()) || !ServiceUpgradePhase.PREPARED.name().equals(attempt.getPhase())
+                || !Objects.equals(commandId, attempt.getCommandId()) || attempt.getOperatorStopCommandId() != null
+                || !reconciledBeforeDispatch(attempt, undispatchedHistory(attempt))) {
+            throw new BusinessException("原升级命令未核实为派发前失败，拒绝重新执行");
+        }
+        verifyIdleAttempt(attempt);
+        casUpdate(upgradeId, attempt, update -> update
+                .eq(ServiceUpgradeAttemptEntity::getActiveServiceInstanceId, attempt.getServiceInstanceId())
+                .eq(ServiceUpgradeAttemptEntity::getPhase, ServiceUpgradePhase.PREPARED.name())
+                .eq(ServiceUpgradeAttemptEntity::getCommandId, commandId)
+                .set(ServiceUpgradeAttemptEntity::getCommandId, null),
+                "原升级命令已变化，拒绝重新执行");
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY, rollbackFor = Exception.class)
     public void bindDeployment(String upgradeId, Integer targetFrameServiceId, String targetVersion,
                                String targetDdlMd5, String commandId) {
         ServiceUpgradeAttemptEntity attempt = findByUpgradeId(upgradeId);
@@ -501,17 +519,15 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
                 : "INSTALL".equals(attempt.getOperationKind())
                         ? CommandType.INSTALL_SERVICE.getValue()
                         : CommandType.UPGRADE_SERVICE.getValue();
-        if (command == null || !Objects.equals(command.getClusterId(), attempt.getClusterId())
-                || !Objects.equals(command.getServiceInstanceId(), attempt.getServiceInstanceId())
-                || !StringUtils.equalsIgnoreCase(command.getServiceName(), attempt.getServiceName())
-                || !Objects.equals(command.getCommandType(), expectedType)) {
+        if (!matchesCommand(attempt, command, expectedType)) {
             throw new BusinessException("绑定命令身份不匹配");
         }
         List<Map<String, Object>> history = fenceHistory(attempt);
         ServiceUpgradePhase phase = ServiceUpgradePhase.valueOf(attempt.getPhase());
         Map<String, Object> nodeState = UpgradeJson.parseObjectOrEmpty(attempt.getNodeStateJson());
-        boolean historyQuiet = history.stream().allMatch(event -> isBeforeDispatchEvent(event, attempt, commandId)
-                || isPreparationEvent(event));
+        boolean historyQuiet = "UPGRADE".equals(attempt.getOperationKind())
+                ? undispatchedUpgradeHistory(attempt, history, commandId)
+                : history.stream().allMatch(event -> isBeforeDispatchEvent(event, attempt, commandId) || isPreparationEvent(event));
         boolean preparedBeforeDispatch = phase == ServiceUpgradePhase.PREPARED && nodeState.isEmpty() && historyQuiet;
         boolean failedBeforeReady = false;
         if (!preparedBeforeDispatch && "INSTALL".equals(attempt.getOperationKind()) && phase == ServiceUpgradePhase.FAILED
@@ -663,7 +679,7 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
         ServiceUpgradeAttemptEntity attempt = snapshot.attempt();
         List<Map<String, Object>> history = undispatchedHistory(attempt);
         if (!snapshot.beforeDispatch()
-                || (!"UPGRADE".equals(attempt.getOperationKind()) && !"INSTALL".equals(attempt.getOperationKind()))
+                || !"INSTALL".equals(attempt.getOperationKind())
                 || !ServiceUpgradePhase.PREPARED.name().equals(attempt.getPhase())
                 || !commandId.equals(attempt.getCommandId()) || attempt.getOperatorStopCommandId() != null
                 || history.stream().anyMatch(event -> !isPreparationEvent(event)
@@ -685,19 +701,12 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
             return attempt;
         }
         if (!ServiceUpgradePhase.PREPARED.name().equals(attempt.getPhase()) || attempt.getOperatorStopCommandId() != null) {
-            throw new BusinessException("仅可取消未绑定命令的待执行升级尝试");
+            throw new BusinessException("仅可取消未进入停机流程的待执行升级尝试");
         }
         verifyIdleAttempt(attempt);
         List<Map<String, Object>> history = undispatchedHistory(attempt);
         boolean original = attempt.getCommandId() == null && history.stream().allMatch(this::isPreparationEvent);
-        boolean reconciled = attempt.getCommandId() != null
-                && history.stream().allMatch(event -> isPreparationEvent(event)
-                        || isBeforeDispatchEvent(event, attempt, attempt.getCommandId()))
-                && history.stream().anyMatch(event -> "RECONCILE_INTERRUPTED".equals(event.get("operation"))
-                        && Boolean.TRUE.equals(event.get("beforeDispatch"))
-                        && attempt.getCommandId().equals(event.get("commandId")))
-                && commandMapper.selectById(attempt.getCommandId()) != null
-                && commandMapper.selectById(attempt.getCommandId()).getCommandState() == CommandState.FAILED;
+        boolean reconciled = reconciledBeforeDispatch(attempt, history);
         if (!original && !reconciled) {
             throw new BusinessException("仅可取消未派发或经中断核对未产生副作用的待执行升级尝试，保留实例占位");
         }
@@ -968,11 +977,42 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
 
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public void retainInstallBeforeDispatchFailure(String upgradeId, String error) {
+    public void retainBeforeDispatchFailure(String upgradeId, String commandId, String error) {
         ServiceUpgradeAttemptEntity current = requireExecutionAttempt(upgradeId);
+        if (StringUtils.isBlank(commandId) || !commandId.equals(current.getCommandId())) {
+            throw new BusinessException("派发失败命令与当前绑定不一致");
+        }
         List<Map<String, Object>> history = fenceHistory(current);
         boolean ready = history.stream().anyMatch(event -> isCommandFenceEvent(event, current, current.getCommandId(),
                 "COMMAND_FENCE_V1_READY"));
+        if ("UPGRADE".equals(current.getOperationKind()) && !ready) {
+            ReconciliationSnapshot snapshot = reconciliationSnapshot(current.getClusterId(), upgradeId, commandId);
+            ServiceUpgradeAttemptEntity attempt = snapshot.attempt();
+            if (!snapshot.beforeDispatch() || snapshot.alreadyReconciled() || attempt.getOperatorStopCommandId() != null
+                    || snapshot.commandState() == CommandState.FAILED) {
+                throw new BusinessException("无法确认当前升级命令尚未派发，保留升级占位");
+            }
+            history = undispatchedHistory(attempt);
+            Map<String, Object> event = fenceEvent(attempt, commandId, "RECONCILE_INTERRUPTED");
+            event.put("beforeDispatch", true);
+            event.put("previousPhase", attempt.getPhase());
+            event.put("operator", "SYSTEM");
+            event.put("error", error);
+            history.add(event);
+            String audit = UpgradeJson.toJson(history);
+            casUpdatePendingDag(upgradeId, attempt, update -> update
+                    .eq(ServiceUpgradeAttemptEntity::getActiveServiceInstanceId, attempt.getServiceInstanceId())
+                    .eq(ServiceUpgradeAttemptEntity::getCommandId, commandId)
+                    .eq(ServiceUpgradeAttemptEntity::getPhase, ServiceUpgradePhase.PREPARED.name())
+                    .set(ServiceUpgradeAttemptEntity::getOperationHistoryJson, audit)
+                    .set(ServiceUpgradeAttemptEntity::getLastOperation, "DEPLOYMENT")
+                    .set(ServiceUpgradeAttemptEntity::getLastResult, ServiceUpgradePhase.FAILED.name())
+                    .set(ServiceUpgradeAttemptEntity::getLastError, StringUtils.defaultIfBlank(error, "升级命令派发前失败")),
+                    "升级失败状态写回冲突");
+            failBoundCommand(snapshot, new Date(), "升级命令派发前失败，保留待执行状态");
+            assertExecutionLockConnectionHealthy();
+            return;
+        }
         if (!"INSTALL".equals(current.getOperationKind()) || !ServiceUpgradePhase.PREPARED.name().equals(current.getPhase())
                 || ready) {
             stopWithFailure(upgradeId, false, "DEPLOYMENT", error);
@@ -1604,6 +1644,52 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
     private boolean wasClosed(ServiceUpgradeAttemptEntity attempt, String operation) {
         return ServiceUpgradePhase.CANCELLED.name().equals(attempt.getPhase())
                 && attempt.getActiveServiceInstanceId() == null && operation.equals(attempt.getLastOperation());
+    }
+
+    private boolean reconciledBeforeDispatch(ServiceUpgradeAttemptEntity attempt, List<Map<String, Object>> history) {
+        String commandId = attempt.getCommandId();
+        if (StringUtils.isBlank(commandId) || !undispatchedUpgradeHistory(attempt, history, commandId)
+                || !isCommandFenceEvent(history.getLast(), attempt, commandId, "RECONCILE_INTERRUPTED")) {
+            return false;
+        }
+        ClusterServiceCommandEntity command = commandMapper.selectOne(new LambdaQueryWrapper<ClusterServiceCommandEntity>()
+                .eq(ClusterServiceCommandEntity::getCommandId, commandId).last("FOR UPDATE"));
+        return matchesCommand(attempt, command, CommandType.UPGRADE_SERVICE.getValue())
+                && command.getCommandState() == CommandState.FAILED;
+    }
+
+    private static boolean matchesCommand(ServiceUpgradeAttemptEntity attempt, ClusterServiceCommandEntity command,
+                                          int expectedType) {
+        return command != null && Objects.equals(command.getServiceInstanceId(), attempt.getServiceInstanceId())
+                && Objects.equals(command.getClusterId(), attempt.getClusterId())
+                && StringUtils.equalsIgnoreCase(command.getServiceName(), attempt.getServiceName())
+                && Objects.equals(command.getCommandType(), expectedType);
+    }
+
+    // 每次重试保留旧命令的登记及派发前收口事件。只有最后一次登记可以尚未收口。
+    private boolean undispatchedUpgradeHistory(ServiceUpgradeAttemptEntity attempt, List<Map<String, Object>> history,
+                                               String commandId) {
+        Set<String> seen = new HashSet<>();
+        String last = null;
+        boolean open = false;
+        for (Map<String, Object> event : history) {
+            if (last == null && isPreparationEvent(event)) {
+                continue;
+            }
+            if (event == null || !(event.get("commandId") instanceof String id) || StringUtils.isBlank(id)) {
+                return false;
+            }
+            if (!open && isCommandFenceEvent(event, attempt, id, "COMMAND_FENCE_V1_REQUIRED") && seen.add(id)) {
+                last = id;
+                open = true;
+            } else if (open && isCommandFenceEvent(event, attempt, last, "RECONCILE_INTERRUPTED")
+                    && Boolean.TRUE.equals(event.get("beforeDispatch"))) {
+                open = false;
+            } else {
+                return false;
+            }
+        }
+        return last != null && last.equals(commandId);
     }
 
     private boolean isPreparationEvent(Map<String, Object> event) {

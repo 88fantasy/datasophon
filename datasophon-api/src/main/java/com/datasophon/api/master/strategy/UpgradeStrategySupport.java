@@ -279,7 +279,7 @@ final class UpgradeStrategySupport {
     }
 
     /**
-     * 在打开命令栅栏前预检目标角色配置；失败时凭未派发证据收口命令与占位。
+     * 初装预检失败释放占位，升级预检失败由策略统一保留待执行状态。
      */
     static void preflightTargetRoles(ServiceUpgradeService upgradeService,
                                      ServiceRoleExecutor serviceRoleExecutor,
@@ -296,7 +296,9 @@ final class UpgradeStrategySupport {
             } catch (RuntimeException e) {
                 String detail = "目标角色配置预检失败：" + role.getName() + " @ " + role.getHostname()
                         + "，" + e.getMessage();
-                upgradeService.closeRejectedPreflight(attempt, node.getCommandId(), detail);
+                if ("INSTALL".equals(attempt.getOperationKind())) {
+                    upgradeService.closeRejectedPreflight(attempt, node.getCommandId(), detail);
+                }
                 throw new BusinessException(detail, e);
             }
         }
@@ -432,9 +434,8 @@ final class UpgradeStrategySupport {
             }
             ServiceUpgradePhase phase = ServiceUpgradePhase.valueOf(current.getPhase());
             if (!phase.isTerminal() && phase != ServiceUpgradePhase.FAILED && phase != ServiceUpgradePhase.INDETERMINATE) {
-                if ("INSTALL".equals(current.getOperationKind()) && !sideEffectStarted
-                        && phase == ServiceUpgradePhase.PREPARED) {
-                    upgradeService.retainInstallBeforeDispatchFailure(attempt.getUpgradeId(), failure.getMessage());
+                if (!sideEffectStarted && phase == ServiceUpgradePhase.PREPARED) {
+                    upgradeService.retainBeforeDispatchFailure(attempt.getUpgradeId(), attempt.getCommandId(), failure.getMessage());
                 } else {
                     upgradeService.stopWithFailure(attempt.getUpgradeId(), sideEffectStarted, "DEPLOYMENT",
                             failure.getMessage());

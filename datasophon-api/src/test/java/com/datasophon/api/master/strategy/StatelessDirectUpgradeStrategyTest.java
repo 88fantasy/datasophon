@@ -347,7 +347,8 @@ class StatelessDirectUpgradeStrategyTest {
         }
 
         verify(upgrades).restoreTargetRoleGroupCache(attempt);
-        verify(upgrades).closeRejectedPreflight(eq(attempt), eq(COMMAND_ID), anyString());
+        verify(upgrades, never()).closeRejectedPreflight(any(), anyString(), anyString());
+        verify(upgrades).retainBeforeDispatchFailure(eq(UPGRADE_ID), eq(COMMAND_ID), anyString());
         verify(upgrades, never()).openCommandFence(any(), anyString());
         verify(upgrades, never()).advance(UPGRADE_ID, ServiceUpgradePhase.PREPARED,
                 ServiceUpgradePhase.STOPPING_OLD_ROLES, "STOP_OLD_ROLES");

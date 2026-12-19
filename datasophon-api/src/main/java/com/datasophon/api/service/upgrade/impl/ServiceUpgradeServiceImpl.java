@@ -312,8 +312,8 @@ public class ServiceUpgradeServiceImpl implements ServiceUpgradeService {
     }
 
     @Override
-    public void retainInstallBeforeDispatchFailure(String upgradeId, String error) {
-        attempts.retainInstallBeforeDispatchFailure(upgradeId, error);
+    public void retainBeforeDispatchFailure(String upgradeId, String commandId, String error) {
+        attempts.retainBeforeDispatchFailure(upgradeId, commandId, error);
     }
 
     @Override

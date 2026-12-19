@@ -136,7 +136,7 @@ public interface ServiceUpgradeService {
 
     void closeRejectedPreflight(ServiceUpgradeAttemptEntity attempt, String commandId, String error);
 
-    void retainInstallBeforeDispatchFailure(String upgradeId, String error);
+    void retainBeforeDispatchFailure(String upgradeId, String commandId, String error);
 
     void restoreTargetRoleGroupCache(ServiceUpgradeAttemptEntity attempt);
 

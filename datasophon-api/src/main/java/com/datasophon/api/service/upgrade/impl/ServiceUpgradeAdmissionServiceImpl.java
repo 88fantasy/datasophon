@@ -457,8 +457,11 @@ public class ServiceUpgradeAdmissionServiceImpl implements ServiceUpgradeAdmissi
         ServiceUpgradeAttemptEntity attempt = requireAttempt(upgradeId);
         if (!"UPGRADE".equals(attempt.getOperationKind())
                 || ServiceUpgradePhase.valueOf(attempt.getPhase()) != ServiceUpgradePhase.PREPARED
-                || StringUtils.isNotBlank(attempt.getCommandId())) {
+                || attempt.getOperatorStopCommandId() != null) {
             throw new BusinessException("当前升级尝试不处于可启动执行状态");
+        }
+        if (attempt.getCommandId() != null) {
+            attempts.unbindFailedDeployment(upgradeId, attempt.getCommandId());
         }
         if (attempts.hasPendingCommand(instance.getId())) {
             throw new BusinessException("服务实例仍有在途命令，拒绝发起升级");

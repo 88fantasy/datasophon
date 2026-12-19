@@ -47,6 +47,7 @@ import com.datasophon.api.master.handler.service.ServiceStartHandler;
 import com.datasophon.api.master.handler.service.ServiceStatusHandler;
 import com.datasophon.api.master.strategy.ServiceRoleExecutor;
 import com.datasophon.api.master.strategy.StatefulFullStopUpgradeStrategy;
+import com.datasophon.api.master.strategy.StatelessDirectUpgradeStrategy;
 import com.datasophon.api.master.transport.WorkerCallAdapter;
 import com.datasophon.api.service.ClusterInfoService;
 import com.datasophon.api.service.ClusterServiceInstanceRoleGroupService;
@@ -65,6 +66,7 @@ import com.datasophon.api.service.upgrade.impl.DsMigrationAdapter;
 import com.datasophon.api.service.upgrade.impl.ServiceUpgradeAdmissionServiceImpl;
 import com.datasophon.api.service.upgrade.impl.ServiceUpgradeAttemptStoreImpl;
 import com.datasophon.api.service.upgrade.impl.ServiceUpgradeRecoveryServiceImpl;
+import com.datasophon.api.service.upgrade.impl.ServiceUpgradeServiceImpl;
 import com.datasophon.api.utils.ServiceCommandUtils;
 import com.datasophon.api.utils.ServiceConfigUtils;
 import com.datasophon.api.utils.ServiceLifecycleUtils;
@@ -137,6 +139,7 @@ import javax.sql.DataSource;
 import org.h2.jdbcx.JdbcDataSource;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mybatis.spring.SqlSessionTemplate;
@@ -953,29 +956,190 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
         }
     }
 
-    @Test
-    void targetPreflightReleasesReservationOnlyBeforeTheBoundCommandWasDispatched() throws Exception {
+    @ParameterizedTest
+    @CsvSource({"false,roles", "false,plan", "false,config", "false,fence",
+            "true,roles", "true,plan", "true,config", "true,fence"})
+    void preDispatchFailureAllowsCancellationAndFreshRetryForBothStrategies(boolean stateful, String failure) throws Exception {
         try (Fixture f = new Fixture(true)) {
-            StatelessFixture stateless = new StatelessFixture(f);
-            String rejected = stateless.prepare();
-            var command = stateless.admission.executeUpgrade(CLUSTER_ID, rejected, "admin");
-            var tx = new TransactionTemplate(new DataSourceTransactionManager(f.db));
+            StatelessFixture dag = new StatelessFixture(f);
+            String id = prepareDeployment(f, dag, stateful);
+            String first = dag.admission.executeUpgrade(CLUSTER_ID, id, "admin").commandId();
+            failDeployment(f, first, stateful, failure);
+            var retained = f.store.findByUpgradeId(id);
+            assertThat(retained.getPhase()).isEqualTo("PREPARED");
+            assertThat(retained.getLastError()).contains(failure);
+            assertThat(f.commandMapper.selectById(first).getCommandState()).isEqualTo(CommandState.FAILED);
+            assertThat(retained.getOperationHistoryJson()).contains(first, "RECONCILE_INTERRUPTED", "beforeDispatch");
+            assertThat(f.store.findActive(INSTANCE_ID).getActiveServiceInstanceId()).isEqualTo(INSTANCE_ID);
+            String retry = dag.admission.executeUpgrade(CLUSTER_ID, id, "admin").commandId();
+            assertThat(retry).isNotEqualTo(first);
+            assertThat(f.store.findByCommandId(first)).isNull();
+            assertThatThrownBy(() -> f.store.requireCommandFenceEnrollment(id, first)).isInstanceOf(BusinessException.class);
+            assertThatThrownBy(() -> dag.admission.assertCommandAllowed(INSTANCE_ID, first, CommandType.UPGRADE_SERVICE))
+                    .isInstanceOf(BusinessException.class);
+            failDeployment(f, retry, stateful, failure);
+            assertThat(f.store.findByUpgradeId(id).getOperationHistoryJson()).contains(first, retry);
+            assertThat(f.commandMapper.selectById(retry).getCommandState()).isEqualTo(CommandState.FAILED);
+            assertThat(f.recovery.cancel(CLUSTER_ID, id, "admin").getPhase()).isEqualTo("CANCELLED");
+            assertThat(f.store.findByUpgradeId(id).getActiveServiceInstanceId()).isNull();
+        }
+    }
+
+    private static String prepareDeployment(Fixture f, StatelessFixture dag, boolean stateful) {
+        String id = dag.prepare();
+        if (stateful) {
+            f.mapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<ServiceUpgradeAttemptEntity>()
+                    .eq(ServiceUpgradeAttemptEntity::getUpgradeId, id)
+                    .set(ServiceUpgradeAttemptEntity::getUpgradeMode, "STATEFUL_FULL_STOP")
+                    .set(ServiceUpgradeAttemptEntity::getDrainConfirmed, true)
+                    .set(ServiceUpgradeAttemptEntity::getBackupRecoverabilityConfirmed, true)
+                    .set(ServiceUpgradeAttemptEntity::getBackupReference, "backup")
+                    .set(ServiceUpgradeAttemptEntity::getBackupConfirmedBy, "admin")
+                    .set(ServiceUpgradeAttemptEntity::getBackupConfirmedTime, new Date()));
+        }
+        return id;
+    }
+
+    private static void failDeployment(Fixture f, String commandId, boolean stateful, String point) {
+        when(f.admission.findByCommandId(commandId)).thenAnswer(inv -> f.store.findByCommandId(commandId));
+        var upgrades = new ServiceUpgradeServiceImpl(f.store, f.admission, f.recovery, null, null);
+        var problem = new BusinessException("injected " + point);
+        if (point.equals("roles")) {
+            org.mockito.Mockito.doThrow(problem).when(f.admission).assertTargetRolesMatch(any(), any());
+        }
+        doAnswer(inv -> {
+            if (point.equals("plan")) {
+                throw problem;
+            }
+            ServiceUpgradeAttemptEntity attempt = inv.getArgument(0);
+            f.store.updateNodePlan(attempt.getUpgradeId(), nodePlan("fixture-node"));
+            return null;
+        }).when(f.admission).pinNodePlan(any());
+        var executor = mock(ServiceRoleExecutor.class);
+        if (point.equals("config")) {
+            org.mockito.Mockito.doThrow(problem).when(executor).prepareRoleInfoWithoutConfig(any());
+        }
+        doAnswer(inv -> {
+            if (point.equals("ready")) {
+                ServiceUpgradeAttemptEntity attempt = inv.getArgument(0);
+                f.store.pinCommandFenceReady(attempt.getUpgradeId(), commandId, nodePlan("fixture-node"), List.of("fixture-node"));
+            }
+            throw problem;
+        }).when(f.admission).openCommandFence(any(), eq(commandId));
+        var tx = new TransactionTemplate(new DataSourceTransactionManager(f.db));
+        tx.executeWithoutResult(status -> assertThatThrownBy(() -> executeDeployment(f, upgrades, commandId, stateful, executor))
+                .isInstanceOf(BusinessException.class).hasMessageContaining("injected " + point));
+    }
+
+    private static void executeDeployment(Fixture f, ServiceUpgradeService upgrades, String commandId, boolean stateful, ServiceRoleExecutor executor) {
+        ServiceNode node = new ServiceNode();
+        node.setServiceName("ZOOKEEPER");
+        node.setCommandType(CommandType.UPGRADE_SERVICE);
+        node.setCommandId(commandId);
+        var role = rollbackRole("FixtureMaster", "fixture-node", 1);
+        role.setServiceInstanceId(INSTANCE_ID);
+        node.setMasterRoles(List.of(role));
+        var groups = mock(ClusterServiceRoleGroupConfigService.class);
+        if (stateful) {
+            new StatefulFullStopUpgradeStrategy(upgrades, f.workers, executor, groups).execute(node);
+        } else {
+            new StatelessDirectUpgradeStrategy(upgrades, f.workers, executor, groups).execute(node);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void retryCanOpenFenceAndStopOldRolesWithoutReplayingOldCommand(boolean stateful) throws Exception {
+        try (Fixture f = new Fixture(true)) {
+            StatelessFixture dag = new StatelessFixture(f);
+            String id = prepareDeployment(f, dag, stateful);
+            String first = dag.admission.executeUpgrade(CLUSTER_ID, id, "admin").commandId();
+            failDeployment(f, first, stateful, "fence");
+            when(f.workers.executeServiceUpgrade(eq("fixture-node"), any(), anyLong())).thenAnswer(inv -> recoveryReply(inv.getArgument(1), ServiceUpgradeResult.COMMAND_FENCE_READY));
+            String retry = dag.admission.executeUpgrade(CLUSTER_ID, id, "admin").commandId();
+            var service = new ServiceUpgradeServiceImpl(f.store, dag.admission, f.recovery, null, null);
+            assertThatThrownBy(() -> service.executeWithInstanceLock(INSTANCE_ID, first, CommandType.UPGRADE_SERVICE,
+                    () -> service.stopWithFailure(id, false, "LATE", "late"))).isInstanceOf(BusinessException.class);
+            when(f.admission.findByCommandId(retry)).thenAnswer(inv -> f.store.findByCommandId(retry));
+            doAnswer(inv -> {
+                dag.admission.openCommandFence(inv.getArgument(0), retry);
+                return null;
+            }).when(f.admission).openCommandFence(any(), eq(retry));
+            // 在读取旧角色时模拟丢锁，停在真实的 STOPPING_OLD_ROLES 边界，不派发停机。
+            when(f.admission.sourceRoles(any())).thenThrow(new ServiceUpgradeAttemptStore.ExecutionLockLostException("stop boundary"));
+            var retryService = new ServiceUpgradeServiceImpl(f.store, f.admission, f.recovery, null, null);
+            assertThatThrownBy(() -> executeDeployment(f, retryService, retry, stateful, mock(ServiceRoleExecutor.class)))
+                    .isInstanceOf(ServiceUpgradeAttemptStore.ExecutionLockLostException.class).hasMessageContaining("stop boundary");
+            assertThat(f.store.findByUpgradeId(id).getPhase()).isEqualTo("STOPPING_OLD_ROLES");
+            assertThat(f.store.findByUpgradeId(id).getCommandId()).isEqualTo(retry);
+        }
+    }
+
+    @Test
+    void failedRetryBuildRollsBackUnbindingAndPreservesCancellation() throws Exception {
+        try (Fixture f = new Fixture(true)) {
+            StatelessFixture dag = new StatelessFixture(f);
+            String id = dag.prepare();
+            String command = dag.admission.executeUpgrade(CLUSTER_ID, id, "admin").commandId();
+            failDeployment(f, command, false, "plan");
+            var before = f.store.findByUpgradeId(id);
+            when(dag.definitions.getAllServiceRoleList(TARGET_FRAME_ID)).thenReturn(new ArrayList<>());
+            assertThatThrownBy(() -> dag.admission.executeUpgrade(CLUSTER_ID, id, "admin"))
+                    .isInstanceOf(BusinessException.class).hasMessageContaining("缺少可升级角色主机拓扑");
+            var after = f.store.findByUpgradeId(id);
+            assertThat(after.getCommandId()).isEqualTo(command);
+            assertThat(after.getOperationHistoryJson()).isEqualTo(before.getOperationHistoryJson());
+            assertThat(f.recovery.cancel(CLUSTER_ID, id, "admin").getPhase()).isEqualTo("CANCELLED");
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"[]", "[{\"operation\":\"UNKNOWN\"}]"})
+    void missingOrUnverifiedDispatchHistoryBlocksCancellationAndRetry(String history) throws Exception {
+        try (Fixture f = new Fixture(true)) {
+            StatelessFixture dag = new StatelessFixture(f);
+            String id = dag.prepare();
+            String command = dag.admission.executeUpgrade(CLUSTER_ID, id, "admin").commandId();
+            f.mapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<ServiceUpgradeAttemptEntity>()
+                    .eq(ServiceUpgradeAttemptEntity::getUpgradeId, id)
+                    .set(ServiceUpgradeAttemptEntity::getOperationHistoryJson, history));
             f.store.withExecutionLock(INSTANCE_ID, () -> {
-                tx.executeWithoutResult(status -> f.store.closeRejectedPreflight(
-                        CLUSTER_ID, rejected, command.commandId(), "missing target config"));
+                assertThatThrownBy(() -> f.store.retainBeforeDispatchFailure(id, command, "uncertain"))
+                        .isInstanceOf(BusinessException.class);
                 return null;
             });
+            var failed = f.commandMapper.selectById(command);
+            failed.setCommandState(CommandState.FAILED);
+            f.commandMapper.updateById(failed);
+            assertThatThrownBy(() -> f.recovery.cancel(CLUSTER_ID, id, "admin")).isInstanceOf(BusinessException.class);
+            assertThatThrownBy(() -> dag.admission.executeUpgrade(CLUSTER_ID, id, "admin")).isInstanceOf(BusinessException.class);
+            assertThat(f.store.findActive(INSTANCE_ID).getCommandId()).isEqualTo(command);
+        }
+    }
 
-            ServiceUpgradeAttemptEntity closed = f.store.findByUpgradeId(rejected);
-            assertThat(closed.getPhase()).isEqualTo("CANCELLED");
-            assertThat(closed.getLastError()).isEqualTo("missing target config");
-            assertThat(closed.getNodeStateJson()).isEqualTo("{}");
-            assertThat(f.store.findActive(INSTANCE_ID)).isNull();
-            assertThat(f.commandMapper.selectById(command.commandId()).getCommandState()).isEqualTo(CommandState.FAILED);
+    @Test
+    void readyWrittenBeforeLocalFlagMustStillFail() throws Exception {
+        try (Fixture f = new Fixture(true)) {
+            StatelessFixture dag = new StatelessFixture(f);
+            String id = dag.prepare();
+            String command = dag.admission.executeUpgrade(CLUSTER_ID, id, "admin").commandId();
+            failDeployment(f, command, false, "ready");
+            assertThat(f.store.findByUpgradeId(id).getPhase()).isEqualTo("FAILED");
+            assertThatThrownBy(() -> f.recovery.cancel(CLUSTER_ID, id, "admin")).isInstanceOf(BusinessException.class);
+        }
+    }
 
+    @Test
+    void installPreflightClosureCannotReleaseAnUpgradeReservation() throws Exception {
+        try (Fixture f = new Fixture(true)) {
+            StatelessFixture stateless = new StatelessFixture(f);
             String dispatched = stateless.prepare();
             var bound = stateless.admission.executeUpgrade(CLUSTER_ID, dispatched, "admin");
+            var tx = new TransactionTemplate(new DataSourceTransactionManager(f.db));
             f.store.withExecutionLock(INSTANCE_ID, () -> {
+                assertThatThrownBy(() -> tx.executeWithoutResult(status -> f.store.closeRejectedPreflight(
+                        CLUSTER_ID, dispatched, bound.commandId(), "missing target config")))
+                        .isInstanceOf(BusinessException.class).hasMessageContaining("保留升级占位");
                 f.store.updateNodePlan(dispatched, nodePlan("fixture-node"));
                 f.store.pinCommandFenceReady(dispatched, bound.commandId(), nodePlan("fixture-node"), List.of("fixture-node"));
                 assertThatThrownBy(() -> tx.executeWithoutResult(status -> f.store.closeRejectedPreflight(
