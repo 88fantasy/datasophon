@@ -907,7 +907,12 @@ public class ServiceUpgradeAdmissionServiceImpl implements ServiceUpgradeAdmissi
         if (service == null || StringUtils.isBlank(service.getServiceJson())) {
             return null;
         }
-        return parseServiceInfo(service).resolveUpgradePolicy();
+        ServiceUpgradePolicy policy = parseServiceInfo(service).resolveUpgradePolicy();
+        if (policy != null && policy.getMigrationTimeoutSeconds() != null
+                && !ServiceUpgradePolicy.validDeclaredTimeouts(JSONObject.parseObject(service.getServiceJson()))) {
+            throw new BusinessException("migrationTimeoutSeconds 必须为 60–86400 的整数");
+        }
+        return policy;
     }
 
     @Override
@@ -1170,6 +1175,10 @@ public class ServiceUpgradeAdmissionServiceImpl implements ServiceUpgradeAdmissi
         }
         ServiceUpgradePolicy policy = resolvePolicy(target);
         if (policy != null) {
+            if ((operation == ServiceUpgradeOperation.INITIALIZE_SCHEMA || operation == ServiceUpgradeOperation.MIGRATE_SCHEMA)
+                    && policy.getMigrationTimeoutSeconds() != null) {
+                builder.setMigrationTimeoutSeconds(policy.getMigrationTimeoutSeconds());
+            }
             if (StringUtils.isNotBlank(policy.getMinSourceVersion())) {
                 builder.setMinimumSourceVersion(policy.getMinSourceVersion());
             }

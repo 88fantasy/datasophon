@@ -27,6 +27,7 @@ import com.datasophon.api.service.ClusterVariableService;
 import com.datasophon.api.service.FrameInfoService;
 import com.datasophon.api.service.FrameServiceService;
 import com.datasophon.api.service.ddl.DdlMetaService;
+import com.datasophon.common.model.ServiceUpgradePolicy;
 import com.datasophon.common.storage.MetaStorage;
 import com.datasophon.common.storage.StorageUtils;
 import com.datasophon.common.storage.vo.ServiceMetaItem;
@@ -139,7 +140,7 @@ public class LoadServiceMeta implements ApplicationRunner {
         return StorageUtils.getMetaStorage();
     }
 
-    private record PhysicalDdl(ServiceMetaItem item, String content) {
+    private record PhysicalDdl(ServiceMetaItem item, String content, boolean validTimeouts) {
     }
 
     private void loadPhysicalItems(MetaStorage storage, List<ServiceMetaItem> items,
@@ -159,7 +160,7 @@ public class LoadServiceMeta implements ApplicationRunner {
                     throw new IllegalArgumentException("服务定义缺少 version");
                 }
                 String key = digestKey(item.getFramework(), item.getServiceName(), version);
-                definitions.computeIfAbsent(key, ignored -> new ArrayList<>()).add(new PhysicalDdl(item, content));
+                definitions.computeIfAbsent(key, ignored -> new ArrayList<>()).add(new PhysicalDdl(item, content, ServiceUpgradePolicy.validDeclaredTimeouts(ddl)));
             } catch (Exception e) {
                 recordPhysicalError(result, item, e);
             }
@@ -174,6 +175,10 @@ public class LoadServiceMeta implements ApplicationRunner {
                 return;
             }
             try {
+                // A bad policy in one path must not hide a duplicate definition of the same version.
+                if (!entry.validTimeouts()) {
+                    throw new IllegalArgumentException("migrationTimeoutSeconds 必须为 60–86400 的整数");
+                }
                 String frameCode = item.getFramework();
                 FrameInfoEntity frame = frameworkCache.computeIfAbsent(frameCode, frameInfoService::saveFrameIfAbsent);
                 FrameServiceEntity loaded = ddlMetaService.loadServicePhysicalDdl(

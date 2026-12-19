@@ -106,6 +106,7 @@ class DsUpgradeInstallLifecycleTest {
         ServiceUpgradeRequest initialize = fixture.service.nodeRequest(attempt,
                 ServiceUpgradeOperation.INITIALIZE_SCHEMA, role);
         assertThat(initialize.getOperation()).isEqualTo(ServiceUpgradeOperation.INITIALIZE_SCHEMA);
+        assertThat(initialize.getMigrationTimeoutSeconds()).isZero();
         assertThat(initialize.getCurrentInstallDir()).isEmpty();
         assertThat(initialize.getSourceProgramVersion()).isEmpty();
         assertThat(initialize.getTargetInstallDir()).isEqualTo("dolphinscheduler-3.4.3");
@@ -117,6 +118,43 @@ class DsUpgradeInstallLifecycleTest {
         assertThat(verify.getExpectedSchemaFingerprint()).isEqualTo(FINGERPRINT);
         assertThat(verify.getTargetPackage()).isEqualTo("ds-3.4.3.tar.gz");
         assertThat(verify.getTargetPackageSha256()).isEqualTo(PACKAGE_SHA);
+    }
+
+    @Test
+    void onlySchemaMutationsCarryThePinnedPolicyTimeout() throws Exception {
+        Fixture fixture = new Fixture();
+        var target = fixture.frameServices.getById(TARGET_FRAME_ID);
+        var attempt = installAttempt();
+        var role = targetMaster();
+        for (String policy : List.of("schemaUpgrade", "upgradePolicy")) {
+            for (int seconds : List.of(60, 1200, 86400)) {
+                target.setServiceJson("""
+                        {"name":"DS","version":"3.4.3","%s":{"migrationTimeoutSeconds":%d}}
+                        """.formatted(policy, seconds));
+                for (var op : List.of(ServiceUpgradeOperation.INITIALIZE_SCHEMA, ServiceUpgradeOperation.MIGRATE_SCHEMA,
+                        ServiceUpgradeOperation.VERIFY_SCHEMA, ServiceUpgradeOperation.PREPARE_NODE)) {
+                    var request = fixture.service.nodeRequest(attempt, op, role);
+                    boolean mutation = op == ServiceUpgradeOperation.INITIALIZE_SCHEMA || op == ServiceUpgradeOperation.MIGRATE_SCHEMA;
+                    assertThat(ServiceUpgradeRequest.parseFrom(request.toByteArray()).getMigrationTimeoutSeconds())
+                            .as("%s %s", policy, op).isEqualTo(mutation ? seconds : 0);
+                }
+            }
+        }
+    }
+
+    @Test
+    void admissionRejectsOutOfRangeTimeoutFromPersistedDefinitions() {
+        Fixture fixture = new Fixture();
+        var target = fixture.frameServices.getById(TARGET_FRAME_ID);
+        for (String policy : List.of("schemaUpgrade", "upgradePolicy")) {
+            for (String timeout : List.of("0", "59", "86401", "60.5")) {
+                target.setServiceJson("""
+                        {"name":"DS","version":"3.4.3","%s":{"migrationTimeoutSeconds":%s}}
+                        """.formatted(policy, timeout));
+                assertThatThrownBy(() -> fixture.admission.resolvePolicy(target))
+                        .hasMessageContaining("migrationTimeoutSeconds");
+            }
+        }
     }
 
     @Test

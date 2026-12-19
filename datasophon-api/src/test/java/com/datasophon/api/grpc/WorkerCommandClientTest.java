@@ -291,6 +291,21 @@ class WorkerCommandClientTest {
     }
 
     @Test
+    void declaredScriptTimeoutAddsHeadroomWithoutShorteningConfiguredDeadlines() {
+        for (var op : List.of(ServiceUpgradeOperation.MIGRATE_SCHEMA, ServiceUpgradeOperation.INITIALIZE_SCHEMA)) {
+            var request = ServiceUpgradeRequest.newBuilder().setOperation(op);
+            client.executeServiceUpgrade(HOSTNAME, request.setMigrationTimeoutSeconds(1200).build(), 17);
+            assertThat(fakeService.lastDeadlineSeconds).isBetween(1315L, 1320L);
+            client.executeServiceUpgrade(HOSTNAME, request.setMigrationTimeoutSeconds(60).build(), 17);
+            assertThat(fakeService.lastDeadlineSeconds).isBetween(895L, 900L);
+            client.executeServiceUpgrade(HOSTNAME, request.setMigrationTimeoutSeconds(86400).build(), 17);
+            assertThat(fakeService.lastDeadlineSeconds).isBetween(86515L, 86520L);
+            client.executeServiceUpgrade(HOSTNAME, request.setOperation(ServiceUpgradeOperation.VERIFY_SCHEMA).build(), 17);
+            assertThat(fakeService.lastDeadlineSeconds).isBetween(12L, 17L);
+        }
+    }
+
+    @Test
     void schemaOperationsUseIndependentConfiguredTimeouts() {
         org.springframework.test.util.ReflectionTestUtils.setField(client, "migrateSchemaTimeoutSeconds", 1234L);
         org.springframework.test.util.ReflectionTestUtils.setField(client, "initializeSchemaTimeoutSeconds", 2345L);

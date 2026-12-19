@@ -36,12 +36,14 @@ class DsSchemaUpgradePolicyTest {
     void schemaUpgradePolicyParsesTypedVersionRangesAndPackageDigest() {
         String ddl = """
                 {"name":"DS","version":"3.4.3","roles":[{"name":"MasterServer"}],"dependencies":[],
-                 "schemaUpgrade":{"minimumSourceVersion":"3.0.0","packageSha256":"%s",
+                 "schemaUpgrade":{"minimumSourceVersion":"3.0.0","migrationTimeoutSeconds":1200,"packageSha256":"%s",
                    "blockedSourceRanges":[{"minimumInclusive":"3.0.0","maximumExclusive":"3.2.0","reason":"resource center migration"}]}}
                 """.formatted("a".repeat(64));
 
         ServiceInfo serviceInfo = JSON.parseObject(ddl, ServiceInfo.class);
 
+        assertEquals(1200, serviceInfo.getSchemaUpgrade().getMigrationTimeoutSeconds());
+        assertEquals(1200, serviceInfo.resolveUpgradePolicy().getMigrationTimeoutSeconds());
         assertEquals("3.0.0", serviceInfo.getSchemaUpgrade().getMinimumSourceVersion());
         assertEquals("a".repeat(64), serviceInfo.getSchemaUpgrade().getPackageSha256());
         assertEquals("3.0.0", serviceInfo.getSchemaUpgrade().getBlockedSourceRanges().getFirst().getMinimumInclusive());

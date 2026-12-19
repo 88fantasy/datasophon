@@ -187,8 +187,37 @@ class LoadServiceMetaReloadTest {
         assertThat(jdbc.queryForList("select name from loaded_meta", String.class)).containsExactly("HDFS");
     }
 
-    @Test
-    void duplicateVersionNeverReachesPersistenceWhileOtherVersionsStillLoad() throws Exception {
+    @ParameterizedTest
+    @ValueSource(strings = {"schemaUpgrade", "upgradePolicy"})
+    void migrationTimeoutRejectsOnlyInvalidVersions(String policy) throws Exception {
+        MetaStorage storage = mock(MetaStorage.class);
+        var items = new java.util.ArrayList<ServiceMetaItem>();
+        for (String value : List.of("0", "59", "60", "86400", "86401", "60.5", "4294967356", "absent")) {
+            ServiceMetaItem definition = item("BIGDATA", "DS");
+            definition.setVersionPath("1." + items.size());
+            items.add(definition);
+            String field = value.equals("absent") ? "" : "\"migrationTimeoutSeconds\":" + value;
+            when(storage.getServiceDdL(definition)).thenReturn("""
+                    {"name":"DS","version":"%s","%s":{%s}}
+                    """.formatted(definition.getVersionPath(), policy, field));
+        }
+        when(storage.listService(MetaStorage.PHYSICAL)).thenReturn(items);
+        when(frameInfoService.saveFrameIfAbsent("BIGDATA")).thenReturn(new FrameInfoEntity());
+        try (var mocked = mockStatic(StorageUtils.class)) {
+            mocked.when(StorageUtils::getMetaStorage).thenReturn(storage);
+            var result = loadServiceMeta.reloadAllMeta();
+            assertThat(result.getPhysicalLoaded()).isEqualTo(3);
+            assertThat(result.getErrors()).hasSize(5).allMatch(message -> message.contains("migrationTimeoutSeconds"));
+            for (var path : List.of("1.2", "1.3", "1.7")) {
+                verify(ddlMetaService).loadServicePhysicalDdl(anyList(), any(), eq("DS"), any(), eq(path));
+            }
+            org.mockito.Mockito.verifyNoMoreInteractions(ddlMetaService);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void duplicateVersionNeverReachesPersistenceWhileOtherVersionsStillLoad(boolean invalidTimeout) throws Exception {
         MetaStorage storage = mock(MetaStorage.class);
         ServiceMetaItem flat = item("BIGDATA", "HDFS");
         ServiceMetaItem duplicate = item("BIGDATA", "HDFS");
@@ -198,7 +227,10 @@ class LoadServiceMetaReloadTest {
         String newerDdl = ddl("HDFS").replace("1.0", "1.1");
         when(storage.listService(MetaStorage.PHYSICAL)).thenReturn(List.of(flat, duplicate, newer));
         when(storage.getServiceDdL(flat)).thenReturn(ddl("HDFS"));
-        when(storage.getServiceDdL(duplicate)).thenReturn(ddl("HDFS"));
+        // An invalid policy in one copy cannot make the other copy authoritative.
+        when(storage.getServiceDdL(duplicate)).thenReturn(invalidTimeout ? """
+                {"name":"HDFS","version":"1.0","upgradePolicy":{"migrationTimeoutSeconds":0}}
+                """ : ddl("HDFS"));
         when(storage.getServiceDdL(newer)).thenReturn(newerDdl);
         when(frameInfoService.saveFrameIfAbsent("BIGDATA")).thenReturn(new FrameInfoEntity());
 

@@ -214,13 +214,19 @@ public class WorkerCommandClient {
     /** 执行 DS schema/节点升级操作；RPC 失败必须由调用方作为结果不确定处理。 */
     public ServiceUpgradeReply executeServiceUpgrade(String hostname, ServiceUpgradeRequest request, long deadlineSeconds) {
         long timeout = switch (request.getOperation()) {
-            case MIGRATE_SCHEMA -> migrateSchemaTimeoutSeconds;
-            case INITIALIZE_SCHEMA -> initializeSchemaTimeoutSeconds;
+            case MIGRATE_SCHEMA -> schemaDeadline(migrateSchemaTimeoutSeconds, request);
+            case INITIALIZE_SCHEMA -> schemaDeadline(initializeSchemaTimeoutSeconds, request);
             default -> deadlineSeconds;
         };
         return getStub(hostname)
                 .withDeadlineAfter(timeout, TimeUnit.SECONDS)
                 .executeServiceUpgrade(request);
+    }
+
+    private static long schemaDeadline(long configuredSeconds, ServiceUpgradeRequest request) {
+        int seconds = request.getMigrationTimeoutSeconds();
+        // Leave room for setup, process-tree termination and returning the durable receipt.
+        return seconds == 0 ? configuredSeconds : Math.max(configuredSeconds, seconds + 120L);
     }
 
     public ServiceUpgradeReply inspectServiceInstall(String hostname, GenerateServiceConfigCommand command) {
