@@ -979,6 +979,10 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
     @Transactional(rollbackFor = Exception.class)
     public void retainBeforeDispatchFailure(String upgradeId, String commandId, String error) {
         ServiceUpgradeAttemptEntity current = requireExecutionAttempt(upgradeId);
+        if (ServiceUpgradePhase.STOPPING_OPERATOR.name().equals(current.getPhase())) {
+            restoreAwaitingAcceptance(current, commandId, error);
+            return;
+        }
         if (StringUtils.isBlank(commandId) || !commandId.equals(current.getCommandId())) {
             throw new BusinessException("派发失败命令与当前绑定不一致");
         }
@@ -1025,6 +1029,62 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
                 .set(ServiceUpgradeAttemptEntity::getLastError, StringUtils.defaultString(error)),
                 "升级失败状态写回冲突");
         failActiveInstallCommand(current);
+    }
+
+    private void restoreAwaitingAcceptance(ServiceUpgradeAttemptEntity current, String commandId, String error) {
+        var identity = DsCommandDispatchContext.current();
+        if (identity == null || StringUtils.isBlank(commandId) || !commandId.equals(identity.commandId())
+                || !Objects.equals(identity.upgradeId(), current.getUpgradeId())
+                || !Objects.equals(identity.serviceInstanceId(), current.getServiceInstanceId())
+                || !Objects.equals(identity.clusterId(), current.getClusterId())) {
+            throw new BusinessException("停机失败命令与执行上下文不一致");
+        }
+        lockServiceInstance(current.getServiceInstanceId());
+        ServiceUpgradeAttemptEntity attempt = requireExistingForUpdate(current.getUpgradeId());
+        if (!"UPGRADE".equals(attempt.getOperationKind()) || !ServiceUpgradePhase.STOPPING_OPERATOR.name().equals(attempt.getPhase())
+                || !commandId.equals(attempt.getOperatorStopCommandId()) || commandId.equals(attempt.getCommandId())
+                || StringUtils.isBlank(attempt.getCommandId()) || attempt.getRecoveryCommandId() != null) {
+            throw new BusinessException("停机命令与当前待验收尝试不一致");
+        }
+        verifyFenceEnrollment(attempt, commandId);
+        List<Map<String, Object>> history = fenceHistory(attempt);
+        commandFenceHosts(attempt, attempt.getCommandId(), history);
+        if (history.stream().anyMatch(event -> isCommandFenceEvent(event, attempt, commandId, "COMMAND_FENCE_V1_READY"))) {
+            stopWithFailure(attempt.getUpgradeId(), false, "OPERATOR_STOP", error);
+            return;
+        }
+        // 停机登记后必须先持久化全部主机 READY，才能调用角色执行器。主升级的回执不能代替本次停机证明。
+        if (!isCommandFenceEvent(history.getLast(), attempt, commandId, "COMMAND_FENCE_V1_REQUIRED")
+                || history.subList(0, history.size() - 1).stream().anyMatch(event -> event == null || commandId.equals(event.get("commandId")))
+                || hasPendingCommandForUpdate(attempt.getServiceInstanceId(), commandId)) {
+            throw new BusinessException("无法核实停机命令尚未派发，保留当前占位");
+        }
+        ClusterServiceCommandEntity command = commandMapper.selectOne(new LambdaQueryWrapper<ClusterServiceCommandEntity>()
+                .eq(ClusterServiceCommandEntity::getCommandId, commandId).last("FOR UPDATE"));
+        if (!matchesCommand(attempt, command, CommandType.STOP_SERVICE.getValue())
+                || (command.getCommandState() != CommandState.RUNNING && command.getCommandState() != CommandState.WAIT)) {
+            throw new BusinessException("待验收停机命令身份或状态已变化");
+        }
+        Map<String, Object> event = fenceEvent(attempt, commandId, "OPERATOR_STOP_FAILED");
+        event.put("beforeDispatch", true);
+        event.put("previousPhase", attempt.getPhase());
+        event.put("error", error);
+        history.add(event);
+        casUpdatePendingDag(attempt.getUpgradeId(), attempt, update -> update
+                .eq(ServiceUpgradeAttemptEntity::getPhase, ServiceUpgradePhase.STOPPING_OPERATOR.name())
+                .eq(ServiceUpgradeAttemptEntity::getActiveServiceInstanceId, attempt.getServiceInstanceId())
+                .eq(ServiceUpgradeAttemptEntity::getCommandId, attempt.getCommandId())
+                .eq(ServiceUpgradeAttemptEntity::getOperatorStopCommandId, commandId)
+                .set(ServiceUpgradeAttemptEntity::getPhase, ServiceUpgradePhase.AWAITING_ACCEPTANCE.name())
+                .set(ServiceUpgradeAttemptEntity::getOperatorStopCommandId, null)
+                .set(ServiceUpgradeAttemptEntity::getOperationHistoryJson, UpgradeJson.toJson(history))
+                .set(ServiceUpgradeAttemptEntity::getLastOperation, "OPERATOR_STOP")
+                .set(ServiceUpgradeAttemptEntity::getLastResult, "FAILED")
+                .set(ServiceUpgradeAttemptEntity::getLastError, StringUtils.defaultIfBlank(error, "停机命令派发前失败")),
+                "恢复待验收状态时尝试已变化");
+        failBoundCommand(new ReconciliationSnapshot(attempt, commandId, command.getCommandState(), true, false, List.of()),
+                new Date(), "停机命令派发前失败，升级仍待验收");
+        assertExecutionLockConnectionHealthy();
     }
 
     @Override

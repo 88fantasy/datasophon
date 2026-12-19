@@ -428,6 +428,10 @@ final class UpgradeStrategySupport {
             return;
         }
         try {
+            if (!sideEffectStarted && ServiceUpgradePhase.STOPPING_OPERATOR.name().equals(attempt.getPhase())) {
+                upgradeService.retainBeforeDispatchFailure(attempt.getUpgradeId(), attempt.getOperatorStopCommandId(), failure.getMessage());
+                return;
+            }
             ServiceUpgradeAttemptEntity current = upgradeService.findByCommandId(attempt.getCommandId());
             if (current == null || current.getPhase() == null) {
                 return;

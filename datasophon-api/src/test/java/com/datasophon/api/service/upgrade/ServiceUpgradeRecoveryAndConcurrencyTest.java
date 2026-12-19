@@ -732,8 +732,8 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
     }
 
     @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void rollbackCannotGrantRecoveryWhenOperatorStopNeverReachedEveryHost(boolean partialEnrollment) throws Exception {
+    @CsvSource({"false,rollback", "true,rollback", "true,retry", "true,dispatched"})
+    void operatorStopFailureBeforeReadyRestoresAcceptanceAndAllowsRollback(boolean partialEnrollment, String next) throws Exception {
         try (Fixture f = new Fixture(true)) {
             var admission = new StatelessFixture(f).admission;
             String id = "upg-stop-before-ready";
@@ -747,23 +747,31 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
 
             List<String> enrolled = new ArrayList<>();
             List<String> revoked = new ArrayList<>();
+            List<String> granted = new ArrayList<>();
+            stubRecoveryNodeRequests(f);
             when(f.workers.executeServiceUpgrade(any(), any(), anyLong())).thenAnswer(inv -> {
                 ServiceUpgradeRequest request = inv.getArgument(1);
                 String host = inv.getArgument(0);
                 if (request.getOperation() == ServiceUpgradeOperation.OPEN_COMMAND) {
-                    assertThat(request.getCommandId()).isEqualTo(stop);
-                    if (!partialEnrollment || host.equals("node-b")) {
+                    if (!"final-stop".equals(request.getCommandId()) && (!partialEnrollment || host.equals("node-b"))) {
                         throw io.grpc.Status.UNAVAILABLE.asRuntimeException();
                     }
                     enrolled.add(host);
                     return recoveryReply(request, ServiceUpgradeResult.COMMAND_FENCE_READY);
                 }
+                if (request.getOperation() == ServiceUpgradeOperation.OPEN_RECOVERY) {
+                    assertThat(request.getOriginalCommandId()).isEqualTo("cmd-original");
+                    assertThat(request.getOperatorStopCommandId()).isEmpty();
+                    granted.add(host);
+                    return recoveryReply(request, ServiceUpgradeResult.RECOVERY_FENCE_READY);
+                }
+                if (request.getOperation() == ServiceUpgradeOperation.INSPECT_NODE) {
+                    return recoveryReply(request, ServiceUpgradeResult.NODE_UNTOUCHED);
+                }
                 assertThat(request.getOperation()).isEqualTo(ServiceUpgradeOperation.REVOKE_COMMAND);
                 revoked.add(host + ":" + request.getCommandId());
-                // 与 Worker 的持久登记校验一致，未收到 OPEN_COMMAND 的主机不能证明静默。
-                return recoveryReply(request, stop.equals(request.getCommandId()) && !enrolled.contains(host)
-                        ? ServiceUpgradeResult.INDETERMINATE
-                        : ServiceUpgradeResult.COMMAND_REVOKED_QUIESCENT);
+                assertThat(request.getCommandId()).isEqualTo("cmd-original");
+                return recoveryReply(request, ServiceUpgradeResult.COMMAND_REVOKED_QUIESCENT);
             });
             var upgrades = new ServiceUpgradeServiceImpl(f.store, admission, f.recovery, null, null);
             var executor = mock(ServiceRoleExecutor.class);
@@ -773,26 +781,97 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
             role.setServiceInstanceId(INSTANCE_ID);
             ServiceNode node = new ServiceNode();
             node.setCommandType(CommandType.STOP_SERVICE);
-            node.setCommandId(stop);
             node.setServiceName(attempt.getServiceName());
             node.setMasterRoles(List.of(role));
-            assertThatThrownBy(() -> strategy.execute(node)).isInstanceOf(io.grpc.StatusRuntimeException.class);
-            verifyNoInteractions(executor);
-            assertThat(enrolled).hasSize(partialEnrollment ? 1 : 0);
-            assertThat(f.store.findByUpgradeId(id).getPhase()).isEqualTo("FAILED");
-            assertThat(f.store.findByUpgradeId(id).getOperatorStopCommandId()).isEqualTo(stop);
-            // 模拟 DAG 记录停机命令失败，排除在途命令对恢复准入的影响。
-            var failed = f.commandMapper.selectById(stop);
-            failed.setCommandState(CommandState.FAILED);
-            f.commandMapper.updateById(failed);
-            assertThatThrownBy(() -> f.recovery.confirmRollbackStop(CLUSTER_ID, id, true, "admin"))
-                    .isInstanceOf(BusinessException.class).hasMessageContaining("不发放恢复授权");
-            assertThat(revoked).containsExactly("node-a:cmd-original", "node-b:cmd-original",
-                    "node-a:cmd-operator", "node-b:cmd-operator");
+            for (String command : List.of(stop, "retry-stop")) {
+                if (!command.equals(stop)) {
+                    tx.executeWithoutResult(status -> admission.assertCommandAdmission(f.instance, CommandType.STOP_SERVICE, command));
+                    f.insertCommand(command, CommandType.STOP_SERVICE, CommandState.RUNNING);
+                    assertThatThrownBy(() -> strategy.execute(node)).isInstanceOf(BusinessException.class);
+                    assertThat(f.store.findActive(INSTANCE_ID).getOperatorStopCommandId()).isEqualTo(command);
+                }
+                node.setCommandId(command);
+                enrolled.clear();
+                tx.executeWithoutResult(status -> assertThatThrownBy(() -> strategy.execute(node))
+                        .isInstanceOf(io.grpc.StatusRuntimeException.class));
+                verifyNoInteractions(executor);
+                assertThat(enrolled).hasSize(partialEnrollment ? 1 : 0);
+                var retained = f.store.findActive(INSTANCE_ID);
+                assertThat(retained.getPhase()).isEqualTo("AWAITING_ACCEPTANCE");
+                assertThat(retained.getOperatorStopCommandId()).isNull();
+                assertThat(retained.getCommandId()).isEqualTo("cmd-original");
+                assertThat(retained.getLastError()).contains("UNAVAILABLE");
+                assertThat(retained.getOperationHistoryJson()).contains(stop, command, "beforeDispatch");
+                assertThat(f.commandMapper.selectById(command).getCommandState()).isEqualTo(CommandState.FAILED);
+                assertThat(f.commandMapper.selectById("cmd-original").getCommandState()).isEqualTo(CommandState.SUCCESS);
+                assertThatThrownBy(() -> f.store.requireCommandFenceEnrollment(id, command)).isInstanceOf(BusinessException.class);
+            }
+            if (next.equals("rollback")) {
+                assertThat(f.recovery.confirmRollbackStop(CLUSTER_ID, id, true, "admin").getPhase())
+                        .isEqualTo("ROLLBACK_WAIT_BACKUP_RESTORE");
+                assertThat(revoked).containsExactly("node-a:cmd-original", "node-b:cmd-original");
+                assertThat(granted).containsExactly("node-a", "node-b");
+                return;
+            }
+            node.setCommandId("final-stop");
+            tx.executeWithoutResult(status -> admission.assertCommandAdmission(f.instance, CommandType.STOP_SERVICE, "final-stop"));
+            f.insertCommand("final-stop", CommandType.STOP_SERVICE, CommandState.RUNNING);
+            if (next.equals("dispatched")) {
+                org.mockito.Mockito.doThrow(new BusinessException("stop outcome unknown")).when(executor).execute(eq(node), any(), eq(true));
+                assertThatThrownBy(() -> strategy.execute(node)).isInstanceOf(BusinessException.class).hasMessageContaining("stop outcome unknown");
+                assertThat(f.store.findActive(INSTANCE_ID).getPhase()).isEqualTo("INDETERMINATE");
+            } else {
+                try (var commands = mockStatic(ServiceCommandUtils.class)) {
+                    strategy.execute(node);
+                }
+                assertThat(f.store.findActive(INSTANCE_ID).getPhase()).isEqualTo("STOPPED_OPERATOR");
+            }
+            verify(executor).execute(eq(node), any(), eq(true));
+            assertThat(f.store.findActive(INSTANCE_ID).getOperatorStopCommandId()).isEqualTo("final-stop");
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"ready", "unknown", "missing", "wrong-id", "lock-lost"})
+    void operatorStopRequiresIntactDispatchEvidence(String scenario) throws Exception {
+        try (Fixture f = new Fixture(true)) {
+            String id = "stop-uncertain";
+            String stop = "cmd-operator";
+            var attempt = recoveryAttempt(f, id, ServiceUpgradePhase.AWAITING_ACCEPTANCE, "node-a");
+            f.mapper.insert(attempt);
+            f.insertCommand("cmd-original", CommandType.UPGRADE_SERVICE, CommandState.SUCCESS);
+            var tx = new TransactionTemplate(new DataSourceTransactionManager(f.db));
+            tx.executeWithoutResult(status -> f.store.reserveOperatorStop(id, INSTANCE_ID, stop));
+            f.insertCommand(stop, CommandType.STOP_SERVICE, CommandState.RUNNING);
+            var service = new ServiceUpgradeServiceImpl(f.store, new StatelessFixture(f).admission, f.recovery, null, null);
+            if (scenario.equals("lock-lost")) {
+                assertThatThrownBy(() -> f.store.retainBeforeDispatchFailure(id, stop, "failure"))
+                        .isInstanceOf(ServiceUpgradeAttemptStore.ExecutionLockException.class);
+            } else {
+                service.executeWithInstanceLock(INSTANCE_ID, stop, CommandType.STOP_SERVICE, () -> {
+                    if (scenario.equals("ready")) {
+                        f.store.pinCommandFenceReady(id, stop, nodePlan("node-a"), List.of("node-a"));
+                        f.store.retainBeforeDispatchFailure(id, stop, "failure");
+                    } else {
+                        if (!scenario.equals("wrong-id")) {
+                            var history = UpgradeJson.parseObjectList(f.store.findByUpgradeId(id).getOperationHistoryJson());
+                            if (scenario.equals("unknown")) {
+                                history.add(Map.of("operation", "UNKNOWN"));
+                            } else {
+                                history.removeLast();
+                            }
+                            f.mapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<ServiceUpgradeAttemptEntity>()
+                                    .eq(ServiceUpgradeAttemptEntity::getUpgradeId, id)
+                                    .set(ServiceUpgradeAttemptEntity::getOperationHistoryJson, UpgradeJson.toJson(history)));
+                        }
+                        assertThatThrownBy(() -> f.store.retainBeforeDispatchFailure(id,
+                                scenario.equals("wrong-id") ? "stale-stop" : stop, "failure")).isInstanceOf(BusinessException.class);
+                    }
+                });
+            }
             var blocked = f.store.findActive(INSTANCE_ID);
-            assertThat(blocked.getPhase()).isEqualTo("FAILED");
-            assertThat(blocked.getRecoveryCommandId()).isNull();
-            assertThat(blocked.getOperationHistoryJson()).contains("RECOVERY_REVOKE_COMMAND", "INDETERMINATE");
+            assertThat(blocked.getPhase()).isEqualTo(scenario.equals("ready") ? "FAILED" : "STOPPING_OPERATOR");
+            assertThat(blocked.getOperatorStopCommandId()).isEqualTo(stop);
         }
     }
 
