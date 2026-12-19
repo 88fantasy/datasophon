@@ -28,6 +28,7 @@ import static org.mockito.Mockito.*;
 
 import com.datasophon.api.exceptions.BusinessHintException;
 import com.datasophon.api.load.GlobalVariables;
+import com.datasophon.api.load.LoadServiceMeta;
 import com.datasophon.api.load.ServiceConfigFileMap;
 import com.datasophon.api.load.ServiceConfigMap;
 import com.datasophon.api.load.ServiceInfoMap;
@@ -43,6 +44,7 @@ import com.datasophon.common.model.ServiceInfo;
 import com.datasophon.common.storage.MetaStorage;
 import com.datasophon.common.storage.PackageStorage;
 import com.datasophon.common.storage.StorageUtils;
+import com.datasophon.common.storage.vo.ServiceMetaItem;
 import com.datasophon.dao.entity.*;
 import com.datasophon.dao.mapper.ClusterInfoMapper;
 import com.datasophon.dao.mapper.FrameInfoMapper;
@@ -158,6 +160,43 @@ class DsVersionedDdlPersistenceTest {
         frame.setFrameCode("datacluster-physical");
         Path root = Path.of("..").toAbsolutePath().normalize();
         targetDdl = Files.readString(root.resolve("package/raw/meta/datacluster-physical/DS/3.4.3/service_ddl.json"));
+    }
+
+    @Test
+    void collectorReloadPersistsFlatSourceAndVersionedTarget() throws Exception {
+        var reload = new LoadServiceMeta();
+        var frames = mock(FrameInfoService.class);
+        when(frames.saveFrameIfAbsent(frame.getFrameCode())).thenReturn(frame);
+        ReflectionTestUtils.setField(reload, "clusterInfoService", clusters);
+        ReflectionTestUtils.setField(reload, "variableService", mock(ClusterVariableService.class));
+        ReflectionTestUtils.setField(reload, "frameInfoService", frames);
+        ReflectionTestUtils.setField(reload, "ddlMetaService", loader);
+        var storage = mock(MetaStorage.class);
+        var items = new ArrayList<ServiceMetaItem>();
+        Path root = Path.of("../package/raw/meta/datacluster-physical/OTELCOLLECTOR");
+        try (var paths = Files.walk(root, 2)) {
+            for (Path ddl : paths.filter(path -> path.endsWith("service_ddl.json")).sorted().toList()) {
+                var item = new ServiceMetaItem();
+                item.setFramework(frame.getFrameCode());
+                item.setServiceName("OTELCOLLECTOR");
+                if (!ddl.getParent().equals(root)) {
+                    item.setVersionPath(ddl.getParent().getFileName().toString());
+                }
+                items.add(item);
+                when(storage.getServiceDdL(item)).thenReturn(Files.readString(ddl));
+            }
+        }
+        when(storage.listService(MetaStorage.PHYSICAL)).thenReturn(items);
+        try (var mocked = mockStatic(StorageUtils.class)) {
+            mocked.when(StorageUtils::getMetaStorage).thenReturn(storage);
+            var result = reload.reloadAllMeta();
+            assertEquals(List.of(), result.getErrors());
+            assertEquals(2, result.getPhysicalLoaded());
+        }
+        assertEquals(2, services.size());
+        var paths = new HashMap<String, String>();
+        services.values().forEach(row -> paths.put(row.getServiceVersion(), row.getMetaPath()));
+        assertEquals(Map.of("0.156.0", "", "0.157.0", "0.157.0"), paths);
     }
 
     @Test

@@ -346,7 +346,7 @@ class WorkerCommandGrpcServiceTest {
         Path root = Files.createDirectory(Path.of(Constants.INSTALL_PATH, "pr54-health-" + java.util.UUID.randomUUID()));
         String officialScripts = System.getenv("DS_OFFICIAL343_SCRIPTS");
         Path control = officialScripts == null
-                ? Path.of("..", "package", "raw", "meta", "datacluster-physical", "OTELCOLLECTOR", "0.156.0", "script", "control.sh")
+                ? Path.of("..", "package", "raw", "meta", "datacluster-physical", "OTELCOLLECTOR", "script", "control.sh")
                 : Path.of(officialScripts, "otel-control.sh");
         ProcessHandle collector = null;
         try {

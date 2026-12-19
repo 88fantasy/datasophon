@@ -14,7 +14,7 @@ class CollectorStatus(unittest.TestCase):
     def test_control(self):
         for version in ('0.156.0', '0.157.0'):
             with self.subTest(version=version), tempfile.TemporaryDirectory() as temp:
-                src = META / version
+                src = META if version == "0.156.0" else META / version
                 root = Path(temp).resolve()
                 script = root / 'control.sh'
                 shutil.copyfile(src / 'script/control.sh', script)

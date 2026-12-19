@@ -72,15 +72,15 @@ class OtelCollectorDdlLoadTest {
     }
 
     private File locateDdl() {
-        return locateRepoFile(META_RELATIVE + "/0.156.0/service_ddl.json");
+        return locateRepoFile(META_RELATIVE + "/service_ddl.json");
     }
 
     @Test
-    void versionDirectoriesHaveIndependentTemplatesAndMatchingControlScriptDigests() throws Exception {
+    void flatSourceAndVersionedTargetHaveIndependentTemplatesAndMatchingControlScriptDigests() throws Exception {
         File root = locateRepoFile(META_RELATIVE);
-        assertFalse(new File(root, "service_ddl.json").exists());
+        assertFalse(new File(root, "0.156.0").exists());
         for (String version : List.of("0.156.0", "0.157.0")) {
-            File directory = new File(root, version);
+            File directory = "0.156.0".equals(version) ? root : new File(root, version);
             JSONObject ddl = JSONObject.parseObject(Files.readString(new File(directory, "service_ddl.json").toPath()));
             assertEquals(version, ddl.getString("version"));
             JSONObject arch = ddl.getJSONObject("arch");
@@ -102,7 +102,7 @@ class OtelCollectorDdlLoadTest {
     void secretParametersUsePasswordFieldType() throws Exception {
         for (String version : List.of("0.156.0", "0.157.0")) {
             JSONObject ddl = JSONObject.parseObject(Files.readString(
-                    new File(locateRepoFile(META_RELATIVE), version + "/service_ddl.json").toPath()));
+                    ("0.156.0".equals(version) ? locateDdl() : locateRepoFile(META_RELATIVE + "/" + version + "/service_ddl.json")).toPath()));
             for (String name : List.of("dorisPassword", "s3SecretKey")) {
                 JSONObject parameter = ddl.getJSONArray("parameters").stream()
                         .map(JSONObject.class::cast)

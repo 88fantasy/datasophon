@@ -372,10 +372,9 @@ class ServiceUpgradeExecuteTest {
     }
 
     @Test
-    void otelAndDsDefinitionsWithRealDigestsStillPrepare() {
-        String otelJson = """
-                {"name":"OTELCOLLECTOR","version":"0.157.0","upgradePolicy":{"mode":"STATELESS_DIRECT","minSourceVersion":"0.156.0","packageSha256":"%s","requiresAcceptance":true}}
-                """.formatted(OTEL_SHA);
+    void otelAndDsDefinitionsWithRealDigestsStillPrepare() throws Exception {
+        var root = java.nio.file.Path.of("../package/raw/meta/datacluster-physical/OTELCOLLECTOR");
+        String otelJson = java.nio.file.Files.readString(root.resolve("0.157.0/service_ddl.json"));
         var otel = prepare("OTELCOLLECTOR", "0.156.0", "0.157.0", otelJson, false, null, true);
         assertThat(otel.getPhase()).isEqualTo("PREPARED");
         assertThat(otel.getTargetPackageSha256()).isEqualTo(OTEL_SHA);
