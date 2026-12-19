@@ -1,6 +1,7 @@
 package com.datasophon.api.service.impl;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -8,6 +9,7 @@ import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.when;
 
 import com.datasophon.api.dto.log.ServiceRoleLogQueryDTO;
+import com.datasophon.api.exceptions.BusinessException;
 import com.datasophon.api.grpc.WorkerCommandClient;
 import com.datasophon.api.load.GlobalVariables;
 import com.datasophon.api.service.ClusterInfoService;
@@ -136,6 +138,23 @@ class DsInstanceMetadataBindingTest {
         List<FrameServiceRoleEntity> result = (List<FrameServiceRoleEntity>) roleLists.getServiceRoleByServiceName(5, "DS").getData();
 
         assertThat(result).extracting(FrameServiceRoleEntity::getServiceRoleName).containsExactly("old-role");
+    }
+
+    @Test
+    void roleLookupRejectsMissingClusterBeforeLookingUpDefinitions() {
+        assertThatThrownBy(() -> roleLists.getServiceRoleByServiceName(5, "DS"))
+                .isInstanceOf(BusinessException.class).hasMessageContaining("集群不存在");
+    }
+
+    @Test
+    void roleLookupRejectsMissingDefinitionForUnboundService() {
+        ReflectionTestUtils.setField(roleLists, "baseMapper", roles);
+        var cluster = new ClusterInfoEntity();
+        cluster.setClusterFrame("datacluster-physical");
+        when(clusterMapper.selectById(5)).thenReturn(cluster);
+
+        assertThatThrownBy(() -> roleLists.getServiceRoleByServiceName(5, "DS"))
+                .isInstanceOf(BusinessException.class).hasMessageContaining("DS").hasMessageContaining("服务定义不存在");
     }
 
     private void fixtures() {

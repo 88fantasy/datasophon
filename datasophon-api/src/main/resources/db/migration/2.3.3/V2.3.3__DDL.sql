@@ -69,3 +69,6 @@ ALTER TABLE `t_ddh_frame_service`
 
 ALTER TABLE `t_ddh_frame_service`
     ADD COLUMN `meta_path` varchar(255) NOT NULL DEFAULT '' COMMENT '元数据相对版本路径，空串表示平铺根目录';
+
+CREATE INDEX `idx_srv_upgrade_command` ON `t_ddh_service_upgrade_attempt` (`command_id`);
+CREATE INDEX `idx_srv_upgrade_operator_stop` ON `t_ddh_service_upgrade_attempt` (`operator_stop_command_id`);

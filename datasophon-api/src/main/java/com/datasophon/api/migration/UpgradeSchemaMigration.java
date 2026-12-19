@@ -35,10 +35,11 @@ import java.sql.Types;
 import java.util.List;
 import java.util.stream.Collectors;
 
-/** Verifies committed frame service DDL before resuming the upgrade migration. */
+/** Verifies committed DDL before resuming the upgrade migration. */
 final class UpgradeSchemaMigration {
 
     private static final String FRAME_TABLE = "t_ddh_frame_service";
+    private static final String ATTEMPT_TABLE = "t_ddh_service_upgrade_attempt";
     private static final String VERSION_INDEX = "uk_frame_service_version";
     private static final List<String> VERSION_INDEX_COLUMNS = List.of("frame_id", "service_name", "service_version");
 
@@ -56,22 +57,29 @@ final class UpgradeSchemaMigration {
                 .filter(line -> !line.stripLeading().startsWith("--"))
                 .collect(Collectors.joining("\n"));
         String[] statements = sql.strip().split(";");
-        if (statements.length != 3) {
-            throw new SQLException("Expected three DDL statements in " + filename);
+        if (statements.length != 5) {
+            throw new SQLException("Expected five DDL statements in " + filename);
         }
 
         runner.runScript(new StringReader(statements[0] + ";"));
         // MySQL commits each ALTER independently, so resume only the missing changes.
-        if (!hasIndex(connection)) {
-            runner.runScript(new StringReader(statements[1] + ";"));
-            if (!hasIndex(connection)) {
-                throw new SQLException("Missing index " + FRAME_TABLE + "." + VERSION_INDEX + " after migration");
-            }
-        }
+        ensureIndex(connection, runner, statements[1], FRAME_TABLE, VERSION_INDEX, true, VERSION_INDEX_COLUMNS);
         if (!hasMetaPath(connection)) {
             runner.runScript(new StringReader(statements[2] + ";"));
             if (!hasMetaPath(connection)) {
                 throw new SQLException("Missing column " + FRAME_TABLE + ".meta_path after migration");
+            }
+        }
+        ensureIndex(connection, runner, statements[3], ATTEMPT_TABLE, "idx_srv_upgrade_command", false, List.of("command_id"));
+        ensureIndex(connection, runner, statements[4], ATTEMPT_TABLE, "idx_srv_upgrade_operator_stop", false, List.of("operator_stop_command_id"));
+    }
+
+    private static void ensureIndex(Connection connection, ScriptRunner runner, String sql, String table,
+                                    String index, boolean unique, List<String> columns) throws SQLException {
+        if (!hasIndex(connection, table, index, unique, columns)) {
+            runner.runScript(new StringReader(sql + ";"));
+            if (!hasIndex(connection, table, index, unique, columns)) {
+                throw new SQLException("Missing index " + table + "." + index + " after migration");
             }
         }
     }
@@ -84,7 +92,7 @@ final class UpgradeSchemaMigration {
                     if (columns.getInt("DATA_TYPE") != Types.VARCHAR || columns.getInt("COLUMN_SIZE") != 255
                             || columns.getInt("NULLABLE") != DatabaseMetaData.columnNoNulls
                             || (!"".equals(defaultValue) && !"''".equals(defaultValue))) {
-                        throw incompatible("meta_path");
+                        throw incompatible(FRAME_TABLE, "meta_path");
                     }
                     return true;
                 }
@@ -93,30 +101,30 @@ final class UpgradeSchemaMigration {
         }
     }
 
-    private static boolean hasIndex(Connection connection) throws SQLException {
+    private static boolean hasIndex(Connection connection, String table, String index, boolean unique, List<String> columns) throws SQLException {
         DatabaseMetaData metadata = connection.getMetaData();
         boolean h2 = "H2".equals(metadata.getDatabaseProductName());
         int matched = 0;
-        try (ResultSet indexes = metadata.getIndexInfo(connection.getCatalog(), null, FRAME_TABLE, false, false)) {
+        try (ResultSet indexes = metadata.getIndexInfo(connection.getCatalog(), null, table, false, false)) {
             while (indexes.next()) {
                 String name = indexes.getString("INDEX_NAME");
-                if (VERSION_INDEX.equals(name) || (h2 && name != null && name.startsWith(VERSION_INDEX + "_INDEX_"))) {
+                if (index.equals(name) || (h2 && unique && name != null && name.startsWith(index + "_INDEX_"))) {
                     int ordinal = indexes.getInt("ORDINAL_POSITION") - 1;
-                    if (indexes.getBoolean("NON_UNIQUE") || ordinal < 0 || ordinal >= VERSION_INDEX_COLUMNS.size()
-                            || !VERSION_INDEX_COLUMNS.get(ordinal).equals(indexes.getString("COLUMN_NAME"))) {
-                        throw incompatible(VERSION_INDEX);
+                    if (indexes.getBoolean("NON_UNIQUE") == unique || ordinal < 0 || ordinal >= columns.size()
+                            || !columns.get(ordinal).equals(indexes.getString("COLUMN_NAME"))) {
+                        throw incompatible(table, index);
                     }
                     matched++;
                 }
             }
         }
-        if (matched != 0 && matched != VERSION_INDEX_COLUMNS.size()) {
-            throw incompatible(VERSION_INDEX);
+        if (matched != 0 && matched != columns.size()) {
+            throw incompatible(table, index);
         }
         return matched != 0;
     }
 
-    private static SQLException incompatible(String name) {
-        return new SQLException("Incompatible definition of " + FRAME_TABLE + "." + name);
+    private static SQLException incompatible(String table, String name) {
+        return new SQLException("Incompatible definition of " + table + "." + name);
     }
 }

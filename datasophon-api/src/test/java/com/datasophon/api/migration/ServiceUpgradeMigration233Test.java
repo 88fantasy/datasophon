@@ -114,6 +114,34 @@ class ServiceUpgradeMigration233Test {
     }
 
     @Test
+    void commandLookupsHaveIndependentIndexesAndResumeAfterPartialCreation() throws Exception {
+        migration.migration();
+        assertCommandIndexes();
+        jdbc.execute("DROP INDEX idx_srv_upgrade_operator_stop");
+        replayDdl();
+        assertCommandIndexes();
+    }
+
+    private void assertCommandIndexes() {
+        assertThat(jdbc.queryForList("""
+                SELECT CONCAT(index_name, '.', column_name) FROM information_schema.index_columns
+                WHERE table_name = 't_ddh_service_upgrade_attempt'
+                  AND index_name IN ('idx_srv_upgrade_command', 'idx_srv_upgrade_operator_stop')
+                """, String.class))
+                .containsExactlyInAnyOrder("idx_srv_upgrade_command.command_id", "idx_srv_upgrade_operator_stop.operator_stop_command_id");
+    }
+
+    @Test
+    void rejectsIncompatibleCommandIndexOnReplay() throws Exception {
+        String ddl = Files.readString(DDL);
+        jdbc.execute(ddl.substring(0, ddl.indexOf(';')));
+        jdbc.execute("CREATE INDEX idx_srv_upgrade_command ON t_ddh_service_upgrade_attempt (service_instance_id)");
+
+        assertThatThrownBy(this::replayDdl).isInstanceOf(SQLException.class)
+                .hasMessageContaining("Incompatible definition of t_ddh_service_upgrade_attempt.idx_srv_upgrade_command");
+    }
+
+    @Test
     void resumesAfterTheTableAndUniqueIndexWereCommitted() throws Exception {
         String ddl = Files.readString(DDL);
         try (var connection = dataSource.getConnection()) {

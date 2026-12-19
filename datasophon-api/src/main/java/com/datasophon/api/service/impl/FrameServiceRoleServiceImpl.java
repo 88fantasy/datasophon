@@ -177,6 +177,9 @@ public class FrameServiceRoleServiceImpl extends ServiceImpl<FrameServiceRoleMap
             return Result.success(list);
         }
         ClusterInfoEntity clusterInfoEntity = clusterInfoMapper.selectById(clusterId);
+        if (clusterInfoEntity == null) {
+            throw new BusinessException("集群不存在：" + clusterId);
+        }
         ClusterServiceInstanceEntity instance = serviceInstanceMapper.selectOne(
                 new QueryWrapper<ClusterServiceInstanceEntity>()
                         .eq(Constants.CLUSTER_ID, clusterId)
@@ -189,6 +192,9 @@ public class FrameServiceRoleServiceImpl extends ServiceImpl<FrameServiceRoleMap
             }
         } else {
             frameServiceEntity = frameServiceMapper.getServiceByFrameCodeAndServiceName(clusterInfoEntity.getClusterFrame(), serviceName);
+            if (frameServiceEntity == null) {
+                throw new BusinessException(serviceName + " 服务定义不存在，无法列出角色");
+            }
         }
         List<FrameServiceRoleEntity> list = this.lambdaQuery()
                 .eq(FrameServiceRoleEntity::getServiceId, frameServiceEntity.getId())
