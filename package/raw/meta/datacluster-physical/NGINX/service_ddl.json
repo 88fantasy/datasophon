@@ -51,7 +51,7 @@
           "params": {
             "from": "script/control.sh",
             "to": "bin/control.sh",
-            "md5": "8c31a7ef7b949b52e083cd7d408647b6"
+            "md5": "5726c7e4223dcd2507a47e5d723aa4c3"
           }
         }
       ]

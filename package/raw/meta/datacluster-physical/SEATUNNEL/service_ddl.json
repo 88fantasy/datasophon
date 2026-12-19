@@ -82,7 +82,7 @@
           "params": {
             "from": "script/control.sh",
             "to": "control.sh",
-            "md5": "e2e67246d6f10445b2002710d6fef610"
+            "md5": "26603a2b952e9c11d6a90b330614af1d"
           }
         },
         {
@@ -194,7 +194,7 @@
           "params": {
             "from": "script/control.sh",
             "to": "control.sh",
-            "md5": "e2e67246d6f10445b2002710d6fef610"
+            "md5": "26603a2b952e9c11d6a90b330614af1d"
           }
         },
         {

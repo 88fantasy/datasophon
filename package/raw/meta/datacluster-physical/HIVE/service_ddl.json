@@ -79,7 +79,7 @@
           "action": "download",
           "params": {
             "to": "control_hive.sh",
-            "md5": "cddcf101797685c14869e7490ba32e9a",
+            "md5": "12a65b905d6a76e5f8475920916c0247",
             "from": "script/control_hive.sh",
             "templateId": "2022205086085980162"
           }
@@ -183,7 +183,7 @@
           "action": "download",
           "params": {
             "to": "control_hive.sh",
-            "md5": "11f36c034dbbca447fc6b16308169572",
+            "md5": "12a65b905d6a76e5f8475920916c0247",
             "from": "script/control_hive.sh"
           }
         },

@@ -56,7 +56,7 @@
           "params": {
             "from": "script/control_nacos.sh",
             "to": "bin/control_nacos.sh",
-            "md5": "66eddd29b1f85d39fcfd98485f5bd9d1"
+            "md5": "007a015ab7ec07ac21fe62fd094564e4"
           }
         },
         {

@@ -59,13 +59,41 @@ is_running() {
 
 # 打印 Nginx 状态
 status() {
-    if is_running; then
-        echo "Nginx is running (PID: $(cat "$pid_file"))"
-        exit 0
-    else
-        echo "Nginx is not running"
-        exit 1
-    fi
+  # Missing PID alone is inconclusive. Only a successful, independent process scan can prove absence.
+  home=$(cd "$nginx_path" && pwd -P) || exit 4
+  [ -d "$home/sbin" ] || exit 4
+  pid_dir=${pid_file%/*}
+  if [ -e "$pid_dir" ] || [ -L "$pid_dir" ]; then
+    [ -d "$pid_dir" ] && [ -x "$pid_dir" ] || exit 4
+  fi
+  target=
+  [ ! -L "$pid_file" ] || exit 4
+  if [ -e "$pid_file" ]; then
+    [ -f "$pid_file" ] || exit 4
+    target=$(cat "$pid_file") || exit 4
+    case "$target" in ''|0*|*[!0-9]*) exit 4 ;; esac
+    [ "$target" -le 2147483647 ] 2>/dev/null || exit 4
+  fi
+  processes=$(ps -ww -axo pid=,command=) || exit 4
+  state=$(printf '%s\n' "$processes" | awk -v target="$target" -v home="$home" -v binary="$nginx_bin" '
+    $1 !~ /^[0-9]+$/ || NF < 2 { invalid = 1 }
+    $1 == 1 { init = 1 }
+    $1 == target { occupied = 1 }
+    $2 == "nginx:" || $2 ~ /\/sbin\/nginx$/ {
+      found = 1
+      if ($1 == target && index($0, "nginx: master process ") && (index($0, home "/sbin/nginx") || index($0, binary))) running = 1
+    }
+    END {
+      if (!invalid && init && running) print "running"
+      if (!invalid && init && !found && !occupied) print "absent"
+    }') || exit 4
+  case "$state" in
+    absent)
+      if [ -n "$target" ] && kill -0 "$target" 2>/dev/null; then exit 4; fi
+      exit 3 ;;
+    running) kill -0 "$target" 2>/dev/null || exit 4 ;;
+    *) exit 4 ;;
+  esac
 }
 
 # 启动 Nginx

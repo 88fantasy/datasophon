@@ -63,7 +63,7 @@
           "params": {
             "from": "script/control_hadoop.sh",
             "to": "control_hadoop.sh",
-            "md5": "63f20147a32a82d18e26ac08e329539b"
+            "md5": "d43328806765546663f5b57123b2dcab"
           }
         },
         {
@@ -141,7 +141,7 @@
           "params": {
             "from": "script/control_hadoop.sh",
             "to": "control_hadoop.sh",
-            "md5": "63f20147a32a82d18e26ac08e329539b"
+            "md5": "d43328806765546663f5b57123b2dcab"
           }
         },
         {
@@ -206,7 +206,7 @@
           "params": {
             "from": "script/control_hadoop.sh",
             "to": "control_hadoop.sh",
-            "md5": "63f20147a32a82d18e26ac08e329539b"
+            "md5": "d43328806765546663f5b57123b2dcab"
           }
         },
         {
@@ -271,7 +271,7 @@
           "params": {
             "from": "script/control_hadoop.sh",
             "to": "control_hadoop.sh",
-            "md5": "63f20147a32a82d18e26ac08e329539b"
+            "md5": "d43328806765546663f5b57123b2dcab"
           }
         },
         {
@@ -334,7 +334,7 @@
           "params": {
             "from": "script/control_hadoop.sh",
             "to": "control_hadoop.sh",
-            "md5": "63f20147a32a82d18e26ac08e329539b"
+            "md5": "d43328806765546663f5b57123b2dcab"
           }
         }
       ]
