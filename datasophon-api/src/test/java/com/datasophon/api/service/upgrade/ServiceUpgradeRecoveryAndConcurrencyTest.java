@@ -731,6 +731,71 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
         }
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void rollbackCannotGrantRecoveryWhenOperatorStopNeverReachedEveryHost(boolean partialEnrollment) throws Exception {
+        try (Fixture f = new Fixture(true)) {
+            var admission = new StatelessFixture(f).admission;
+            String id = "upg-stop-before-ready";
+            String stop = "cmd-operator";
+            var attempt = recoveryAttempt(f, id, ServiceUpgradePhase.AWAITING_ACCEPTANCE, "node-a", "node-b");
+            f.mapper.insert(attempt);
+            f.insertCommand("cmd-original", CommandType.UPGRADE_SERVICE, CommandState.SUCCESS);
+            var tx = new TransactionTemplate(new DataSourceTransactionManager(f.db));
+            tx.executeWithoutResult(status -> f.store.reserveOperatorStop(id, INSTANCE_ID, stop));
+            f.insertCommand(stop, CommandType.STOP_SERVICE, CommandState.RUNNING);
+
+            List<String> enrolled = new ArrayList<>();
+            List<String> revoked = new ArrayList<>();
+            when(f.workers.executeServiceUpgrade(any(), any(), anyLong())).thenAnswer(inv -> {
+                ServiceUpgradeRequest request = inv.getArgument(1);
+                String host = inv.getArgument(0);
+                if (request.getOperation() == ServiceUpgradeOperation.OPEN_COMMAND) {
+                    assertThat(request.getCommandId()).isEqualTo(stop);
+                    if (!partialEnrollment || host.equals("node-b")) {
+                        throw io.grpc.Status.UNAVAILABLE.asRuntimeException();
+                    }
+                    enrolled.add(host);
+                    return recoveryReply(request, ServiceUpgradeResult.COMMAND_FENCE_READY);
+                }
+                assertThat(request.getOperation()).isEqualTo(ServiceUpgradeOperation.REVOKE_COMMAND);
+                revoked.add(host + ":" + request.getCommandId());
+                // 与 Worker 的持久登记校验一致，未收到 OPEN_COMMAND 的主机不能证明静默。
+                return recoveryReply(request, stop.equals(request.getCommandId()) && !enrolled.contains(host)
+                        ? ServiceUpgradeResult.INDETERMINATE
+                        : ServiceUpgradeResult.COMMAND_REVOKED_QUIESCENT);
+            });
+            var upgrades = new ServiceUpgradeServiceImpl(f.store, admission, f.recovery, null, null);
+            var executor = mock(ServiceRoleExecutor.class);
+            var strategy = new StatefulFullStopUpgradeStrategy(upgrades, f.workers, executor,
+                    mock(ClusterServiceRoleGroupConfigService.class));
+            var role = rollbackRole("FixtureMaster", "node-a", 1);
+            role.setServiceInstanceId(INSTANCE_ID);
+            ServiceNode node = new ServiceNode();
+            node.setCommandType(CommandType.STOP_SERVICE);
+            node.setCommandId(stop);
+            node.setServiceName(attempt.getServiceName());
+            node.setMasterRoles(List.of(role));
+            assertThatThrownBy(() -> strategy.execute(node)).isInstanceOf(io.grpc.StatusRuntimeException.class);
+            verifyNoInteractions(executor);
+            assertThat(enrolled).hasSize(partialEnrollment ? 1 : 0);
+            assertThat(f.store.findByUpgradeId(id).getPhase()).isEqualTo("FAILED");
+            assertThat(f.store.findByUpgradeId(id).getOperatorStopCommandId()).isEqualTo(stop);
+            // 模拟 DAG 记录停机命令失败，排除在途命令对恢复准入的影响。
+            var failed = f.commandMapper.selectById(stop);
+            failed.setCommandState(CommandState.FAILED);
+            f.commandMapper.updateById(failed);
+            assertThatThrownBy(() -> f.recovery.confirmRollbackStop(CLUSTER_ID, id, true, "admin"))
+                    .isInstanceOf(BusinessException.class).hasMessageContaining("不发放恢复授权");
+            assertThat(revoked).containsExactly("node-a:cmd-original", "node-b:cmd-original",
+                    "node-a:cmd-operator", "node-b:cmd-operator");
+            var blocked = f.store.findActive(INSTANCE_ID);
+            assertThat(blocked.getPhase()).isEqualTo("FAILED");
+            assertThat(blocked.getRecoveryCommandId()).isNull();
+            assertThat(blocked.getOperationHistoryJson()).contains("RECOVERY_REVOKE_COMMAND", "INDETERMINATE");
+        }
+    }
+
     @Test
     void recoveryStopsAllRolesBeforeMigrationQuiescenceAndRevokesBothCommands() throws Exception {
         try (

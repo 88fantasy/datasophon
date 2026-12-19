@@ -1032,6 +1032,30 @@ class WorkerCommandGrpcServiceTest {
         }
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void rollbackGrantRequiresOperatorStopEnrollmentEvenWhenNoRoleWasStopped(boolean enrolled) {
+        var open = commandRequest(ServiceUpgradeOperation.OPEN_COMMAND);
+        assertThat(stub.executeServiceUpgrade(open).getResult()).isEqualTo(ServiceUpgradeResult.COMMAND_FENCE_READY);
+        var stop = open.toBuilder().setCommandId("operator-stop").build();
+        if (enrolled) {
+            assertThat(stub.executeServiceUpgrade(stop).getResult()).isEqualTo(ServiceUpgradeResult.COMMAND_FENCE_READY);
+        }
+        var revoke = commandRequest(ServiceUpgradeOperation.REVOKE_COMMAND);
+        assertThat(stub.executeServiceUpgrade(revoke).getResult()).isEqualTo(ServiceUpgradeResult.COMMAND_REVOKED_QUIESCENT);
+        var revokeStop = revoke.toBuilder().setCommandId(stop.getCommandId()).build();
+        assertThat(stub.executeServiceUpgrade(revokeStop).getResult()).isEqualTo(enrolled
+                ? ServiceUpgradeResult.COMMAND_REVOKED_QUIESCENT
+                : ServiceUpgradeResult.INDETERMINATE);
+        var grant = stub.executeServiceUpgrade(recoveryRequest().toBuilder().setOperatorStopCommandId(stop.getCommandId()).build());
+        assertThat(grant.getResult()).isEqualTo(enrolled ? ServiceUpgradeResult.RECOVERY_FENCE_READY : ServiceUpgradeResult.REJECTED);
+        if (!enrolled) {
+            assertThat(grant.getDetail()).contains("not durably revoked and quiescent");
+            assertThat(stub.executeServiceUpgrade(stop).getResult()).isEqualTo(ServiceUpgradeResult.REJECTED);
+            assertThat(stub.executeServiceUpgrade(revokeStop).getResult()).isEqualTo(ServiceUpgradeResult.INDETERMINATE);
+        }
+    }
+
     private static ServiceUpgradeRequest recoveryRequest() {
         return commandRequest(ServiceUpgradeOperation.OPEN_RECOVERY).toBuilder().setCommandId("recovery")
                 .setOriginalCommandId("command").setServiceName("DS").setNodeKind(com.datasophon.grpc.api.ServiceNodeKind.EXISTING)
