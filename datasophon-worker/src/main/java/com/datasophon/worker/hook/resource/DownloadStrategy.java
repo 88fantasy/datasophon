@@ -65,8 +65,10 @@ public class DownloadStrategy implements HookAction {
         if (!target.startsWith(base)) {
             return ExecResult.error("资源路径越界: " + to);
         }
-        if (Files.exists(target) && StringUtils.isNotBlank(md5)
-                && md5.equalsIgnoreCase(FileUtils.md5(target.toFile()))) {
+        if (StringUtils.isBlank(md5)) {
+            return ExecResult.error("下载资源缺少 MD5: " + from);
+        }
+        if (Files.exists(target) && md5.equalsIgnoreCase(FileUtils.md5(target.toFile()))) {
             logger.info("资源 {} 已经存在, 无需下载", to);
             return ExecResult.success();
         }
@@ -82,9 +84,6 @@ public class DownloadStrategy implements HookAction {
             item.setServiceName(context.getServiceName());
             item.setType(MetaStorage.PHYSICAL);
             String metaPath = ServiceMetaItem.normalizeVersionPath(context.getMetaPath());
-            if (!metaPath.isEmpty() && !StringUtils.isNotBlank(md5)) {
-                return ExecResult.error("版本化资源缺少 MD5: " + from);
-            }
             MetaStorage metaStorage = StorageUtils.getMetaStorage();
             if (!metaPath.isEmpty()) {
                 item.setVersionPath(metaPath);
@@ -100,9 +99,7 @@ public class DownloadStrategy implements HookAction {
             }
 
             String actualMd5 = FileUtils.md5(tempFile.toFile());
-            if (!StringUtils.isNotBlank(md5)) {
-                logger.warn("资源 {} 未配置 md5，跳过完整性校验", to);
-            } else if (!md5.equalsIgnoreCase(actualMd5)) {
+            if (!md5.equalsIgnoreCase(actualMd5)) {
                 logger.error("下载资源 {} MD5 校验失败，期望值: {}，实际值: {}", to, md5, actualMd5);
                 return ExecResult.error(String.format("下载资源 %s MD5 校验失败", to));
             }

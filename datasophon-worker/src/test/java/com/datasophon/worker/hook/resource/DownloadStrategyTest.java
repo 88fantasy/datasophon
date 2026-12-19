@@ -108,12 +108,13 @@ class DownloadStrategyTest {
         }
     }
 
-    @Test
-    void rejectsVersionedDownloadWithoutMd5BeforeContactingStorage() throws Exception {
+    @ParameterizedTest
+    @ValueSource(strings = {"", "1.0"})
+    void rejectsMissingMd5BeforeContactingStorage(String metaPath) throws Exception {
         Path target = tempDir.resolve("control.sh");
         Files.writeString(target, "old-content");
         HookContext context = newContextWithoutMd5("control.sh");
-        context.setMetaPath("1.0");
+        context.setMetaPath(metaPath);
 
         try (
                 var installPath = mockStatic(PkgInstallPathUtils.class);
@@ -164,31 +165,23 @@ class DownloadStrategyTest {
         }
     }
 
-    @Test
-    void skipsMd5VerificationWhenMd5IsAbsent() throws Exception {
-        HookContext context = newContextWithoutMd5("script/control.sh");
-        MetaStorage metaStorage = mock(MetaStorage.class);
-        Path target = tempDir.resolve("script/control.sh");
-        doAnswer(invocation -> {
-            MetaStorage.OutputStreamSupplier supplier = invocation.getArgument(2);
-            try (OutputStream out = supplier.get()) {
-                out.write(RESOURCE_CONTENT);
-            }
-            return null;
-        }).when(metaStorage).downResource(any(ServiceMetaItem.class), eq("script/control.sh"), any());
+    @ParameterizedTest
+    @ValueSource(strings = {"", "1.0"})
+    void rejectsBlankMd5BeforeCreatingTargetDirectory(String metaPath) {
+        HookContext context = newContext("script/control.sh", "  \t");
+        context.setMetaPath(metaPath);
 
         try (
-                MockedStatic<PkgInstallPathUtils> installPath = mockStatic(PkgInstallPathUtils.class);
-                MockedStatic<StorageUtils> storageUtils = mockStatic(StorageUtils.class);
-                MockedStatic<ShellUtils> shellUtils = mockStatic(ShellUtils.class)) {
+                var installPath = mockStatic(PkgInstallPathUtils.class);
+                var storageUtils = mockStatic(StorageUtils.class)) {
             installPath.when(() -> PkgInstallPathUtils.getInstallHome(context)).thenReturn(tempDir.toString());
-            storageUtils.when(StorageUtils::getMetaStorage).thenReturn(metaStorage);
 
             ExecResult result = new DownloadStrategy().invoke(context);
 
-            assertThat(result.isSuccess()).isTrue();
-            assertThat(Files.readAllBytes(target)).isEqualTo(RESOURCE_CONTENT);
-            shellUtils.verifyNoInteractions();
+            assertThat(tempDir.resolve("script")).doesNotExist();
+            assertThat(result.isSuccess()).isFalse();
+            assertThat(result.getExecOut()).contains("缺少 MD5");
+            storageUtils.verifyNoInteractions();
         }
     }
 
