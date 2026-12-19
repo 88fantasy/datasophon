@@ -25,7 +25,12 @@ package com.datasophon.worker.grpc;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
+import static org.mockito.Mockito.mockStatic;
 
+import com.datasophon.common.Constants;
+import com.datasophon.common.model.Generators;
+import com.datasophon.common.utils.PropertyUtils;
+import com.datasophon.worker.utils.FreemakerUtils;
 import com.datasophon.worker.utils.RemoteTemplateLoader;
 
 import java.io.IOException;
@@ -33,12 +38,16 @@ import java.io.Reader;
 import java.io.StringWriter;
 import java.net.InetSocketAddress;
 import java.net.SocketTimeoutException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import com.sun.net.httpserver.HttpServer;
 
@@ -80,6 +89,34 @@ class RemoteTemplateLoaderTest {
     @AfterEach
     void tearDown() {
         server.stop(0);
+    }
+
+    @Test
+    void versionedCustomTemplateCannotUsePackageOrClasspathFallback(@TempDir Path dir) throws Exception {
+        System.setProperty("commonPropertiesLocation", getClass().getResource("/common-test.properties").getPath());
+        var generator = new Generators();
+        generator.setFilename("generated.conf");
+        generator.setOutputDirectory(dir.toString());
+        generator.setConfigFormat(Constants.CUSTOM);
+        Files.writeString(dir.resolve("notfound.ftl"), "stale package template");
+        assertThat(Constants.INSTALL_PATH).isNotBlank();
+        try (var properties = mockStatic(PropertyUtils.class)) {
+            properties.when(() -> PropertyUtils.getString(Constants.MASTER_HOST)).thenReturn("127.0.0.1");
+            properties.when(() -> PropertyUtils.getString(Constants.MASTER_WEB_PORT)).thenReturn(String.valueOf(server.getAddress().getPort()));
+            for (String name : List.of("notfound.ftl", "properties.ftl")) {
+                generator.setTemplateName(name);
+                assertThatThrownBy(() -> FreemakerUtils.generateConfigFile(generator, List.of(), "service", dir.toString(),
+                        "datacluster-physical", "APISIX", "1.2"))
+                        .isInstanceOf(IOException.class).hasMessageContaining("APISIX").hasMessageContaining("1.2").hasMessageContaining(name);
+                assertThat(dir.resolve("generated.conf")).doesNotExist();
+            }
+            generator.setTemplateName("valid.ftl");
+            FreemakerUtils.generateConfigFile(generator, List.of(), "service", dir.toString(), "datacluster-physical", "APISIX", "1.2");
+            assertThat(Files.readString(dir.resolve("generated.conf"))).isEqualTo("template-content");
+            generator.setConfigFormat(Constants.PROPERTIES);
+            FreemakerUtils.generateConfigFile(generator, List.of(), "service", null, "datacluster-physical", "APISIX", "1.2");
+            assertThat(Files.readString(dir.resolve("generated.conf"))).doesNotContain("template-content");
+        }
     }
 
     @Test

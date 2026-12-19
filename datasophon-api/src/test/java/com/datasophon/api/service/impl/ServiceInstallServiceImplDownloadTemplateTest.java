@@ -23,6 +23,7 @@
 package com.datasophon.api.service.impl;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
@@ -114,7 +115,7 @@ class ServiceInstallServiceImplDownloadTemplateTest {
     }
 
     @Test
-    void selectsVersionedTemplatesAndFallsBackOnlyWhenMissing() throws Exception {
+    void selectsOnlyTheRequestedVersionEvenWhenFlatTemplateExists() throws Exception {
         MetaStorage storage = mock(MetaStorage.class);
         doAnswer(invocation -> {
             ServiceMetaItem item = invocation.getArgument(0);
@@ -131,10 +132,36 @@ class ServiceInstallServiceImplDownloadTemplateTest {
             for (String path : java.util.List.of("1.0", "1.1", "1.2")) {
                 MockHttpServletResponse response = new MockHttpServletResponse();
                 service.downloadTemplate("datacluster-physical", "APISIX", "config.ftl", path, response);
-                assertThat(response.getStatus()).isEqualTo(200);
-                assertThat(response.getContentAsString(StandardCharsets.UTF_8))
-                        .isEqualTo("1.2".equals(path) ? "flat" : path);
+                if ("1.2".equals(path)) {
+                    assertThat(response.getStatus()).isEqualTo(404);
+                    assertThat(response.getErrorMessage()).contains("APISIX", path, "config.ftl");
+                    assertThat(response.getContentAsByteArray()).isEmpty();
+                } else {
+                    assertThat(response.getStatus()).isEqualTo(200);
+                    assertThat(response.getContentAsString(StandardCharsets.UTF_8)).isEqualTo(path);
+                }
             }
+        }
+    }
+
+    @Test
+    void versionedDownloadCannotBypassMissingCoordinatesOrUnavailableStorage() throws Exception {
+        try (
+                MockedStatic<StorageUtils> storage = mockStatic(StorageUtils.class);
+                MockedStatic<NexusFacade> nexus = mockStatic(NexusFacade.class)) {
+            storage.when(StorageUtils::getMetaStorage).thenThrow(new IllegalStateException("disabled"));
+            var raw = mock(RawRepoClient.class);
+            var client = mock(CommonNexusClient.class);
+            nexus.when(NexusFacade::getRawRepoClient).thenReturn(raw);
+            nexus.when(NexusFacade::getCommonClient).thenReturn(client);
+            var unavailable = new MockHttpServletResponse();
+            service.downloadTemplate("datacluster-physical", "APISIX", "config.ftl", "1.2", unavailable);
+            assertThat(unavailable.getStatus()).isEqualTo(503);
+            assertThat(unavailable.getErrorMessage()).contains("APISIX", "1.2", "config.ftl");
+            var invalid = new MockHttpServletResponse();
+            service.downloadTemplate("datacluster-physical", "", "config.ftl", "1.2", invalid);
+            assertThat(invalid.getStatus()).isEqualTo(400);
+            nexus.verifyNoInteractions();
         }
     }
 
@@ -195,6 +222,20 @@ class ServiceInstallServiceImplDownloadTemplateTest {
         response = new MockHttpServletResponse();
         service.downloadTemplate("../datacluster-physical", "YARN", "yarn-env.ftl", response);
         assertThat(response.getStatus()).isEqualTo(400);
+    }
+
+    @Test
+    void flatDefinitionStillSurfacesStorageReadErrors() throws Exception {
+        var storage = mock(MetaStorage.class);
+        doThrow(new IllegalStateException("repository failed")).when(storage).downResource(any(), anyString(), any());
+        try (
+                MockedStatic<StorageUtils> storageUtils = mockStatic(StorageUtils.class);
+                MockedStatic<NexusFacade> nexus = mockStatic(NexusFacade.class)) {
+            storageUtils.when(StorageUtils::getMetaStorage).thenReturn(storage);
+            assertThatThrownBy(() -> service.downloadTemplate("datacluster-physical", "APISIX", "config.ftl", new MockHttpServletResponse()))
+                    .isInstanceOf(IllegalStateException.class).hasMessage("repository failed");
+            nexus.verifyNoInteractions();
+        }
     }
 
     @Test

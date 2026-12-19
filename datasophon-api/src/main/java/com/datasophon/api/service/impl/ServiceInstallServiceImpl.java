@@ -559,33 +559,46 @@ public class ServiceInstallServiceImpl implements ServiceInstallService {
             }
         }
 
+        boolean scoped = StringUtils.isNotBlank(frameCode) && StringUtils.isNotBlank(serviceName);
+        if (!path.isEmpty() && !scoped) {
+            response.sendError(HttpServletResponse.SC_BAD_REQUEST, "versioned template requires frameCode and serviceName");
+            return;
+        }
+
         response.reset();
         response.setContentType("application/octet-stream");
         response.setHeader("Content-Disposition", "attachment;filename=" + templateName.replace("/", "_"));
         try (OutputStream out = response.getOutputStream()) {
-            boolean found = StringUtils.isNotBlank(frameCode)
-                    && StringUtils.isNotBlank(serviceName)
-                    && downloadTemplateFromMeta(frameCode, serviceName, templateName, path, out);
-            if (!found) {
-                found = downloadTemplateFromFlatPath(templateName, out);
+            boolean found;
+            try {
+                found = scoped && downloadTemplateFromMeta(frameCode, serviceName, templateName, path, out);
+            } catch (IllegalStateException e) {
+                if (path.isEmpty()) {
+                    throw e;
+                }
+                response.sendError(HttpServletResponse.SC_SERVICE_UNAVAILABLE, "版本模板存储不可用：" + serviceName + "/" + path + "/" + templateName);
+                return;
             }
-            if (!found) {
+            if (!found && !path.isEmpty()) {
+                response.sendError(HttpServletResponse.SC_NOT_FOUND, "版本模板不存在：" + serviceName + "/" + path + "/" + templateName);
+                return;
+            }
+            if (!found && !downloadTemplateFromFlatPath(templateName, out)) {
                 response.reset();
                 response.setStatus(HttpServletResponse.SC_NOT_FOUND);
             }
         }
     }
 
-    /**
-     * 按服务坐标从 meta 存储读取模板，对应 package/raw/meta/{frameCode}/{serviceName}/templates/{templateName}
-     * 取不到（资源不存在 / meta 存储未启用）返回 false，交由调用方回退到扁平模板路径。
-     */
     private boolean downloadTemplateFromMeta(String frameCode, String serviceName, String templateName,
                                              String metaPath, OutputStream out) throws IOException {
         MetaStorage metaStorage;
         try {
             metaStorage = StorageUtils.getMetaStorage();
         } catch (IllegalStateException e) {
+            if (!metaPath.isEmpty()) {
+                throw e;
+            }
             logger.warn("meta storage unavailable, fallback to flat template path, templateName: {}, {}", templateName, e.getMessage());
             return false;
         }
@@ -593,20 +606,13 @@ public class ServiceInstallServiceImpl implements ServiceInstallService {
         item.setFramework(frameCode);
         item.setServiceName(serviceName);
         item.setType(MetaStorage.PHYSICAL);
-        String resource = "templates/" + templateName;
         if (!metaPath.isEmpty()) {
             item.setVersionPath(metaPath);
-            try {
-                metaStorage.downResource(item, resource, () -> out);
-                return true;
-            } catch (FileNotFoundException missingVersionTemplate) {
-                item.setVersionPath(null);
-            }
         }
         try {
-            metaStorage.downResource(item, resource, () -> out);
+            metaStorage.downResource(item, "templates/" + templateName, () -> out);
             return true;
-        } catch (FileNotFoundException missingFlatTemplate) {
+        } catch (FileNotFoundException missingTemplate) {
             return false;
         }
     }
