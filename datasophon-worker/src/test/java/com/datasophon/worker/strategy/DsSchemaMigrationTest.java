@@ -1265,6 +1265,33 @@ class DsSchemaMigrationTest {
         assertThat(accepted.isSuccess()).isTrue();
     }
 
+    @ParameterizedTest
+    @ValueSource(ints = {0, 1, 2})
+    void schemaLocksDistinguishDatabasesOnTheSameServerAccordingToCatalogCaseRules(int mode) throws Exception {
+        String first = schemaLockName("Ds_Test", mode);
+        assertThat(first).startsWith("ds-schema:").hasSize(64);
+        assertThat(schemaLockName("Ds_Test", mode)).isEqualTo(first);
+        assertThat(schemaLockName("Ds_Other", mode)).isNotEqualTo(first);
+        String lowerCase = schemaLockName("ds_test", mode);
+        if (mode == 0) {
+            assertThat(lowerCase).isNotEqualTo(first);
+        } else {
+            assertThat(lowerCase).isEqualTo(first);
+        }
+    }
+
+    private String schemaLockName(String database, int mode) throws Exception {
+        var session = startupSession(seconds -> true, database, mode);
+        try (var driver = mockStatic(DriverManager.class)) {
+            driver.when(() -> DriverManager.getConnection(anyString(), any(Properties.class))).thenReturn(session.connection());
+            new DsMySqlLockSession().withLock(settings(), null, (connection, fingerprint) -> ServiceUpgradeReply.getDefaultInstance());
+        }
+        var name = ArgumentCaptor.forClass(String.class);
+        verify(session.acquire()).setString(eq(1), name.capture());
+        verify(session.release()).setString(1, name.getValue());
+        return name.getValue();
+    }
+
     @Test
     void startupWaitsForAnotherSessionToFinishCheckingTheSameSchema(@TempDir Path receiptRoot) throws Exception {
         Path installed = installedProgram("3.4.3");
@@ -1363,12 +1390,17 @@ class DsSchemaMigrationTest {
     }
 
     private static StartupSession startupSession(AcquireLock acquire) throws Exception {
+        return startupSession(acquire, "dolphinscheduler_test", 0);
+    }
+
+    private static StartupSession startupSession(AcquireLock acquire, String database, int mode) throws Exception {
         Connection connection = mutableSchemaConnection(new AtomicReference<>("3.4.3"), new AtomicBoolean(true));
         ResultSet identity = mock(ResultSet.class);
         when(identity.next()).thenReturn(true);
         when(identity.getString(1)).thenReturn("test-server");
         when(identity.getString(2)).thenReturn("3306");
-        when(identity.getString(3)).thenReturn("dolphinscheduler_test");
+        when(identity.getString(3)).thenReturn(database);
+        when(identity.getInt(4)).thenReturn(mode);
         Statement statement = connection.createStatement();
         doReturn(identity).when(statement).executeQuery(
                 "SELECT @@server_uuid, @@port, DATABASE(), @@lower_case_table_names");
