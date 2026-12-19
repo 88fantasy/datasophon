@@ -25,17 +25,21 @@ package com.datasophon.worker.strategy;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.datasophon.common.Constants;
 import com.datasophon.common.model.DsCommandIdentity;
+import com.datasophon.common.utils.ExecResult;
 import com.datasophon.grpc.api.ServiceSourceVersionRange;
 import com.datasophon.grpc.api.ServiceUpgradeOperation;
 import com.datasophon.grpc.api.ServiceUpgradeReply;
@@ -48,6 +52,7 @@ import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.sql.Connection;
+import java.sql.DriverManager;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -58,8 +63,12 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Properties;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -70,8 +79,11 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
 import org.slf4j.LoggerFactory;
+
+import io.grpc.Context;
 
 class DsSchemaMigrationTest {
 
@@ -1251,6 +1263,135 @@ class DsSchemaMigrationTest {
         assertThat(rejected.isSuccess()).isFalse();
         assertThat(rejected.getExecOut()).contains("expected column and index structure");
         assertThat(accepted.isSuccess()).isTrue();
+    }
+
+    @Test
+    void startupWaitsForAnotherSessionToFinishCheckingTheSameSchema(@TempDir Path receiptRoot) throws Exception {
+        Path installed = installedProgram("3.4.3");
+        var migration = migration(new DsMySqlLockSession(), receiptRoot);
+        var contended = new CountDownLatch(1);
+        var released = new CountDownLatch(1);
+        var holder = startupSession(seconds -> true);
+        when(holder.release().executeQuery()).thenAnswer(invocation -> {
+            released.countDown();
+            return lockResult(true);
+        });
+        var contender = startupSession(seconds -> {
+            contended.countDown();
+            return seconds > 0 && released.await(seconds, TimeUnit.SECONDS);
+        });
+
+        var second = new FutureTask<>(() -> verifyStartup(migration, installed, contender));
+        try (var executor = Executors.newSingleThreadExecutor(); var driver = mockStatic(DriverManager.class)) {
+            driver.when(() -> DriverManager.getConnection(anyString(), any(Properties.class))).thenReturn(holder.connection());
+            new DsMySqlLockSession().withLock(settings(), null, (connection, fingerprint) -> {
+                executor.execute(second);
+                assertThat(contended.await(10, TimeUnit.SECONDS)).isTrue();
+                return ServiceUpgradeReply.getDefaultInstance();
+            });
+            assertThat(second.get(10, TimeUnit.SECONDS).isSuccess()).as("startup after short contention").isTrue();
+            verify(contender.release()).executeQuery();
+            var lockName = ArgumentCaptor.forClass(String.class);
+            verify(holder.acquire()).setString(eq(1), lockName.capture());
+            assertThat(lockName.getValue()).startsWith("ds-schema:");
+            verify(contender.acquire()).setString(1, lockName.getValue());
+            verify(contender.acquire()).setInt(2, 3);
+            verify(holder.connection()).close();
+            verify(contender.connection()).close();
+        }
+    }
+
+    @Test
+    void startupLockTimeoutRejectsWithoutReleasingAnotherSessionLock(@TempDir Path receiptRoot) throws Exception {
+        var busy = startupSession(seconds -> false);
+        var result = verifyStartup(migration(new DsMySqlLockSession(), receiptRoot), installedProgram("3.4.3"), busy);
+        assertThat(result.isSuccess()).isFalse();
+        verify(busy.acquire()).setInt(2, 3);
+        verify(busy.release(), never()).executeQuery();
+        verify(busy.connection()).close();
+    }
+
+    @Test
+    void startupCancelledWhileWaitingReleasesLockAndDoesNotStart(@TempDir Path receiptRoot) throws Exception {
+        try (var context = Context.current().withCancellation()) {
+            var session = startupSession(seconds -> {
+                context.cancel(null);
+                return true;
+            });
+            var result = context.call(() -> verifyStartup(migration(new DsMySqlLockSession(), receiptRoot),
+                    installedProgram("3.4.3"), session));
+            assertThat(result.isSuccess()).isFalse();
+            assertThat(result.getExecOut()).contains("取消");
+            verify(session.release()).executeQuery();
+            verify(session.connection()).close();
+        }
+    }
+
+    @Test
+    void startupStillRejectsDifferentInstalledVersionAfterLockAcquisition(@TempDir Path receiptRoot) throws Exception {
+        var session = startupSession(seconds -> true);
+        var result = verifyStartup(migration(new DsMySqlLockSession(), receiptRoot), installedProgram("3.4.1"), session);
+        assertThat(result.isSuccess()).isFalse();
+        assertThat(result.getExecOut()).contains("does not match the database schema");
+        verify(session.release()).executeQuery();
+    }
+
+    @Test
+    void startupRejectsFailedLockReleaseEvenWithMatchingVersion(@TempDir Path receiptRoot) throws Exception {
+        var session = startupSession(seconds -> true);
+        var failed = lockResult(false);
+        when(session.release().executeQuery()).thenReturn(failed);
+        var result = verifyStartup(migration(new DsMySqlLockSession(), receiptRoot), installedProgram("3.4.3"), session);
+        assertThat(result.isSuccess()).isFalse();
+        verify(session.release()).executeQuery();
+        verify(session.connection()).close();
+    }
+
+    private ExecResult verifyStartup(DsSchemaMigration migration, Path installed, StartupSession session) {
+        try (var driver = mockStatic(DriverManager.class)) {
+            driver.when(() -> DriverManager.getConnection(anyString(), any(Properties.class))).thenReturn(session.connection());
+            return migration.verifyInstalledSchema(installed.toFile(), LoggerFactory.getLogger(getClass()));
+        }
+    }
+
+    @FunctionalInterface
+    private interface AcquireLock {
+        boolean acquire(int seconds) throws InterruptedException;
+    }
+
+    private record StartupSession(Connection connection, PreparedStatement acquire, PreparedStatement release) {
+    }
+
+    private static StartupSession startupSession(AcquireLock acquire) throws Exception {
+        Connection connection = mutableSchemaConnection(new AtomicReference<>("3.4.3"), new AtomicBoolean(true));
+        ResultSet identity = mock(ResultSet.class);
+        when(identity.next()).thenReturn(true);
+        when(identity.getString(1)).thenReturn("test-server");
+        when(identity.getString(2)).thenReturn("3306");
+        when(identity.getString(3)).thenReturn("dolphinscheduler_test");
+        Statement statement = connection.createStatement();
+        doReturn(identity).when(statement).executeQuery(
+                "SELECT @@server_uuid, @@port, DATABASE(), @@lower_case_table_names");
+        PreparedStatement get = mock(PreparedStatement.class);
+        doReturn(get).when(connection).prepareStatement("SELECT GET_LOCK(?, ?)");
+        var wait = new AtomicInteger();
+        doAnswer(invocation -> {
+            wait.set(invocation.getArgument(1));
+            return null;
+        }).when(get).setInt(eq(2), anyInt());
+        when(get.executeQuery()).thenAnswer(invocation -> lockResult(acquire.acquire(wait.get())));
+        PreparedStatement unlock = mock(PreparedStatement.class);
+        doReturn(unlock).when(connection).prepareStatement("SELECT RELEASE_LOCK(?)");
+        var released = lockResult(true);
+        when(unlock.executeQuery()).thenReturn(released);
+        return new StartupSession(connection, get, unlock);
+    }
+
+    private static ResultSet lockResult(boolean success) throws SQLException {
+        ResultSet result = mock(ResultSet.class);
+        when(result.next()).thenReturn(true);
+        when(result.getInt(1)).thenReturn(success ? 1 : 0);
+        return result;
     }
 
     @Test

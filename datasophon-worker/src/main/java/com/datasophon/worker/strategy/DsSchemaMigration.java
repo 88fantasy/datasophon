@@ -53,6 +53,8 @@ import java.util.function.BooleanSupplier;
 
 import org.slf4j.Logger;
 
+import io.grpc.Context;
+
 /** Orchestrates DolphinScheduler schema inspection, initialization, migration, and quiescence checks. */
 public final class DsSchemaMigration {
 
@@ -221,9 +223,12 @@ public final class DsSchemaMigration {
             String installedVersion = readInstalledVersion(path);
             Version expectedVersion = Version.parse(installedVersion);
             DataSourceSettings settings = environmentResolver.resolve(path);
-            ServiceUpgradeReply result = withReadySchema(settings, null, "", "",
+            ServiceUpgradeReply result = databaseAccess.withStartupLock(settings, requireReadySchema("", "",
                     (connection, fingerprint) -> verifyDatabaseVersion(connection, fingerprint, "",
-                            expectedVersion, "", ServiceUpgradeResult.SCHEMA_VERIFIED));
+                            expectedVersion, "", ServiceUpgradeResult.SCHEMA_VERIFIED)));
+            if (Context.current().isCancelled() || Thread.currentThread().isInterrupted()) {
+                return ExecResult.error("DolphinScheduler 角色启动已取消");
+            }
             if (result.getResult() == ServiceUpgradeResult.SCHEMA_VERIFIED) {
                 return ExecResult.success("DolphinScheduler schema verified at installed version " + installedVersion);
             }
@@ -728,12 +733,16 @@ public final class DsSchemaMigration {
 
     private ServiceUpgradeReply withReadySchema(DataSourceSettings settings, String expectedFingerprint, String upgradeId,
             String packageSha256, DatabaseOperation operation) throws Exception {
-        return databaseAccess.withLock(settings, expectedFingerprint, (connection, fingerprint) -> {
+        return databaseAccess.withLock(settings, expectedFingerprint, requireReadySchema(upgradeId, packageSha256, operation));
+    }
+
+    private DatabaseOperation requireReadySchema(String upgradeId, String packageSha256, DatabaseOperation operation) {
+        return (connection, fingerprint) -> {
             if (receiptStore.pendingMigration(fingerprint) != null) {
                 return migrationPending(upgradeId, fingerprint, packageSha256);
             }
             return operation.execute(connection, fingerprint);
-        });
+        };
     }
 
     private static ServiceUpgradeReply migrationPending(String upgradeId, String fingerprint, String packageSha256) {
@@ -998,6 +1007,10 @@ public final class DsSchemaMigration {
     interface DatabaseAccess {
         ServiceUpgradeReply withLock(DataSourceSettings settings, String expectedFingerprint, DatabaseOperation operation)
                 throws Exception;
+
+        default ServiceUpgradeReply withStartupLock(DataSourceSettings settings, DatabaseOperation operation) throws Exception {
+            return withLock(settings, null, operation);
+        }
     }
 
     @FunctionalInterface

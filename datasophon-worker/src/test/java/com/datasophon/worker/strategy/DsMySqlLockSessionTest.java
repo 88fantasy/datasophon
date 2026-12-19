@@ -60,7 +60,7 @@ class DsMySqlLockSessionTest {
         when(identityQuery.executeQuery(anyString())).thenReturn(identity);
 
         PreparedStatement acquire = mock(PreparedStatement.class);
-        when(connection.prepareStatement("SELECT GET_LOCK(?, 0)")).thenReturn(acquire);
+        when(connection.prepareStatement("SELECT GET_LOCK(?, ?)")).thenReturn(acquire);
         ResultSet acquired = integerRow(1);
         when(acquire.executeQuery()).thenReturn(acquired);
         SQLException releaseError = new SQLException("release failed");
@@ -75,6 +75,7 @@ class DsMySqlLockSessionTest {
             })).isInstanceOf(DsMySqlLockSession.LockReleaseException.class)
                     .hasCause(releaseError)
                     .satisfies(error -> assertThat(error.getSuppressed()).containsExactly(operationError));
+            verify(acquire).setInt(2, 0);
         }
     }
 

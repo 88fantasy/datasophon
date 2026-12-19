@@ -46,6 +46,8 @@ import java.util.concurrent.atomic.AtomicLong;
 /** Manages MySQL session advisory locks, database fingerprinting, and schema inspection. */
 final class DsMySqlLockSession implements DsSchemaMigration.DatabaseAccess {
 
+    // Only overlapping role startup checks may wait. Schema mutations must still fail fast.
+    private static final int STARTUP_LOCK_WAIT_SECONDS = 3;
     private static final String LOCK_NAME_PREFIX = "ds-schema:";
 
     static final long KEEPALIVE_INTERVAL_NANOS = TimeUnit.SECONDS.toNanos(15);
@@ -55,6 +57,17 @@ final class DsMySqlLockSession implements DsSchemaMigration.DatabaseAccess {
     @Override
     public ServiceUpgradeReply withLock(DsSchemaMigration.DataSourceSettings settings, String expectedFingerprint,
                                         DsSchemaMigration.DatabaseOperation operation) throws Exception {
+        return withLock(settings, expectedFingerprint, 0, operation);
+    }
+
+    @Override
+    public ServiceUpgradeReply withStartupLock(DsSchemaMigration.DataSourceSettings settings,
+                                               DsSchemaMigration.DatabaseOperation operation) throws Exception {
+        return withLock(settings, null, STARTUP_LOCK_WAIT_SECONDS, operation);
+    }
+
+    private ServiceUpgradeReply withLock(DsSchemaMigration.DataSourceSettings settings, String expectedFingerprint,
+                                         int waitSeconds, DsSchemaMigration.DatabaseOperation operation) throws Exception {
         try (Connection connection = openConnection(settings)) {
             String fingerprint = readFingerprint(connection);
             if (expectedFingerprint != null && !expectedFingerprint.isBlank()
@@ -62,7 +75,7 @@ final class DsMySqlLockSession implements DsSchemaMigration.DatabaseAccess {
                 throw new FingerprintMismatchException(fingerprint);
             }
             String lockName = lockName(fingerprint);
-            if (!acquireLock(connection, lockName)) {
+            if (!acquireLock(connection, lockName, waitSeconds)) {
                 throw new LockUnavailableException(fingerprint);
             }
             Keepalive keepalive = new Keepalive(connection, lockName);
@@ -345,9 +358,10 @@ final class DsMySqlLockSession implements DsSchemaMigration.DatabaseAccess {
         }
     }
 
-    private static boolean acquireLock(Connection connection, String lockName) throws SQLException {
-        try (PreparedStatement statement = connection.prepareStatement("SELECT GET_LOCK(?, 0)")) {
+    private static boolean acquireLock(Connection connection, String lockName, int waitSeconds) throws SQLException {
+        try (PreparedStatement statement = connection.prepareStatement("SELECT GET_LOCK(?, ?)")) {
             statement.setString(1, lockName);
+            statement.setInt(2, waitSeconds);
             try (ResultSet resultSet = statement.executeQuery()) {
                 return resultSet.next() && resultSet.getInt(1) == 1;
             }
