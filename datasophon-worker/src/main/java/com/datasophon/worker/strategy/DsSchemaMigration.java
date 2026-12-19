@@ -1034,6 +1034,11 @@ public final class DsSchemaMigration {
         DataSourceSettings {
             url = DsMySqlLockSession.lockSafeJdbcUrl(url);
         }
+
+        @Override
+        public String toString() {
+            return "DataSourceSettings[<redacted>]";
+        }
     }
 
     static final class ReceiptStore extends DsSchemaReceiptStore {

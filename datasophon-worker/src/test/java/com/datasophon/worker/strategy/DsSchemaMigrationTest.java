@@ -1306,6 +1306,14 @@ class DsSchemaMigrationTest {
     }
 
     @Test
+    void dataSourceDescriptionDoesNotExposeConnectionDetails() {
+        var settings = new DsSchemaMigration.DataSourceSettings("jdbc:mysql://private-db:3306/ds", "db-user", "test-secret", "/opt/jdk");
+        assertThat(settings.toString()).contains("DataSourceSettings", "<redacted>")
+                .doesNotContain("private-db", "db-user", "test-secret");
+        assertThat(settings.password()).isEqualTo("test-secret");
+    }
+
+    @Test
     void jdbcUrlForcesReconnectOffAndRejectsMultiHostEndpoints() {
         DsSchemaMigration.DataSourceSettings safe = new DsSchemaMigration.DataSourceSettings(
                 "jdbc:mysql://db01:3306/ds?autoReconnect=true&autoReconnectForPools=true&useUnicode=true",

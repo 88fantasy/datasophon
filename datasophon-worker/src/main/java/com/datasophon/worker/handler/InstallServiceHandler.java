@@ -138,7 +138,12 @@ public class InstallServiceHandler {
             if (unpackPkg) {
                 logger.info("开始解压安装包{}->{}", command.getPackageName(), command.getNormalPkgDir());
                 exitConfirmed = "zip".equals(FileUtil.getSuffix(command.getPackageName()));
-                goon = decompressPkg(command, downloadResult);
+                try {
+                    goon = decompressPkg(command, downloadResult);
+                } catch (ReservedMarkerException e) {
+                    // 解压已结束，包内容校验失败，未向安装目录写入任何文件。
+                    return ActionOutcome.confirmedExit(ExecResult.error(e.getMessage()));
+                }
                 if (goon) {
                     exitConfirmed = true;
                 }
@@ -384,6 +389,12 @@ public class InstallServiceHandler {
         return MD5.create().digestHex(JSONObject.toJSONString(meta), StandardCharsets.UTF_8);
     }
 
+    private static final class ReservedMarkerException extends IllegalArgumentException {
+        ReservedMarkerException() {
+            super("安装包解压根目录禁止包含保留标记 " + ServiceNodeDeployment.OWNER_MARKER);
+        }
+    }
+
     protected boolean decompressPkg(InstallServiceRoleCommand instCmd, DownloadResult downloadResult) {
         String packageName = instCmd.getPackageName();
         String decompressPackageName = instCmd.getDecompressPackageName();
@@ -432,6 +443,10 @@ public class InstallServiceHandler {
 
             success = execResult.getExecResult();
             if (success) {
+                Path marker = Path.of(serviceDecompressDir, ServiceNodeDeployment.OWNER_MARKER);
+                if (!Files.notExists(marker, LinkOption.NOFOLLOW_LINKS)) {
+                    throw new ReservedMarkerException();
+                }
                 String targetDir = Constants.INSTALL_PATH + Constants.SLASH + instCmd.getNormalPkgDir();
                 checkIfPathOutOfBox(Constants.INSTALL_PATH, targetDir);
                 FileUtil.mkdir(targetDir);

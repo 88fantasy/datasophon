@@ -44,9 +44,13 @@ import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.util.HexFormat;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.MockedStatic;
 
 class InstallServiceHandlerSha256Test {
@@ -142,6 +146,62 @@ class InstallServiceHandlerSha256Test {
         }
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"zip", "tar.gz", "tgz"})
+    void refusesArchiveOwnerMarkerBeforeMergingAnyFiles(String suffix) throws Exception {
+        Path archive = tempDir.resolve("service." + suffix);
+        String reserved = ServiceNodeDeployment.OWNER_MARKER;
+        if ("zip".equals(suffix)) {
+            try (var zip = new ZipOutputStream(Files.newOutputStream(archive))) {
+                for (String name : new String[]{"payload", reserved}) {
+                    zip.putNextEntry(new ZipEntry(name));
+                    zip.write(PACKAGE_BYTES);
+                    zip.closeEntry();
+                }
+            }
+        } else {
+            Path root = Files.createDirectory(tempDir.resolve("service"));
+            Files.write(root.resolve("payload"), PACKAGE_BYTES);
+            if ("tgz".equals(suffix)) {
+                Files.createSymbolicLink(root.resolve(reserved), Path.of("missing"));
+            } else {
+                Files.write(root.resolve(reserved), PACKAGE_BYTES);
+            }
+            assertThat(new ProcessBuilder("tar", "-czf", archive.toString(), "-C", tempDir.toString(), "service").start().waitFor()).isZero();
+        }
+
+        Path target = Files.createTempDirectory(Files.createDirectories(Path.of(Constants.INSTALL_PATH)), "reserved-archive-");
+        Path marker = target.resolve(reserved);
+        String digest = sha256(Files.readAllBytes(archive));
+        String id = target.getFileName().toString();
+        String original = "upgradeId=" + id + "\ntargetPackageSha256=" + digest + "\nstate=RESERVED\n";
+        var cmd = command(digest);
+        cmd.setPackageName(archive.getFileName().toString());
+        cmd.setCreateDecompressDir("zip".equals(suffix));
+        cmd.setNormalPkgDir(id);
+        cmd.setDecompressPackageName(id);
+        cmd.setUpgradeId(id);
+        var handler = new InstallServiceHandler();
+        handler.init(cmd);
+        try (var storages = mockStatic(StorageUtils.class)) {
+            Files.writeString(marker, original);
+            var storage = storageReturning(archive);
+            storages.when(StorageUtils::getPackageStorage).thenReturn(storage);
+            var outcome = handler.installWithOutcome(cmd);
+            assertThat(outcome.result().isSuccess()).isFalse();
+            assertThat(outcome.result().getExecOut()).contains(reserved);
+            assertThat(outcome.exitConfirmed()).isTrue();
+            assertThat(Files.readString(marker)).isEqualTo(original);
+            assertThat(target.resolve("payload")).doesNotExist();
+            assertThat(handler.getMetaFile(cmd)).doesNotExist();
+        } finally {
+            Files.deleteIfExists(handler.getMetaFile(cmd).toPath());
+            Files.deleteIfExists(target.resolve("payload"));
+            Files.deleteIfExists(marker);
+            Files.deleteIfExists(target);
+        }
+    }
+
     @Test
     void rejectsNonDsOrdinaryInstallIntoReservedDirectoryBeforeDownload() throws Exception {
         Path installRoot = Files.createDirectories(Path.of(Constants.INSTALL_PATH));
@@ -185,7 +245,7 @@ class InstallServiceHandlerSha256Test {
         download.setChange(true);
         download.setMd5("ignored-by-sha-test");
         PackageStorage storage = mock(PackageStorage.class);
-        when(storage.downloadPackageToLocal("dolphinscheduler-3.4.3.tar.gz")).thenReturn(download);
+        when(storage.downloadPackageToLocal(packageFile.getFileName().toString())).thenReturn(download);
         return storage;
     }
 
