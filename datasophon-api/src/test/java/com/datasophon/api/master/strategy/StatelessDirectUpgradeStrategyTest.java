@@ -47,6 +47,7 @@ import com.datasophon.api.master.transport.WorkerCallAdapter;
 import com.datasophon.api.service.ClusterServiceRoleGroupConfigService;
 import com.datasophon.api.service.ClusterServiceRoleInstanceService;
 import com.datasophon.api.service.ClusterServiceRoleInstanceWebuisService;
+import com.datasophon.api.service.upgrade.ServiceRoleStopHelper;
 import com.datasophon.api.service.upgrade.ServiceUpgradeAdmissionService;
 import com.datasophon.api.service.upgrade.ServiceUpgradeAttemptStore;
 import com.datasophon.api.service.upgrade.ServiceUpgradePhase;
@@ -195,7 +196,7 @@ class StatelessDirectUpgradeStrategyTest {
                         ServiceStartHandler.class, (h, c) -> when(h.handlerRequest(any())).thenReturn(ExecResult.success("ok")));
                 MockedConstruction<ServiceStatusHandler> statuses = mockConstruction(
                         ServiceStatusHandler.class, (h, c) -> when(h.handlerRequest(any())).thenReturn(ExecResult.success("ok")))) {
-            lifecycle.when(() -> ServiceLifecycleUtils.stopService(oldRole)).thenReturn(ExecResult.success("stopped"));
+            lifecycle.when(() -> ServiceLifecycleUtils.stopService(oldRole)).thenReturn(ExecResult.success(ServiceRoleStopHelper.STOP_VERIFIED));
             commandUtils.when(() -> ServiceCommandUtils.handleCommandResult(targetRole.getHostCommandId(), true, "success"))
                     .thenAnswer(inv -> {
                         assertThat(accepted).as("台账自动验收必须先于主机命令完成").isTrue();
@@ -299,12 +300,12 @@ class StatelessDirectUpgradeStrategyTest {
                 MockedConstruction<ServiceStatusHandler> statuses = mockConstruction(
                         ServiceStatusHandler.class, (h, c) -> {
                             when(h.handlerRequest(any(), any(com.datasophon.common.model.DsCommandIdentity.class)))
-                                    .thenReturn(ExecResult.error("stopped"));
+                                    .thenReturn(ExecResult.error(ServiceRoleStopHelper.STOP_VERIFIED));
                             when(h.handlerRequest(any())).thenAnswer(inv -> statusCalls.incrementAndGet() % 2 == 1
-                                    ? ExecResult.error("stopped")
+                                    ? ExecResult.error(ServiceRoleStopHelper.STOP_VERIFIED)
                                     : ExecResult.success("ok"));
                         })) {
-            lifecycle.when(() -> ServiceLifecycleUtils.stopService(any())).thenReturn(ExecResult.success("stopped"));
+            lifecycle.when(() -> ServiceLifecycleUtils.stopService(any())).thenReturn(ExecResult.success(ServiceRoleStopHelper.STOP_VERIFIED));
 
             recovery.rollbackStateless(1, UPGRADE_ID, true, "admin");
         }
@@ -391,7 +392,7 @@ class StatelessDirectUpgradeStrategyTest {
             try (
                     var lifecycle = mockStatic(ServiceLifecycleUtils.class);
                     var commands = mockStatic(ServiceCommandUtils.class)) {
-                lifecycle.when(() -> ServiceLifecycleUtils.stopService(oldRole)).thenReturn(ExecResult.success("stopped"));
+                lifecycle.when(() -> ServiceLifecycleUtils.stopService(oldRole)).thenReturn(ExecResult.success(ServiceRoleStopHelper.STOP_VERIFIED));
                 assertThatThrownBy(() -> strategy.execute(node)).hasMessageContaining(unsupported ? "请先升级 Worker" : "transition write failed");
                 commands.verify(() -> ServiceCommandUtils.handleCommandResult(any(), eq(true), anyString()), never());
             }
@@ -435,7 +436,7 @@ class StatelessDirectUpgradeStrategyTest {
         try (
                 var lifecycle = mockStatic(ServiceLifecycleUtils.class);
                 var commands = mockStatic(ServiceCommandUtils.class)) {
-            lifecycle.when(() -> ServiceLifecycleUtils.stopService(oldRole)).thenReturn(ExecResult.success("stopped"));
+            lifecycle.when(() -> ServiceLifecycleUtils.stopService(oldRole)).thenReturn(ExecResult.success(ServiceRoleStopHelper.STOP_VERIFIED));
             assertThatThrownBy(() -> strategy.execute(node)).hasMessageContaining("目标角色配置准备失败");
             lifecycle.verify(() -> ServiceLifecycleUtils.stopService(oldRole));
             commands.verify(() -> ServiceCommandUtils.handleCommandResult(any(), eq(true), anyString()), never());

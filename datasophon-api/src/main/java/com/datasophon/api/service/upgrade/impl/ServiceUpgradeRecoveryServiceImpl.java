@@ -868,8 +868,7 @@ public class ServiceUpgradeRecoveryServiceImpl implements ServiceUpgradeRecovery
         boolean strictDs = "DS".equalsIgnoreCase(attempt.getServiceName());
         boolean absentStopped = allowAbsentDsStop && strictDs && status != null && !status.isSuccess()
                 && ServiceRoleStopHelper.DS_ABSENT_STOP_VERIFIED.equals(status.getExecOut());
-        boolean stopped = absentStopped || (status != null && !status.isSuccess()
-                && (!strictDs || ServiceRoleStopHelper.DS_STOP_VERIFIED.equals(status.getExecOut())));
+        boolean stopped = absentStopped || ServiceRoleStopHelper.isStoppedStatus(status, strictDs);
         boolean running = status != null && status.isSuccess();
         boolean known = stopped || (running && !stoppedRequired);
         if (!source && ServiceUpgradePhase.AWAITING_ACCEPTANCE.name().equals(attempt.getPhase())) {
@@ -899,8 +898,7 @@ public class ServiceUpgradeRecoveryServiceImpl implements ServiceUpgradeRecovery
                         ? health.handlerRequest(role, identity)
                         : health.handlerRequest(role);
                 if (expectStopped) {
-                    boolean stopped = status != null && !status.isSuccess()
-                            && (!strictDs || ServiceRoleStopHelper.DS_STOP_VERIFIED.equals(status.getExecOut()));
+                    boolean stopped = ServiceRoleStopHelper.isStoppedStatus(status, strictDs);
                     if (!stopped) {
                         throw new BusinessException("旧版本角色仍在运行或状态不明确：" + role.getName() + " @ " + role.getHostname());
                     }
@@ -985,8 +983,7 @@ public class ServiceUpgradeRecoveryServiceImpl implements ServiceUpgradeRecovery
                     role.getHostname(), role.getName(), "IN_PROGRESS", null);
             try {
                 ExecResult status = new ServiceStatusHandler().handlerRequest(role, identity);
-                boolean stopped = status != null && !status.isSuccess()
-                        && (!strictDs || ServiceRoleStopHelper.DS_STOP_VERIFIED.equals(status.getExecOut()));
+                boolean stopped = ServiceRoleStopHelper.isStoppedStatus(status, strictDs);
                 attempts.recordOperation(attempt.getUpgradeId(), "ROLLBACK_ENSURE_SOURCE_STOPPED",
                         role.getHostname(), role.getName(), stopped ? verifiedState : "INDETERMINATE", null);
                 if (!stopped) {

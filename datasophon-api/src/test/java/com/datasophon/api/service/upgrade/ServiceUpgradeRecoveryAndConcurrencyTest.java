@@ -341,8 +341,9 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
         }
     }
 
-    @Test
-    void preparedSourceStopInspectionDoesNotTurnAnUnstableRunningRoleIntoStopped() throws Exception {
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void preparedSourceStopRejectsRunningOrUnreachableWorker(boolean unavailable) throws Exception {
         try (Fixture f = new Fixture(); var application = mockStatic(com.datasophon.api.load.Application.class)) {
             String id = "prepared-stop-single-status";
             var attempt = recoveryAttempt(f, id, ServiceUpgradePhase.FAILED, "node-a");
@@ -372,7 +373,7 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
             when(f.workers.serviceRoleStatus(any(), any())).thenAnswer(call -> {
                 com.datasophon.common.command.ServiceRoleOperateCommand command = call.getArgument(1);
                 flags.add(command.isVerifyStableHealth());
-                return command.isVerifyStableHealth() ? ExecResult.error("not stable") : ExecResult.success("still running");
+                return unavailable || command.isVerifyStableHealth() ? ExecResult.error("worker unavailable") : ExecResult.success("still running");
             });
             assertThatThrownBy(() -> f.recovery.confirmRollbackStop(CLUSTER_ID, id, true, "admin"))
                     .isInstanceOf(BusinessException.class).hasMessageContaining("旧版本角色仍在运行");
@@ -1981,6 +1982,43 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
                 assertThat(f.store.findActive(INSTANCE_ID)).isNotNull();
             }
         }
+    }
+
+    @Test
+    void unmarkedWorkerFailureBlocksAcceptance() throws Exception {
+        try (Fixture f = new Fixture(true); var statuses = statusResult(ExecResult.error("worker unavailable"))) {
+            String id = "accept-offline";
+            f.mapper.insert(f.attempt(id, "UPGRADE", ServiceUpgradePhase.AWAITING_ACCEPTANCE, "cmd-accept", nodePlan("fixture-node")));
+            when(f.admission.sourceRoles(any())).thenReturn(List.of(healthRole("fixture-node")));
+            when(f.admission.targetRoles(any())).thenReturn(List.of());
+            assertThatThrownBy(() -> f.recovery.accept(CLUSTER_ID, id, true, "admin"))
+                    .isInstanceOf(BusinessException.class).hasMessageContaining("仍在运行或状态不明确");
+            assertThat(f.store.findActive(INSTANCE_ID).getPhase()).isEqualTo("AWAITING_ACCEPTANCE");
+        }
+    }
+
+    @Test
+    void unmarkedWorkerFailureBlocksInstallCleanup() throws Exception {
+        try (Fixture f = new Fixture(true); var statuses = statusResult(ExecResult.error("worker unavailable"))) {
+            String id = "install-offline";
+            String cmd = "cmd-offline";
+            pinRunningInstall(f, id, cmd, ServiceUpgradePhase.CONFIGURING_TARGET);
+            when(f.admission.targetRoles(any())).thenReturn(List.of(healthRole("fixture-node")));
+            when(f.workers.executeServiceUpgrade(eq("fixture-node"), any(), eq(30L))).thenReturn(revoked(id, cmd));
+            assertThatThrownBy(() -> f.recovery.closeFailedInstall(CLUSTER_ID, id, true, true, "cleaned", "admin"))
+                    .isInstanceOf(BusinessException.class).hasMessageContaining("角色仍在运行");
+            assertThat(f.store.findActive(INSTANCE_ID)).isNotNull();
+        }
+    }
+
+    @Test
+    void stopReceiptMustBeSuccessfulAndRoleSpecific() {
+        for (String marker : List.of("stopped", "DS_STOP_VERIFIED", "DS_ABSENT_STOP_VERIFIED", "CLIENT_NO_PROCESS", "OTEL_RESERVED_STOP_VERIFIED")) {
+            assertThat(ServiceRoleStopHelper.isStopVerified(ExecResult.success(marker), false)).isFalse();
+        }
+        assertThat(ServiceRoleStopHelper.isStopVerified(ExecResult.error("STOP_VERIFIED"), false)).isFalse();
+        assertThat(ServiceRoleStopHelper.isStopVerified(ExecResult.success("STOP_VERIFIED"), true)).isFalse();
+        assertThat(ServiceRoleStopHelper.isStopVerified(ExecResult.success("STOP_VERIFIED"), false)).isTrue();
     }
 
     @Test

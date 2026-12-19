@@ -43,6 +43,7 @@ public final class ServiceRoleStopHelper {
     public static final String DS_STOP_VERIFIED = "DS_STOP_VERIFIED";
     public static final String DS_ABSENT_STOP_VERIFIED = "DS_ABSENT_STOP_VERIFIED";
     public static final String STOP_VERIFIED = "STOP_VERIFIED";
+    private static final String OTEL_RESERVED_STOP_VERIFIED = "OTEL_RESERVED_STOP_VERIFIED";
     public static final String CLIENT_NO_PROCESS = "CLIENT_NO_PROCESS";
 
     private ServiceRoleStopHelper() {
@@ -84,10 +85,14 @@ public final class ServiceRoleStopHelper {
             recorder.record(operation, role.getHostname(), role.getName(), "IN_PROGRESS");
             try {
                 ExecResult result = ServiceLifecycleUtils.stopService(role);
-                boolean verified = isStopVerified(result, requiresStrictDsStop);
-                String verifiedState = requiresStrictDsStop ? DS_STOP_VERIFIED : STOP_VERIFIED;
+                // Only recovery of an owned target can receive this grant-scoped Worker proof.
+                boolean reserved = "OTELCOLLECTOR".equalsIgnoreCase(serviceName) && "OtelCollector".equals(role.getName())
+                        && upgradeId != null && !upgradeId.isBlank() && targetSha256 != null && !targetSha256.isBlank()
+                        && ("STATELESS_ROLLBACK_STOP".equals(operation) || "ROLLBACK_STOP_TARGET".equals(operation))
+                        && result != null && result.isSuccess() && OTEL_RESERVED_STOP_VERIFIED.equals(result.getExecOut());
+                boolean verified = reserved || isStopVerified(result, requiresStrictDsStop);
                 recorder.record(operation, role.getHostname(), role.getName(),
-                        verified ? verifiedState : "INDETERMINATE");
+                        verified ? result.getExecOut() : "INDETERMINATE");
                 if (!verified) {
                     failureStopper.fail(operation, "INDETERMINATE");
                     throw new BusinessException("角色停止未获得明确退出回执：" + role.getName() + " @ " + role.getHostname());
@@ -107,6 +112,11 @@ public final class ServiceRoleStopHelper {
         if (result == null || !result.isSuccess()) {
             return false;
         }
-        return !requireDsMarker || DS_STOP_VERIFIED.equals(result.getExecOut());
+        return (requireDsMarker ? DS_STOP_VERIFIED : STOP_VERIFIED).equals(result.getExecOut());
+    }
+
+    public static boolean isStoppedStatus(ExecResult status, boolean requireDsMarker) {
+        return status != null && !status.isSuccess()
+                && (requireDsMarker ? DS_STOP_VERIFIED : STOP_VERIFIED).equals(status.getExecOut());
     }
 }
