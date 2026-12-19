@@ -26,6 +26,7 @@ import com.datasophon.common.Constants;
 import com.datasophon.common.command.ServiceRoleOperateCommand;
 import com.datasophon.common.utils.ExecResult;
 import com.datasophon.grpc.api.ServiceRecoveryStage;
+import com.datasophon.worker.handler.ServiceHandler;
 
 import java.io.IOException;
 import java.nio.file.AccessDeniedException;
@@ -43,7 +44,7 @@ import java.util.regex.Pattern;
 
 import org.slf4j.Logger;
 
-/** Physical stop proof restricted to an authorized reserved Collector recovery target. */
+/** Source inspection and grant-scoped reserved target verification use separate receipts. */
 public final class OtelCollectorRoleStopVerifier {
 
     public static final String VERIFIED_RESERVED_STOP = "OTEL_RESERVED_STOP_VERIFIED";
@@ -63,6 +64,95 @@ public final class OtelCollectorRoleStopVerifier {
     public static boolean supports(ServiceRoleOperateCommand command) {
         return command != null && "OTELCOLLECTOR".equalsIgnoreCase(command.getServiceName())
                 && "OtelCollector".equals(command.getServiceRoleName());
+    }
+
+    static boolean isSource(ServiceRoleOperateCommand command) {
+        return supports(command) && command.getDsCommandIdentity() != null && command.getUpgradeId() == null
+                && Objects.equals(command.getClusterId(), command.getDsCommandIdentity().clusterId());
+    }
+
+    // Invoked inside the node ownership lock. The retained source may no longer own the stable link.
+    ExecResult sourceStatus(ServiceRoleOperateCommand command) {
+        if (!isSource(command)) {
+            return ExecResult.error("Invalid Collector source identity");
+        }
+        try {
+            Path root = installRoot.toRealPath();
+            String name = command.getDecompressPackageName();
+            if (name == null || !name.matches("[A-Za-z0-9_][A-Za-z0-9_.-]*")) {
+                return ExecResult.error("Invalid Collector source directory");
+            }
+            Path source = root.resolve(name);
+            String key = sourceKey(source);
+            Path link = root.resolve("otelcollector");
+            Path alias = Files.isSymbolicLink(link) && link.toRealPath().equals(source) ? link : source;
+            Path pid = source.resolve("pid/otelcol.pid");
+            if (Files.isSymbolicLink(pid.getParent())) {
+                return ExecResult.error("Invalid Collector PID directory");
+            }
+            boolean missing = Files.notExists(pid, LinkOption.NOFOLLOW_LINKS);
+            String expected = null;
+            if (!missing) {
+                if (!Files.isRegularFile(pid, LinkOption.NOFOLLOW_LINKS) || Files.size(pid) > 32) {
+                    return ExecResult.error("Invalid Collector PID entry");
+                }
+                expected = Files.readString(pid).trim();
+                if (!LinuxProcUtils.PID.matcher(expected).matches() || Long.parseLong(expected) > Integer.MAX_VALUE) {
+                    return ExecResult.error("Invalid Collector PID");
+                }
+                Path process = procRoot.resolve(expected);
+                if (!Files.notExists(process, LinkOption.NOFOLLOW_LINKS)) {
+                    var exe = LinuxProcUtils.executable(process.resolve("exe"));
+                    Path binary = source.resolve("otelcol-contrib");
+                    if (exe.deleted() || !exe.path().equals(binary) || !Files.isRegularFile(binary, LinkOption.NOFOLLOW_LINKS)
+                            || !key.equals(sourceKey(source))) {
+                        return ExecResult.error("Collector PID does not identify the source executable");
+                    }
+                    return ExecResult.success("Collector running");
+                }
+                if (alive(Long.parseLong(expected))) {
+                    return ExecResult.error(UNAVAILABLE);
+                }
+            }
+            if (hasTargetProcess(command, root, source, alias, name, key) || !key.equals(sourceKey(source))
+                    || (missing ? !Files.notExists(pid, LinkOption.NOFOLLOW_LINKS)
+                            : !Files.isRegularFile(pid, LinkOption.NOFOLLOW_LINKS) || !expected.equals(Files.readString(pid).trim()))) {
+                return ExecResult.error("Collector source is not quiescent");
+            }
+            return ExecResult.error(ServiceHandler.STOP_VERIFIED);
+        } catch (IOException | SecurityException | IllegalArgumentException e) {
+            return ExecResult.error(UNAVAILABLE);
+        }
+    }
+
+    private static String sourceKey(Path source) throws IOException {
+        var attrs = Files.readAttributes(source, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+        if (!attrs.isDirectory() || attrs.fileKey() == null) {
+            throw new IOException("Invalid source directory");
+        }
+        return attrs.fileKey().toString();
+    }
+
+    ExecResult stopSource(ServiceRoleOperateCommand command, Callable<ExecResult> stop) {
+        ExecResult status = sourceStatus(command);
+        if (status.isSuccess()) {
+            try {
+                Path source = installRoot.toRealPath().resolve(command.getDecompressPackageName());
+                var runner = command.getStopRunner();
+                if (runner == null || !"control.sh".equals(runner.getProgram()) || !List.of("stop").equals(runner.getArgs())
+                        || !Files.isRegularFile(source.resolve("control.sh"), LinkOption.NOFOLLOW_LINKS)
+                        || !installRoot.resolve("otelcollector").toRealPath().equals(source)
+                        || !stop.call().isSuccess()) {
+                    return ExecResult.error("Collector source stop failed");
+                }
+                status = sourceStatus(command);
+            } catch (Exception e) {
+                return ExecResult.error("Collector source stop failed");
+            }
+        }
+        return !status.isSuccess() && ServiceHandler.STOP_VERIFIED.equals(status.getExecOut())
+                ? ExecResult.success(ServiceHandler.STOP_VERIFIED)
+                : ExecResult.error("Collector source stop unconfirmed");
     }
 
     public ExecResult verifyReservedStop(ServiceRoleOperateCommand command, DsCommandExecutionJournal.RecoveryGrant grant,

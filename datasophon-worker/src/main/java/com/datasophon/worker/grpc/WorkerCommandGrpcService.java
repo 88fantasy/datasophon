@@ -388,10 +388,9 @@ public class WorkerCommandGrpcService extends WorkerCommandServiceGrpc.WorkerCom
                                         return outcome;
                                     },
                                     () -> invokeHook(cmd.getHooks(), HookType.POST_STOP, cmd, stopHookVars))));
-            if (result.getExecResult() && stopOutcome[0] != null
-                    && (result.getExecOut() == null || result.getExecOut().isBlank())
-                    && stopOutcome[0].getExecOut() != null && !stopOutcome[0].getExecOut().isBlank()) {
-                result.setExecOut(stopOutcome[0].getExecOut());
+            // POST_STOP can veto the stop, but cannot supply or replace its proof.
+            if (result.isSuccess() && stopOutcome[0] != null) {
+                result = stopOutcome[0];
             }
             log.info("gRPC stopServiceRole {} {} {}", cmd.getServiceName(), cmd.getServiceRoleName(),
                     result.getExecResult() ? "success" : "failed");

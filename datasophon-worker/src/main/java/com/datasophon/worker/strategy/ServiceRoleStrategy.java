@@ -39,6 +39,10 @@ public interface ServiceRoleStrategy {
 
     default ExecResult stop(ServiceRoleOperateCommand command) {
         ServiceHandler serviceHandler = new ServiceHandler(command.getServiceName(), command.getServiceRoleName());
+        if (OtelCollectorRoleStopVerifier.isSource(command)) {
+            return new OtelCollectorRoleStopVerifier().stopSource(command,
+                    () -> serviceHandler.execRunner(command.getStopRunner(), command.getDecompressPackageName(), command.getRunAs()));
+        }
         return serviceHandler.stop(command.getStopRunner(), command.getStatusRunner(), command, command.getRunAs());
     }
 
@@ -48,7 +52,10 @@ public interface ServiceRoleStrategy {
     }
 
     default ExecResult status(ServiceRoleOperateCommand command) {
-        int times = command.getTimes() == null ? PropertyUtils.getInt("times") : Math.max(command.getTimes(), 1);
+        if (OtelCollectorRoleStopVerifier.isSource(command) && !command.isVerifyStableHealth()) {
+            return new OtelCollectorRoleStopVerifier().sourceStatus(command);
+        }
+        int times = Math.max(1, command.getTimes() == null ? PropertyUtils.getInt("times") : command.getTimes());
         ExecResult result = new ExecResult();
         int count = 0;
         while (count < times) {
@@ -62,11 +69,11 @@ public interface ServiceRoleStrategy {
                     Thread.sleep(5_000L);
                 } catch (InterruptedException ie) {
                     Thread.currentThread().interrupt();
-                    break;
+                    return ExecResult.error("Role status inspection interrupted");
                 }
             }
         }
-        if (count == times && !result.getExecResult()) {
+        if (count == times && !result.getExecResult() && !ServiceHandler.STOP_VERIFIED.equals(result.getExecOut())) {
             result.setExecResult(false);
             result.setExecOut(String.format("检查%s状态失败，已经达到重试次数%s",
                     command.getServiceRoleName(), times));

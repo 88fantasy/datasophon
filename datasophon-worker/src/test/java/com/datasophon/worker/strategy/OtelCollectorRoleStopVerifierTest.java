@@ -101,6 +101,41 @@ class OtelCollectorRoleStopVerifierTest {
         return command;
     }
 
+    @Test
+    void retainedSourceUsesPhysicalEvidenceAndNeverAReservedReceipt() throws Exception {
+        var cmd = command();
+        cmd.setUpgradeId(null);
+        cmd.setExpectedPackageSha256(null);
+        cmd.setDecompressPackageName("otel-0.156.0");
+        Path source = root.resolve(cmd.getDecompressPackageName());
+        Path binary = Files.writeString(source.resolve("otelcol-contrib"), "");
+        Files.writeString(source.resolve("control.sh"), "exit 1");
+        Path pid = Files.createDirectory(source.resolve("pid")).resolve("otelcol.pid");
+        var absent = verifier.sourceStatus(cmd);
+        assertThat(absent.isSuccess()).isFalse();
+        assertThat(absent.getExecOut()).isEqualTo("STOP_VERIFIED");
+        var stopped = verifier.stopSource(cmd, () -> {
+            throw new AssertionError("already stopped");
+        });
+        assertThat(stopped.isSuccess()).isTrue();
+        assertThat(stopped.getExecOut()).isEqualTo("STOP_VERIFIED");
+        Files.writeString(pid, "bad");
+        assertThat(verifier.sourceStatus(cmd).getExecOut()).isNotEqualTo("STOP_VERIFIED");
+        Files.delete(pid);
+        Path live = process(binary, source, binary + "\0");
+        assertThat(verifier.sourceStatus(cmd).getExecOut()).isNotEqualTo("STOP_VERIFIED");
+        Files.writeString(pid, live.getFileName().toString());
+        assertThat(verifier.sourceStatus(cmd).isSuccess()).isTrue();
+        Files.delete(live.resolve("exe"));
+        Files.createSymbolicLink(live.resolve("exe"), root.resolve("another-program"));
+        assertThat(verifier.stopSource(cmd, () -> {
+            throw new AssertionError("wrong PID");
+        }).isSuccess()).isFalse();
+        cmd.setDecompressPackageName("../other");
+        assertThat(verifier.sourceStatus(cmd).getExecOut()).isNotEqualTo("STOP_VERIFIED");
+        assertThat(verifier.sourceStatus(command()).getExecOut()).isNotEqualTo("STOP_VERIFIED");
+    }
+
     private ExecResult verify() {
         return verify(command());
     }

@@ -54,6 +54,7 @@ import com.datasophon.grpc.api.ServiceUpgradeRequest;
 import com.datasophon.grpc.api.ServiceUpgradeResult;
 import com.datasophon.grpc.api.WorkerCommandServiceGrpc;
 import com.datasophon.worker.handler.InstallServiceHandler;
+import com.datasophon.worker.hook.HookUtils;
 import com.datasophon.worker.strategy.AbstractDolphinSchedulerRoleStrategy;
 import com.datasophon.worker.strategy.DSAlertHandlerStrategy;
 import com.datasophon.worker.strategy.DSApiHandlerStrategy;
@@ -291,6 +292,35 @@ class WorkerCommandGrpcServiceTest {
     }
 
     @Test
+    void postStopCanVetoButCannotReplaceOrForgeStopEvidence() throws Exception {
+        var cmd = new ServiceRoleOperateCommand();
+        cmd.setServiceName("APISIX");
+        cmd.setServiceRoleName("Apisix");
+        cmd.setDecompressPackageName("apisix-test");
+        cmd.setCommandType(CommandType.STOP_SERVICE);
+        var hook = new com.datasophon.common.model.HookConfig();
+        hook.setType(com.datasophon.common.enums.HookType.POST_STOP);
+        hook.setAction("test");
+        cmd.setHooks(List.of(hook));
+        var request = roleRequest(cmd);
+        try (
+                var strategies = mockStatic(ServiceRoleStrategyContext.class);
+                var hooks = mockStatic(HookUtils.class)) {
+            var strategy = mock(ServiceRoleStrategy.class);
+            strategies.when(() -> ServiceRoleStrategyContext.getServiceRoleHandler("Apisix")).thenReturn(strategy);
+            when(strategy.stop(any())).thenReturn(ExecResult.success("STOP_VERIFIED"), ExecResult.success("legacy"), ExecResult.success("STOP_VERIFIED"));
+            hooks.when(() -> HookUtils.getMatchedHooks(any(), any())).thenCallRealMethod();
+            hooks.when(() -> HookUtils.createContext(any(), any(), any())).thenCallRealMethod();
+            hooks.when(() -> HookUtils.isHookEnable(any(), any())).thenReturn(true);
+            hooks.when(() -> HookUtils.invokeHook(any(), any())).thenReturn(ExecResult.success("hook output"),
+                    ExecResult.success("STOP_VERIFIED"), ExecResult.error("hook failed"));
+            assertThat(stub.stopServiceRole(request).getExecOut()).isEqualTo("STOP_VERIFIED");
+            assertThat(stub.stopServiceRole(request).getExecOut()).isEqualTo("legacy");
+            assertThat(stub.stopServiceRole(request).getExecResult()).isFalse();
+        }
+    }
+
+    @Test
     void dolphinSchedulerStrategyRetainsItsGenericFallbackWithoutRecursiveStatusCalls() {
         var command = new ServiceRoleOperateCommand();
         command.setServiceName("FIXTURE");
@@ -302,9 +332,10 @@ class WorkerCommandGrpcServiceTest {
         runner.setTimeout("3");
         command.setStatusRunner(runner);
         try (var shell = mockStatic(ShellUtils.class)) {
-            shell.when(() -> ShellUtils.execWithStatus(anyString(), any(), anyLong(), any())).thenReturn(ExecResult.error("stopped"));
+            shell.when(() -> ShellUtils.executeWithExitCode(anyString(), any(), anyLong(), any()))
+                    .thenReturn(new ShellUtils.Execution(ExecResult.error("stopped"), 1, false));
             assertThat(new DSAlertHandlerStrategy("DS", "AlertServer").status(command).isSuccess()).isFalse();
-            shell.verify(() -> ShellUtils.execWithStatus(anyString(), any(), anyLong(), any()), times(1));
+            shell.verify(() -> ShellUtils.executeWithExitCode(anyString(), any(), anyLong(), any()), times(1));
         }
     }
 
