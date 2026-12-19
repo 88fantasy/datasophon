@@ -31,6 +31,8 @@ import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
 
@@ -107,11 +109,35 @@ class DownloadStrategyTest {
     }
 
     @Test
-    void rejectsMismatchedMd5WithoutReplacingExistingTarget() throws Exception {
+    void rejectsVersionedDownloadWithoutMd5BeforeContactingStorage() throws Exception {
+        Path target = tempDir.resolve("control.sh");
+        Files.writeString(target, "old-content");
+        HookContext context = newContextWithoutMd5("control.sh");
+        context.setMetaPath("1.0");
+
+        try (
+                var installPath = mockStatic(PkgInstallPathUtils.class);
+                var storageUtils = mockStatic(StorageUtils.class)) {
+            installPath.when(() -> PkgInstallPathUtils.getInstallHome(context)).thenReturn(tempDir.toString());
+
+            ExecResult result = new DownloadStrategy().invoke(context);
+
+            assertThat(result.isSuccess()).isFalse();
+            assertThat(result.getExecOut()).contains("缺少 MD5");
+            assertThat(Files.readString(target)).isEqualTo("old-content");
+            assertNoTemporaryFiles();
+            storageUtils.verifyNoInteractions();
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "1.0"})
+    void rejectsMismatchedMd5WithoutReplacingExistingTarget(String metaPath) throws Exception {
         byte[] oldContent = "old-content".getBytes(StandardCharsets.UTF_8);
         Path target = tempDir.resolve("control.sh");
         Files.write(target, oldContent);
         HookContext context = newContext("control.sh", md5Of("expected-content".getBytes(StandardCharsets.UTF_8)));
+        context.setMetaPath(metaPath);
         MetaStorage metaStorage = mock(MetaStorage.class);
         doAnswer(invocation -> {
             MetaStorage.OutputStreamSupplier supplier = invocation.getArgument(2);
