@@ -1,5 +1,42 @@
 #!/bin/sh
 
+if [ "$1" = status ]; then
+  root=$(cd "$(dirname "$0")/.." && pwd) || exit 4
+  mounts=$(findmnt -rn -o TARGET,FSTYPE) || exit 4
+  mounted=0
+  absent=0
+  check_mount() {
+    case "$1" in
+      /*) ;;
+      *) exit 4 ;;
+    esac
+    [ -d "$1" ] && [ -x "$1" ] || exit 4
+    path=$(cd -P "$1" && pwd) || exit 4
+    case "$path" in *[!a-zA-Z0-9_./-]*) exit 4 ;; esac
+    type=$(printf '%s\n' "$mounts" | awk -v path="$path" '
+      $1 == "/" { root = 1 }
+      $1 == path { print $2 }
+      END { if (!root) exit 1 }
+    ') || exit 4
+    case "$type" in
+      fuse.juicefs)
+        "$root/juicefs" info "$path" >/dev/null 2>&1 || exit 4
+        mounted=1 ;;
+      '') absent=1 ;;
+      *) exit 4 ;;
+    esac
+  }
+<#list juicefsMounts as item>
+  check_mount '${item.path?replace("'", "'\\''")}'
+</#list>
+  case "$mounted$absent" in
+    10) exit 0 ;;
+    01) exit 3 ;;
+    *) exit 4 ;;
+  esac
+fi
+# DDH_STATUS_END
+
 usage="Usage: start.sh (start|stop|restart|status) "
 
 # if no args specified, show usage
@@ -25,7 +62,7 @@ if [ ! -d "$LOG_DIR" ]; then
 fi
 
 
-function start() {
+start() {
 
   echo "start juicefs"
 
@@ -35,23 +72,12 @@ function start() {
 
 }
 
-function stop() {
+stop() {
   echo "stop juicefs"
 <#list juicefsMounts as item>
   $current_path/juicefs umount ${item.path} -f
 </#list>
 
-}
-
-function status() {
-<#list juicefsMounts as item>
-  if $current_path/juicefs info ${item.path} 2>&1 | grep -q "ERROR"; then
-</#list>
-      echo "juicefs  is not ready"
-      exit 1
-  else
-      echo "juicefs is OK"
-  fi
 }
 
 case $startStop in
@@ -66,9 +92,6 @@ case $startStop in
     stop
     sleep 2s
     start
-    ;;
-  (status)
-    status
     ;;
   (*)
     echo $usage
