@@ -21,50 +21,57 @@ usage="Usage: start.sh (start|stop|restart) <command> "
 # if no args specified, show usage
 if [ $# -le 1 ]; then
   echo $usage
+  [ "$1" != status ] || exit 4
   exit 1
 fi
 startStop=$1
 shift
 command=$1
-SH_DIR=`dirname $0`
+curdir=$(cd "$(dirname "$0")" && pwd -P) || exit 4
+pid=$curdir/fe.pid
 
-curdir=`dirname "$0"`
-curdir=`cd "$curdir"; pwd`
-PID_DIR=`cd "$curdir"; pwd`
-pid=$PID_DIR/fe.pid
-
-function get_json(){
-  echo "${1//\"/}" | sed "s/.*$2:\([^,}]*\).*/\1/"
-}
-status(){
-  if [ -f $pid ]; then
-    ARGET_PID=`cat $pid`
-    echo "pid is $ARGET_PID"
-    kill -0 $ARGET_PID
-    if [ $? -eq 0 ]
-    then
-      # 发送GET请求到指定的URL
-      port=$(awk -F " " '/^http_port/ {print $3}' $curdir/../conf/fe.conf)
-      response=$(curl -s  http://127.0.0.1:$port/api/bootstrap)
-      # 检查返回值是否为200
-      code=$(get_json "${response}" "code")
-      if [ $code -eq 0 ]; then
-          echo "http request success, return value is：$response"
-          echo "FE is OK"
-      else
-          echo "http request failed, return value is：$response"
-          echo "$command  is not ready"
-          exit 1
-      fi
-      echo "$command is  running "
-    else
-      echo "$command  is not running"
-      exit 1
-    fi
-  else
-    echo "$command  pid file is not exists"
-    exit 1
-	fi
+status() {
+  [ "$command" = fe ] || exit 4
+  main=org.apache.doris.DorisFE
+  # Missing PID alone is inconclusive. Only a successful, independent process scan can prove absence.
+  home=$(cd "$curdir/.." && pwd -P) || exit 4
+  pid_dir=${pid%/*}
+  if [ -e "$pid_dir" ] || [ -L "$pid_dir" ]; then
+    [ -d "$pid_dir" ] && [ -x "$pid_dir" ] || exit 4
+  fi
+  target=
+  [ ! -L "$pid" ] || exit 4
+  if [ -e "$pid" ]; then
+    [ -f "$pid" ] || exit 4
+    target=$(cat "$pid") || exit 4
+    case "$target" in ''|0*|*[!0-9]*) exit 4 ;; esac
+    [ "$target" -le 2147483647 ] 2>/dev/null || exit 4
+  fi
+  processes=$(ps -ww -axo pid=,command=) || exit 4
+  state=$(printf '%s\n' "$processes" | awk -v target="$target" -v home="$home" -v main="$main" '
+    $1 !~ /^[0-9]+$/ || NF < 2 { invalid = 1 }
+    $1 == 1 { init = 1 }
+    $1 == target { occupied = 1 }
+    index($0, main) {
+      found = 1
+      if ($1 == target && $2 ~ /(^|\/)java$/ && index($0, home "/")) running = 1
+    }
+    END {
+      if (!invalid && init && running) print "running"
+      if (!invalid && init && !found && !occupied) print "absent"
+    }') || exit 4
+  case "$state" in
+    absent)
+      if [ -n "$target" ] && kill -0 "$target" 2>/dev/null; then exit 4; fi
+      exit 3 ;;
+    running) kill -0 "$target" 2>/dev/null || exit 4 ;;
+    *) exit 4 ;;
+  esac
+  port=$(awk -F= '/^[[:space:]]*http_port[[:space:]]*=/ {gsub(/[[:space:]]/, "", $2); print $2}' "$curdir/../conf/fe.conf") || exit 4
+  [[ "$port" =~ ^[0-9]+$ ]] || exit 4
+  response=$(curl -fsS --max-time 10 "http://127.0.0.1:$port/api/bootstrap") || exit 4
+  [[ "$response" =~ \"code\"[[:space:]]*:[[:space:]]*0[[:space:]]*[,\}] ]] || exit 4
+  echo "$command is OK"
 }
 case $startStop in
   (status)

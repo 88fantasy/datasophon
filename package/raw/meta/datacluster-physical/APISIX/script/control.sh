@@ -38,7 +38,21 @@ case "$1" in
     systemctl restart apisix
     ;;
   (status)
-    systemctl is-active --quiet apisix
+    # is-active also returns 3 for failed or unknown units.
+    properties=$(systemctl show apisix -p LoadState -p ActiveState -p MainPID -p ControlPID) || exit 4
+    loaded= state= main= control=
+    while IFS='=' read -r key value; do
+      case "$key" in
+        LoadState) loaded=$value ;;
+        ActiveState) state=$value ;;
+        MainPID) main=$value ;;
+        ControlPID) control=$value ;;
+      esac
+    done <<< "$properties"
+    [[ "$loaded" == loaded && "$control" == 0 ]] || exit 4
+    if [[ "$state" == active && "$main" =~ ^[1-9][0-9]*$ ]]; then exit 0; fi
+    if [[ "$state" == inactive && "$main" == 0 ]]; then exit 3; fi
+    exit 4
     ;;
   (*)
     echo "$usage"

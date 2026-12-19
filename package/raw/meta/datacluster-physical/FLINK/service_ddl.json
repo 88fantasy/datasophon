@@ -121,7 +121,7 @@
           "action": "download",
           "params": {
             "to": "control_history.sh",
-            "md5": "172259bf4c1fddf6a69135d799edb77f",
+            "md5": "856c482b8f9c8dbd0381d491209dfbe5",
             "from": "script/control_history.sh",
             "templateId": "2026858332670971906"
           }
