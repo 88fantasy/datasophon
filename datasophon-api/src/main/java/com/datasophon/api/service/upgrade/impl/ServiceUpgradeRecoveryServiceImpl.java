@@ -282,6 +282,8 @@ public class ServiceUpgradeRecoveryServiceImpl implements ServiceUpgradeRecovery
         return attempts.withExecutionLock(initial.getServiceInstanceId(), () -> {
             ServiceUpgradeAttemptEntity current = admission.requireAttempt(upgradeId);
             assertRollbackScopeInitialized(current);
+            ServiceUpgradePolicy policy = admission.resolveTargetPolicy(current);
+            ServiceMigrationAdapter adapter = admission.resolveMigrationAdapter(current.getServiceName(), policy);
             String recoveryId = prepareRecoveryGrant(current, ServiceRecoveryStage.RECOVERY_STOP);
             attempts.beginRollbackAfterAdmission(upgradeId, STATEFUL_FIRST_STEP_RESUME);
             ServiceUpgradeAttemptEntity locked = admission.requireAttempt(upgradeId);
@@ -291,8 +293,6 @@ public class ServiceUpgradeRecoveryServiceImpl implements ServiceUpgradeRecovery
                 stopRolesAndEnsureQuiescent(locked, targetsToStop, "ROLLBACK_STOP_TARGET");
                 List<ServiceRoleInfo> sourceRoles = ensureSourceRolesStopped(locked, rollbackPlan.preparedHosts());
 
-                ServiceUpgradePolicy policy = admission.resolveTargetPolicy(locked);
-                ServiceMigrationAdapter adapter = admission.resolveMigrationAdapter(locked.getServiceName(), policy);
                 if (adapter != null) {
                     ServiceRoleInfo anchor = admission.sourceMaster(locked);
                     ServiceUpgradeReply schema;

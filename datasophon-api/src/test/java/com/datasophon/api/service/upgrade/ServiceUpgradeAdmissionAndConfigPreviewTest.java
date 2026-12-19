@@ -48,6 +48,7 @@ import com.datasophon.api.service.cmd.ClusterServiceCommandService;
 import com.datasophon.api.service.dag.DAGService;
 import com.datasophon.api.service.host.ClusterHostService;
 import com.datasophon.api.service.upgrade.impl.ServiceUpgradeAdmissionServiceImpl;
+import com.datasophon.common.model.ServiceUpgradePolicy;
 import com.datasophon.dao.entity.ClusterHostDO;
 import com.datasophon.dao.entity.ClusterInfoEntity;
 import com.datasophon.dao.entity.ClusterServiceInstanceEntity;
@@ -77,6 +78,58 @@ class ServiceUpgradeAdmissionAndConfigPreviewTest {
         System.setProperty("commonPropertiesLocation", java.nio.file.Path.of("..", "conf", "api.properties").toAbsolutePath().toString());
     }
     private static final String SHA = "a".repeat(64);
+
+    @Test
+    void missingDeclaredAdapterRejectsPreparationBeforeReservingInstance() {
+        Fixture f = new Fixture();
+        f.target.setServiceJson(f.target.getServiceJson().replace("STATELESS_DIRECT", "STATEFUL_FULL_STOP")
+                .replace("\"mode\":", "\"migrationAdapter\":\"NOPE\",\"mode\":"));
+        var request = f.request();
+        request.setBackupReference("verified-backup");
+        request.setBackupRecoverabilityConfirmed(true);
+        when(f.attempts.createAfterAdmission(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        assertThatThrownBy(() -> f.service.prepare(5, request, "operator"))
+                .isInstanceOf(BusinessException.class).hasMessageContaining("NOPE").hasMessageContaining("未注册");
+        verify(f.attempts, never()).createAfterAdmission(any());
+    }
+
+    @Test
+    void missingDeclaredAdapterBlocksExecutionBeforeBindingDag() {
+        Fixture f = new Fixture();
+        f.target.setServiceJson(f.target.getServiceJson().replace("STATELESS_DIRECT", "STATEFUL_FULL_STOP")
+                .replace("\"mode\":", "\"migrationAdapter\":\"NOPE\",\"mode\":"));
+        var attempt = new ServiceUpgradeAttemptEntity();
+        attempt.setUpgradeId("prepared");
+        attempt.setClusterId(5);
+        attempt.setServiceInstanceId(17);
+        attempt.setOperationKind("UPGRADE");
+        attempt.setPhase("PREPARED");
+        attempt.setTargetFrameServiceId(f.target.getId());
+        attempt.setTargetDdlMd5(f.target.getServiceJsonMd5());
+        when(f.attempts.findByUpgradeId("prepared")).thenReturn(attempt);
+
+        assertThatThrownBy(() -> f.service.executeUpgrade(5, "prepared", "operator"))
+                .isInstanceOf(BusinessException.class).hasMessageContaining("NOPE");
+        verify(f.attempts, never()).bindDeployment(any(), any(), any(), any(), any());
+        assertThat(attempt.getPhase()).isEqualTo("PREPARED");
+    }
+
+    @Test
+    void explicitAdapterNeverFallsBackToServiceName() {
+        Fixture f = new Fixture();
+        var adapter = mock(ServiceMigrationAdapter.class);
+        when(adapter.supports("DS")).thenReturn(true);
+        f.adapters.add(adapter);
+        var policy = new ServiceUpgradePolicy();
+        assertThat(f.service.resolveMigrationAdapter("DS", policy)).isSameAs(adapter);
+        assertThat(f.service.resolveMigrationAdapter("OTHER", null)).isNull();
+        policy.setMigrationAdapter("NOPE");
+        assertThatThrownBy(() -> f.service.resolveMigrationAdapter("DS", policy))
+                .isInstanceOf(BusinessException.class).hasMessageContaining("NOPE");
+        policy.setMigrationAdapter("DS");
+        assertThat(f.service.resolveMigrationAdapter("OTHER", policy)).isSameAs(adapter);
+    }
 
     @Test
     void statefulPrepareWithoutMigrationAdapterDoesNotInventSchemaVersions() {
@@ -253,11 +306,12 @@ class ServiceUpgradeAdmissionAndConfigPreviewTest {
         final ClusterServiceInstanceEntity instance = new ClusterServiceInstanceEntity();
         final FrameServiceEntity source = definition(1, "3.6.3");
         final FrameServiceEntity target = definition(2, "3.8.4");
+        final List<ServiceMigrationAdapter> adapters = new ArrayList<>();
         final ServiceUpgradeAdmissionServiceImpl service = new ServiceUpgradeAdmissionServiceImpl(
                 attempts, clusters, instances, roles, groups, configs, definitions, roleDefinitions, hosts,
                 mock(ClusterServiceCommandService.class), mock(ClusterServiceCommandHostService.class),
                 mock(ClusterServiceCommandHostCommandService.class), mock(DAGService.class),
-                mock(PlatformTransactionManager.class), mock(DAGExecutor.class), workerCalls, List.of());
+                mock(PlatformTransactionManager.class), mock(DAGExecutor.class), workerCalls, adapters);
 
         @SuppressWarnings({"rawtypes", "unchecked"})
         Fixture() {

@@ -811,6 +811,24 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
         }
     }
 
+    @Test
+    void missingMigrationAdapterBlocksRollbackBeforeCommandRevocation() throws Exception {
+        try (Fixture f = new Fixture()) {
+            String id = "missing-adapter";
+            var attempt = recoveryAttempt(f, id, ServiceUpgradePhase.AWAITING_ACCEPTANCE, "node-a");
+            f.mapper.insert(attempt);
+            f.insertCommand("cmd-original", CommandType.UPGRADE_SERVICE, CommandState.SUCCESS);
+            when(f.admission.resolveMigrationAdapter(any(), any())).thenThrow(new BusinessException("迁移适配器未注册"));
+
+            assertThatThrownBy(() -> f.recovery.confirmRollbackStop(CLUSTER_ID, id, true, "admin"))
+                    .isInstanceOf(BusinessException.class).hasMessageContaining("迁移适配器未注册");
+            verifyNoInteractions(f.workers);
+            var stored = f.store.findByUpgradeId(id);
+            assertThat(stored.getPhase()).isEqualTo("AWAITING_ACCEPTANCE");
+            assertThat(stored.getRecoveryCommandId()).isNull();
+        }
+    }
+
     private static ServiceUpgradeAttemptEntity recoveryAttempt(Fixture f, String id, ServiceUpgradePhase phase, String... hosts) {
         var attempt = f.attempt(id, "UPGRADE", phase, "cmd-original", nodePlan(hosts));
         attempt.setBackupReference("backup-17");

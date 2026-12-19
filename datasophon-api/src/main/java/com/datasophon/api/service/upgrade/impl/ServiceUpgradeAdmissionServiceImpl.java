@@ -467,6 +467,7 @@ public class ServiceUpgradeAdmissionServiceImpl implements ServiceUpgradeAdmissi
         if (target == null || !Objects.equals(target.getServiceJsonMd5(), attempt.getTargetDdlMd5())) {
             throw new BusinessException("目标版本 DDL 已变化或不可读，拒绝执行升级");
         }
+        resolveMigrationAdapter(attempt.getServiceName(), resolvePolicy(target));
 
         ClusterServiceInstanceRoleGroup defaultRoleGroup = requireDefaultRoleGroup(instance.getId());
 
@@ -688,6 +689,7 @@ public class ServiceUpgradeAdmissionServiceImpl implements ServiceUpgradeAdmissi
                 && mode != ServiceUpgradePolicy.UpgradeMode.STATEFUL_FULL_STOP) {
             return;
         }
+        resolveMigrationAdapter(instance.getServiceName(), policy);
         validateDdlDigests(null, target);
         ServiceInfo info = parseServiceInfo(target);
         String targetInstallDir = resolveSingleInstallDir(target, instance.getClusterId(), instance.getId());
@@ -915,16 +917,17 @@ public class ServiceUpgradeAdmissionServiceImpl implements ServiceUpgradeAdmissi
 
     @Override
     public ServiceMigrationAdapter resolveMigrationAdapter(String serviceName, ServiceUpgradePolicy policy) {
-        if (migrationAdapters == null) {
-            return null;
-        }
-        String selector = policy != null && StringUtils.isNotBlank(policy.getMigrationAdapter())
-                ? policy.getMigrationAdapter()
-                : serviceName;
-        for (ServiceMigrationAdapter adapter : migrationAdapters) {
-            if (adapter.supports(selector) || adapter.supports(serviceName)) {
-                return adapter;
+        boolean required = policy != null && policy.requiresSchemaMigration();
+        String selector = required ? policy.getMigrationAdapter() : serviceName;
+        if (migrationAdapters != null) {
+            for (ServiceMigrationAdapter adapter : migrationAdapters) {
+                if (adapter.supports(selector)) {
+                    return adapter;
+                }
             }
+        }
+        if (required) {
+            throw new BusinessException("升级策略声明的迁移适配器 " + selector + " 未注册");
         }
         return null;
     }
