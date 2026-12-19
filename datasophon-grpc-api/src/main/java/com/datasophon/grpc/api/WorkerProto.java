@@ -89,7 +89,7 @@ public final class WorkerProto {
       "e\030\002 \001(\t\022\024\n\014json_payload\030\003 \001(\t\022\027\n\017config_" +
       "map_json\030\004 \001(\t\"a\n\031ServiceSourceVersionRa" +
       "nge\022\031\n\021minimum_inclusive\030\001 \001(\t\022\031\n\021maximu" +
-      "m_exclusive\030\002 \001(\t\022\016\n\006reason\030\003 \001(\t\"\216\007\n\025Se" +
+      "m_exclusive\030\002 \001(\t\022\016\n\006reason\030\003 \001(\t\"\261\007\n\025Se" +
       "rviceUpgradeRequest\022?\n\toperation\030\001 \001(\0162," +
       ".com.datasophon.grpc.ServiceUpgradeOpera" +
       "tion\022\022\n\nupgrade_id\030\002 \001(\t\022\022\n\ncluster_id\030\003" +
@@ -111,91 +111,92 @@ public final class WorkerProto {
       " \001(\t\022A\n\016recovery_stage\030\026 \001(\0162).com.datas" +
       "ophon.grpc.ServiceRecoveryStage\022\033\n\023pinne" +
       "d_source_roles\030\027 \003(\t\022\033\n\023pinned_target_ro" +
-      "les\030\030 \003(\t\022\030\n\020node_plan_digest\030\031 \001(\tB\035\n\033_" +
-      "schema_mutation_dispatched\"\256\003\n\023ServiceUp" +
-      "gradeReply\0229\n\006result\030\001 \001(\0162).com.datasop" +
-      "hon.grpc.ServiceUpgradeResult\022\022\n\nupgrade" +
-      "_id\030\002 \001(\t\022\026\n\016schema_version\030\003 \001(\t\022\032\n\022sch" +
-      "ema_fingerprint\030\004 \001(\t\022\035\n\025target_package_" +
-      "sha256\030\005 \001(\t\022\016\n\006detail\030\006 \001(\t\0227\n\tnode_kin" +
-      "d\030\007 \001(\0162$.com.datasophon.grpc.ServiceNod" +
-      "eKind\022\027\n\017node_state_json\030\010 \001(\t\022\022\n\ncomman" +
-      "d_id\030\t \001(\t\022\037\n\027target_install_reserved\030\n " +
-      "\001(\010\022A\n\016recovery_stage\030\013 \001(\0162).com.dataso" +
-      "phon.grpc.ServiceRecoveryStage\022\033\n\023origin" +
-      "al_command_id\030\014 \001(\t\"&\n\020UnixGroupRequest\022" +
-      "\022\n\ngroup_name\030\001 \001(\t\"M\n\017UnixUserRequest\022\020" +
-      "\n\010username\030\001 \001(\t\022\022\n\nmain_group\030\002 \001(\t\022\024\n\014" +
-      "other_groups\030\003 \001(\t\"B\n\022FileOperateRequest" +
-      "\022\014\n\004path\030\001 \001(\t\022\017\n\007content\030\002 \001(\t\022\r\n\005lines" +
-      "\030\003 \003(\t\"A\n\022AlertConfigRequest\022\022\n\ncluster_" +
-      "id\030\001 \001(\005\022\027\n\017config_map_json\030\002 \001(\t*\320\002\n\027Se" +
-      "rviceUpgradeOperation\022)\n%SERVICE_UPGRADE" +
-      "_OPERATION_UNSPECIFIED\020\000\022\022\n\016INSPECT_SCHE" +
-      "MA\020\001\022\025\n\021INITIALIZE_SCHEMA\020\002\022\022\n\016MIGRATE_S" +
-      "CHEMA\020\003\022\021\n\rVERIFY_SCHEMA\020\004\022\020\n\014PREPARE_NO" +
-      "DE\020\005\022\020\n\014RESTORE_NODE\020\006\022\037\n\033VERIFY_MIGRATI" +
-      "ON_QUIESCENCE\020\007\022\022\n\016REVOKE_COMMAND\020\010\022\020\n\014O" +
-      "PEN_COMMAND\020\t\022\020\n\014INSPECT_NODE\020\n\022\021\n\rOPEN_" +
-      "RECOVERY\020\013\022\024\n\020ADVANCE_RECOVERY\020\014\022\022\n\016CLOS" +
-      "E_RECOVERY\020\r*\214\001\n\024ServiceRecoveryStage\022&\n" +
-      "\"SERVICE_RECOVERY_STAGE_UNSPECIFIED\020\000\022\021\n" +
-      "\rRECOVERY_STOP\020\001\022\036\n\032RECOVERY_RESTORE_AND" +
-      "_START\020\002\022\031\n\025RECOVERY_STAGE_CLOSED\020\003*M\n\017S" +
-      "erviceNodeKind\022!\n\035SERVICE_NODE_KIND_UNSP" +
-      "ECIFIED\020\000\022\014\n\010EXISTING\020\001\022\t\n\005ADDED\020\002*\206\003\n\024S" +
-      "erviceUpgradeResult\022&\n\"SERVICE_UPGRADE_R" +
-      "ESULT_UNSPECIFIED\020\000\022\020\n\014SCHEMA_EMPTY\020\001\022\027\n" +
-      "\023SCHEMA_VERSION_READ\020\002\022\026\n\022SCHEMA_INITIAL" +
-      "IZED\020\003\022\023\n\017SCHEMA_MIGRATED\020\004\022\023\n\017SCHEMA_VE" +
-      "RIFIED\020\005\022\021\n\rNODE_PREPARED\020\006\022\021\n\rNODE_REST" +
-      "ORED\020\007\022\014\n\010REJECTED\020\010\022\021\n\rINDETERMINATE\020\t\022" +
-      "\027\n\023MIGRATION_QUIESCENT\020\n\022\035\n\031COMMAND_REVO" +
-      "KED_QUIESCENT\020\013\022\027\n\023COMMAND_FENCE_READY\020\014" +
-      "\022\022\n\016NODE_UNTOUCHED\020\r\022\030\n\024RECOVERY_FENCE_R" +
-      "EADY\020\016\022\023\n\017RECOVERY_CLOSED\020\0172\336\014\n\024WorkerCo" +
-      "mmandService\022K\n\004Ping\022 .com.datasophon.gr" +
-      "pc.PingRequest\032!.com.datasophon.grpc.Exe" +
-      "cResultPb\022W\n\nExecuteCmd\022&.com.datasophon" +
-      ".grpc.ExecuteCmdRequest\032!.com.datasophon" +
-      ".grpc.ExecResultPb\022O\n\006GetLog\022\".com.datas" +
-      "ophon.grpc.GetLogRequest\032!.com.datasopho" +
-      "n.grpc.ExecResultPb\022`\n\022InstallServiceRol" +
-      "e\022\'.com.datasophon.grpc.ServiceRoleReque" +
-      "st\032!.com.datasophon.grpc.ExecResultPb\022b\n" +
-      "\024ConfigureServiceRole\022\'.com.datasophon.g" +
-      "rpc.ServiceRoleRequest\032!.com.datasophon." +
-      "grpc.ExecResultPb\022^\n\020StartServiceRole\022\'." +
-      "com.datasophon.grpc.ServiceRoleRequest\032!" +
-      ".com.datasophon.grpc.ExecResultPb\022]\n\017Sto" +
-      "pServiceRole\022\'.com.datasophon.grpc.Servi" +
-      "ceRoleRequest\032!.com.datasophon.grpc.Exec" +
-      "ResultPb\022`\n\022RestartServiceRole\022\'.com.dat" +
-      "asophon.grpc.ServiceRoleRequest\032!.com.da" +
-      "tasophon.grpc.ExecResultPb\022_\n\021ServiceRol" +
-      "eStatus\022\'.com.datasophon.grpc.ServiceRol" +
+      "les\030\030 \003(\t\022\030\n\020node_plan_digest\030\031 \001(\t\022!\n\031m" +
+      "igration_timeout_seconds\030\032 \001(\005B\035\n\033_schem" +
+      "a_mutation_dispatched\"\256\003\n\023ServiceUpgrade" +
+      "Reply\0229\n\006result\030\001 \001(\0162).com.datasophon.g" +
+      "rpc.ServiceUpgradeResult\022\022\n\nupgrade_id\030\002" +
+      " \001(\t\022\026\n\016schema_version\030\003 \001(\t\022\032\n\022schema_f" +
+      "ingerprint\030\004 \001(\t\022\035\n\025target_package_sha25" +
+      "6\030\005 \001(\t\022\016\n\006detail\030\006 \001(\t\0227\n\tnode_kind\030\007 \001" +
+      "(\0162$.com.datasophon.grpc.ServiceNodeKind" +
+      "\022\027\n\017node_state_json\030\010 \001(\t\022\022\n\ncommand_id\030" +
+      "\t \001(\t\022\037\n\027target_install_reserved\030\n \001(\010\022A" +
+      "\n\016recovery_stage\030\013 \001(\0162).com.datasophon." +
+      "grpc.ServiceRecoveryStage\022\033\n\023original_co" +
+      "mmand_id\030\014 \001(\t\"&\n\020UnixGroupRequest\022\022\n\ngr" +
+      "oup_name\030\001 \001(\t\"M\n\017UnixUserRequest\022\020\n\010use" +
+      "rname\030\001 \001(\t\022\022\n\nmain_group\030\002 \001(\t\022\024\n\014other" +
+      "_groups\030\003 \001(\t\"B\n\022FileOperateRequest\022\014\n\004p" +
+      "ath\030\001 \001(\t\022\017\n\007content\030\002 \001(\t\022\r\n\005lines\030\003 \003(" +
+      "\t\"A\n\022AlertConfigRequest\022\022\n\ncluster_id\030\001 " +
+      "\001(\005\022\027\n\017config_map_json\030\002 \001(\t*\320\002\n\027Service" +
+      "UpgradeOperation\022)\n%SERVICE_UPGRADE_OPER" +
+      "ATION_UNSPECIFIED\020\000\022\022\n\016INSPECT_SCHEMA\020\001\022" +
+      "\025\n\021INITIALIZE_SCHEMA\020\002\022\022\n\016MIGRATE_SCHEMA" +
+      "\020\003\022\021\n\rVERIFY_SCHEMA\020\004\022\020\n\014PREPARE_NODE\020\005\022" +
+      "\020\n\014RESTORE_NODE\020\006\022\037\n\033VERIFY_MIGRATION_QU" +
+      "IESCENCE\020\007\022\022\n\016REVOKE_COMMAND\020\010\022\020\n\014OPEN_C" +
+      "OMMAND\020\t\022\020\n\014INSPECT_NODE\020\n\022\021\n\rOPEN_RECOV" +
+      "ERY\020\013\022\024\n\020ADVANCE_RECOVERY\020\014\022\022\n\016CLOSE_REC" +
+      "OVERY\020\r*\214\001\n\024ServiceRecoveryStage\022&\n\"SERV" +
+      "ICE_RECOVERY_STAGE_UNSPECIFIED\020\000\022\021\n\rRECO" +
+      "VERY_STOP\020\001\022\036\n\032RECOVERY_RESTORE_AND_STAR" +
+      "T\020\002\022\031\n\025RECOVERY_STAGE_CLOSED\020\003*M\n\017Servic" +
+      "eNodeKind\022!\n\035SERVICE_NODE_KIND_UNSPECIFI" +
+      "ED\020\000\022\014\n\010EXISTING\020\001\022\t\n\005ADDED\020\002*\206\003\n\024Servic" +
+      "eUpgradeResult\022&\n\"SERVICE_UPGRADE_RESULT" +
+      "_UNSPECIFIED\020\000\022\020\n\014SCHEMA_EMPTY\020\001\022\027\n\023SCHE" +
+      "MA_VERSION_READ\020\002\022\026\n\022SCHEMA_INITIALIZED\020" +
+      "\003\022\023\n\017SCHEMA_MIGRATED\020\004\022\023\n\017SCHEMA_VERIFIE" +
+      "D\020\005\022\021\n\rNODE_PREPARED\020\006\022\021\n\rNODE_RESTORED\020" +
+      "\007\022\014\n\010REJECTED\020\010\022\021\n\rINDETERMINATE\020\t\022\027\n\023MI" +
+      "GRATION_QUIESCENT\020\n\022\035\n\031COMMAND_REVOKED_Q" +
+      "UIESCENT\020\013\022\027\n\023COMMAND_FENCE_READY\020\014\022\022\n\016N" +
+      "ODE_UNTOUCHED\020\r\022\030\n\024RECOVERY_FENCE_READY\020" +
+      "\016\022\023\n\017RECOVERY_CLOSED\020\0172\336\014\n\024WorkerCommand" +
+      "Service\022K\n\004Ping\022 .com.datasophon.grpc.Pi" +
+      "ngRequest\032!.com.datasophon.grpc.ExecResu" +
+      "ltPb\022W\n\nExecuteCmd\022&.com.datasophon.grpc" +
+      ".ExecuteCmdRequest\032!.com.datasophon.grpc" +
+      ".ExecResultPb\022O\n\006GetLog\022\".com.datasophon" +
+      ".grpc.GetLogRequest\032!.com.datasophon.grp" +
+      "c.ExecResultPb\022`\n\022InstallServiceRole\022\'.c" +
+      "om.datasophon.grpc.ServiceRoleRequest\032!." +
+      "com.datasophon.grpc.ExecResultPb\022b\n\024Conf" +
+      "igureServiceRole\022\'.com.datasophon.grpc.S" +
+      "erviceRoleRequest\032!.com.datasophon.grpc." +
+      "ExecResultPb\022^\n\020StartServiceRole\022\'.com.d" +
+      "atasophon.grpc.ServiceRoleRequest\032!.com." +
+      "datasophon.grpc.ExecResultPb\022]\n\017StopServ" +
+      "iceRole\022\'.com.datasophon.grpc.ServiceRol" +
       "eRequest\032!.com.datasophon.grpc.ExecResul" +
-      "tPb\022m\n\025ExecuteServiceUpgrade\022*.com.datas" +
-      "ophon.grpc.ServiceUpgradeRequest\032(.com.d" +
-      "atasophon.grpc.ServiceUpgradeReply\022j\n\025In" +
-      "spectServiceInstall\022\'.com.datasophon.grp" +
-      "c.ServiceRoleRequest\032(.com.datasophon.gr" +
-      "pc.ServiceUpgradeReply\022[\n\017CreateUnixGrou" +
-      "p\022%.com.datasophon.grpc.UnixGroupRequest" +
-      "\032!.com.datasophon.grpc.ExecResultPb\022[\n\017D" +
-      "eleteUnixGroup\022%.com.datasophon.grpc.Uni" +
-      "xGroupRequest\032!.com.datasophon.grpc.Exec" +
-      "ResultPb\022Y\n\016CreateUnixUser\022$.com.datasop" +
-      "hon.grpc.UnixUserRequest\032!.com.datasopho" +
-      "n.grpc.ExecResultPb\022Y\n\016DeleteUnixUser\022$." +
-      "com.datasophon.grpc.UnixUserRequest\032!.co" +
-      "m.datasophon.grpc.ExecResultPb\022Y\n\013Operat" +
-      "eFile\022\'.com.datasophon.grpc.FileOperateR" +
-      "equest\032!.com.datasophon.grpc.ExecResultP" +
-      "b\022a\n\023GenerateAlertConfig\022\'.com.datasopho" +
-      "n.grpc.AlertConfigRequest\032!.com.datasoph" +
-      "on.grpc.ExecResultPbB(\n\027com.datasophon.g" +
-      "rpc.apiB\013WorkerProtoP\001b\006proto3"
+      "tPb\022`\n\022RestartServiceRole\022\'.com.datasoph" +
+      "on.grpc.ServiceRoleRequest\032!.com.datasop" +
+      "hon.grpc.ExecResultPb\022_\n\021ServiceRoleStat" +
+      "us\022\'.com.datasophon.grpc.ServiceRoleRequ" +
+      "est\032!.com.datasophon.grpc.ExecResultPb\022m" +
+      "\n\025ExecuteServiceUpgrade\022*.com.datasophon" +
+      ".grpc.ServiceUpgradeRequest\032(.com.dataso" +
+      "phon.grpc.ServiceUpgradeReply\022j\n\025Inspect" +
+      "ServiceInstall\022\'.com.datasophon.grpc.Ser" +
+      "viceRoleRequest\032(.com.datasophon.grpc.Se" +
+      "rviceUpgradeReply\022[\n\017CreateUnixGroup\022%.c" +
+      "om.datasophon.grpc.UnixGroupRequest\032!.co" +
+      "m.datasophon.grpc.ExecResultPb\022[\n\017Delete" +
+      "UnixGroup\022%.com.datasophon.grpc.UnixGrou" +
+      "pRequest\032!.com.datasophon.grpc.ExecResul" +
+      "tPb\022Y\n\016CreateUnixUser\022$.com.datasophon.g" +
+      "rpc.UnixUserRequest\032!.com.datasophon.grp" +
+      "c.ExecResultPb\022Y\n\016DeleteUnixUser\022$.com.d" +
+      "atasophon.grpc.UnixUserRequest\032!.com.dat" +
+      "asophon.grpc.ExecResultPb\022Y\n\013OperateFile" +
+      "\022\'.com.datasophon.grpc.FileOperateReques" +
+      "t\032!.com.datasophon.grpc.ExecResultPb\022a\n\023" +
+      "GenerateAlertConfig\022\'.com.datasophon.grp" +
+      "c.AlertConfigRequest\032!.com.datasophon.gr" +
+      "pc.ExecResultPbB(\n\027com.datasophon.grpc.a" +
+      "piB\013WorkerProtoP\001b\006proto3"
     };
     descriptor = com.google.protobuf.Descriptors.FileDescriptor
       .internalBuildGeneratedFileFrom(descriptorData,
@@ -237,7 +238,7 @@ public final class WorkerProto {
     internal_static_com_datasophon_grpc_ServiceUpgradeRequest_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_com_datasophon_grpc_ServiceUpgradeRequest_descriptor,
-        new java.lang.String[] { "Operation", "UpgradeId", "ClusterId", "ServiceInstanceId", "CurrentInstallDir", "TargetInstallDir", "StableLink", "SourceProgramVersion", "SourceSchemaVersion", "TargetVersion", "TargetPackage", "TargetPackageSha256", "ExpectedSchemaFingerprint", "MinimumSourceVersion", "BlockedSourceRanges", "NodeKind", "SchemaMutationDispatched", "CommandId", "ServiceName", "OriginalCommandId", "OperatorStopCommandId", "RecoveryStage", "PinnedSourceRoles", "PinnedTargetRoles", "NodePlanDigest", });
+        new java.lang.String[] { "Operation", "UpgradeId", "ClusterId", "ServiceInstanceId", "CurrentInstallDir", "TargetInstallDir", "StableLink", "SourceProgramVersion", "SourceSchemaVersion", "TargetVersion", "TargetPackage", "TargetPackageSha256", "ExpectedSchemaFingerprint", "MinimumSourceVersion", "BlockedSourceRanges", "NodeKind", "SchemaMutationDispatched", "CommandId", "ServiceName", "OriginalCommandId", "OperatorStopCommandId", "RecoveryStage", "PinnedSourceRoles", "PinnedTargetRoles", "NodePlanDigest", "MigrationTimeoutSeconds", });
     internal_static_com_datasophon_grpc_ServiceUpgradeReply_descriptor =
       getDescriptor().getMessageTypes().get(6);
     internal_static_com_datasophon_grpc_ServiceUpgradeReply_fieldAccessorTable = new

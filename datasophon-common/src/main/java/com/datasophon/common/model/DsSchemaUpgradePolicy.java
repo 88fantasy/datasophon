@@ -37,6 +37,8 @@ public class DsSchemaUpgradePolicy implements Serializable {
 
     private String packageSha256;
 
+    private Integer migrationTimeoutSeconds;
+
     private List<BlockedSourceRange> blockedSourceRanges;
 
     @Data

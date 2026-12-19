@@ -23,6 +23,7 @@
 package com.datasophon.worker.strategy;
 
 import com.datasophon.common.Constants;
+import com.datasophon.common.model.ServiceUpgradePolicy;
 import com.datasophon.common.utils.ExecResult;
 import com.datasophon.common.utils.SemanticVersionUtils;
 import com.datasophon.common.utils.Sha256Utils;
@@ -55,6 +56,7 @@ import org.slf4j.Logger;
 /** Orchestrates DolphinScheduler schema inspection, initialization, migration, and quiescence checks. */
 public final class DsSchemaMigration {
 
+    private static final int DEFAULT_MIGRATION_TIMEOUT_SECONDS = 180;
     private static final long PACKAGE_STAGING_TIMEOUT_SECONDS = 600L;
 
     private final EnvironmentResolver environmentResolver;
@@ -474,7 +476,7 @@ public final class DsSchemaMigration {
                     ScriptOutcome outcome;
                     AtomicBoolean receiptUpdateFailed = new AtomicBoolean();
                     try {
-                        outcome = scriptRunner.run(target, configDir, settings, cancelled, new ProcessObserver() {
+                        outcome = scriptRunner.run(target, configDir, settings, spec.migrationTimeoutSeconds(), cancelled, new ProcessObserver() {
                             @Override
                             public void started(ProcessIdentity process) throws Exception {
                                 receiptStore.write(receipt.withProcess(process.pid(), process.startEpochMillis()));
@@ -841,6 +843,12 @@ public final class DsSchemaMigration {
             throw new RequestValidationException("cluster_id and service_instance_id are required");
         }
         ServiceUpgradeOperation operation = request.getOperation();
+        int timeout = request.getMigrationTimeoutSeconds();
+        if (timeout == 0) {
+            timeout = DEFAULT_MIGRATION_TIMEOUT_SECONDS;
+        } else if (!ServiceUpgradePolicy.validMigrationTimeout(timeout)) {
+            throw new RequestValidationException("migration_timeout_seconds must be between 60 and 86400");
+        }
         String currentDir = request.getCurrentInstallDir();
         String targetDir = request.getTargetInstallDir();
         String sourceProgramVersion = request.getSourceProgramVersion();
@@ -912,7 +920,7 @@ public final class DsSchemaMigration {
         return new RequestSpec(operation, request.getUpgradeId(), request.getClusterId(),
                 request.getServiceInstanceId(), currentDir, targetDir, sourceProgramVersion, sourceVersion, targetVersion,
                 packageName, packageSha, expectedFingerprint, request.getSchemaMutationDispatched(), minimumSource,
-                List.copyOf(blockedRanges));
+                List.copyOf(blockedRanges), timeout);
     }
 
     private static void requireInstallDir(String value, String field) throws RequestValidationException {
@@ -1006,7 +1014,7 @@ public final class DsSchemaMigration {
     @FunctionalInterface
     interface SchemaScriptRunner {
         ScriptOutcome run(DsSchemaPackage.StagedPackage target, Path configDir, DataSourceSettings settings,
-                BooleanSupplier cancelled, ProcessObserver observer) throws Exception;
+                int timeoutSeconds, BooleanSupplier cancelled, ProcessObserver observer) throws Exception;
     }
 
     interface ProcessObserver {
@@ -1052,7 +1060,7 @@ public final class DsSchemaMigration {
             String currentInstallDir, String targetInstallDir, String sourceProgramVersion,
             Version sourceSchemaVersion, Version targetVersion, String targetPackage, String packageSha256,
             String expectedFingerprint, boolean schemaMutationDispatched, Version minimumSourceVersion,
-            List<VersionRange> blockedSourceRanges) {
+            List<VersionRange> blockedSourceRanges, int migrationTimeoutSeconds) {
     }
 
     private record VersionRange(Version minimumInclusive, Version maximumExclusive, String reason) {

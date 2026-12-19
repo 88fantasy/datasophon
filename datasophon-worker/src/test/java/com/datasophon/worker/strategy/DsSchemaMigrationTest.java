@@ -118,7 +118,7 @@ class DsSchemaMigrationTest {
         DsSchemaMigration migration = new DsSchemaMigration(
                 installDir -> settings(), database,
                 (name, sha, installDir, version, id, logger) -> stagedPackage(receiptRoot, installDir, version),
-                (target, configDir, settings, cancelled, observer) -> {
+                (target, configDir, settings, timeoutSeconds, cancelled, observer) -> {
                     observer.started(new DsSchemaMigration.ProcessIdentity(98765L, 1000L));
                     try (var receipts = Files.list(receiptRoot.resolve(".ds-schema-upgrades"))) {
                         for (Path receipt : receipts.filter(path -> path.toString().endsWith(".properties")).toList()) {
@@ -277,7 +277,7 @@ class DsSchemaMigrationTest {
                 (packageName, sha256, installDir, version, upgradeId, logger) -> {
                     throw new AssertionError("inspection must not stage a package");
                 },
-                (target, configDir, settings, cancelled, observer) -> {
+                (target, configDir, settings, timeoutSeconds, cancelled, observer) -> {
                     throw new AssertionError("inspection must not execute a script");
                 },
                 new DsSchemaMigration.ReceiptStore(receiptRoot));
@@ -306,7 +306,7 @@ class DsSchemaMigrationTest {
                 (settings, expected, operation) -> operation.execute(
                         schemaConnectionUnchecked(coreTables(), "3.4.1"), "b".repeat(64)),
                 (packageName, sha256, installDir, version, id, logger) -> stagedPackage(receiptRoot, installDir, version),
-                (target, configDir, settings, cancelled, observer) -> {
+                (target, configDir, settings, timeoutSeconds, cancelled, observer) -> {
                     scriptRuns.incrementAndGet();
                     Process process = new ProcessBuilder("/bin/sleep", "30").start();
                     launchedProcess.set(process);
@@ -367,7 +367,7 @@ class DsSchemaMigrationTest {
                 installDir -> settings(),
                 (settings, expected, operation) -> operation.execute(connection, "b".repeat(64)),
                 (packageName, sha256, installDir, targetVersion, id, logger) -> stagedPackage(receiptRoot, installDir, targetVersion),
-                (target, configDir, settings, cancelled, observer) -> {
+                (target, configDir, settings, timeoutSeconds, cancelled, observer) -> {
                     observer.started(new DsSchemaMigration.ProcessIdentity(98765L, 1000L));
                     version.set("3.4.3");
                     return new DsSchemaMigration.ScriptOutcome(true, true, 1);
@@ -430,7 +430,7 @@ class DsSchemaMigrationTest {
                 installDir -> settings(),
                 (settings, expected, operation) -> operation.execute(connection, "b".repeat(64)),
                 (packageName, sha256, installDir, targetVersion, id, logger) -> stagedPackage(receiptRoot, installDir, targetVersion),
-                (target, configDir, settings, cancelled, observer) -> new DsSchemaMigration.ScriptOutcome(false, true, -1),
+                (target, configDir, settings, timeoutSeconds, cancelled, observer) -> new DsSchemaMigration.ScriptOutcome(false, true, -1),
                 receiptStore);
         ServiceUpgradeRequest mutation = migrationRequest("3.4.1", "3.4.1").toBuilder()
                 .setUpgradeId(upgradeId)
@@ -501,7 +501,7 @@ class DsSchemaMigrationTest {
                 (settings, expected, operation) -> operation.execute(
                         schemaConnectionUnchecked(coreTables(), "3.4.1"), "b".repeat(64)),
                 (packageName, sha256, installDir, version, id, logger) -> stagedPackage(receiptRoot, installDir, version),
-                (target, configDir, settings, cancelled, observer) -> {
+                (target, configDir, settings, timeoutSeconds, cancelled, observer) -> {
                     Process process = new ProcessBuilder("/bin/sleep", "30").start();
                     runningProcess.set(process);
                     observer.started(new DsSchemaMigration.ProcessIdentity(process.pid(),
@@ -538,6 +538,31 @@ class DsSchemaMigrationTest {
     }
 
     @Test
+    void invalidTimeoutIsRejectedBeforeExternalWork(@TempDir Path receiptRoot) {
+        AtomicInteger calls = new AtomicInteger();
+        var migration = new DsSchemaMigration(dir -> {
+            calls.incrementAndGet();
+            return settings();
+        }, (settings, fingerprint, operation) -> {
+            throw new AssertionError("unexpected database access");
+        }, (name, sha, dir, version, id, logger) -> {
+            throw new AssertionError("unexpected package staging");
+        }, (target, configDir, settings, timeoutSeconds, cancelled, observer) -> {
+            throw new AssertionError("unexpected schema mutation");
+        }, new DsSchemaMigration.ReceiptStore(receiptRoot));
+        for (var op : List.of(ServiceUpgradeOperation.INITIALIZE_SCHEMA, ServiceUpgradeOperation.MIGRATE_SCHEMA)) {
+            for (int seconds : List.of(-1, 59, 86401)) {
+                var request = migrationRequest("3.4.1", "3.4.1").toBuilder().setOperation(op)
+                        .setMigrationTimeoutSeconds(seconds).build();
+                var reply = migration.execute(request, LoggerFactory.getLogger(getClass()));
+                assertThat(reply.getResult()).isEqualTo(ServiceUpgradeResult.REJECTED);
+                assertThat(reply.getDetail()).contains("migration_timeout_seconds");
+                assertThat(calls).hasValue(0);
+            }
+        }
+    }
+
+    @Test
     void unsupportedMigrationSourceOrTargetRejectsBeforeAnyExternalWork(@TempDir Path receiptRoot) {
         AtomicInteger environmentCalls = new AtomicInteger();
         AtomicInteger packageCalls = new AtomicInteger();
@@ -556,7 +581,7 @@ class DsSchemaMigrationTest {
                     packageCalls.incrementAndGet();
                     throw new AssertionError("unsupported schema version must be rejected before package staging");
                 },
-                (target, configDir, settings, cancelled, observer) -> {
+                (target, configDir, settings, timeoutSeconds, cancelled, observer) -> {
                     scriptRuns.incrementAndGet();
                     throw new AssertionError("unsupported schema version must not execute the official script");
                 },
@@ -587,7 +612,7 @@ class DsSchemaMigrationTest {
                 installDir -> settings(),
                 (settings, expected, operation) -> operation.execute(connection, "b".repeat(64)),
                 (packageName, sha256, installDir, version, upgradeId, logger) -> stagedPackage(receiptRoot, installDir, version),
-                (target, configDir, settings, cancelled, observer) -> {
+                (target, configDir, settings, timeoutSeconds, cancelled, observer) -> {
                     scriptRuns.incrementAndGet();
                     throw new AssertionError("partial source schema must not execute the official script");
                 },
@@ -622,7 +647,7 @@ class DsSchemaMigrationTest {
                     packageCalls.incrementAndGet();
                     throw new AssertionError("blocked source version must not stage a package");
                 },
-                (target, configDir, settings, cancelled, observer) -> {
+                (target, configDir, settings, timeoutSeconds, cancelled, observer) -> {
                     throw new AssertionError("blocked source version must not execute the script");
                 },
                 new DsSchemaMigration.ReceiptStore(receiptRoot));
@@ -671,7 +696,8 @@ class DsSchemaMigrationTest {
                     packageStages.incrementAndGet();
                     return stagedPackage(receiptRoot, installDir, targetVersion);
                 },
-                (target, configDir, settings, cancelled, observer) -> {
+                (target, configDir, settings, timeoutSeconds, cancelled, observer) -> {
+                    assertThat(timeoutSeconds).isEqualTo(86400);
                     scriptRuns.incrementAndGet();
                     observer.started(new DsSchemaMigration.ProcessIdentity(98765L, 1000L));
                     version.set("3.4.3");
@@ -681,6 +707,7 @@ class DsSchemaMigrationTest {
                 receiptStore);
         ServiceUpgradeRequest request = migrationRequest(sourceVersion, sourceVersion).toBuilder()
                 .setCurrentInstallDir(sourceDir.getFileName().toString())
+                .setMigrationTimeoutSeconds(86400)
                 .clearBlockedSourceRanges()
                 .build();
 
@@ -720,7 +747,7 @@ class DsSchemaMigrationTest {
                     packageStages.incrementAndGet();
                     return stagedPackage(receiptRoot, installDir, targetVersion);
                 },
-                (target, configDir, settings, cancelled, observer) -> {
+                (target, configDir, settings, timeoutSeconds, cancelled, observer) -> {
                     scriptRuns.incrementAndGet();
                     observer.started(new DsSchemaMigration.ProcessIdentity(98766L, 1000L));
                     version.set("3.4.3");
@@ -761,7 +788,8 @@ class DsSchemaMigrationTest {
                     installDir -> settings(),
                     (settings, expected, operation) -> operation.execute(connection, "b".repeat(64)),
                     (packageName, sha256, installDir, targetVersion, upgradeId, logger) -> stagedPackage(receiptRoot, installDir, targetVersion),
-                    (target, configDir, settings, cancelled, observer) -> {
+                    (target, configDir, settings, timeoutSeconds, cancelled, observer) -> {
+                        assertThat(timeoutSeconds).isEqualTo(180);
                         observer.started(new DsSchemaMigration.ProcessIdentity(pid, start));
                         return new DsSchemaMigration.ScriptOutcome(true, exited, -1);
                     },
@@ -798,6 +826,7 @@ class DsSchemaMigrationTest {
                 .setTargetPackage("apache-dolphinscheduler-3.4.3-bin.tar.gz")
                 .setTargetPackageSha256("a".repeat(64))
                 .setExpectedSchemaFingerprint("b".repeat(64))
+                .setMigrationTimeoutSeconds(60)
                 .setCommandId("initialize-command")
                 .build();
         DsCommandIdentity identity = new DsCommandIdentity(request.getClusterId(), request.getServiceInstanceId(),
@@ -808,7 +837,8 @@ class DsSchemaMigrationTest {
                 installDir -> settings(),
                 (settings, expected, operation) -> operation.execute(connection, "b".repeat(64)),
                 (packageName, sha256, installDir, targetVersion, upgradeId, logger) -> stagedPackage(receiptRoot, installDir, targetVersion),
-                (target, configDir, settings, cancelled, observer) -> {
+                (target, configDir, settings, timeoutSeconds, cancelled, observer) -> {
+                    assertThat(timeoutSeconds).isEqualTo(60);
                     observer.started(new DsSchemaMigration.ProcessIdentity(98766L, 1000L));
                     return new DsSchemaMigration.ScriptOutcome(true, true, 1);
                 },
@@ -839,7 +869,7 @@ class DsSchemaMigrationTest {
                 installDir -> settings(),
                 (settings, expected, operation) -> operation.execute(connection, "b".repeat(64)),
                 (packageName, sha256, installDir, targetVersion, upgradeId, logger) -> stagedPackage(receiptRoot, installDir, targetVersion),
-                (target, configDir, settings, cancelled, observer) -> {
+                (target, configDir, settings, timeoutSeconds, cancelled, observer) -> {
                     observer.started(new DsSchemaMigration.ProcessIdentity(98766L, 1000L));
                     version.set("3.4.3");
                     return new DsSchemaMigration.ScriptOutcome(true, true, 0);
@@ -858,7 +888,7 @@ class DsSchemaMigrationTest {
     @Test
     void lostSchemaLockAfterExitRecordsFailedMigrationExit(@TempDir Path receiptRoot) throws Exception {
         AtomicBoolean exitRecorded = new AtomicBoolean();
-        ServiceUpgradeReply reply = runInitialize(receiptRoot, lockLostOnSecondCheck(), (target, configDir, settings, cancelled, observer) -> {
+        ServiceUpgradeReply reply = runInitialize(receiptRoot, lockLostOnSecondCheck(), (target, configDir, settings, timeoutSeconds, cancelled, observer) -> {
             observer.started(new DsSchemaMigration.ProcessIdentity(98766L, 1000L));
             return new DsSchemaMigration.ScriptOutcome(true, true, 0);
         }, exitRecorded, null);
@@ -872,7 +902,7 @@ class DsSchemaMigrationTest {
     void awaitConfirmedProcessExitClearsActiveEvenWhenTheRunnerStillReportsRunning(@TempDir Path receiptRoot) throws Exception {
         AtomicBoolean exitRecorded = new AtomicBoolean();
         ServiceUpgradeReply reply = runInitialize(receiptRoot, schemaConnection(List.of(), List.of()),
-                (target, configDir, settings, cancelled, observer) -> {
+                (target, configDir, settings, timeoutSeconds, cancelled, observer) -> {
                     observer.started(new DsSchemaMigration.ProcessIdentity(98766L, 1000L));
                     return new DsSchemaMigration.ScriptOutcome(true, false, -1);
                 }, exitRecorded, null);
@@ -896,7 +926,7 @@ class DsSchemaMigrationTest {
             }
         };
         Connection connection = schemaConnection(List.of(), List.of());
-        ServiceUpgradeReply reply = runInitialize(receiptRoot, connection, (target, configDir, settings, cancelled, observer) -> {
+        ServiceUpgradeReply reply = runInitialize(receiptRoot, connection, (target, configDir, settings, timeoutSeconds, cancelled, observer) -> {
             scriptRan.set(true);
             observer.started(new DsSchemaMigration.ProcessIdentity(999_999_999L, 1000L));
             return new DsSchemaMigration.ScriptOutcome(true, false, -1);
@@ -943,7 +973,7 @@ class DsSchemaMigrationTest {
                 installDir -> settings(),
                 (settings, expected, operation) -> operation.execute(connection, expected),
                 (packageName, sha256, installDir, targetVersion, id, logger) -> stagedPackage(receiptRoot, installDir, targetVersion),
-                (target, configDir, settings, cancelled, observer) -> {
+                (target, configDir, settings, timeoutSeconds, cancelled, observer) -> {
                     scripts.incrementAndGet();
                     throw new AssertionError("a verified receipt must not run the schema script");
                 },
@@ -1043,7 +1073,7 @@ class DsSchemaMigrationTest {
         });
         AtomicBoolean exitRecorded = new AtomicBoolean();
 
-        ServiceUpgradeReply reply = runInitialize(receiptRoot, connection, (target, configDir, settings, cancelled, observer) -> {
+        ServiceUpgradeReply reply = runInitialize(receiptRoot, connection, (target, configDir, settings, timeoutSeconds, cancelled, observer) -> {
             observer.started(new DsSchemaMigration.ProcessIdentity(98766L, 1000L));
             scriptDone.set(true);
             return new DsSchemaMigration.ScriptOutcome(true, true, 0);
@@ -1058,7 +1088,7 @@ class DsSchemaMigrationTest {
     void incompleteProcessReceiptAfterExitRecordsFailedMigrationExit(@TempDir Path receiptRoot) throws Exception {
         AtomicBoolean exitRecorded = new AtomicBoolean();
         ServiceUpgradeReply reply = runInitialize(receiptRoot, schemaConnection(List.of(), List.of()),
-                (target, configDir, settings, cancelled, observer) -> {
+                (target, configDir, settings, timeoutSeconds, cancelled, observer) -> {
                     observer.started(new DsSchemaMigration.ProcessIdentity(98766L, 1000L));
                     try {
                         observer.observed(Set.of(new DsSchemaMigration.ProcessIdentity(98767L, 1001L)));
@@ -1126,6 +1156,29 @@ class DsSchemaMigrationTest {
         assertThat(DsProcessTreeRunner.recordedProcessGroupStillAlive(Set.of(recordedProcess), receipt)).isTrue();
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void scriptDeadlineAndCancellationTerminateTheObservedProcess(boolean cancel) throws Exception {
+        Process process = startSleep("30");
+        try {
+            long start = System.nanoTime();
+            var outcome = assertTimeoutPreemptively(Duration.ofSeconds(8),
+                    () -> DsProcessTreeRunner.watchUpgradeProcess(process, 0L, cancel ? 180 : 1, () -> cancel,
+                            ignored -> {
+                            }, (pgid, tree) -> {
+                            }));
+            if (!cancel) {
+                assertThat(System.nanoTime() - start).isGreaterThanOrEqualTo(TimeUnit.SECONDS.toNanos(1));
+            }
+            assertThat(outcome.started()).isTrue();
+            assertThat(outcome.processExited()).isTrue();
+            assertThat(outcome.exitCode()).isEqualTo(-1);
+            assertThat(process.isAlive()).isFalse();
+        } finally {
+            terminateProcess(process);
+        }
+    }
+
     @Test
     void procCollectionFailureLeavesTheSchemaScriptRunningAndMarksObservationFailed() {
         Process process = startSleep("1");
@@ -1142,7 +1195,7 @@ class DsSchemaMigrationTest {
                 }
             };
             DsSchemaMigration.ScriptOutcome outcome = assertTimeoutPreemptively(Duration.ofSeconds(10),
-                    () -> DsProcessTreeRunner.watchUpgradeProcess(process, process.pid(), () -> false, observer,
+                    () -> DsProcessTreeRunner.watchUpgradeProcess(process, process.pid(), 180, () -> false, observer,
                             (processGroupId, processTree) -> {
                                 throw new IOException("proc scan failed");
                             }));
@@ -1186,7 +1239,7 @@ class DsSchemaMigrationTest {
                 (packageName, sha256, targetDir, targetVersion, upgradeId, logger) -> {
                     throw new AssertionError("startup verification must not stage a package");
                 },
-                (target, configDir, settings, cancelled, observer) -> {
+                (target, configDir, settings, timeoutSeconds, cancelled, observer) -> {
                     throw new AssertionError("startup verification must not execute a script");
                 },
                 new DsSchemaMigration.ReceiptStore(receiptRoot));
@@ -1237,7 +1290,7 @@ class DsSchemaMigrationTest {
                 installDir -> settings(),
                 (settings, expected, operation) -> operation.execute(connection, "b".repeat(64)),
                 (packageName, sha256, installDir, version, upgradeId, logger) -> stagedPackage(receiptRoot, installDir, version),
-                (target, configDir, settings, cancelled, observer) -> {
+                (target, configDir, settings, timeoutSeconds, cancelled, observer) -> {
                     scriptRuns.incrementAndGet();
                     return new DsSchemaMigration.ScriptOutcome(true, true, 0);
                 },
@@ -1269,7 +1322,7 @@ class DsSchemaMigrationTest {
                     packageStages.incrementAndGet();
                     throw new IOException("DolphinScheduler target package SHA-256 does not match");
                 },
-                (target, configDir, settings, cancelled, observer) -> {
+                (target, configDir, settings, timeoutSeconds, cancelled, observer) -> {
                     scriptRuns.incrementAndGet();
                     return new DsSchemaMigration.ScriptOutcome(true, true, 0);
                 },
@@ -1355,7 +1408,7 @@ class DsSchemaMigrationTest {
                     Files.writeString(script, "#!/usr/bin/env bash\nexit 0\n");
                     return new DsSchemaPackage.StagedPackage(root, packageRoot, script, version);
                 },
-                (target, configDir, settings, cancelled, observer) -> {
+                (target, configDir, settings, timeoutSeconds, cancelled, observer) -> {
                     scriptRuns.incrementAndGet();
                     Process process = new ProcessBuilder("/bin/sleep", "2").start();
                     writer.set(process);
@@ -1485,7 +1538,7 @@ class DsSchemaMigrationTest {
                 (packageName, sha256, installDir, version, upgradeId, logger) -> {
                     throw new AssertionError("schema inspection must not download a target package");
                 },
-                (target, configDir, settings, cancelled, observer) -> {
+                (target, configDir, settings, timeoutSeconds, cancelled, observer) -> {
                     throw new AssertionError("schema inspection must not execute a script");
                 },
                 new DsSchemaMigration.ReceiptStore(receiptRoot));
@@ -1497,7 +1550,7 @@ class DsSchemaMigrationTest {
                 (packageName, sha256, installDir, version, upgradeId, logger) -> {
                     throw new AssertionError("read-only schema verification must not stage a package");
                 },
-                (target, configDir, settings, cancelled, observer) -> {
+                (target, configDir, settings, timeoutSeconds, cancelled, observer) -> {
                     throw new AssertionError("read-only schema verification must not execute a script");
                 },
                 receiptStore);
@@ -1592,7 +1645,7 @@ class DsSchemaMigrationTest {
                 installDir -> settings(),
                 databaseAccess,
                 (packageName, sha256, installDir, targetVersion, upgradeId, logger) -> stagedPackage(receiptRoot, installDir, targetVersion),
-                (target, configDir, settings, cancelled, observer) -> {
+                (target, configDir, settings, timeoutSeconds, cancelled, observer) -> {
                     observer.started(new DsSchemaMigration.ProcessIdentity(98765L, 1000L));
                     version.set("3.4.3");
                     targetShape.set(true);

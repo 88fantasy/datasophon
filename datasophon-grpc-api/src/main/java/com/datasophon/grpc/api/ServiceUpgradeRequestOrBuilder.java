@@ -361,4 +361,14 @@ public interface ServiceUpgradeRequestOrBuilder extends
    */
   com.google.protobuf.ByteString
       getNodePlanDigestBytes();
+
+  /**
+   * <pre>
+   * Schema initialization/migration only. Zero preserves the legacy 180-second script timeout.
+   * </pre>
+   *
+   * <code>int32 migration_timeout_seconds = 26;</code>
+   * @return The migrationTimeoutSeconds.
+   */
+  int getMigrationTimeoutSeconds();
 }

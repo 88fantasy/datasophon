@@ -25,6 +25,7 @@ package com.datasophon.common.model;
 import java.io.Serializable;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 import com.alibaba.fastjson2.annotation.JSONField;
 import com.fasterxml.jackson.annotation.JsonAlias;
@@ -57,6 +58,8 @@ public class ServiceUpgradePolicy implements Serializable {
 
     private String packageSha256;
 
+    private Integer migrationTimeoutSeconds;
+
     private String stableLink;
 
     private boolean requiresBackup;
@@ -64,6 +67,23 @@ public class ServiceUpgradePolicy implements Serializable {
     private boolean requiresAcceptance;
 
     private String migrationAdapter;
+
+    public static boolean validMigrationTimeout(int seconds) {
+        return seconds >= 60 && seconds <= 86400;
+    }
+
+    /** Check the raw JSON numbers before binding to Integer can truncate fractions or overflow. */
+    public static boolean validDeclaredTimeouts(Map<String, ?> ddl) {
+        for (String name : List.of("upgradePolicy", "schemaUpgrade")) {
+            if (ddl.get(name) instanceof Map<?, ?> policy) {
+                Object value = policy.get("migrationTimeoutSeconds");
+                if (value != null && (!(value instanceof Integer seconds) || !validMigrationTimeout(seconds))) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
 
     public boolean requiresSchemaMigration() {
         return migrationAdapter != null && !migrationAdapter.isBlank();
@@ -80,6 +100,7 @@ public class ServiceUpgradePolicy implements Serializable {
         policy.setMode(UpgradeMode.STATEFUL_FULL_STOP);
         policy.setMinSourceVersion(legacy.getMinimumSourceVersion());
         policy.setPackageSha256(legacy.getPackageSha256());
+        policy.setMigrationTimeoutSeconds(legacy.getMigrationTimeoutSeconds());
         policy.setRequiresBackup(true);
         policy.setRequiresAcceptance(true);
         policy.setMigrationAdapter("DS");

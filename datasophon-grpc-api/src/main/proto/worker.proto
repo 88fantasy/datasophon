@@ -163,6 +163,8 @@ message ServiceUpgradeRequest {
     repeated string pinned_source_roles = 23;
     repeated string pinned_target_roles = 24;
     string node_plan_digest = 25;
+    // Schema initialization/migration only. Zero preserves the legacy 180-second script timeout.
+    int32 migration_timeout_seconds = 26;
 }
 
 enum ServiceUpgradeResult {

@@ -45,7 +45,6 @@ import org.slf4j.LoggerFactory;
 final class DsProcessTreeRunner {
 
     static final long ENV_READ_TIMEOUT_SECONDS = 10L;
-    static final long MIGRATION_TIMEOUT_SECONDS = 180L;
     static final long PROCESS_EXIT_TIMEOUT_SECONDS = 5L;
     static final long FORCE_KILL_TIMEOUT_SECONDS = 30L;
     static final long OBSERVATION_POLL_MILLIS = 250L;
@@ -109,7 +108,7 @@ final class DsProcessTreeRunner {
     }
 
     static DsSchemaMigration.ScriptOutcome runUpgradeScript(DsSchemaPackage.StagedPackage target, Path configDir,
-                                                            DsSchemaMigration.DataSourceSettings settings, BooleanSupplier cancelled,
+                                                            DsSchemaMigration.DataSourceSettings settings, int timeoutSeconds, BooleanSupplier cancelled,
                                                             DsSchemaMigration.ProcessObserver observer) {
         Process process = null;
         long processGroupId = 0;
@@ -132,7 +131,7 @@ final class DsProcessTreeRunner {
             processGroupId = process.pid();
             long start = process.toHandle().info().startInstant().map(Instant::toEpochMilli).orElse(0L);
             observer.started(new DsSchemaMigration.ProcessIdentity(process.pid(), start));
-            return watchUpgradeProcess(process, processGroupId, cancelled, observer,
+            return watchUpgradeProcess(process, processGroupId, timeoutSeconds, cancelled, observer,
                     (pgid, tree) -> collectProcessGroupMembers(DEFAULT_PROC_ROOT, pgid, tree));
         } catch (InterruptedException e) {
             boolean exited = true;
@@ -151,7 +150,7 @@ final class DsProcessTreeRunner {
     }
 
     /** Production observation loop. A /proc or receipt failure must not be handled by killing the script. */
-    static DsSchemaMigration.ScriptOutcome watchUpgradeProcess(Process process, long processGroupId,
+    static DsSchemaMigration.ScriptOutcome watchUpgradeProcess(Process process, long processGroupId, int timeoutSeconds,
                                                                BooleanSupplier cancelled, DsSchemaMigration.ProcessObserver observer,
                                                                GroupScanner groupScanner) {
         Set<ProcessHandle> processTree = new HashSet<>();
@@ -160,7 +159,7 @@ final class DsProcessTreeRunner {
         long start = handle.info().startInstant().map(Instant::toEpochMilli).orElse(0L);
         Set<DsSchemaMigration.ProcessIdentity> recorded = new HashSet<>();
         recorded.add(new DsSchemaMigration.ProcessIdentity(process.pid(), start));
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(MIGRATION_TIMEOUT_SECONDS);
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds);
         try {
             while (System.nanoTime() < deadline) {
                 DsMySqlLockSession.pulseKeepalive();

@@ -935,6 +935,21 @@ private static final long serialVersionUID = 0L;
     }
   }
 
+  public static final int MIGRATION_TIMEOUT_SECONDS_FIELD_NUMBER = 26;
+  private int migrationTimeoutSeconds_ = 0;
+  /**
+   * <pre>
+   * Schema initialization/migration only. Zero preserves the legacy 180-second script timeout.
+   * </pre>
+   *
+   * <code>int32 migration_timeout_seconds = 26;</code>
+   * @return The migrationTimeoutSeconds.
+   */
+  @java.lang.Override
+  public int getMigrationTimeoutSeconds() {
+    return migrationTimeoutSeconds_;
+  }
+
   private byte memoizedIsInitialized = -1;
   @java.lang.Override
   public final boolean isInitialized() {
@@ -1023,6 +1038,9 @@ private static final long serialVersionUID = 0L;
     }
     if (!com.google.protobuf.GeneratedMessageV3.isStringEmpty(nodePlanDigest_)) {
       com.google.protobuf.GeneratedMessageV3.writeString(output, 25, nodePlanDigest_);
+    }
+    if (migrationTimeoutSeconds_ != 0) {
+      output.writeInt32(26, migrationTimeoutSeconds_);
     }
     getUnknownFields().writeTo(output);
   }
@@ -1125,6 +1143,10 @@ private static final long serialVersionUID = 0L;
     if (!com.google.protobuf.GeneratedMessageV3.isStringEmpty(nodePlanDigest_)) {
       size += com.google.protobuf.GeneratedMessageV3.computeStringSize(25, nodePlanDigest_);
     }
+    if (migrationTimeoutSeconds_ != 0) {
+      size += com.google.protobuf.CodedOutputStream
+        .computeInt32Size(26, migrationTimeoutSeconds_);
+    }
     size += getUnknownFields().getSerializedSize();
     memoizedSize = size;
     return size;
@@ -1190,6 +1212,8 @@ private static final long serialVersionUID = 0L;
         .equals(other.getPinnedTargetRolesList())) return false;
     if (!getNodePlanDigest()
         .equals(other.getNodePlanDigest())) return false;
+    if (getMigrationTimeoutSeconds()
+        != other.getMigrationTimeoutSeconds()) return false;
     if (!getUnknownFields().equals(other.getUnknownFields())) return false;
     return true;
   }
@@ -1260,6 +1284,8 @@ private static final long serialVersionUID = 0L;
     }
     hash = (37 * hash) + NODE_PLAN_DIGEST_FIELD_NUMBER;
     hash = (53 * hash) + getNodePlanDigest().hashCode();
+    hash = (37 * hash) + MIGRATION_TIMEOUT_SECONDS_FIELD_NUMBER;
+    hash = (53 * hash) + getMigrationTimeoutSeconds();
     hash = (29 * hash) + getUnknownFields().hashCode();
     memoizedHashCode = hash;
     return hash;
@@ -1429,6 +1455,7 @@ private static final long serialVersionUID = 0L;
       pinnedTargetRoles_ =
           com.google.protobuf.LazyStringArrayList.emptyList();
       nodePlanDigest_ = "";
+      migrationTimeoutSeconds_ = 0;
       return this;
     }
 
@@ -1550,6 +1577,9 @@ private static final long serialVersionUID = 0L;
       }
       if (((from_bitField0_ & 0x01000000) != 0)) {
         result.nodePlanDigest_ = nodePlanDigest_;
+      }
+      if (((from_bitField0_ & 0x02000000) != 0)) {
+        result.migrationTimeoutSeconds_ = migrationTimeoutSeconds_;
       }
       result.bitField0_ |= to_bitField0_;
     }
@@ -1742,6 +1772,9 @@ private static final long serialVersionUID = 0L;
         bitField0_ |= 0x01000000;
         onChanged();
       }
+      if (other.getMigrationTimeoutSeconds() != 0) {
+        setMigrationTimeoutSeconds(other.getMigrationTimeoutSeconds());
+      }
       this.mergeUnknownFields(other.getUnknownFields());
       onChanged();
       return this;
@@ -1903,6 +1936,11 @@ private static final long serialVersionUID = 0L;
               bitField0_ |= 0x01000000;
               break;
             } // case 202
+            case 208: {
+              migrationTimeoutSeconds_ = input.readInt32();
+              bitField0_ |= 0x02000000;
+              break;
+            } // case 208
             default: {
               if (!super.parseUnknownField(input, extensionRegistry, tag)) {
                 done = true; // was an endgroup tag
@@ -3869,6 +3907,50 @@ private static final long serialVersionUID = 0L;
       checkByteStringIsUtf8(value);
       nodePlanDigest_ = value;
       bitField0_ |= 0x01000000;
+      onChanged();
+      return this;
+    }
+
+    private int migrationTimeoutSeconds_ ;
+    /**
+     * <pre>
+     * Schema initialization/migration only. Zero preserves the legacy 180-second script timeout.
+     * </pre>
+     *
+     * <code>int32 migration_timeout_seconds = 26;</code>
+     * @return The migrationTimeoutSeconds.
+     */
+    @java.lang.Override
+    public int getMigrationTimeoutSeconds() {
+      return migrationTimeoutSeconds_;
+    }
+    /**
+     * <pre>
+     * Schema initialization/migration only. Zero preserves the legacy 180-second script timeout.
+     * </pre>
+     *
+     * <code>int32 migration_timeout_seconds = 26;</code>
+     * @param value The migrationTimeoutSeconds to set.
+     * @return This builder for chaining.
+     */
+    public Builder setMigrationTimeoutSeconds(int value) {
+
+      migrationTimeoutSeconds_ = value;
+      bitField0_ |= 0x02000000;
+      onChanged();
+      return this;
+    }
+    /**
+     * <pre>
+     * Schema initialization/migration only. Zero preserves the legacy 180-second script timeout.
+     * </pre>
+     *
+     * <code>int32 migration_timeout_seconds = 26;</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearMigrationTimeoutSeconds() {
+      bitField0_ = (bitField0_ & ~0x02000000);
+      migrationTimeoutSeconds_ = 0;
       onChanged();
       return this;
     }
