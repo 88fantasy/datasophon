@@ -176,6 +176,28 @@ public class DdlMetaServiceImpl implements DdlMetaService {
     @Transactional
     public FrameServiceEntity loadServicePhysicalDdl(List<ClusterInfoEntity> clusters, FrameInfoEntity frameInfo,
                                                      String serviceName, String serviceDdl, String metaPath) {
+        return loadPhysicalDefinition(clusters, frameInfo, serviceName, serviceDdl, metaPath, null);
+    }
+
+    @Override
+    @Transactional
+    public FrameServiceEntity reloadServicePhysicalDdl(List<ClusterInfoEntity> clusters, FrameInfoEntity frameInfo,
+                                                       ServiceMetaItem item, String snapshot, MetaStorage storage) {
+        return loadPhysicalDefinition(clusters, frameInfo, item.getServiceName(), snapshot, item.getVersionPath(), () -> {
+            try {
+                // The duplicate check used this exact path and content. Never substitute a new version mid-scan.
+                if (!snapshot.equals(storage.getServiceDdL(item))) {
+                    throw new BusinessHintException("刷新期间服务定义已变更，请重新刷新。");
+                }
+            } catch (FileNotFoundException e) {
+                throw new BusinessHintException("刷新期间服务定义已删除，请重新刷新。");
+            }
+        });
+    }
+
+    private FrameServiceEntity loadPhysicalDefinition(List<ClusterInfoEntity> clusters, FrameInfoEntity frameInfo,
+                                                      String serviceName, String serviceDdl, String metaPath,
+                                                      Runnable verifySnapshot) {
         String normalizedPath = ServiceMetaItem.normalizeVersionPath(metaPath);
         ServiceInfo serviceInfo = JSONObject.parseObject(serviceDdl, new TypeReference<ServiceInfo>() {
         });
@@ -207,18 +229,28 @@ public class DdlMetaServiceImpl implements DdlMetaService {
         log.info("arch:{}", serviceInfo.getArch());
 
         String serviceInfoMd5 = SecureUtil.md5(serviceDdl);
-        FrameServiceEntity existing = frameServiceService.getServiceByFrameIdAndServiceNameAndVersion(
+        FrameServiceEntity candidate = frameServiceService.getServiceByFrameIdAndServiceNameAndVersion(
                 frameInfo.getId(), serviceName, serviceInfo.getVersion());
-        boolean pinned = false;
-        if (existing != null) {
-            existing = frameServiceService.lockDefinition(existing.getId());
-            pinned = frameServiceService.isReferencedByActiveUpgrade(existing.getId());
-            if (pinned && (!Objects.equals(existing.getServiceJsonMd5(), serviceInfoMd5)
-                    || (StringUtils.isNotEmpty(existing.getMetaPath()) && !existing.getMetaPath().equals(normalizedPath)))) {
-                throw new BusinessHintException("服务定义已被活动升级固定，拒绝覆盖。");
-            }
+        FrameServiceEntity existing = candidate == null ? null : frameServiceService.lockDefinition(candidate.getId());
+        boolean pinned = existing != null && frameServiceService.isReferencedByActiveUpgrade(existing.getId());
+        if (pinned && (!Objects.equals(existing.getServiceJsonMd5(), serviceInfoMd5)
+                || (StringUtils.isNotEmpty(existing.getMetaPath()) && !existing.getMetaPath().equals(normalizedPath)))) {
+            throw new BusinessHintException("服务定义已被活动升级固定，拒绝覆盖。");
         }
 
+        if (verifySnapshot != null) {
+            return ServiceDefinitionMutex.withTransactionLock(frameInfo.getFrameCode(), serviceInfo.getName(), () -> {
+                verifySnapshot.run();
+                return persistPhysicalDefinition(clusters, frameInfo, serviceInfo, serviceDdl, serviceInfoMd5, normalizedPath, existing, pinned);
+            });
+        }
+        return persistPhysicalDefinition(clusters, frameInfo, serviceInfo, serviceDdl, serviceInfoMd5, normalizedPath, existing, pinned);
+    }
+
+    private FrameServiceEntity persistPhysicalDefinition(List<ClusterInfoEntity> clusters, FrameInfoEntity frameInfo,
+                                                         ServiceInfo serviceInfo, String serviceDdl, String serviceInfoMd5,
+                                                         String normalizedPath, FrameServiceEntity existing, boolean pinned) {
+        String serviceName = serviceInfo.getName();
         // save service config
         List<ServiceConfig> allParameters = serviceInfo.getParameters();
         Map<String, ServiceConfig> map = allParameters.stream().collect(

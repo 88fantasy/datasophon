@@ -24,6 +24,10 @@ package com.datasophon.api.load;
 
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Supplier;
+
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /**
  * JVM mutex for one frame service name. It is not a database row lock.
@@ -34,6 +38,28 @@ public final class ServiceDefinitionMutex {
     private static final ConcurrentHashMap<String, ReentrantLock> LOCKS = new ConcurrentHashMap<>();
 
     private ServiceDefinitionMutex() {
+    }
+
+    /** Keep cleanup, storage validation and cache publication serialized through transaction completion. */
+    public static <T> T withTransactionLock(String frameCode, String serviceName, Supplier<T> action) {
+        lock(frameCode, serviceName);
+        boolean deferred = false;
+        try {
+            if (TransactionSynchronizationManager.isSynchronizationActive()) {
+                TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                    @Override
+                    public void afterCompletion(int status) {
+                        unlock(frameCode, serviceName);
+                    }
+                });
+                deferred = true;
+            }
+            return action.get();
+        } finally {
+            if (!deferred) {
+                unlock(frameCode, serviceName);
+            }
+        }
     }
 
     public static void lock(String frameCode, String serviceName) {

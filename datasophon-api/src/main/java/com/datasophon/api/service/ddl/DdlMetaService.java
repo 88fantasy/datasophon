@@ -1,5 +1,7 @@
 package com.datasophon.api.service.ddl;
 
+import com.datasophon.common.storage.MetaStorage;
+import com.datasophon.common.storage.vo.ServiceMetaItem;
 import com.datasophon.dao.entity.ClusterInfoEntity;
 import com.datasophon.dao.entity.FrameInfoEntity;
 import com.datasophon.dao.entity.FrameServiceEntity;
@@ -17,6 +19,10 @@ public interface DdlMetaService {
     FrameServiceEntity loadServicePhysicalDdl(List<ClusterInfoEntity> clusters, FrameInfoEntity frameInfo, String serviceName, String serviceDdl);
 
     FrameServiceEntity loadServicePhysicalDdl(List<ClusterInfoEntity> clusters, FrameInfoEntity frameInfo, String serviceName, String serviceDdl, String metaPath);
+
+    /** Revalidate a scanned storage entry before persisting it in its own transaction. */
+    FrameServiceEntity reloadServicePhysicalDdl(List<ClusterInfoEntity> clusters, FrameInfoEntity frameInfo,
+                                                ServiceMetaItem item, String snapshot, MetaStorage storage);
 
     FrameK8sServiceEntity loadServiceK8sDdl(FrameInfoEntity frameInfo, String serviceName, String serviceDdl);
 

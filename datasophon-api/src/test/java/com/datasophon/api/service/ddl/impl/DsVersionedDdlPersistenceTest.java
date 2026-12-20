@@ -31,6 +31,7 @@ import com.datasophon.api.load.GlobalVariables;
 import com.datasophon.api.load.LoadServiceMeta;
 import com.datasophon.api.load.ServiceConfigFileMap;
 import com.datasophon.api.load.ServiceConfigMap;
+import com.datasophon.api.load.ServiceDefinitionMutex;
 import com.datasophon.api.load.ServiceInfoMap;
 import com.datasophon.api.load.ServiceRoleMap;
 import com.datasophon.api.service.*;
@@ -57,13 +58,22 @@ import java.lang.reflect.Method;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.*;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
+import org.h2.jdbcx.JdbcDataSource;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.core.env.PropertyResolver;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import com.alibaba.fastjson2.JSON;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
@@ -160,6 +170,140 @@ class DsVersionedDdlPersistenceTest {
         frame.setFrameCode("datacluster-physical");
         Path root = Path.of("..").toAbsolutePath().normalize();
         targetDdl = Files.readString(root.resolve("package/raw/meta/datacluster-physical/DS/3.4.3/service_ddl.json"));
+    }
+
+    @Test
+    void reloadCannotRecreateDefinitionAfterConcurrentRemovalAndStorageCleanup() throws Exception {
+        var target = loader.loadServicePhysicalDdl(List.of(), frame, "DS", targetDdl, "3.4.3");
+        stubDefinitionDeletion(target.getId());
+        doAnswer(inv -> services.remove(target.getId()) == null ? 0 : 1).when(mapper).deleteById(target.getId());
+        var item = dsItem();
+        var storage = mock(MetaStorage.class);
+        var remote = new AtomicReference<>(targetDdl);
+        when(storage.listService(MetaStorage.PHYSICAL)).thenReturn(List.of(item));
+        when(storage.getServiceDdL(item)).thenAnswer(inv -> {
+            String content = remote.get();
+            if (content == null) {
+                throw new java.io.FileNotFoundException("removed DS/3.4.3");
+            }
+            return content;
+        });
+        doAnswer(inv -> {
+            remote.set(null);
+            return null;
+        }).when(storage).removeMetaByPath(frame.getFrameCode(), "DS", "3.4.3");
+
+        var scanned = new CountDownLatch(1);
+        var resume = new CountDownLatch(1);
+        var frames = mock(FrameInfoService.class);
+        when(frames.saveFrameIfAbsent(frame.getFrameCode())).thenAnswer(inv -> {
+            scanned.countDown();
+            assertTrue(resume.await(5, TimeUnit.SECONDS));
+            return frame;
+        });
+        var reload = new LoadServiceMeta();
+        ReflectionTestUtils.setField(reload, "clusterInfoService", clusters);
+        ReflectionTestUtils.setField(reload, "frameInfoService", frames);
+        ReflectionTestUtils.setField(reload, "ddlMetaService", loader);
+        try (var pool = Executors.newSingleThreadExecutor(); var local = mockStatic(StorageUtils.class)) {
+            local.when(StorageUtils::getMetaStorage).thenReturn(storage);
+            local.when(StorageUtils::getPackageStorage).thenReturn(mock(PackageStorage.class));
+            var future = pool.submit(() -> {
+                try (var background = mockStatic(StorageUtils.class)) {
+                    background.when(StorageUtils::getMetaStorage).thenReturn(storage);
+                    return reload.reloadAllMeta();
+                }
+            });
+            try {
+                assertTrue(scanned.await(5, TimeUnit.SECONDS));
+                verify(storage).getServiceDdL(item);
+                assertTrue(service.removeById(target.getId()));
+                assertNull(remote.get());
+                assertTrue(services.isEmpty());
+            } finally {
+                resume.countDown();
+            }
+            var result = future.get(5, TimeUnit.SECONDS);
+            assertEquals(0, result.getPhysicalLoaded(), "stale reload recreated DS/3.4.3");
+            assertTrue(services.isEmpty());
+            assertTrue(result.getCreated().isEmpty());
+            assertEquals(List.of(frame.getFrameCode() + "/DS: 刷新期间服务定义已删除，请重新刷新。"), result.getErrors());
+        }
+    }
+
+    private ServiceMetaItem dsItem() {
+        var item = new ServiceMetaItem();
+        item.setType(MetaStorage.PHYSICAL);
+        item.setFramework(frame.getFrameCode());
+        item.setServiceName("DS");
+        item.setVersionPath("3.4.3");
+        return item;
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void changedSnapshotRollsBackAndReleasesTheServiceLock(boolean sameVersion) throws Exception {
+        var item = dsItem();
+        var storage = mock(MetaStorage.class);
+        when(storage.getServiceDdL(item)).thenReturn(sameVersion ? targetDdl + " " : targetDdl.replace("3.4.3", "3.4.4"));
+        var tx = metadataTransaction();
+        var failure = assertThrows(BusinessHintException.class, () -> tx.execute(status -> loader.reloadServicePhysicalDdl(List.of(), frame, item, targetDdl, storage)));
+        assertTrue(failure.getMessage().contains("服务定义已变更"));
+        verify(mapper, never()).insert(any(FrameServiceEntity.class));
+        verifyNoInteractions(roleService);
+        var contender = Thread.ofVirtual().start(this::acquireServiceLock);
+        contender.join(5000);
+        assertFalse(contender.isAlive(), "rollback did not release the service lock");
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void removalAndReloadHoldTheServiceLockThroughAfterCommit(boolean remove) throws Exception {
+        var item = dsItem();
+        var storage = mock(MetaStorage.class);
+        when(storage.getServiceDdL(item)).thenReturn(targetDdl);
+        var target = loader.loadServicePhysicalDdl(List.of(), frame, "DS", targetDdl, item.getVersionPath());
+        stubDefinitionDeletion(target.getId());
+        var contender = Thread.ofVirtual().unstarted(this::acquireServiceLock);
+        try (var local = mockStatic(StorageUtils.class)) {
+            local.when(StorageUtils::getMetaStorage).thenReturn(storage);
+            local.when(StorageUtils::getPackageStorage).thenReturn(mock(PackageStorage.class));
+            metadataTransaction().executeWithoutResult(status -> {
+                // Registered first so the contender must wait even before the cleanup callback starts.
+                TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                    @Override
+                    public void afterCommit() {
+                        contender.start();
+                        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+                        while (contender.isAlive() && contender.getState() != Thread.State.WAITING && System.nanoTime() < deadline) {
+                            Thread.onSpinWait();
+                        }
+                        assertEquals(Thread.State.WAITING, contender.getState());
+                    }
+                });
+                if (remove) {
+                    assertTrue(service.removeById(target.getId()));
+                } else {
+                    assertEquals(target.getId(), loader.reloadServicePhysicalDdl(List.of(), frame, item, targetDdl, storage).getId());
+                }
+            });
+            contender.join(5000);
+            assertFalse(contender.isAlive(), "commit did not release the service lock");
+            if (remove) {
+                verify(storage).removeMetaByPath(frame.getFrameCode(), "DS", "3.4.3");
+            }
+        }
+    }
+
+    private TransactionTemplate metadataTransaction() {
+        var db = new JdbcDataSource();
+        db.setURL("jdbc:h2:mem:ddl-" + UUID.randomUUID());
+        return new TransactionTemplate(new DataSourceTransactionManager(db));
+    }
+
+    private void acquireServiceLock() {
+        ServiceDefinitionMutex.lock(frame.getFrameCode(), "DS");
+        ServiceDefinitionMutex.unlock(frame.getFrameCode(), "DS");
     }
 
     @Test
@@ -474,6 +618,7 @@ class DsVersionedDdlPersistenceTest {
             verify(metaStorage).removeMetaByPath(frame.getFrameCode(), "DS", "");
             verify(packageStorage).deletePackage("apache-dolphinscheduler-3.4.3-bin.tar.gz");
         } finally {
+            TransactionSynchronizationManager.getSynchronizations().forEach(sync -> sync.afterCompletion(TransactionSynchronization.STATUS_COMMITTED));
             TransactionSynchronizationManager.clearSynchronization();
         }
     }
@@ -590,6 +735,7 @@ class DsVersionedDdlPersistenceTest {
             verify(metaStorage, never()).removeMetaByPath(anyString(), anyString(), any());
             verify(metaStorage, never()).removeFlatPhysicalDdl(anyString(), anyString());
         } finally {
+            TransactionSynchronizationManager.getSynchronizations().forEach(sync -> sync.afterCompletion(TransactionSynchronization.STATUS_COMMITTED));
             TransactionSynchronizationManager.clearSynchronization();
             GlobalVariables.removeValue(71, "ROOT.DS.INSTALL_PATH");
             ServiceInfoMap.remove(infoKey);
@@ -624,6 +770,7 @@ class DsVersionedDdlPersistenceTest {
             assertTrue(service.removeById(only.getId()));
             TransactionSynchronizationManager.getSynchronizations().forEach(TransactionSynchronization::afterCommit);
         } finally {
+            TransactionSynchronizationManager.getSynchronizations().forEach(sync -> sync.afterCompletion(TransactionSynchronization.STATUS_COMMITTED));
             TransactionSynchronizationManager.clearSynchronization();
         }
 
@@ -702,6 +849,7 @@ class DsVersionedDdlPersistenceTest {
             TransactionSynchronizationManager.getSynchronizations().forEach(TransactionSynchronization::afterCommit);
             verify(metaStorageReload, never()).removeMetaByPath(anyString(), anyString(), any());
         } finally {
+            TransactionSynchronizationManager.getSynchronizations().forEach(sync -> sync.afterCompletion(TransactionSynchronization.STATUS_COMMITTED));
             TransactionSynchronizationManager.clearSynchronization();
         }
     }

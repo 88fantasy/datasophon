@@ -83,7 +83,7 @@ class LoadServiceMetaConcurrencyAndDedupTest {
         when(storage.listService(MetaStorage.K8S)).thenReturn(List.of());
         when(storage.getServiceDdL(blank)).thenReturn("{\"name\":\"HDFS\",\"version\":\"  \"}");
         when(storage.getServiceDdL(present)).thenReturn("{\"name\":\"YARN\",\"version\":\"1.0\"}");
-        when(ddlMetaService.loadServicePhysicalDdl(anyList(), any(), eq("YARN"), any(), any()))
+        when(ddlMetaService.reloadServicePhysicalDdl(anyList(), any(), eq(present), any(), eq(storage)))
                 .thenReturn(new FrameServiceEntity().setServiceName("YARN").setServiceVersion("1.0"));
 
         MetaReloadResult result = loadServiceMeta.reloadAllMeta();
@@ -91,8 +91,8 @@ class LoadServiceMetaConcurrencyAndDedupTest {
         assertThat(result.getPhysicalTotal()).isEqualTo(2);
         assertThat(result.getPhysicalLoaded()).isEqualTo(1);
         assertThat(result.getErrors()).singleElement().asString().contains("HDFS").contains("version");
-        verify(ddlMetaService).loadServicePhysicalDdl(anyList(), any(), eq("YARN"), any(), any());
-        verify(ddlMetaService, never()).loadServicePhysicalDdl(anyList(), any(), eq("HDFS"), any(), any());
+        verify(ddlMetaService).reloadServicePhysicalDdl(anyList(), any(), eq(present), any(), eq(storage));
+        verify(ddlMetaService, never()).reloadServicePhysicalDdl(anyList(), any(), eq(blank), any(), eq(storage));
     }
 
     @Test
@@ -109,7 +109,7 @@ class LoadServiceMetaConcurrencyAndDedupTest {
         AtomicBoolean overlapped = new AtomicBoolean(false);
         CountDownLatch firstInside = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
-        when(ddlMetaService.loadServicePhysicalDdl(anyList(), any(), eq("HDFS"), any(), any())).thenAnswer(invocation -> {
+        when(ddlMetaService.reloadServicePhysicalDdl(anyList(), any(), any(), any(), eq(storage))).thenAnswer(invocation -> {
             int concurrent = inside.incrementAndGet();
             int visit = entered.incrementAndGet();
             try {

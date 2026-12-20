@@ -277,27 +277,22 @@ public class FrameServiceServiceImpl extends ServiceImpl<FrameServiceMapper, Fra
         if (exists) {
             throw new BusinessHintException("Service 组件正在使用中。");
         }
-        // 删除配置
-        frameServiceRoleService.lambdaUpdate().eq(FrameServiceRoleEntity::getServiceId, id).remove();
-        boolean removed = super.removeById(id);
-        if (removed) {
-            // 行锁随事务释放后再取 JVM 互斥，并在锁内重查剩余版本。
-            FrameServiceEntity removedEntity = serviceEntity;
-            runAfterCommit(() -> finishRemoval(removedEntity));
-        }
-        return removed;
+        // 与刷新一致，先锁定义行，再取服务锁，覆盖删除提交到远端清理之间的窗口。
+        return ServiceDefinitionMutex.withTransactionLock(serviceEntity.getFrameCode(), serviceEntity.getServiceName(), () -> {
+            frameServiceRoleService.lambdaUpdate().eq(FrameServiceRoleEntity::getServiceId, id).remove();
+            boolean removed = super.removeById(id);
+            if (removed) {
+                runAfterCommit(() -> finishRemoval(serviceEntity));
+            }
+            return removed;
+        });
     }
 
     private void finishRemoval(FrameServiceEntity removedEntity) {
-        ServiceDefinitionMutex.lock(removedEntity.getFrameCode(), removedEntity.getServiceName());
-        try {
-            List<FrameServiceEntity> remaining = remainingDefinitions(removedEntity);
-            cleanupUnusedMeta(removedEntity, remaining);
-            cleanupUnusedPackages(removedEntity, remaining);
-            refreshCachesAfterRemoval(removedEntity, remaining);
-        } finally {
-            ServiceDefinitionMutex.unlock(removedEntity.getFrameCode(), removedEntity.getServiceName());
-        }
+        List<FrameServiceEntity> remaining = remainingDefinitions(removedEntity);
+        cleanupUnusedMeta(removedEntity, remaining);
+        cleanupUnusedPackages(removedEntity, remaining);
+        refreshCachesAfterRemoval(removedEntity, remaining);
     }
 
     private void refreshCachesAfterRemoval(FrameServiceEntity removedEntity, List<FrameServiceEntity> remaining) {

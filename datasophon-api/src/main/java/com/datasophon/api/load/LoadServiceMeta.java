@@ -181,8 +181,8 @@ public class LoadServiceMeta implements ApplicationRunner {
                 }
                 String frameCode = item.getFramework();
                 FrameInfoEntity frame = frameworkCache.computeIfAbsent(frameCode, frameInfoService::saveFrameIfAbsent);
-                FrameServiceEntity loaded = ddlMetaService.loadServicePhysicalDdl(
-                        clusters, frame, item.getServiceName(), entry.content(), item.getVersionPath());
+                FrameServiceEntity loaded = ddlMetaService.reloadServicePhysicalDdl(
+                        clusters, frame, item, entry.content(), storage);
                 result.setPhysicalLoaded(result.getPhysicalLoaded() + 1);
                 recordPhysicalDiff(result, existingDigests, frameCode, item, loaded);
             } catch (Exception e) {

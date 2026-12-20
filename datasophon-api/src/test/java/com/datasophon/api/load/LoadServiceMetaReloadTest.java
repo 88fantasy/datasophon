@@ -115,7 +115,7 @@ class LoadServiceMetaReloadTest {
         when(frameInfoService.saveFrameIfAbsent("BIGDATA")).thenReturn(new FrameInfoEntity());
         doThrow(new IllegalArgumentException("invalid ddl"))
                 .when(ddlMetaService)
-                .loadServicePhysicalDdl(anyList(), any(), eq("INVALID"), any(), org.mockito.ArgumentMatchers.isNull());
+                .reloadServicePhysicalDdl(anyList(), any(), eq(invalid), any(), eq(metaStorage));
 
         try (MockedStatic<StorageUtils> storageUtils = mockStatic(StorageUtils.class)) {
             storageUtils.when(StorageUtils::getMetaStorage).thenReturn(metaStorage);
@@ -124,7 +124,7 @@ class LoadServiceMetaReloadTest {
             assertThat(result.getPhysicalTotal()).isEqualTo(2);
             assertThat(result.getPhysicalLoaded()).isEqualTo(1);
             assertThat(result.getErrors()).containsExactly("BIGDATA/INVALID: invalid ddl");
-            verify(ddlMetaService).loadServicePhysicalDdl(anyList(), any(), eq("HDFS"), eq(ddl("HDFS")), org.mockito.ArgumentMatchers.isNull());
+            verify(ddlMetaService).reloadServicePhysicalDdl(anyList(), any(), eq(valid), eq(ddl("HDFS")), eq(metaStorage));
         }
     }
 
@@ -152,13 +152,13 @@ class LoadServiceMetaReloadTest {
         var transactions = new DataSourceTransactionManager(db);
         DdlMetaService target = mock(DdlMetaService.class);
         doAnswer(call -> {
-            String name = call.getArgument(2);
+            String name = call.getArgument(2, ServiceMetaItem.class).getServiceName();
             jdbc.update("insert into loaded_meta(name) values (?)", name);
             if ("INVALID".equals(name)) {
                 throw new IllegalArgumentException("invalid ddl");
             }
             return null;
-        }).when(target).loadServicePhysicalDdl(anyList(), any(), any(), any(), org.mockito.ArgumentMatchers.isNull());
+        }).when(target).reloadServicePhysicalDdl(anyList(), any(), any(), any(), any());
         ProxyFactory ddlProxy = new ProxyFactory(target);
         ddlProxy.addAdvice(new TransactionInterceptor(transactions, new MatchAlwaysTransactionAttributeSource()));
         ReflectionTestUtils.setField(loadServiceMeta, "ddlMetaService", ddlProxy.getProxy());
@@ -209,7 +209,7 @@ class LoadServiceMetaReloadTest {
             assertThat(result.getPhysicalLoaded()).isEqualTo(3);
             assertThat(result.getErrors()).hasSize(5).allMatch(message -> message.contains("migrationTimeoutSeconds"));
             for (var path : List.of("1.2", "1.3", "1.7")) {
-                verify(ddlMetaService).loadServicePhysicalDdl(anyList(), any(), eq("DS"), any(), eq(path));
+                verify(ddlMetaService).reloadServicePhysicalDdl(anyList(), any(), org.mockito.ArgumentMatchers.argThat(i -> path.equals(i.getVersionPath())), any(), eq(storage));
             }
             org.mockito.Mockito.verifyNoMoreInteractions(ddlMetaService);
         }
@@ -240,7 +240,7 @@ class LoadServiceMetaReloadTest {
             assertThat(result.getPhysicalTotal()).isEqualTo(3);
             assertThat(result.getPhysicalLoaded()).isEqualTo(1);
             assertThat(result.getErrors()).singleElement().asString().contains("HDFS@1.0", "[., 1.0]");
-            verify(ddlMetaService).loadServicePhysicalDdl(anyList(), any(), eq("HDFS"), eq(newerDdl), eq("1.1"));
+            verify(ddlMetaService).reloadServicePhysicalDdl(anyList(), any(), eq(newer), eq(newerDdl), eq(storage));
             org.mockito.Mockito.verifyNoMoreInteractions(ddlMetaService);
         }
     }
