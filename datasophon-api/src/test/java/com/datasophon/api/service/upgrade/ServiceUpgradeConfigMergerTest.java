@@ -120,6 +120,36 @@ class ServiceUpgradeConfigMergerTest {
                 .extracting(ServiceConfig::getValue).isEqualTo("false");
     }
 
+    @Test
+    void previewLeavesSavedAndNewCredentialsIntactForDeploymentAndAcceptance() {
+        ServiceConfig existing = param("connection", "Connection", "target-default", "target-default");
+        existing.setType("password");
+        ServiceConfig added = param("newCredential", "Credential", null, "new-default");
+        added.setType("password");
+        var parameters = List.of(existing, added, param("port", "Port", "2181", "2181"));
+        Generators generator = new Generators();
+        generator.setFilename("zoo.cfg");
+        generator.setOutputDirectory("conf");
+        var target = new FrameServiceEntity()
+                .setServiceConfig(UpgradeJson.toJson(parameters))
+                .setConfigFileJson(UpgradeJson.serializeConfigFileMap(Map.of(generator, parameters)));
+        var saved = new ClusterServiceRoleGroupConfig();
+        saved.setConfigVersion(1);
+        saved.setConfigJson(UpgradeJson.toJson(List.of(param("connection", "Connection", "saved-value", "old-default"))));
+        Map<String, Object> overrides = Map.of("port", "2183");
+
+        ServiceUpgradeConfigMerger.preview(55, null, target, saved);
+
+        var files = ServiceUpgradeConfigMerger.mergeFiles(target, saved, overrides);
+        assertThat(files.get(generator)).extracting(ServiceConfig::getValue)
+                .containsExactly("saved-value", "new-default", "2183");
+        var accepted = ServiceUpgradeConfigMerger.merge(target, saved, UpgradeJson.toJson(overrides));
+        List<ServiceConfig> values = UpgradeJson.fromJson(accepted.getConfigJson(), new TypeReference<>() {
+        });
+        assertThat(values).extracting(ServiceConfig::getValue)
+                .containsExactly("saved-value", "new-default", "2183");
+    }
+
     private static ServiceConfig param(String name, String label, Object value, Object defaultValue) {
         ServiceConfig cfg = new ServiceConfig();
         cfg.setName(name);
