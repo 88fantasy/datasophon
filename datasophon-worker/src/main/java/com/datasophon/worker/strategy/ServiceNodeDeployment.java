@@ -81,7 +81,7 @@ public class ServiceNodeDeployment {
     private static final ObjectMapper NODE_STATE_MAPPER = new ObjectMapper();
     private static final ConcurrentHashMap<Path, ReentrantReadWriteLock> GLOBAL_GATES = new ConcurrentHashMap<>();
     private static final ConcurrentHashMap<ServiceGateKey, ReentrantReadWriteLock> SERVICE_GATES = new ConcurrentHashMap<>();
-    private static final ConcurrentHashMap<Path, GlobalFileLockCoordinator> GLOBAL_FILE_LOCKS = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<Path, SharedFileLockCoordinator> SHARED_FILE_LOCKS = new ConcurrentHashMap<>();
     private static final ThreadLocal<Boolean> HELD_NODE_LOCK = new ThreadLocal<>();
     private static final String STATE_KEY = "state";
     private static final String RESERVED = "RESERVED";
@@ -580,16 +580,13 @@ public class ServiceNodeDeployment {
                     return action.call();
                 }
             }
-            if (exclusive) {
-                var coordinator = GLOBAL_FILE_LOCKS.computeIfAbsent(root, ignored -> new GlobalFileLockCoordinator());
-                // A service named GLOBAL must not open a second descriptor for the global lock inode.
-                String lockName = "GLOBAL".equals(serviceKey) ? "operation-.GLOBAL.lock" : "operation-" + serviceKey + ".lock";
-                try (var shared = coordinator.acquire(globalPath);
-                        var serviceFile = LockedFile.acquire(stateDirectory.resolve(lockName), false)) {
-                    return action.call();
-                }
+            // A service named GLOBAL must not open a second descriptor for the global lock inode.
+            String lockName = "GLOBAL".equals(serviceKey) ? "operation-.GLOBAL.lock" : "operation-" + serviceKey + ".lock";
+            Path servicePath = stateDirectory.resolve(lockName);
+            try (var globalFile = acquireShared(globalPath);
+                    var serviceFile = exclusive ? LockedFile.acquire(servicePath, false) : acquireShared(servicePath)) {
+                return action.call();
             }
-            return action.call();
         } finally {
             if (serviceHeld) {
                 serviceLock.unlock();
@@ -611,13 +608,18 @@ public class ServiceNodeDeployment {
         Path key = lockRoot(root);
         GLOBAL_GATES.remove(key);
         SERVICE_GATES.keySet().removeIf(service -> service.root().equals(key));
-        GLOBAL_FILE_LOCKS.remove(key);
+        Path directory = key.resolve(STATE_DIRECTORY);
+        SHARED_FILE_LOCKS.keySet().removeIf(path -> path.getParent().equals(directory));
     }
 
     private record ServiceGateKey(Path root, String service) {
     }
 
-    private static final class GlobalFileLockCoordinator {
+    private static Closeable acquireShared(Path path) throws IOException, RejectedException {
+        return SHARED_FILE_LOCKS.computeIfAbsent(path, ignored -> new SharedFileLockCoordinator()).acquire(path);
+    }
+
+    private static final class SharedFileLockCoordinator {
 
         private int sharedHolders;
         private LockedFile sharedFile;

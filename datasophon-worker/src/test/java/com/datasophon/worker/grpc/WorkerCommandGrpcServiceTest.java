@@ -481,9 +481,7 @@ class WorkerCommandGrpcServiceTest {
     private Path commandJournalDirectory;
     private final Path nodeLockDirectory = Path.of(Constants.INSTALL_PATH, ".datasophon-node-deployments");
     private boolean nodeLockDirectoryExisted;
-    private boolean nodeLockFileExisted;
-    private boolean nodeDsLockExisted;
-    private boolean nodeGlobalLockExisted;
+    private final List<Path> testLockFiles = new ArrayList<>();
     private boolean installRootExisted;
 
     @Test
@@ -992,6 +990,7 @@ class WorkerCommandGrpcServiceTest {
         String suffix = java.util.UUID.randomUUID().toString().replace("-", "");
         String directory = "pr54-post-" + suffix;
         String service = "PR54" + suffix;
+        trackTestLock("operation-" + service.toUpperCase(java.util.Locale.ROOT) + ".lock");
         Path archive = root.resolve("fixture.zip");
         try (var zip = new java.util.zip.ZipOutputStream(Files.newOutputStream(archive))) {
             zip.putNextEntry(new java.util.zip.ZipEntry("fixture.conf"));
@@ -1136,14 +1135,22 @@ class WorkerCommandGrpcServiceTest {
         verify(schemaMigration, times(1)).inspectEmptyInstall(any(), any(), any());
     }
 
+    private void trackTestLock(String name) {
+        Path file = nodeLockDirectory.resolve(name);
+        if (Files.notExists(file, LinkOption.NOFOLLOW_LINKS)) {
+            testLockFiles.add(file);
+        }
+    }
+
     @BeforeEach
     void setUp() throws IOException {
         installRootExisted = Files.isDirectory(Path.of(Constants.INSTALL_PATH));
         Files.createDirectories(Path.of(Constants.INSTALL_PATH));
         nodeLockDirectoryExisted = Files.exists(nodeLockDirectory);
-        nodeLockFileExisted = Files.exists(nodeLockDirectory.resolve("operation.lock"));
-        nodeDsLockExisted = Files.exists(nodeLockDirectory.resolve("operation-DS.lock"));
-        nodeGlobalLockExisted = Files.exists(nodeLockDirectory.resolve("operation-GLOBAL.lock"));
+        for (String name : List.of("operation.lock", "operation-GLOBAL.lock", "operation-DS.lock",
+                "operation-APISIX.lock", "operation-FIXTURE.lock", "operation-OTELCOLLECTOR.lock")) {
+            trackTestLock(name);
+        }
         schemaMigration = spy(new DsSchemaMigration());
         server = InProcessServerBuilder.forName(SERVER_NAME)
                 .directExecutor()
@@ -1160,14 +1167,8 @@ class WorkerCommandGrpcServiceTest {
     void tearDown() throws Exception {
         channel.shutdownNow().awaitTermination(5, TimeUnit.SECONDS);
         server.shutdownNow().awaitTermination(5, TimeUnit.SECONDS);
-        if (!nodeLockFileExisted) {
-            Files.deleteIfExists(nodeLockDirectory.resolve("operation.lock"));
-        }
-        if (!nodeDsLockExisted) {
-            Files.deleteIfExists(nodeLockDirectory.resolve("operation-DS.lock"));
-        }
-        if (!nodeGlobalLockExisted) {
-            Files.deleteIfExists(nodeLockDirectory.resolve("operation-GLOBAL.lock"));
+        for (Path lockFile : testLockFiles) {
+            Files.deleteIfExists(lockFile);
         }
         if (!nodeLockDirectoryExisted && Files.isDirectory(nodeLockDirectory)) {
             boolean empty;
