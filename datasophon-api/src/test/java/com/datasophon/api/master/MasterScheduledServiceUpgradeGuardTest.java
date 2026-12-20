@@ -129,6 +129,42 @@ class MasterScheduledServiceUpgradeGuardTest {
     }
 
     @Test
+    void roleLockContentionIsNeitherScheduledDowntimeNorVerifiedStop() {
+        Fixture fixture = new Fixture();
+        var busy = ExecResult.error("检查服务状态失败: 节点有操作正在执行，请稍后重试");
+        when(fixture.worker.serviceRoleStatus(anyString(), any())).thenReturn(busy);
+        when(fixture.worker.executeCmd(anyString(), any(), anyLong())).thenReturn(ExecResult.success("running"));
+
+        fixture.checker.checkStatusRunner(fixture.role);
+
+        verify(fixture.worker).executeCmd("old-master", List.of("ds/old-status.sh", "master"), 30L);
+        verify(fixture.worker, never()).serviceRoleStatus(anyString(), any());
+        verify(fixture.alertHistories, never()).save(any());
+        assertThat(fixture.role.getServiceRoleState()).isEqualTo(ServiceRoleState.RUNNING);
+        assertThat(com.datasophon.api.service.upgrade.ServiceRoleStopHelper.isStoppedStatus(busy, true)).isFalse();
+        assertThat(com.datasophon.api.service.upgrade.ServiceRoleStopHelper.isStoppedStatus(busy, false)).isFalse();
+    }
+
+    @Test
+    void failedRunnerDuringUpgradeAdmissionDoesNotWriteAnAlert() {
+        Fixture fixture = new Fixture();
+        var started = new ServiceUpgradeAttemptEntity();
+        started.setPhase("INSTALLING_TARGET");
+        started.setActiveServiceInstanceId(29);
+        when(fixture.attempts.findActive(29)).thenReturn(null, started);
+        when(fixture.worker.executeCmd(anyString(), any(), anyLong())).thenReturn(ExecResult.error("unavailable"));
+        fixture.role.setServiceRoleState(ServiceRoleState.RUNNING);
+
+        fixture.checker.checkStatusRunner(fixture.role);
+
+        verify(fixture.worker).executeCmd("old-master", List.of("ds/old-status.sh", "master"), 30L);
+        verify(fixture.alertHistories, never()).save(any());
+        verify(fixture.roleInstances, never()).updateById(any());
+        verify(fixture.instances, never()).updateById(any());
+        assertThat(fixture.role.getServiceRoleState()).isEqualTo(ServiceRoleState.RUNNING);
+    }
+
+    @Test
     void recoveryPersistsRoleStateCodeAlongsideTheEnum() {
         Fixture fixture = new Fixture();
         when(fixture.worker.executeCmd(anyString(), any(), anyLong())).thenReturn(ExecResult.success("running"));
@@ -150,6 +186,9 @@ class MasterScheduledServiceUpgradeGuardTest {
 
         fixture.checker.checkStatusRunner(fixture.role);
 
+        var alert = ArgumentCaptor.forClass(com.datasophon.dao.entity.ClusterAlertHistory.class);
+        verify(fixture.alertHistories).save(alert.capture());
+        assertThat(alert.getValue().getAlertTargetName()).isEqualTo("MasterServer Survive");
         assertThat(fixture.role.getServiceRoleState()).isEqualTo(ServiceRoleState.STOP);
         assertThat(fixture.role.getServiceRoleStateCode()).isEqualTo(ServiceRoleState.STOP.getValue());
         assertThat(fixture.instance.getServiceState()).isEqualTo(ServiceState.EXISTS_EXCEPTION);

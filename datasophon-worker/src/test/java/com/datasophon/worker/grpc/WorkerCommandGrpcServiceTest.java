@@ -705,6 +705,70 @@ class WorkerCommandGrpcServiceTest {
     }
 
     @Test
+    void longUpgradeInstallBlocksRoleStatusButNotTheScheduledRunner() throws Exception {
+        String upgrade = "pr54-busy-" + java.util.UUID.randomUUID();
+        String target = upgrade + "-target";
+        var plan = commandRequest(ServiceUpgradeOperation.PREPARE_NODE).toBuilder().setUpgradeId(upgrade)
+                .setNodeKind(com.datasophon.grpc.api.ServiceNodeKind.ADDED).setServiceName("DS")
+                .setTargetInstallDir(target).setStableLink(upgrade + "-link").setSourceProgramVersion("3.4.1").build();
+        var deployment = new ServiceNodeDeployment();
+        var command = new InstallServiceRoleCommand();
+        command.setClusterId(5);
+        command.setServiceName("DS");
+        command.setServiceRoleName("MasterServer");
+        command.setUpgradeId(upgrade);
+        command.setExpectedPackageSha256(plan.getTargetPackageSha256());
+        command.setDecompressPackageName(target);
+        command.setDsCommandIdentity(new DsCommandIdentity(5, 17, upgrade, "command"));
+        var request = ServiceRoleRequest.newBuilder().setJsonPayload(new ObjectMapper().writeValueAsString(command)).build();
+        var entered = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var installer = mock(InstallServiceHandler.class);
+        when(installer.match(any())).thenReturn(true);
+        when(installer.installWithOutcome(any())).thenAnswer(call -> {
+            entered.countDown();
+            assertThat(release.await(20, TimeUnit.SECONDS)).isTrue();
+            return com.datasophon.worker.utils.ActionOutcome.confirmedExit(ExecResult.success());
+        });
+        when(installer.createLink(any())).thenReturn(ExecResult.success());
+        assertThat(stub.executeServiceUpgrade(plan.toBuilder().setOperation(ServiceUpgradeOperation.OPEN_COMMAND).build()).getResult())
+                .isEqualTo(ServiceUpgradeResult.COMMAND_FENCE_READY);
+        assertThat(stub.executeServiceUpgrade(plan).getResult()).isEqualTo(ServiceUpgradeResult.NODE_PREPARED);
+        try (var executor = java.util.concurrent.Executors.newSingleThreadExecutor()) {
+            var install = executor.submit(() -> {
+                try (var loaders = mockStatic(ServiceLoaderUtil.class)) {
+                    loaders.when(() -> ServiceLoaderUtil.loadList(InstallServiceHandler.class)).thenReturn(new ArrayList<>(List.of(installer)));
+                    return stub.installServiceRole(request);
+                }
+            });
+            try (var shell = mockStatic(ShellUtils.class)) {
+                assertThat(entered.await(5, TimeUnit.SECONDS)).isTrue();
+                var status = new ServiceRoleOperateCommand();
+                status.setServiceName("DS");
+                status.setServiceRoleName("MasterServer");
+                status.setCommandType(CommandType.CHECK_STATUS);
+                var busy = stub.serviceRoleStatus(roleRequest(status));
+                assertThat(busy.getExecResult()).isFalse();
+                assertThat(busy.getExecOut()).isEqualTo("检查服务状态失败: 节点有操作正在执行，请稍后重试");
+                var args = List.of("ds/old-status.sh", "master");
+                shell.when(() -> ShellUtils.exec(Constants.INSTALL_PATH, args, 60L)).thenReturn(ExecResult.success("running"));
+                var probe = stub.executeCmd(ExecuteCmdRequest.newBuilder().addAllCommands(args).build());
+                assertThat(probe.getExecResult()).isTrue();
+                assertThat(probe.getExecOut()).isEqualTo("running");
+                assertThat(install.isDone()).isFalse();
+            } finally {
+                release.countDown();
+            }
+            var installed = install.get(5, TimeUnit.SECONDS);
+            assertThat(installed.getExecResult()).withFailMessage(installed.getExecOut()).isTrue();
+        } finally {
+            assertThat(deployment.execute(plan.toBuilder().setOperation(ServiceUpgradeOperation.RESTORE_NODE).build()).getResult())
+                    .isEqualTo(ServiceUpgradeResult.NODE_RESTORED);
+            Files.delete(nodeLockDirectory.resolve(upgrade + ".properties"));
+        }
+    }
+
+    @Test
     void reservedTargetStopRejectsHooksBeforeAnyShellOrStrategy() throws Exception {
         String target = "pr54-reserved-" + java.util.UUID.randomUUID();
         var plan = commandRequest(ServiceUpgradeOperation.PREPARE_NODE).toBuilder().setNodeKind(com.datasophon.grpc.api.ServiceNodeKind.ADDED)
