@@ -73,6 +73,9 @@ import java.util.Map;
 import java.util.function.Supplier;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.transaction.PlatformTransactionManager;
 
 import com.baomidou.mybatisplus.extension.conditions.query.LambdaQueryChainWrapper;
@@ -252,9 +255,55 @@ class ServiceUpgradeAdmissionAndConfigPreviewTest {
                 "受阻升级区间");
     }
 
+    @ParameterizedTest
+    @CsvSource({
+            "v3.6.3, 3.8.4, 3.7.0",
+            "v3.6.3, v3.8.4, 3.7.0",
+            "3.6.3, v3.5.0, 3.0.0",
+            "3.6.3, 3.8.4-SNAPSHOT, 3.0.0",
+            "3.6.3-SNAPSHOT, 3.8.4, 3.0.0",
+            "3.6.3, 3.08.4, 3.0.0",
+            "3.6.3, 3.9, 3.0.0",
+            "3.6.3, 3.9.2147483648, 3.0.0"
+    })
+    void automaticUpgradeRequiresThreeNumericVersionParts(String source, String target, String minimum) {
+        Fixture f = new Fixture();
+        f.source.setServiceVersion(source).setServiceJson(Fixture.definition(1, source).getServiceJson());
+        f.target.setServiceVersion(target).setServiceJson(Fixture.definition(2, target).getServiceJson()
+                .replace("\"mode\":", "\"minSourceVersion\":\"" + minimum + "\",\"mode\":"));
+        assertVersionRejected(f, "三段数字");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "\"minSourceVersion\":\"v3.1.0\"",
+            "\"minimumSourceVersion\":\"3.1.0-rc1\"",
+            "\"minSourceVersion\":\"\"",
+            "\"maxSourceVersionExclusive\":\"v3.6.3\"",
+            "\"blockedSourceRanges\":[{\"minimumInclusive\":\"v3.6.3\",\"maximumExclusive\":\"3.7.0\"}]",
+            "\"blockedSourceRanges\":[{\"minimumInclusive\":\"3.6.3\",\"maximumExclusive\":\"3.7\"}]"
+    })
+    void malformedPolicyBoundsCannotBeUsedForAutomaticUpgrade(String policy) {
+        assertVersionRejected(policy, "三段数字");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "\"minSourceVersion\":\"3.7.0\",\"maxSourceVersionExclusive\":\"3.6.0\"",
+            "\"blockedSourceRanges\":[{\"minimumInclusive\":\"3.6.3\",\"maximumExclusive\":\"3.6.3\"}]",
+            "\"blockedSourceRanges\":[{\"minimumInclusive\":\"3.7.0\",\"maximumExclusive\":\"3.6.0\"}]"
+    })
+    void emptyOrReversedSourceRangesAreInvalid(String policy) {
+        assertVersionRejected(policy, "下限必须小于上限");
+    }
+
     private static void assertVersionRejected(String policy, String reason) {
         Fixture f = new Fixture();
         f.target.setServiceJson(f.target.getServiceJson().replace("\"mode\":", policy + ",\"mode\":"));
+        assertVersionRejected(f, reason);
+    }
+
+    private static void assertVersionRejected(Fixture f, String reason) {
         var candidate = f.service.candidates(5, 17).getCandidates().getFirst();
         assertThat(candidate.isCompatible()).isFalse();
         assertThat(candidate.getIncompatibleReason()).contains(reason);

@@ -1352,7 +1352,11 @@ public class ServiceUpgradeAdmissionServiceImpl implements ServiceUpgradeAdmissi
         if (StringUtils.isAnyBlank(currentVersion, targetVersion)) {
             return "源版本或目标版本为空";
         }
-        if (compareVersionsSafe(currentVersion, targetVersion) >= 0) {
+        // Catalog ordering supports prereleases. Upgrade admission uses the Worker version grammar.
+        if (!SemanticVersionUtils.isValid(currentVersion) || !SemanticVersionUtils.isValid(targetVersion)) {
+            return "自动升级要求源版本和目标版本均为三段数字版本";
+        }
+        if (SemanticVersionUtils.compare(currentVersion, targetVersion) >= 0) {
             return "目标版本必须高于当前版本 (" + currentVersion + " -> " + targetVersion + ")";
         }
         if (policy == null && !"DS".equalsIgnoreCase(target.getServiceName())) {
@@ -1368,21 +1372,31 @@ public class ServiceUpgradeAdmissionServiceImpl implements ServiceUpgradeAdmissi
         if (mode == ServiceUpgradePolicy.UpgradeMode.ROLLING_STATEFUL) {
             return "当前平台尚未实现 ROLLING_STATEFUL 滚动升级策略";
         }
-        if (StringUtils.isNotBlank(policy.getMinSourceVersion())
-                && compareVersionsSafe(currentVersion, policy.getMinSourceVersion()) < 0) {
-            return "当前版本低于目标允许的最低源版本 " + policy.getMinSourceVersion();
+        String minimum = policy.getMinSourceVersion();
+        String maximum = policy.getMaxSourceVersionExclusive();
+        if ((minimum != null && !SemanticVersionUtils.isValid(minimum))
+                || (maximum != null && !SemanticVersionUtils.isValid(maximum))) {
+            return "升级策略的源版本上下限必须为三段数字版本";
         }
-        if (StringUtils.isNotBlank(policy.getMaxSourceVersionExclusive())
-                && compareVersionsSafe(currentVersion, policy.getMaxSourceVersionExclusive()) >= 0) {
-            return "当前版本不满足目标版本上限 < " + policy.getMaxSourceVersionExclusive();
+        if (minimum != null && maximum != null && SemanticVersionUtils.compare(minimum, maximum) >= 0) {
+            return "升级策略的源版本下限必须小于上限";
+        }
+        if (minimum != null && SemanticVersionUtils.compare(currentVersion, minimum) < 0) {
+            return "当前版本低于目标允许的最低源版本 " + minimum;
+        }
+        if (maximum != null && SemanticVersionUtils.compare(currentVersion, maximum) >= 0) {
+            return "当前版本不满足目标版本上限 < " + maximum;
         }
         if (policy.getBlockedSourceRanges() != null) {
             for (ServiceUpgradePolicy.BlockedSourceRange range : policy.getBlockedSourceRanges()) {
-                if (range == null || StringUtils.isAnyBlank(range.getMinimumInclusive(), range.getMaximumExclusive())) {
-                    return "升级策略包含无效的 blockedSourceRanges";
+                if (range == null || !SemanticVersionUtils.isValid(range.getMinimumInclusive())
+                        || !SemanticVersionUtils.isValid(range.getMaximumExclusive())) {
+                    return "升级策略 blockedSourceRanges 的上下限必须为三段数字版本";
                 }
-                if (compareVersionsSafe(currentVersion, range.getMinimumInclusive()) >= 0
-                        && compareVersionsSafe(currentVersion, range.getMaximumExclusive()) < 0) {
+                if (SemanticVersionUtils.compare(range.getMinimumInclusive(), range.getMaximumExclusive()) >= 0) {
+                    return "升级策略 blockedSourceRanges 的下限必须小于上限";
+                }
+                if (SemanticVersionUtils.isInRange(currentVersion, range.getMinimumInclusive(), range.getMaximumExclusive())) {
                     return StringUtils.defaultIfBlank(range.getReason(), "当前版本处于受阻升级区间内");
                 }
             }
