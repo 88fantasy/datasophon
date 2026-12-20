@@ -239,6 +239,42 @@ class ServiceUpgradeAdmissionAndConfigPreviewTest {
     }
 
     @Test
+    void candidatesAndPrepareEnforceNumericSourceVersionBoundsBeforeCreatingAttempts() {
+        assertVersionRejected("\"minSourceVersion\":\"3.6.4\"", "最低源版本");
+        assertVersionRejected("\"maxSourceVersionExclusive\":\"3.6.3\"", "版本上限");
+        assertVersionRejected("\"blockedSourceRanges\":[{\"minimumInclusive\":\"3.6.3\",\"maximumExclusive\":\"3.7.0\"}]",
+                "受阻升级区间");
+    }
+
+    private static void assertVersionRejected(String policy, String reason) {
+        Fixture f = new Fixture();
+        f.target.setServiceJson(f.target.getServiceJson().replace("\"mode\":", policy + ",\"mode\":"));
+        var candidate = f.service.candidates(5, 17).getCandidates().getFirst();
+        assertThat(candidate.isCompatible()).isFalse();
+        assertThat(candidate.getIncompatibleReason()).contains(reason);
+        assertThatThrownBy(() -> f.service.prepare(5, f.request(), "operator"))
+                .isInstanceOf(BusinessException.class).hasMessage(candidate.getIncompatibleReason());
+        verify(f.attempts, never()).createAfterAdmission(any());
+    }
+
+    @Test
+    void admissionIncludesMinimumAndExcludesEndOfBlockedRange() {
+        Fixture f = new Fixture();
+        f.target.setServiceJson(f.target.getServiceJson().replace("\"mode\":",
+                "\"minSourceVersion\":\"3.6.3\",\"maxSourceVersionExclusive\":\"3.7.0\","
+                        + "\"blockedSourceRanges\":[{\"minimumInclusive\":\"3.6.0\",\"maximumExclusive\":\"3.6.3\"}],\"mode\":"));
+        var prepared = org.mockito.ArgumentCaptor.forClass(ServiceUpgradeAttemptEntity.class);
+        when(f.attempts.createAfterAdmission(prepared.capture())).thenAnswer(inv -> inv.getArgument(0));
+
+        assertThat(f.service.candidates(5, 17).getCandidates().getFirst().isCompatible()).isTrue();
+        f.service.prepare(5, f.request(), "operator");
+
+        assertThat(prepared.getValue().getSourceProgramVersion()).isEqualTo("3.6.3");
+        assertThat(prepared.getValue().getTargetProgramVersion()).isEqualTo("3.8.4");
+        assertThat(prepared.getValue().getLastResult()).isEqualTo("PREPARED");
+    }
+
+    @Test
     void configPreviewPreservesCustomValuesAndShowsTheNewDefaults() {
         Fixture f = new Fixture();
         f.target.setServiceConfig("""
