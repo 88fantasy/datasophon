@@ -51,6 +51,94 @@ class DsCommandExecutionJournalTest {
                 .addPinnedSourceRoles("AlertServer").addPinnedTargetRoles("AlertServer").build());
     }
 
+    private int probeExecution(String command) throws Exception {
+        Path directory = root.resolve(cn.hutool.crypto.SecureUtil.sha256("5\n17\n" + command));
+        return childExit(ServiceNodeDeploymentTest.GlobalLockProbe.class, directory.resolve("execution.lock").toString(), "-");
+    }
+
+    private static int childExit(Class<?> probe, String path, String argument) throws Exception {
+        Process child = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+                "-cp", System.getProperty("java.class.path"), probe.getName(), path, argument)
+                .redirectError(ProcessBuilder.Redirect.INHERIT).start();
+        try {
+            assertThat(child.waitFor(10, TimeUnit.SECONDS)).isTrue();
+            return child.exitValue();
+        } finally {
+            child.destroyForcibly();
+        }
+    }
+
+    @Test
+    void competingExecutionAndRevocationCannotReleaseAnotherChainsLock() throws Exception {
+        var journal = new DsCommandExecutionJournal(root);
+        var other = new DsCommandExecutionJournal(root.toRealPath());
+        journal.open(id);
+        journal.execute(id, () -> {
+            assertThat(probeExecution(id.commandId())).isEqualTo(2);
+            assertThatThrownBy(() -> other.execute(id, () -> true, Boolean.TRUE::equals)).hasMessageContaining("busy");
+            assertThat(probeExecution(id.commandId())).as("duplicate execution").isEqualTo(2);
+            assertThat(other.revokeAndVerify(id)).isFalse();
+            assertThat(probeExecution(id.commandId())).as("revocation").isEqualTo(2);
+            return true;
+        }, Boolean.TRUE::equals);
+        assertThat(probeExecution(id.commandId())).isZero();
+        assertThat(other.revokeAndVerify(id)).isTrue();
+    }
+
+    @Test
+    void recoveryLockSurvivesContentionBeforeActiveThroughClose() throws Exception {
+        var journal = new DsCommandExecutionJournal(root);
+        journal.open(id);
+        var recovery = new com.datasophon.common.model.DsCommandIdentity(5, 17, "upgrade", "recovery");
+        var next = com.datasophon.grpc.api.ServiceRecoveryStage.RECOVERY_RESTORE_AND_START;
+        journal.openRecovery(recovery, recoveryScope());
+        journal.executeRecovery(recovery, grant -> {
+            assertThatThrownBy(() -> journal.executeRecovery(recovery, ignored -> {
+            }, () -> true, Boolean.TRUE::equals))
+                    .hasMessageContaining("busy");
+            assertThat(probeExecution(recovery.commandId())).as("before active").isEqualTo(2);
+        }, () -> {
+            assertThatThrownBy(() -> journal.advanceRecovery(recovery, recoveryScope(), next)).hasMessageContaining("unproven");
+            assertThat(probeExecution(recovery.commandId())).as("advance").isEqualTo(2);
+            assertThat(journal.closeRecovery(recovery, id.commandId())).isFalse();
+            assertThat(probeExecution(recovery.commandId())).as("close").isEqualTo(2);
+            return true;
+        }, Boolean.TRUE::equals);
+        assertThat(probeExecution(recovery.commandId())).isZero();
+        assertThat(journal.closeRecovery(recovery, id.commandId())).isTrue();
+    }
+
+    @Test
+    void failedOpenDoesNotStrandTheLocalReservation() throws Exception {
+        var journal = new DsCommandExecutionJournal(root);
+        journal.open(id);
+        Path path = root.resolve(cn.hutool.crypto.SecureUtil.sha256("5\n17\ncommand")).resolve("execution.lock");
+        Files.createDirectory(path);
+        assertThatThrownBy(() -> journal.execute(id, () -> true, Boolean.TRUE::equals)).isInstanceOf(java.io.IOException.class);
+        Files.delete(path);
+        assertThat(journal.execute(id, () -> true, Boolean.TRUE::equals)).isTrue();
+    }
+
+    public static class CrashProbe {
+        public static void main(String[] args) throws Exception {
+            var journal = new DsCommandExecutionJournal(Path.of(args[0]));
+            journal.execute(new com.datasophon.common.model.DsCommandIdentity(5, 17, "upgrade", args[1]), () -> {
+                Runtime.getRuntime().halt(17);
+                return true;
+            }, Boolean.TRUE::equals);
+        }
+    }
+
+    @Test
+    void crashedChainLeavesUncertainEvidenceEvenAfterOsUnlocks() throws Exception {
+        var journal = new DsCommandExecutionJournal(root);
+        journal.open(id);
+        assertThat(childExit(CrashProbe.class, root.toString(), id.commandId())).isEqualTo(17);
+        assertThat(probeExecution(id.commandId())).isZero();
+        assertThatThrownBy(() -> journal.execute(id, () -> true, Boolean.TRUE::equals)).hasMessageContaining("uncertain");
+        assertThat(journal.revokeAndVerify(id)).isFalse();
+    }
+
     @Test
     void closeRecoveryMustNotPublishANonatomicRevocation() throws Exception {
         var journal = new DsCommandExecutionJournal(root);
@@ -168,6 +256,7 @@ class DsCommandExecutionJournalTest {
         try {
             assertThat(started.await(3, TimeUnit.SECONDS)).isTrue();
             assertThat(new DsCommandExecutionJournal(root).revokeAndVerify(id)).isFalse();
+            assertThat(probeExecution(id.commandId())).isEqualTo(2);
         } finally {
             finish.countDown();
         }

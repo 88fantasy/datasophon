@@ -27,6 +27,7 @@ import com.datasophon.grpc.api.ServiceNodeKind;
 import com.datasophon.grpc.api.ServiceRecoveryStage;
 import com.datasophon.grpc.api.ServiceUpgradeRequest;
 
+import java.io.Closeable;
 import java.io.IOException;
 import java.io.StringWriter;
 import java.nio.ByteBuffer;
@@ -41,6 +42,7 @@ import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.util.List;
 import java.util.Properties;
+import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ConcurrentHashMap;
@@ -59,6 +61,7 @@ public final class DsCommandExecutionJournal {
     }
 
     private static final ConcurrentHashMap<Path, ReentrantLock> CONTROL_LOCKS = new ConcurrentHashMap<>();
+    private static final Set<Path> HELD_EXECUTIONS = ConcurrentHashMap.newKeySet();
 
     private final Path root;
 
@@ -91,7 +94,7 @@ public final class DsCommandExecutionJournal {
 
     public <T> T execute(DsCommandIdentity identity, Callable<T> action, Predicate<T> exitConfirmed) throws Exception {
         Path directory = directory(identity);
-        try (FileChannel channel = lockChannel(directory.resolve("execution.lock")); FileLock lock = tryLock(channel)) {
+        try (var lock = tryExecutionLock(directory)) {
             if (lock == null) {
                 throw new IOException("DS command RPC chain is busy");
             }
@@ -133,7 +136,7 @@ public final class DsCommandExecutionJournal {
             if (Files.isSymbolicLink(revoked) || !Files.readString(revoked).equals(binding(identity))) {
                 throw new IOException("Invalid DS command revocation identity");
             }
-            try (FileChannel channel = lockChannel(directory.resolve("execution.lock")); FileLock lock = tryLock(channel)) {
+            try (var lock = tryExecutionLock(directory)) {
                 return enrolled(directory, identity) && lock != null
                         && !Files.exists(directory.resolve("active"), LinkOption.NOFOLLOW_LINKS);
             }
@@ -257,7 +260,7 @@ public final class DsCommandExecutionJournal {
             bind(directory, identity);
             rejectRevoked(directory);
             RecoveryGrant grant = requireGrant(directory, identity, spec);
-            try (FileChannel channel = lockChannel(directory.resolve("execution.lock")); FileLock lock = tryLock(channel)) {
+            try (var lock = tryExecutionLock(directory)) {
                 if (lock == null || Files.exists(directory.resolve("active"), LinkOption.NOFOLLOW_LINKS)) {
                     throw new RejectedException("Recovery RPC-chain exit is unproven");
                 }
@@ -285,7 +288,7 @@ public final class DsCommandExecutionJournal {
             if (!Files.isRegularFile(revoked, LinkOption.NOFOLLOW_LINKS) || !Files.readString(revoked).equals(binding(identity))) {
                 throw new RejectedException("Invalid recovery revocation");
             }
-            try (FileChannel channel = lockChannel(directory.resolve("execution.lock")); FileLock lock = tryLock(channel)) {
+            try (var lock = tryExecutionLock(directory)) {
                 return lock != null && !Files.exists(directory.resolve("active"), LinkOption.NOFOLLOW_LINKS);
             }
         });
@@ -294,7 +297,7 @@ public final class DsCommandExecutionJournal {
     public <T> T executeRecovery(DsCommandIdentity identity, RecoveryPermissionCheck check, Callable<T> action,
                                  Predicate<T> exitConfirmed) throws Exception {
         Path directory = directory(identity);
-        try (FileChannel channel = lockChannel(directory.resolve("execution.lock")); FileLock lock = tryLock(channel)) {
+        try (var lock = tryExecutionLock(directory)) {
             if (lock == null) {
                 throw new RejectedException("Recovery RPC chain is busy");
             }
@@ -487,6 +490,42 @@ public final class DsCommandExecutionJournal {
             }
         } finally {
             mutex.unlock();
+        }
+    }
+
+    // A second descriptor closed after a failed tryLock can release this JVM's fcntl lock.
+    // Reserve before open, even for same-thread probes. Never wait while holding control.lock.
+    private static Closeable tryExecutionLock(Path directory) throws IOException {
+        Path path = directory.toRealPath().resolve("execution.lock");
+        if (!HELD_EXECUTIONS.add(path)) {
+            return null;
+        }
+        boolean acquired = false;
+        try {
+            FileChannel channel = lockChannel(path);
+            try {
+                FileLock lock = tryLock(channel);
+                if (lock == null) {
+                    return null;
+                }
+                Closeable lease = () -> {
+                    try (channel; lock) {
+                        // Close before allowing another local open.
+                    } finally {
+                        HELD_EXECUTIONS.remove(path);
+                    }
+                };
+                acquired = true;
+                return lease;
+            } finally {
+                if (!acquired) {
+                    channel.close();
+                }
+            }
+        } finally {
+            if (!acquired) {
+                HELD_EXECUTIONS.remove(path);
+            }
         }
     }
 
