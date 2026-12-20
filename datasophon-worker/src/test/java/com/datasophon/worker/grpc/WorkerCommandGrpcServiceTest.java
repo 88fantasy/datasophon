@@ -34,6 +34,7 @@ import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.datasophon.common.Constants;
@@ -82,6 +83,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -91,6 +93,8 @@ import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.MockedStatic;
 import org.slf4j.Logger;
@@ -1374,6 +1378,24 @@ class WorkerCommandGrpcServiceTest {
 
         assertThat(reply.getResult()).isEqualTo(ServiceUpgradeResult.REJECTED);
         assertThat(reply.getDetail()).contains("operation");
+    }
+
+    private static Stream<Arguments> schemaOperationsWithAndWithoutCommand() {
+        return Stream.of(ServiceUpgradeOperation.INSPECT_SCHEMA, ServiceUpgradeOperation.VERIFY_SCHEMA,
+                ServiceUpgradeOperation.VERIFY_MIGRATION_QUIESCENCE, ServiceUpgradeOperation.INITIALIZE_SCHEMA,
+                ServiceUpgradeOperation.MIGRATE_SCHEMA)
+                .flatMap(operation -> Stream.of(Arguments.of(operation, "command"), Arguments.of(operation, "")));
+    }
+
+    @ParameterizedTest
+    @MethodSource("schemaOperationsWithAndWithoutCommand")
+    void colonInUpgradeIdIsRejectedBeforeSchemaDispatch(ServiceUpgradeOperation operation, String commandId) {
+        var request = commandRequest(operation).toBuilder().setUpgradeId("upgrade:343").setCommandId(commandId).build();
+        var reply = stub.executeServiceUpgrade(request);
+
+        assertThat(reply.getResult()).isEqualTo(ServiceUpgradeResult.REJECTED);
+        assertThat(reply.getDetail()).contains(commandId.isEmpty() ? "升级 ID" : "Invalid DS command identity");
+        verifyNoInteractions(schemaMigration);
     }
 
     @Test
