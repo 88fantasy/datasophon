@@ -30,6 +30,7 @@ interface ConfigDiff {
   targetDefaultValue?: unknown;
   mergedValue?: unknown;
   customized: boolean;
+  sensitive?: boolean;
 }
 
 export interface ConfigPreview {

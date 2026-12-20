@@ -275,38 +275,39 @@ export default function ServiceUpgradeWizard({
                     ({ name }) => name === item.name,
                   );
                   const value = item.mergedValue ?? item.targetDefaultValue;
+                  const sensitive =
+                    item.sensitive || parameter?.type === 'password';
                   const editable =
                     section === 'added' &&
                     parameter &&
-                    parameter.type !== 'password' &&
+                    !sensitive &&
                     (value == null ||
                       ['string', 'number', 'boolean'].includes(typeof value));
                   return (
                     <li className="mb-1" key={item.name}>
                       <strong>{item.label ?? item.name}</strong>{' '}
-                      {section !== 'removed' &&
-                        parameter?.type !== 'password' && (
-                          <span>
-                            {section === 'changedDefaults' ? (
-                              <>
-                                <span>
-                                  {t('retainedCurrent', {
-                                    value: show(item.currentValue),
-                                  })}
-                                </span>{' '}
-                                <span>
-                                  {t('targetDefault', {
-                                    value: show(item.targetDefaultValue),
-                                  })}
-                                </span>
-                              </>
-                            ) : section === 'added' ? (
-                              show(value)
-                            ) : (
-                              `${show(item.currentValue)} → ${show(value)}`
-                            )}
-                          </span>
-                        )}
+                      {section !== 'removed' && !sensitive && (
+                        <span>
+                          {section === 'changedDefaults' ? (
+                            <>
+                              <span>
+                                {t('retainedCurrent', {
+                                  value: show(item.currentValue),
+                                })}
+                              </span>{' '}
+                              <span>
+                                {t('targetDefault', {
+                                  value: show(item.targetDefaultValue),
+                                })}
+                              </span>
+                            </>
+                          ) : section === 'added' ? (
+                            show(value)
+                          ) : (
+                            `${show(item.currentValue)} → ${show(value)}`
+                          )}
+                        </span>
+                      )}
                       {editable && typeof value === 'boolean' && (
                         <Checkbox
                           aria-label={t('override', { name: item.name })}

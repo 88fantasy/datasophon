@@ -31,10 +31,13 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.datasophon.api.controller.v2.ServiceUpgradeV2Controller;
+import com.datasophon.api.dto.upgrade.ServiceUpgradeConfigPreviewRequest;
 import com.datasophon.api.dto.upgrade.ServiceUpgradePrepareRequest;
 import com.datasophon.api.exceptions.BusinessException;
 import com.datasophon.api.master.DAGExecutor;
 import com.datasophon.api.master.transport.WorkerCallAdapter;
+import com.datasophon.api.security.ClusterManagerGuard;
 import com.datasophon.api.service.ClusterInfoService;
 import com.datasophon.api.service.ClusterServiceInstanceRoleGroupService;
 import com.datasophon.api.service.ClusterServiceInstanceService;
@@ -48,6 +51,7 @@ import com.datasophon.api.service.cmd.ClusterServiceCommandService;
 import com.datasophon.api.service.dag.DAGService;
 import com.datasophon.api.service.host.ClusterHostService;
 import com.datasophon.api.service.upgrade.impl.ServiceUpgradeAdmissionServiceImpl;
+import com.datasophon.api.service.upgrade.impl.ServiceUpgradeServiceImpl;
 import com.datasophon.common.model.ServiceUpgradePolicy;
 import com.datasophon.dao.entity.ClusterHostDO;
 import com.datasophon.dao.entity.ClusterInfoEntity;
@@ -65,12 +69,14 @@ import com.datasophon.dao.enums.ServiceState;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Supplier;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.transaction.PlatformTransactionManager;
 
 import com.baomidou.mybatisplus.extension.conditions.query.LambdaQueryChainWrapper;
+import com.fasterxml.jackson.databind.ObjectMapper;
 
 class ServiceUpgradeAdmissionAndConfigPreviewTest {
 
@@ -272,6 +278,70 @@ class ServiceUpgradeAdmissionAndConfigPreviewTest {
         assertThat(prepared.getValue().getSourceProgramVersion()).isEqualTo("3.6.3");
         assertThat(prepared.getValue().getTargetProgramVersion()).isEqualTo("3.8.4");
         assertThat(prepared.getValue().getLastResult()).isEqualTo("PREPARED");
+    }
+
+    @Test
+    void prepareRejectsSensitiveOverridesBeforeCreatingAnAttempt() {
+        Fixture f = new Fixture();
+        f.target.setServiceConfig("""
+                [{"name":"port","type":"input"},{"name":"connection","type":"password"}]
+                """);
+        when(f.attempts.createAfterAdmission(any())).thenAnswer(inv -> inv.getArgument(0));
+        var request = f.request();
+        for (Map<String, Object> override : List.<Map<String, Object>>of(
+                Map.of("connection", "probe-change"), Map.of("s3.access-key", "probe-change"),
+                Map.of("port", List.of(Map.of("key", "api_token", "value", "probe-change"))))) {
+            request.setConfigOverrides(override);
+            assertThatThrownBy(() -> f.service.prepare(5, request, "operator"))
+                    .isInstanceOf(BusinessException.class).hasMessageContaining("敏感").hasMessageNotContaining("probe-change");
+        }
+        verify(f.attempts, never()).createAfterAdmission(any());
+        request.setConfigOverrides(Map.of("port", "2184"));
+        f.service.prepare(5, request, "operator");
+        var prepared = org.mockito.ArgumentCaptor.forClass(ServiceUpgradeAttemptEntity.class);
+        verify(f.attempts).createAfterAdmission(prepared.capture());
+        assertThat(prepared.getValue().getMergedConfigJson()).isEqualTo(UpgradeJson.toJson(request.getConfigOverrides()));
+    }
+
+    @Test
+    void previewResponseRedactsAllValueChannels() {
+        Fixture f = new Fixture();
+        f.source.setServiceConfig("""
+                [{"name":"connection","type":"password","value":"probe-old"}]
+                """);
+        f.configs.getConfigByRoleGroupId(88).setConfigJson("""
+                [{"name":"connection","type":"input","value":"probe-current"},
+                 {"name":"retired","type":"password","value":"probe-retired"}]
+                """);
+        f.target.setServiceConfig("""
+                [{"name":"connection","type":"input","defaultValue":"probe-default","selectValue":["probe-option"]},
+                 {"name":"apiToken","type":"input","value":"probe-token"},
+                 {"name":"aws.s3.access.key.id","type":"input","value":"probe-key"},
+                 {"name":"newField","type":"password","hidden":true,"value":"probe-new"},
+                 {"name":"custom","type":"custom","value":[{"nested":{"password":"probe-nested"}}]},
+                 {"name":"public","type":"input","value":"visible"}]
+                """);
+        var guard = mock(ClusterManagerGuard.class);
+        var controller = new ServiceUpgradeV2Controller(
+                new ServiceUpgradeServiceImpl(f.attempts, f.service, null, f.roles, null), guard);
+        var request = new ServiceUpgradeConfigPreviewRequest();
+        request.setTargetFrameServiceId(2);
+        var response = controller.configPreview(5, 17, request, null);
+        verify(guard).requireClusterManager(5, null);
+        var data = new ObjectMapper().valueToTree(response).path("data");
+        assertThat(data.path("added").toString()).contains("visible");
+        assertThat(data.toString()).doesNotContain("probe-");
+        var preview = response.getData();
+        assertThat(preview.preserved().getFirst().sensitive()).isTrue();
+        assertThat(preview.changedDefaults().getFirst().customized()).isTrue();
+        assertThat(preview.removed().getFirst().sensitive()).isTrue();
+        assertThat(preview.added()).filteredOn(item -> item.sensitive()).extracting(item -> item.name())
+                .containsExactly("apiToken", "aws.s3.access.key.id", "newField", "custom");
+        assertThat(preview.mergedParameters()).filteredOn(item -> "newField".equals(item.getName()))
+                .singleElement().satisfies(item -> {
+                    assertThat(item.isHidden()).isTrue();
+                    assertThat(item.getType()).isEqualTo("password");
+                });
     }
 
     @Test

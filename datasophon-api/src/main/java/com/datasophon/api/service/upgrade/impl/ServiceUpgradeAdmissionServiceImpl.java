@@ -277,6 +277,11 @@ public class ServiceUpgradeAdmissionServiceImpl implements ServiceUpgradeAdmissi
             throw new BusinessException(incompatibleReason);
         }
 
+        if (request.getConfigOverrides() != null && !request.getConfigOverrides().isEmpty()) {
+            var saved = roleGroupConfigs.getConfigByRoleGroupId(requireDefaultRoleGroup(instance.getId()).getId());
+            ServiceUpgradeConfigMerger.validateOverrides(source, target, saved, request.getConfigOverrides());
+        }
+
         boolean backupRequired = mode == ServiceUpgradePolicy.UpgradeMode.STATEFUL_FULL_STOP
                 || (policy != null && policy.isRequiresBackup());
         if (backupRequired && (!Boolean.TRUE.equals(request.getBackupRecoverabilityConfirmed())

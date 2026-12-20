@@ -33,11 +33,16 @@ import com.datasophon.dao.entity.FrameServiceEntity;
 import org.apache.commons.lang3.StringUtils;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 
@@ -120,10 +125,9 @@ public final class ServiceUpgradeConfigMerger {
                                                               FrameServiceEntity target,
                                                               ClusterServiceRoleGroupConfig saved) {
         Map<String, ServiceConfig> savedMap = savedValues(saved);
-        Map<String, ServiceConfig> sourceMap = source != null && StringUtils.isNotBlank(source.getServiceConfig())
-                ? indexByName(UpgradeJson.fromJson(source.getServiceConfig(), CONFIG_LIST_TYPE))
-                : Map.of();
+        Map<String, ServiceConfig> sourceMap = sourceValues(source);
         List<ServiceConfig> targetParams = parseTargetParameters(target);
+        Set<String> sensitiveNames = sensitiveNames(sourceMap.values(), savedMap.values(), targetParams);
 
         List<ConfigDiffItem> preserved = new ArrayList<>();
         List<ConfigDiffItem> added = new ArrayList<>();
@@ -136,12 +140,13 @@ public final class ServiceUpgradeConfigMerger {
             ServiceConfig previous = savedMap.get(targetParam.getName());
             Object targetDefault = targetParam.getDefaultValue() != null ? targetParam.getDefaultValue() : targetParam.getValue();
             mergeValue(targetParam, savedMap, Map.of());
-            mergedList.add(targetParam);
+            boolean sensitive = sensitiveNames.contains(targetParam.getName());
+            mergedList.add(sensitive ? metadataOnly(targetParam) : targetParam);
             targetByName.put(targetParam.getName(), targetParam);
 
             if (previous == null) {
                 added.add(new ConfigDiffItem(targetParam.getName(), targetParam.getLabel(),
-                        null, targetDefault, targetParam.getValue(), false));
+                        null, targetDefault, targetParam.getValue(), false, sensitive));
                 continue;
             }
             ServiceConfig sourceParam = sourceMap.get(targetParam.getName());
@@ -150,18 +155,19 @@ public final class ServiceUpgradeConfigMerger {
                     : previous.getDefaultValue();
             boolean customized = previous.getValue() != null && !Objects.equals(previous.getValue(), sourceDefault);
             preserved.add(new ConfigDiffItem(targetParam.getName(), targetParam.getLabel(),
-                    previous.getValue(), targetDefault, targetParam.getValue(), customized));
+                    previous.getValue(), targetDefault, targetParam.getValue(), customized, sensitive));
             if (sourceParam != null && !Objects.equals(sourceDefault, targetDefault)) {
                 changedDefaults.add(new ConfigDiffItem(targetParam.getName(), targetParam.getLabel(),
-                        previous.getValue(), targetDefault, targetParam.getValue(), customized));
+                        previous.getValue(), targetDefault, targetParam.getValue(), customized, sensitive));
             }
         }
 
         for (ServiceConfig savedParam : savedMap.values()) {
             if (!targetByName.containsKey(savedParam.getName())) {
+                boolean sensitive = sensitiveNames.contains(savedParam.getName());
                 removed.add(new ConfigDiffItem(savedParam.getName(), savedParam.getLabel(),
-                        savedParam.getValue(), null, savedParam.getValue(), true));
-                mergedList.add(savedParam);
+                        savedParam.getValue(), null, savedParam.getValue(), true, sensitive));
+                mergedList.add(sensitive ? metadataOnly(savedParam) : savedParam);
             }
         }
 
@@ -176,6 +182,64 @@ public final class ServiceUpgradeConfigMerger {
                 removed,
                 changedDefaults,
                 mergedList);
+    }
+
+    public static void validateOverrides(FrameServiceEntity source, FrameServiceEntity target,
+                                         ClusterServiceRoleGroupConfig saved, Map<String, Object> overrides) {
+        Set<String> sensitive = sensitiveNames(sourceValues(source).values(), savedValues(saved).values(), parseTargetParameters(target));
+        if (overrides.keySet().stream().anyMatch(sensitive::contains) || containsSensitiveField(overrides)) {
+            throw new BusinessException("升级时不允许覆盖敏感配置");
+        }
+    }
+
+    private static Map<String, ServiceConfig> sourceValues(FrameServiceEntity source) {
+        return source != null && StringUtils.isNotBlank(source.getServiceConfig())
+                ? indexByName(UpgradeJson.fromJson(source.getServiceConfig(), CONFIG_LIST_TYPE))
+                : Map.of();
+    }
+
+    // A type can change across versions. Classify before mergeValue replaces the target value.
+    private static Set<String> sensitiveNames(Collection<ServiceConfig> source, Collection<ServiceConfig> saved,
+                                              Collection<ServiceConfig> target) {
+        return Stream.of(source, saved, target).flatMap(Collection::stream)
+                .filter(c -> "password".equalsIgnoreCase(c.getType()) || sensitiveKey(c.getName())
+                        || sensitiveKey(c.getOriginalName()) || sensitiveKey(c.getKey())
+                        || containsSensitiveField(c.getValue()) || containsSensitiveField(c.getDefaultValue()))
+                .map(ServiceConfig::getName).collect(Collectors.toSet());
+    }
+
+    private static boolean sensitiveKey(String key) {
+        String name = StringUtils.defaultString(key).toLowerCase(Locale.ROOT).replace(".", "").replace("-", "").replace("_", "");
+        return name.contains("password") || name.contains("passwd") || name.endsWith("pwd")
+                || name.contains("secret") || name.contains("token") || name.contains("accesskey")
+                || name.contains("privatekey") || name.contains("apikey");
+    }
+
+    private static boolean containsSensitiveField(Object value) {
+        if (value instanceof List<?> items) {
+            return items.stream().anyMatch(ServiceUpgradeConfigMerger::containsSensitiveField);
+        }
+        if (value instanceof Map<?, ?> map) {
+            for (var entry : map.entrySet()) {
+                String key = String.valueOf(entry.getKey());
+                Object nested = entry.getValue();
+                if (sensitiveKey(key) || containsSensitiveField(nested)
+                        || ("type".equalsIgnoreCase(key) && "password".equalsIgnoreCase(String.valueOf(nested)))
+                        || (("name".equalsIgnoreCase(key) || "key".equalsIgnoreCase(key)) && nested instanceof String name && sensitiveKey(name))) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static ServiceConfig metadataOnly(ServiceConfig parameter) {
+        ServiceConfig metadata = new ServiceConfig();
+        metadata.setName(parameter.getName());
+        metadata.setLabel(parameter.getLabel());
+        metadata.setType(parameter.getType());
+        metadata.setHidden(parameter.isHidden());
+        return metadata;
     }
 
     private static List<ServiceConfig> parseTargetParameters(FrameServiceEntity target) {

@@ -44,6 +44,15 @@ public record ServiceUpgradeConfigPreviewResponse(
             Object currentValue,
             Object targetDefaultValue,
             Object mergedValue,
-            boolean customized) {
+            boolean customized,
+            boolean sensitive) {
+
+        public ConfigDiffItem {
+            if (sensitive) {
+                currentValue = null;
+                targetDefaultValue = null;
+                mergedValue = null;
+            }
+        }
     }
 }

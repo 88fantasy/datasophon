@@ -84,6 +84,57 @@ describe('service upgrade wizard', () => {
     expect(screen.queryByText('30 → 30')).not.toBeInTheDocument();
   });
 
+  it('keeps sensitive changes visible by name only and submits just the ordinary edit', async () => {
+    api.candidates.mockResolvedValue({
+      currentVersion: '3.4.1',
+      candidates: [candidate(23, 'STATELESS_DIRECT')],
+    });
+    api.preview.mockResolvedValue({
+      preserved: [],
+      added: [
+        { name: 'apiToken', sensitive: true },
+        { name: 'custom', sensitive: true, mergedValue: 'probe-value' },
+        { name: 'port', mergedValue: '2181' },
+      ],
+      removed: [],
+      changedDefaults: [],
+      mergedParameters: ['apiToken', 'custom', 'port'].map((name) => ({
+        name,
+        type: 'input',
+      })),
+    });
+    api.prepare.mockResolvedValue({
+      clusterId: 5,
+      serviceInstanceId: 17,
+      phase: 'PREPARED',
+      upgradeId: 'u',
+    });
+    api.execute.mockResolvedValue({ upgradeId: 'u', dagId: 'dag-1' });
+    renderWizard();
+    fireEvent.click(await screen.findByRole('radio'));
+    fireEvent.click(screen.getByRole('button', { name: '下一步' }));
+    expect(await screen.findByText('apiToken')).toBeInTheDocument();
+    expect(screen.getByText('custom')).toBeInTheDocument();
+    expect(screen.queryByText('probe-value')).not.toBeInTheDocument();
+    expect(screen.getAllByRole('textbox')).toHaveLength(1);
+    fireEvent.change(screen.getByRole('textbox', { name: '调整 port' }), {
+      target: { value: '2183' },
+    });
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: '下一步' })).not.toHaveClass(
+        'ant-btn-loading',
+      ),
+    );
+    fireEvent.click(screen.getByRole('button', { name: '下一步' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: '我已确认停机窗口' }));
+    fireEvent.click(screen.getByRole('button', { name: '执行升级' }));
+    await waitFor(() =>
+      expect(api.prepare).toHaveBeenCalledWith(
+        expect.objectContaining({ configOverrides: { port: '2183' } }),
+      ),
+    );
+  });
+
   it('labels rolling stateful mode and leaves an unknown mode unchanged', async () => {
     api.candidates.mockResolvedValue({
       currentVersion: '1.0.0',
