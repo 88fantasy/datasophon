@@ -26,6 +26,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
+import com.datasophon.api.exceptions.BusinessException;
 import com.datasophon.api.exceptions.BusinessHintException;
 import com.datasophon.api.load.GlobalVariables;
 import com.datasophon.api.load.LoadServiceMeta;
@@ -42,10 +43,14 @@ import com.datasophon.api.utils.PackageUtils;
 import com.datasophon.common.Constants;
 import com.datasophon.common.model.ServiceConfig;
 import com.datasophon.common.model.ServiceInfo;
+import com.datasophon.common.model.uni.NexusUri;
 import com.datasophon.common.storage.MetaStorage;
 import com.datasophon.common.storage.PackageStorage;
 import com.datasophon.common.storage.StorageUtils;
+import com.datasophon.common.storage.impl.NexusMetaStorage;
 import com.datasophon.common.storage.vo.ServiceMetaItem;
+import com.datasophon.common.utils.nexus.NexusFacade;
+import com.datasophon.common.utils.nexus.client.RawRepoClient;
 import com.datasophon.dao.entity.*;
 import com.datasophon.dao.mapper.ClusterInfoMapper;
 import com.datasophon.dao.mapper.FrameInfoMapper;
@@ -55,9 +60,12 @@ import com.datasophon.dao.mapper.ServiceUpgradeAttemptMapper;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
 
 import java.lang.reflect.Method;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.*;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -67,10 +75,14 @@ import org.h2.jdbcx.JdbcDataSource;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.core.env.PropertyResolver;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.transaction.TransactionSystemException;
+import org.springframework.transaction.support.DefaultTransactionStatus;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -82,6 +94,7 @@ import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.baomidou.mybatisplus.core.toolkit.support.SFunction;
 import com.baomidou.mybatisplus.extension.conditions.query.LambdaQueryChainWrapper;
 import com.baomidou.mybatisplus.extension.conditions.update.LambdaUpdateChainWrapper;
+import com.sun.net.httpserver.HttpServer;
 
 import jakarta.validation.Validator;
 
@@ -161,6 +174,7 @@ class DsVersionedDdlPersistenceTest {
         ReflectionTestUtils.setField(loader, "frameServiceService", service);
         ReflectionTestUtils.setField(loader, "roleService", roleService);
         ReflectionTestUtils.setField(loader, "validator", validator);
+        ReflectionTestUtils.setField(loader, "transactionManager", metadataTransaction().getTransactionManager());
         ReflectionTestUtils.setField(loader, "propertyResolver", properties);
         ReflectionTestUtils.setField(loader, "clusterInfoService", clusters);
         ReflectionTestUtils.setField(loader, "serviceInstanceService", instances);
@@ -257,8 +271,8 @@ class DsVersionedDdlPersistenceTest {
     }
 
     @ParameterizedTest
-    @ValueSource(booleans = {true, false})
-    void removalAndReloadHoldTheServiceLockThroughAfterCommit(boolean remove) throws Exception {
+    @ValueSource(strings = {"remove", "reload", "edit"})
+    void definitionWritesHoldTheServiceLockThroughAfterCommit(String operation) throws Exception {
         var item = dsItem();
         var storage = mock(MetaStorage.class);
         when(storage.getServiceDdL(item)).thenReturn(targetDdl);
@@ -268,7 +282,15 @@ class DsVersionedDdlPersistenceTest {
         try (var local = mockStatic(StorageUtils.class)) {
             local.when(StorageUtils::getMetaStorage).thenReturn(storage);
             local.when(StorageUtils::getPackageStorage).thenReturn(mock(PackageStorage.class));
-            metadataTransaction().executeWithoutResult(status -> {
+            var transaction = metadataTransaction();
+            if (operation.equals("edit")) {
+                var frames = mock(FrameInfoService.class);
+                when(frames.getById(frame.getId())).thenReturn(frame);
+                ReflectionTestUtils.setField(loader, "frameInfoService", frames);
+                ReflectionTestUtils.setField(loader, "transactionManager", transaction.getTransactionManager());
+                when(storage.readServiceDdlForEdit(item)).thenReturn(targetDdl, targetDdl + " ");
+            }
+            transaction.executeWithoutResult(status -> {
                 // Registered first so the contender must wait even before the cleanup callback starts.
                 TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
                     @Override
@@ -281,16 +303,18 @@ class DsVersionedDdlPersistenceTest {
                         assertEquals(Thread.State.WAITING, contender.getState());
                     }
                 });
-                if (remove) {
-                    assertTrue(service.removeById(target.getId()));
-                } else {
-                    assertEquals(target.getId(), loader.reloadServicePhysicalDdl(List.of(), frame, item, targetDdl, storage).getId());
+                switch (operation) {
+                    case "remove" -> assertTrue(service.removeById(target.getId()));
+                    case "edit" -> loader.updateServicePhysicalDdl(target.getId(), targetDdl + " ");
+                    default -> assertEquals(target.getId(), loader.reloadServicePhysicalDdl(List.of(), frame, item, targetDdl, storage).getId());
                 }
             });
             contender.join(5000);
             assertFalse(contender.isAlive(), "commit did not release the service lock");
-            if (remove) {
+            if (operation.equals("remove")) {
                 verify(storage).removeMetaByPath(frame.getFrameCode(), "DS", "3.4.3");
+            } else if (operation.equals("edit")) {
+                verify(storage).saveServiceDdl(item, targetDdl + " ");
             }
         }
     }
@@ -471,6 +495,213 @@ class DsVersionedDdlPersistenceTest {
         assertNotNull(services.get(v1.getId()));
     }
 
+    @ParameterizedTest
+    @CsvSource({
+            "success, new, new, ok",
+            "denied, old, old, 仍为原内容",
+            "http500, old, old, 仍为原内容",
+            "disconnect, old, old, 仍为原内容",
+            "lostAck, old, new, 已是提交内容",
+            "wrongContent, old, other, 内容不一致",
+            "readFailed, old, new, 无法确认",
+            "commitRejected, old, new, 数据库已回滚",
+            "commitUnknown, new, new, 数据库提交结果未确认",
+            "cacheFailed, new, new, 缓存更新异常"
+    })
+    void physicalEditVerifiesOnePutAndReportsPartialFailure(String scenario, String expectedDb,
+                                                            String expectedRemote, String hint) throws Exception {
+        var frames = mock(FrameInfoService.class);
+        when(frames.getById(frame.getId())).thenReturn(frame);
+        ReflectionTestUtils.setField(loader, "frameInfoService", frames);
+        var initial = loader.loadServicePhysicalDdl(List.of(), frame, "DS", targetDdl, "3.4.3");
+        String edited = targetDdl.replace("调度组件", "edited-definition-probe");
+        assertNotEquals(targetDdl, edited);
+        var db = new JdbcDataSource();
+        db.setURL("jdbc:h2:mem:edit-" + UUID.randomUUID() + ";DB_CLOSE_DELAY=-1");
+        var jdbc = new JdbcTemplate(db);
+        jdbc.execute("create table ddl_probe (id int primary key, content clob)");
+        jdbc.update("insert into ddl_probe values (?, ?)", initial.getId(), targetDdl);
+        doAnswer(inv -> {
+            FrameServiceEntity row = inv.getArgument(0);
+            return jdbc.update("update ddl_probe set content=? where id=?", row.getServiceJson(), row.getId());
+        }).when(mapper).updateById(any(FrameServiceEntity.class));
+        var manager = new DataSourceTransactionManager(db) {
+            @Override
+            protected void doCommit(DefaultTransactionStatus status) {
+                if (scenario.equals("commitRejected")) {
+                    throw new TransactionSystemException("injected commit rejection");
+                }
+                super.doCommit(status);
+                if (scenario.equals("cacheFailed")) {
+                    doThrow(new IllegalStateException("cache read failed")).when(mapper).selectList(any(Wrapper.class));
+                }
+                if (scenario.equals("commitUnknown")) {
+                    throw new TransactionSystemException("injected lost commit acknowledgement");
+                }
+            }
+        };
+        manager.setRollbackOnCommitFailure(scenario.equals("commitRejected"));
+        var remote = new AtomicReference<>(targetDdl);
+        var readUnavailable = new java.util.concurrent.atomic.AtomicBoolean();
+        var trace = new CopyOnWriteArrayList<String>();
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        String path = "/repository/raw/meta/" + frame.getFrameCode() + "/DS/3.4.3/service_ddl.json";
+        server.createContext("/", exchange -> {
+            try (exchange) {
+                String method = exchange.getRequestMethod();
+                trace.add(method + " " + exchange.getRequestURI());
+                String content = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+                String reply = "untrusted-response";
+                int status = 500;
+                if ("GET".equals(method) && !readUnavailable.get()) {
+                    reply = remote.get();
+                    status = 200;
+                } else if ("PUT".equals(method)) {
+                    if (scenario.equals("disconnect")) {
+                        return;
+                    }
+                    if (scenario.equals("denied")) {
+                        status = 403;
+                    } else if (!scenario.equals("http500")) {
+                        remote.set(scenario.equals("wrongContent") ? "other" : content);
+                        if (scenario.equals("lostAck")) {
+                            return;
+                        }
+                        readUnavailable.set(scenario.equals("readFailed"));
+                        exchange.sendResponseHeaders(204, -1);
+                        return;
+                    }
+                }
+                byte[] bytes = reply.getBytes(StandardCharsets.UTF_8);
+                exchange.sendResponseHeaders(status, bytes.length);
+                exchange.getResponseBody().write(bytes);
+            }
+        });
+        server.start();
+        try (var local = mockStatic(StorageUtils.class); var facade = mockStatic(NexusFacade.class)) {
+            var uri = new NexusUri();
+            uri.setUri("http://127.0.0.1:" + server.getAddress().getPort());
+            facade.when(NexusFacade::getNexusUri).thenReturn(uri);
+            var raw = new RawRepoClient("raw");
+            facade.when(NexusFacade::getRawRepoClient).thenReturn(raw);
+            facade.when(NexusFacade::getCommonClient).thenReturn(raw);
+            var storage = new NexusMetaStorage();
+            local.when(StorageUtils::getMetaStorage).thenReturn(storage);
+            ReflectionTestUtils.setField(loader, "transactionManager", manager);
+            org.junit.jupiter.api.function.Executable save = () -> loader.updateServicePhysicalDdl(initial.getId(), edited);
+            if ("ok".equals(hint)) {
+                assertDoesNotThrow(save);
+            } else {
+                var error = assertThrows(BusinessException.class, save);
+                assertTrue(error.getMessage().contains(hint), error::getMessage);
+                assertFalse(error.getMessage().contains("untrusted-response"));
+                if (scenario.equals("denied") || scenario.equals("http500")) {
+                    assertTrue(error.getMessage().contains(scenario.equals("denied") ? "HTTP 403" : "HTTP 500"));
+                }
+            }
+            assertEquals(List.of("GET " + path, "PUT " + path, "GET " + path), trace);
+            verify(mapper).updateById(any(FrameServiceEntity.class));
+            String cached = ServiceInfoMap.get(frame.getFrameCode() + "_DS").getDescription();
+            assertEquals("ok".equals(hint) ? "edited-definition-probe" : "调度组件", cached);
+            String query = "select content from ddl_probe where id=?";
+            String stored = jdbc.queryForObject(query, String.class, initial.getId());
+            assertEquals(expectedDb.equals("new") ? edited : targetDdl, stored);
+            assertEquals(switch (expectedRemote) {
+                case "new" -> edited;
+                case "old" -> targetDdl;
+                default -> "other";
+            }, remote.get());
+            if (expectedRemote.equals("new") && expectedDb.equals("old")) {
+                // Simulate a fresh read of the rolled-back row, then run the regular reload transaction.
+                initial.setServiceJson(stored);
+                initial.setServiceJsonMd5(cn.hutool.crypto.SecureUtil.md5(stored));
+                var reload = new TransactionTemplate(new DataSourceTransactionManager(db));
+                Runnable refresh = () -> reload.executeWithoutResult(status -> loader.reloadServicePhysicalDdl(List.of(), frame, dsItem(), remote.get(), storage));
+                if (readUnavailable.get()) {
+                    assertThrows(IllegalStateException.class, refresh::run);
+                    assertEquals(targetDdl, jdbc.queryForObject(query, String.class, initial.getId()));
+                    readUnavailable.set(false);
+                }
+                refresh.run();
+                assertEquals(edited, jdbc.queryForObject(query, String.class, initial.getId()));
+                assertEquals("GET " + path, trace.getLast());
+            }
+        } finally {
+            server.stop(0);
+            jdbc.execute("shutdown");
+        }
+    }
+
+    @Test
+    void refreshRestoresMissingDdlSnapshotBeforeEditingEvenWithUnchangedDigest() throws Exception {
+        var initial = loader.loadServicePhysicalDdl(List.of(), frame, "DS", targetDdl, "3.4.3");
+        initial.setServiceJson(null);
+        var frames = mock(FrameInfoService.class);
+        when(frames.getById(frame.getId())).thenReturn(frame);
+        ReflectionTestUtils.setField(loader, "frameInfoService", frames);
+        var storage = mock(MetaStorage.class);
+        when(storage.getServiceDdL(dsItem())).thenReturn(targetDdl);
+        when(storage.readServiceDdlForEdit(dsItem())).thenReturn(targetDdl);
+        try (var local = mockStatic(StorageUtils.class)) {
+            local.when(StorageUtils::getMetaStorage).thenReturn(storage);
+            assertThrows(BusinessHintException.class, () -> loader.updateServicePhysicalDdl(initial.getId(), targetDdl));
+            verify(storage, never()).saveServiceDdl(any(), any());
+            loader.reloadServicePhysicalDdl(List.of(), frame, dsItem(), targetDdl, storage);
+            verify(mapper).updateById(any(FrameServiceEntity.class));
+            assertEquals(targetDdl, initial.getServiceJson());
+            loader.updateServicePhysicalDdl(initial.getId(), targetDdl);
+            verify(storage).saveServiceDdl(dsItem(), targetDdl);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"missing", "wrongVersion", "drift", "unavailable"})
+    void editRefusesToOverwriteChangedOrUnavailableRemote(String scenario) throws Exception {
+        var frames = mock(FrameInfoService.class);
+        when(frames.getById(frame.getId())).thenReturn(frame);
+        ReflectionTestUtils.setField(loader, "frameInfoService", frames);
+        var initial = loader.loadServicePhysicalDdl(List.of(), frame, "DS", targetDdl, "3.4.3");
+        var storage = mock(MetaStorage.class);
+        when(storage.readServiceDdlForEdit(dsItem())).thenAnswer(inv -> switch (scenario) {
+            case "missing" -> throw new java.io.FileNotFoundException();
+            case "wrongVersion" -> targetDdl.replace("3.4.3", "3.4.4");
+            case "drift" -> targetDdl + " ";
+            default -> throw new IllegalStateException("untrusted-response");
+        });
+        try (var local = mockStatic(StorageUtils.class)) {
+            local.when(StorageUtils::getMetaStorage).thenReturn(storage);
+            RuntimeException error = assertThrows(RuntimeException.class, () -> loader.updateServicePhysicalDdl(initial.getId(), targetDdl + "\n"));
+            assertTrue(error.getMessage().contains("Nexus"));
+            assertFalse(error.getMessage().contains("untrusted-response"));
+            verify(storage, never()).saveServiceDdl(any(), any());
+            verify(mapper, never()).updateById(any(FrameServiceEntity.class));
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void rejectedDatabaseWriteMustNotUpload(boolean roleWrite) throws Exception {
+        var frames = mock(FrameInfoService.class);
+        when(frames.getById(frame.getId())).thenReturn(frame);
+        ReflectionTestUtils.setField(loader, "frameInfoService", frames);
+        var initial = loader.loadServicePhysicalDdl(List.of(), frame, "DS", targetDdl, "3.4.3");
+        if (roleWrite) {
+            doReturn(false).when(roleService).saveOrUpdate(any(FrameServiceRoleEntity.class));
+        } else {
+            doReturn(0).when(mapper).updateById(any(FrameServiceEntity.class));
+        }
+        var storage = mock(MetaStorage.class);
+        when(storage.readServiceDdlForEdit(dsItem())).thenReturn(targetDdl);
+        try (var local = mockStatic(StorageUtils.class)) {
+            local.when(StorageUtils::getMetaStorage).thenReturn(storage);
+            assertThrows(BusinessException.class, () -> loader.updateServicePhysicalDdl(initial.getId(), targetDdl + " "));
+            verify(storage, never()).saveServiceDdl(any(), any());
+            var contender = Thread.ofVirtual().start(this::acquireServiceLock);
+            contender.join(5000);
+            assertFalse(contender.isAlive(), "failed edit kept the service lock");
+        }
+    }
+
     @Test
     void editingAndReadingDefinitionsUsePersistedFlatAndVersionPaths() throws Exception {
         var frameInfo = mock(com.datasophon.api.service.FrameInfoService.class);
@@ -493,7 +724,8 @@ class DsVersionedDdlPersistenceTest {
         newItem.setVersionPath("3.4.3");
         try (var storageUtils = mockStatic(StorageUtils.class)) {
             storageUtils.when(StorageUtils::getMetaStorage).thenReturn(storage);
-            when(storage.getServiceDdL(any())).thenReturn(oldDdl);
+            when(storage.readServiceDdlForEdit(oldItem)).thenReturn(oldDdl);
+            when(storage.readServiceDdlForEdit(newItem)).thenReturn(targetDdl);
             loader.updateServicePhysicalDdl(older.getId(), oldDdl);
             loader.updateServicePhysicalDdl(newer.getId(), targetDdl);
             verify(storage).saveServiceDdl(oldItem, oldDdl);
@@ -791,7 +1023,7 @@ class DsVersionedDdlPersistenceTest {
         when(frameInfos.getById(frame.getId())).thenReturn(frame);
         ReflectionTestUtils.setField(loader, "frameInfoService", frameInfos);
         MetaStorage metaStorage = mock(MetaStorage.class);
-        when(metaStorage.getServiceDdL(any())).thenReturn("{\"name\":\"DS\",\"version\":\"3.4.1\"}");
+        when(metaStorage.readServiceDdlForEdit(any())).thenReturn("{\"name\":\"DS\",\"version\":\"3.4.1\"}");
 
         try (var storageUtils = mockStatic(StorageUtils.class)) {
             storageUtils.when(StorageUtils::getMetaStorage).thenReturn(metaStorage);

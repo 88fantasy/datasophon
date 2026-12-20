@@ -32,6 +32,7 @@ import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.datasophon.common.model.uni.NexusUri;
 import com.datasophon.common.storage.MetaStorage;
 import com.datasophon.common.storage.vo.ServiceMetaItem;
 import com.datasophon.common.utils.nexus.NexusFacade;
@@ -40,13 +41,17 @@ import com.datasophon.common.utils.nexus.client.RawRepoClient;
 import com.datasophon.common.utils.nexus.vo.Component;
 
 import java.io.OutputStream;
+import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.MockedStatic;
+
+import com.sun.net.httpserver.HttpServer;
 
 class NexusMetaStorageTest {
 
@@ -121,6 +126,54 @@ class NexusMetaStorageTest {
 
         String ddl = storage.getServiceDdL(versioned);
         assertEquals("{\"name\":\"APISIX\",\"version\":\"3.11.0\"}", ddl);
+    }
+
+    @Test
+    void physicalDdlUsesOneUtf8PutAtTheRecordedPathAndDoesNotFollowRedirects() throws Exception {
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        var requests = new CopyOnWriteArrayList<String>();
+        server.createContext("/", exchange -> {
+            try (exchange) {
+                String path = exchange.getRequestURI().getPath();
+                String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+                requests.add(exchange.getRequestMethod() + " " + path + " " + body);
+                if (path.contains("/redirect/")) {
+                    exchange.getResponseHeaders().set("Location", "/unexpected");
+                    exchange.sendResponseHeaders(307, -1);
+                } else {
+                    exchange.sendResponseHeaders(201, -1);
+                }
+            }
+        });
+        server.start();
+        try {
+            var uri = new NexusUri();
+            uri.setUri("http://127.0.0.1:" + server.getAddress().getPort());
+            facade.when(NexusFacade::getNexusUri).thenReturn(uri);
+            var item = new ServiceMetaItem();
+            item.setFramework("DDP");
+            item.setType(MetaStorage.PHYSICAL);
+            item.setServiceName("DS");
+            String ddl = "{\"description\":\"调度组件\"}";
+            for (String path : List.of("", "3.4.3", "versions/3.4.3")) {
+                item.setVersionPath(path);
+                storage.saveServiceDdl(item, ddl);
+            }
+            item.setVersionPath("redirect");
+            assertThrows(java.io.IOException.class, () -> storage.saveServiceDdl(item, ddl));
+            item.setVersionPath("../other");
+            assertThrows(IllegalArgumentException.class, () -> storage.saveServiceDdl(item, ddl));
+            item.setVersionPath("");
+            item.setServiceName("DS?other");
+            assertThrows(IllegalArgumentException.class, () -> storage.saveServiceDdl(item, ddl));
+            assertEquals(List.of(
+                    "PUT /repository/raw/meta/DDP/DS/service_ddl.json " + ddl,
+                    "PUT /repository/raw/meta/DDP/DS/3.4.3/service_ddl.json " + ddl,
+                    "PUT /repository/raw/meta/DDP/DS/versions/3.4.3/service_ddl.json " + ddl,
+                    "PUT /repository/raw/meta/DDP/DS/redirect/service_ddl.json " + ddl), requests);
+        } finally {
+            server.stop(0);
+        }
     }
 
     @Test

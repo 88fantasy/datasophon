@@ -50,6 +50,7 @@ import com.datasophon.dao.enums.NeedRestart;
 import com.datasophon.dao.mapper.FrameServiceMapper;
 
 import org.apache.commons.lang3.StringUtils;
+import org.apache.http.client.HttpResponseException;
 
 import java.io.File;
 import java.io.FileNotFoundException;
@@ -67,10 +68,12 @@ import org.springframework.beans.BeanUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.env.PropertyResolver;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import com.alibaba.fastjson2.JSON;
 import com.alibaba.fastjson2.JSONArray;
@@ -91,6 +94,9 @@ import lombok.extern.slf4j.Slf4j;
 @Slf4j
 @Service("ddlMetaService")
 public class DdlMetaServiceImpl implements DdlMetaService {
+
+    @Autowired
+    private PlatformTransactionManager transactionManager;
 
     @Autowired
     private PropertyResolver propertyResolver;
@@ -378,7 +384,9 @@ public class DdlMetaServiceImpl implements DdlMetaService {
             role.setServiceRoleJsonMd5(serviceRoleJsonMd5);
             role.setLogFile(serviceRole.getLogFile());
             role.setSortNum(serviceRole.getSortNum());
-            roleService.saveOrUpdate(role);
+            if (!roleService.saveOrUpdate(role)) {
+                throw new BusinessException("服务角色定义写入失败，已取消保存。");
+            }
         }
     }
 
@@ -396,6 +404,7 @@ public class DdlMetaServiceImpl implements DdlMetaService {
             String configFileMapStrMd5 = SecureUtil.md5(configMapStr);
             boolean configChange = !configFileMapStrMd5.equals(serviceEntity.getConfigFileJsonMd5());
             boolean needUpdate = configChange || !Objects.equals(serviceEntity.getServiceJsonMd5(), serviceInfoMd5)
+                    || !Objects.equals(serviceEntity.getServiceJson(), serviceDdl)
                     || !Objects.equals(serviceEntity.getMetaPath(), metaPath);
             if (needUpdate) {
                 if (configChange) {
@@ -404,7 +413,9 @@ public class DdlMetaServiceImpl implements DdlMetaService {
                 }
                 buildServiceEntity(frameInfo, serviceName, serviceDdl, serviceInfo, serviceInfoMd5, serviceEntity, configFileMap);
                 serviceEntity.setMetaPath(metaPath);
-                frameServiceService.updateById(serviceEntity);
+                if (!frameServiceService.updateById(serviceEntity)) {
+                    throw new BusinessException("服务定义更新失败，已取消保存。");
+                }
             }
         } else if (!Objects.equals(serviceEntity.getMetaPath(), metaPath)) {
             serviceEntity.setMetaPath(metaPath);
@@ -601,8 +612,41 @@ public class DdlMetaServiceImpl implements DdlMetaService {
     }
 
     @Override
-    @Transactional
     public void updateServicePhysicalDdl(Integer serviceId, String serviceDdl) {
+        // Observe commit failures here, including cases where the database acknowledgement was lost.
+        EditCompletion completion = new EditCompletion();
+        try {
+            new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
+                TransactionSynchronizationManager.registerSynchronization(completion);
+                editPhysicalDdl(serviceId, serviceDdl);
+                completion.verified = true;
+            });
+        } catch (RuntimeException failure) {
+            if (!completion.verified) {
+                throw failure;
+            }
+            log.error("DDL edit serviceId={} Nexus=verified transactionStatus={} failure={}",
+                    serviceId, completion.status, failure.getClass().getSimpleName());
+            String outcome = switch (completion.status) {
+                case TransactionSynchronization.STATUS_COMMITTED -> "数据库已提交，缓存更新异常";
+                case TransactionSynchronization.STATUS_ROLLED_BACK -> "数据库已回滚";
+                default -> "数据库提交结果未确认";
+            };
+            throw new BusinessException("服务定义 " + serviceId + " 的 Nexus 内容已更新，" + outcome + "。请核对后刷新元数据，勿重复提交。");
+        }
+    }
+
+    private static final class EditCompletion implements TransactionSynchronization {
+        private boolean verified;
+        private int status = STATUS_UNKNOWN;
+
+        @Override
+        public void afterCompletion(int status) {
+            this.status = status;
+        }
+    }
+
+    private void editPhysicalDdl(Integer serviceId, String serviceDdl) {
         FrameServiceEntity service = frameServiceService.lockDefinition(serviceId);
         if (frameServiceService.isReferencedByActiveUpgrade(service.getId())) {
             throw new BusinessHintException("服务定义已被活动升级固定，拒绝覆盖。");
@@ -611,42 +655,76 @@ public class DdlMetaServiceImpl implements DdlMetaService {
         if (requestedDefinition == null || !Objects.equals(service.getServiceVersion(), requestedDefinition.getVersion())) {
             throw new BusinessHintException("编辑服务定义时必须保持版本一致，新版本请通过元数据刷新加载。");
         }
+        if (!Objects.equals(service.getServiceName(), requestedDefinition.getName())) {
+            throw new BusinessHintException("编辑服务定义时必须保持服务名称一致。");
+        }
         FrameInfoEntity frameInfo = frameInfoService.getById(service.getFrameId());
-        ServiceDefinitionMutex.lock(frameInfo.getFrameCode(), service.getServiceName());
-        boolean releaseInFinally = true;
-        try {
-            rejectMismatchedFlatDdl(service, frameInfo);
-            List<ClusterInfoEntity> clusters = clusterInfoService.list();
-            loadServicePhysicalDdl(clusters, frameInfo, service.getServiceName(), serviceDdl, service.getMetaPath());
-
+        ServiceDefinitionMutex.withTransactionLock(frameInfo.getFrameCode(), service.getServiceName(), () -> {
             ServiceMetaItem item = new ServiceMetaItem();
             item.setServiceName(service.getServiceName());
             item.setType(MetaStorage.PHYSICAL);
             item.setFramework(frameInfo.getFrameCode());
             item.setVersionPath(service.getMetaPath());
-            MetaStorage metaStorage = StorageUtils.getMetaStorage();
-            try {
-                metaStorage.saveServiceDdl(item, serviceDdl);
-            } catch (IOException e) {
-                throw new IllegalStateException(String.format("IO异常，%s", e.getMessage()), e);
-            }
-            if (TransactionSynchronizationManager.isSynchronizationActive()) {
-                String frameCode = frameInfo.getFrameCode();
-                String serviceName = service.getServiceName();
-                TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            MetaStorage storage = StorageUtils.getMetaStorage();
+            String original = verifyEditSource(storage, item, service);
+            loadServicePhysicalDdl(clusterInfoService.list(), frameInfo, service.getServiceName(), serviceDdl, service.getMetaPath());
+            saveAndVerifyDdl(storage, item, serviceId, original, serviceDdl);
+            return null;
+        });
+    }
 
-                    @Override
-                    public void afterCompletion(int status) {
-                        ServiceDefinitionMutex.unlock(frameCode, serviceName);
-                    }
-                });
-                releaseInFinally = false;
-            }
-        } finally {
-            if (releaseInFinally) {
-                ServiceDefinitionMutex.unlock(frameInfo.getFrameCode(), service.getServiceName());
-            }
+    private String verifyEditSource(MetaStorage storage, ServiceMetaItem item, FrameServiceEntity service) {
+        String original;
+        try {
+            original = storage.readServiceDdlForEdit(item);
+        } catch (IOException | RuntimeException e) {
+            log.warn("DDL edit serviceId={} Nexus=unreadable failure={}", service.getId(), e.getClass().getSimpleName());
+            throw new BusinessException("无法读取 Nexus 原定义，已取消保存。请检查文件、路径与访问权限。");
         }
+        // Compare the exact stored snapshot, including changes made outside this Manager.
+        if (StringUtils.isBlank(original) || !original.equals(service.getServiceJson())) {
+            log.warn("DDL edit serviceId={} Nexus=source-mismatch", service.getId());
+            String layout = StringUtils.isEmpty(item.getVersionPath()) ? "平铺" : "";
+            throw new BusinessHintException("Nexus " + layout + "DDL 与数据库内容不一致，拒绝覆盖。请核对并刷新元数据。");
+        }
+        JSONObject ddl = JSON.parseObject(original);
+        if (ddl == null || !Objects.equals(service.getServiceName(), ddl.getString("name"))
+                || !Objects.equals(service.getServiceVersion(), ddl.getString("version"))) {
+            throw new BusinessHintException("Nexus 服务名称或版本与待编辑定义不一致，拒绝覆盖。");
+        }
+        return original;
+    }
+
+    private void saveAndVerifyDdl(MetaStorage storage, ServiceMetaItem item, Integer id, String original, String requested) {
+        String writeFailure = null;
+        try {
+            storage.saveServiceDdl(item, requested);
+        } catch (IOException | RuntimeException e) {
+            // Never replay an ambiguous PUT or include a server response body in the error.
+            writeFailure = e instanceof HttpResponseException http ? "HTTP " + http.getStatusCode() : "未收到成功响应";
+            log.warn("DDL edit serviceId={} Nexus={} failure={}", id, writeFailure, e.getClass().getSimpleName());
+        }
+        String actual;
+        try {
+            actual = storage.readServiceDdlForEdit(item);
+        } catch (IOException | RuntimeException e) {
+            log.error("DDL edit serviceId={} Nexus=unknown failure={}", id, e.getClass().getSimpleName());
+            throw new BusinessException("无法确认 Nexus 写入结果。请核对远端定义和数据库，勿重复提交。");
+        }
+        if (writeFailure == null && requested.equals(actual)) {
+            return;
+        }
+        String outcome;
+        if (requested.equals(actual)) {
+            outcome = "远端已是提交内容";
+        } else if (original.equals(actual)) {
+            outcome = "远端仍为原内容，请检查仓库覆盖策略与写入权限";
+        } else {
+            outcome = "远端与提交内容不一致";
+        }
+        String reason = writeFailure == null ? "回读校验失败" : writeFailure;
+        log.error("DDL edit serviceId={} Nexus={} reason={}", id, outcome, reason);
+        throw new BusinessException("Nexus 保存未确认（" + reason + "），" + outcome + "。请核对后刷新元数据，勿重复提交。");
     }
 
     @Override
@@ -709,41 +787,6 @@ public class DdlMetaServiceImpl implements DdlMetaService {
             }
         } finally {
             ServiceDefinitionMutex.unlock(frameCode, serviceName);
-        }
-    }
-
-    private void rejectMismatchedFlatDdl(FrameServiceEntity service, FrameInfoEntity frameInfo) {
-        if (service == null || frameInfo == null || !StringUtils.isEmpty(service.getMetaPath())) {
-            return;
-        }
-        List<FrameServiceEntity> definitions = frameServiceService.getAllFrameServiceByFrameCode(frameInfo.getFrameCode());
-        if (definitions == null) {
-            return;
-        }
-        boolean hasSibling = definitions.stream().anyMatch(other -> other != null
-                && Objects.equals(service.getServiceName(), other.getServiceName())
-                && !Objects.equals(service.getId(), other.getId()));
-        if (!hasSibling) {
-            return;
-        }
-        String flatVersion = readFlatPhysicalVersion(frameInfo.getFrameCode(), service.getServiceName());
-        if (!Objects.equals(flatVersion, service.getServiceVersion())) {
-            throw new BusinessHintException("平铺 DDL 当前版本与待编辑定义不一致，拒绝覆写");
-        }
-    }
-
-    private String readFlatPhysicalVersion(String frameCode, String serviceName) {
-        MetaStorage metaStorage = StorageUtils.getMetaStorage();
-        ServiceMetaItem flatItem = new ServiceMetaItem();
-        flatItem.setType(MetaStorage.PHYSICAL);
-        flatItem.setFramework(frameCode);
-        flatItem.setServiceName(serviceName);
-        flatItem.setVersionPath("");
-        try {
-            JSONObject ddl = JSON.parseObject(metaStorage.getServiceDdL(flatItem));
-            return ddl == null ? null : ddl.getString("version");
-        } catch (FileNotFoundException e) {
-            return null;
         }
     }
 

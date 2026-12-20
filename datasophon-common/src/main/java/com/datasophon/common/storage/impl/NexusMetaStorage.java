@@ -7,9 +7,17 @@ import com.datasophon.common.storage.vo.ServiceMetaItem;
 import com.datasophon.common.utils.NexusFileUtils;
 import com.datasophon.common.utils.PathUtils;
 import com.datasophon.common.utils.nexus.NexusFacade;
+import com.datasophon.common.utils.nexus.client.RawRepoClient;
 import com.datasophon.common.utils.nexus.vo.Component;
 
 import org.apache.commons.lang3.StringUtils;
+import org.apache.http.client.HttpResponseException;
+import org.apache.http.client.config.RequestConfig;
+import org.apache.http.client.methods.HttpPut;
+import org.apache.http.entity.ContentType;
+import org.apache.http.entity.StringEntity;
+import org.apache.http.impl.client.CloseableHttpClient;
+import org.apache.http.impl.client.HttpClients;
 
 import java.io.File;
 import java.io.IOException;
@@ -62,9 +70,51 @@ public class NexusMetaStorage extends NexusStorageSupport implements MetaStorage
     }
 
     @Override
-    @SuppressWarnings("deprecated")
+    public String readServiceDdlForEdit(ServiceMetaItem item) throws IOException {
+        var client = new PhysicalDdlClient();
+        return client.downloadAsString(client.getNexusRawObjectUrl(physicalDdlPath(item)));
+    }
+
+    @Override
     public void saveServiceDdl(ServiceMetaItem item, String content) throws IOException {
-        NexusFileUtils.uploadFileToRawRepo(baseMetaPath(item), Constants.SERVICE_DDL, content);
+        new PhysicalDdlClient().put(physicalDdlPath(item), content);
+    }
+
+    private String physicalDdlPath(ServiceMetaItem item) {
+        if (!PHYSICAL.equals(item.getType()) || !isSafeSegment(item.getFramework()) || !isSafeSegment(item.getServiceName())) {
+            throw new IllegalArgumentException("Invalid physical DDL path");
+        }
+        String path = baseMetaPath(item) + "/" + Constants.SERVICE_DDL;
+        if (path.contains("?") || path.contains("#") || path.contains("%")) {
+            throw new IllegalArgumentException("Invalid physical DDL path");
+        }
+        return path;
+    }
+
+    /** Small JSON edits run under a definition lock. Never replay a PUT or pre-delete the current asset. */
+    private static final class PhysicalDdlClient extends RawRepoClient {
+        private PhysicalDdlClient() {
+            super(REPO);
+        }
+
+        @Override
+        protected CloseableHttpClient newLongTimeClient() {
+            RequestConfig timeouts = RequestConfig.custom().setConnectTimeout(5000).setSocketTimeout(15000).build();
+            return HttpClients.custom().setDefaultRequestConfig(timeouts)
+                    .disableAutomaticRetries().disableRedirectHandling().build();
+        }
+
+        private void put(String path, String content) throws IOException {
+            HttpPut request = new HttpPut(getNexusRawObjectUrl(path));
+            prepareAuth(request);
+            request.setEntity(new StringEntity(content, ContentType.APPLICATION_JSON));
+            try (var client = newLongTimeClient(); var response = client.execute(request)) {
+                int status = response.getStatusLine().getStatusCode();
+                if (status < 200 || status >= 300) {
+                    throw new HttpResponseException(status, "Nexus DDL PUT failed");
+                }
+            }
+        }
     }
 
     @Override

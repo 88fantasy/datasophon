@@ -71,6 +71,11 @@ public interface MetaStorage {
         }
     }
 
+    /** 编辑事务内的预读和回读，存储实现可使用更短的超时。 */
+    default String readServiceDdlForEdit(ServiceMetaItem item) throws IOException {
+        return getServiceDdL(item);
+    }
+
     /**
      * 保存服务的 DDL 内容到存储系统
      * @param item 服务元数据项
