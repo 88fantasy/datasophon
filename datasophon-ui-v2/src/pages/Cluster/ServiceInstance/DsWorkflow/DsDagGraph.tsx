@@ -4,13 +4,13 @@ import { Alert, Button } from 'antd';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useFillViewportHeight } from '@/pages/Cluster/_shared/useFillViewportHeight';
 import { FLOWING_LINEAGE_EDGE } from '@/pages/Cluster/Lineage/flowingLineageEdge';
+import styles from './DsWorkflow.module.less';
 import {
   formatOutputSize,
   formatRate,
   formatRows,
   shortDatasetName,
 } from './formatters';
-import styles from './DsWorkflow.module.less';
 
 // 结构签名：只看节点/边的拓扑（taskCode 集合 + from-to 集合），不含 state/metrics 等
 // 会随每轮轮询变化的字段。用于区分“数据更新”（可以增量刷新，不打扰画布）与

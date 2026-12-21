@@ -19,12 +19,11 @@ import pages from './en-US/pages';
 import prometheusMonitor from './en-US/prometheusMonitor';
 import rustfsMonitor from './en-US/rustfsMonitor';
 import seaTunnel from './en-US/seaTunnel';
+import serviceUpgrade from './en-US/serviceUpgrade';
 import settingDrawer from './en-US/settingDrawer';
 import settings from './en-US/settings';
 import valkeyMonitor from './en-US/valkeyMonitor';
 import zookeeperMonitor from './en-US/zookeeperMonitor';
-
-import serviceUpgrade from './en-US/serviceUpgrade';
 
 export default {
   ...serviceUpgrade,

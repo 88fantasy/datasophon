@@ -620,41 +620,41 @@ describe('service upgrade controls', () => {
     );
   });
 
-  it.each(['CONFIGURING_TARGET', 'STARTING_TARGET'])(
-    'closes an interrupted install from %s after confirming cleanup',
-    async (phase) => {
-      const installing = {
-        ...waiting,
-        operationKind: 'INSTALL' as const,
-        phase,
-        commandId: 'cmd',
-      };
-      api.current.mockResolvedValue(installing);
-      api.action.mockImplementation(async () => {
-        const next = { ...installing, phase: 'CANCELLED' };
-        api.current.mockResolvedValue(next);
-        return next;
-      });
-      render(view());
-      fireEvent.click(await progress('收口失败的新装尝试'));
-      check(/我已确认并同意/);
-      fireEvent.click(screen.getByRole('checkbox', { name: /现场目录/ }));
-      fireEvent.change(screen.getByRole('textbox', { name: '清理说明' }), {
-        target: { value: 'removed the interrupted install directory' },
-      });
-      click('确认');
-      await waitFor(() =>
-        expect(api.action).toHaveBeenCalledExactlyOnceWith(
-          'u',
-          'close-failed-install',
-          {
-            cleanupConfirmed: true,
-            cleanupReason: 'removed the interrupted install directory',
-          },
-        ),
-      );
-    },
-  );
+  it.each([
+    'CONFIGURING_TARGET',
+    'STARTING_TARGET',
+  ])('closes an interrupted install from %s after confirming cleanup', async (phase) => {
+    const installing = {
+      ...waiting,
+      operationKind: 'INSTALL' as const,
+      phase,
+      commandId: 'cmd',
+    };
+    api.current.mockResolvedValue(installing);
+    api.action.mockImplementation(async () => {
+      const next = { ...installing, phase: 'CANCELLED' };
+      api.current.mockResolvedValue(next);
+      return next;
+    });
+    render(view());
+    fireEvent.click(await progress('收口失败的新装尝试'));
+    check(/我已确认并同意/);
+    fireEvent.click(screen.getByRole('checkbox', { name: /现场目录/ }));
+    fireEvent.change(screen.getByRole('textbox', { name: '清理说明' }), {
+      target: { value: 'removed the interrupted install directory' },
+    });
+    click('确认');
+    await waitFor(() =>
+      expect(api.action).toHaveBeenCalledExactlyOnceWith(
+        'u',
+        'close-failed-install',
+        {
+          cleanupConfirmed: true,
+          cleanupReason: 'removed the interrupted install directory',
+        },
+      ),
+    );
+  });
 
   it('reloads the mounted upgrade panel when a background tab becomes visible', async () => {
     const hidden = Object.getOwnPropertyDescriptor(document, 'hidden');
@@ -703,7 +703,10 @@ describe('service upgrade controls', () => {
 
   it('does not reload while the upgrade wizard is open', async () => {
     api.current.mockResolvedValue(null);
-    api.candidates.mockResolvedValue({ currentVersion: '3.4.1', candidates: [] });
+    api.candidates.mockResolvedValue({
+      currentVersion: '3.4.1',
+      candidates: [],
+    });
     render(view());
     fireEvent.click(await screen.findByRole('button', { name: '升级服务' }));
     await screen.findByRole('dialog');

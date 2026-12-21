@@ -34,13 +34,13 @@ import {
 } from '@/services/service';
 import ApisixGatewayPanel from './ApisixGateway';
 import DorisActiveTask from './DorisActiveTask';
-import ServiceUpgradePanel from './ServiceUpgradePanel';
 import DsWorkflowPanel from './DsWorkflow';
 import InstanceTab from './Instance';
 import K8sResource from './K8sResource';
 import QueueTab from './Queue';
 import SeaTunnelJobs from './SeaTunnelJobs';
 import ServiceInfoHeader from './ServiceInfoHeader';
+import ServiceUpgradePanel from './ServiceUpgradePanel';
 import SettingTab from './Setting';
 import ImportedValuesViewer from './Setting/ImportedValuesViewer';
 
