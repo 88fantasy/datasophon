@@ -33,7 +33,7 @@ if [ "$1" = status ]; then
   fi
   name=$(basename "$binary") || exit 4
   set -o pipefail
-  result=$(ps -Aww -o pid=,comm=,args= | awk -v self="$$" -v target="$target" -v binary="$binary" -v name="$name" '
+  result=$(ps -Aww -o pid=,comm=,args= | LC_ALL=C awk -v self="$$" -v target="$target" -v binary="$binary" -v name="$name" '
     $1 == self { seen = 1 }
     $1 == target {
       running = ($3 == binary ? "running" : "other")

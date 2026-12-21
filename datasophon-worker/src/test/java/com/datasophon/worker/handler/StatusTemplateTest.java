@@ -86,6 +86,9 @@ class StatusTemplateTest {
         } finally {
             process.destroyForcibly().waitFor();
         }
+        // Unrelated process arguments may contain bytes outside the current locale.
+        stub("ps", "/bin/ps \"$@\" || exit 1\nprintf '99999999 other /tmp/other\\377\\n'");
+        check(3, "bash", script, args);
         stub("ps", "exit 3");
         check(4, "bash", script, args);
     }

@@ -87,7 +87,7 @@ final class StatusProgram {
                 matches(service, role, runner, "DORIS", "DorisBE", "be/bin/status_be.sh", "status", "be");
             case "757ff0331830ecbb39109bb3b71c41b006ced77f89ae6bd54416b748b7d2351d" ->
                 matches(service, role, runner, "ELASTICSEARCH", "ElasticSearch", "control_es.sh", "status", "elasticsearch");
-            case "d0cce8dbdd951d9cb8698622d18cdc9eb91798d701c9522df68125a6e6af8928" ->
+            case "50ee72236d923bb1af8167cf73dbf2152fa9fa8db06a52d54f9845b5c3ea5e24" ->
                 matches(service, role, runner, "ELASTICSEARCH", "EsExporter", "elasticsearch-exporter/control_es_exporter.sh", "status", "es_exporter");
             case "4103a108cf07b18e553befe3e27c1caaffc46b97c8e48267fc4f0c7d7b747556" ->
                 matches(service, role, runner, "FLINK", "FlinkHistory", "control_history.sh", "status");
@@ -109,14 +109,14 @@ final class StatusProgram {
                 matches(service, role, runner, "NACOS", "NacosServer", "bin/control_nacos.sh", "status", "standalone");
             case "31719a0ca58a8a716b9146ff57a5c3a580346aca1c4ac85cc6123ba2944fa4ea" ->
                 matches(service, role, runner, "NGINX", "Nginx", "bin/control.sh", "status");
-            case "debac29c5fdb19ea810af8244f592b74e29e04720b962296ac45e4a9559bedbc" ->
+            case "b505f2e31abbb42f351f729e346776e8c83ab795bba798ef9259506f8e24c584" ->
                 matches(service, role, runner, "NGINX", "NginxExporter", "nginx-exporter/bin/nginx-exporter.sh", "status");
             case "09c4dbe7ffefdf262764f9dd0e2eb77bee7734f3e16775ee8c7b0dc002914c59" ->
                 matches(service, role, runner, "OTELCOLLECTOR", "OtelCollector", "control.sh", "status");
             case "e537ba2408d1de3f6fe496a373d97997a638ec0acfd37accefd338c0ee09ca3e" ->
                 matches(service, role, runner, "SEATUNNEL", "SeaTunnelMaster", "control.sh", "status", "master")
                         || matches(service, role, runner, "SEATUNNEL", "SeaTunnelWorker", "control.sh", "status", "worker");
-            case "1dcb316cd414e12986ba66548218d354948df119bb6e45288345575a25e67e4b" ->
+            case "9844aebb35370a0ac892b306e69e42b6e3acc63d30a7f21d4700f2af91d59b6c" ->
                 matches(service, role, runner, "VALKEY", "ValkeyExporter", "control_valkey.sh", "status", "exporter")
                         || matches(service, role, runner, "VALKEY", "ValkeyMaster", "control_valkey.sh", "status", "master");
             default -> false;
