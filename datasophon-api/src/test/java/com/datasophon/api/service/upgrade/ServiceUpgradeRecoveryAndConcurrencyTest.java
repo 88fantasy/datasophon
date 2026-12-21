@@ -2238,6 +2238,97 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
     }
 
     @Test
+    void saturatedLifecycleLocksRequireReconciliationBeforeRetryingFailedUpgradeCommand() throws Exception {
+        try (Fixture f = new Fixture(true); var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            var dag = new StatelessFixture(f);
+            var service = new ServiceUpgradeServiceImpl(f.store, dag.admission, f.recovery, null, null);
+            String id = dag.prepare();
+            String first = dag.admission.executeUpgrade(CLUSTER_ID, id, "admin").commandId();
+
+            // Distinct service instances have independent MySQL locks but share the Manager's permits.
+            doAnswer(inv -> lockConnection(new AtomicBoolean())).when(f.lockSource).getConnection();
+            org.mockito.Mockito.clearInvocations(f.lockSource);
+            CountDownLatch ready = new CountDownLatch(16);
+            CountDownLatch releaseFirst = new CountDownLatch(1);
+            CountDownLatch releaseOthers = new CountDownLatch(1);
+            List<Future<?>> holders = new ArrayList<>();
+            try {
+                for (int index = 0; index < 16; index++) {
+                    int instanceId = 100 + index;
+                    String command = "lifecycle-" + instanceId;
+                    CommandType type = index % 2 == 0 ? CommandType.START_SERVICE : CommandType.STOP_SERVICE;
+                    var instance = new ClusterServiceInstanceEntity();
+                    instance.setId(instanceId);
+                    instance.setFrameServiceId(TARGET_FRAME_ID);
+                    when(dag.instances.getById(instanceId)).thenReturn(instance);
+                    assertThat(service.requiresLifecycleGuard(instanceId)).isTrue();
+                    f.insertCommand(instanceId, command, type, CommandState.WAIT);
+                    CountDownLatch release = index == 0 ? releaseFirst : releaseOthers;
+                    holders.add(pool.submit(() -> service.executeWithInstanceLock(instanceId, command, type, () -> {
+                        ready.countDown();
+                        awaitRelease(release);
+                    })));
+                }
+                assertThat(ready.await(10, TimeUnit.SECONDS)).isTrue();
+                Runnable unexpectedDispatch = () -> {
+                    throw new AssertionError("A rejected command must not dispatch");
+                };
+                assertThatThrownBy(() -> service.executeWithInstanceLock(INSTANCE_ID, first, CommandType.UPGRADE_SERVICE, unexpectedDispatch))
+                        .isInstanceOf(ServiceUpgradeAttemptStore.ExecutionLockBusyException.class).hasMessageContaining("并发上限");
+
+                // Simulate DAGExecutor.onNodeFail marking the bound, undispatched command failed.
+                var failed = f.commandMapper.selectById(first);
+                failed.setCommandState(CommandState.FAILED);
+                assertThat(f.commandMapper.updateById(failed)).isEqualTo(1);
+                assertThatThrownBy(() -> f.recovery.reconcileInterrupted(CLUSTER_ID, id, first, true, "admin"))
+                        .isInstanceOf(ServiceUpgradeAttemptStore.ExecutionLockBusyException.class).hasMessageContaining("并发上限");
+                verify(f.lockSource, times(16)).getConnection();
+                var retained = f.store.findActive(INSTANCE_ID);
+                assertThat(retained.getPhase()).isEqualTo("PREPARED");
+                assertThat(retained.getCommandId()).isEqualTo(first);
+                assertThat(retained.getReconciledTime()).isNull();
+
+                releaseFirst.countDown();
+                holders.getFirst().get(5, TimeUnit.SECONDS);
+                assertThatThrownBy(() -> dag.admission.executeUpgrade(CLUSTER_ID, id, "admin"))
+                        .isInstanceOf(BusinessException.class).hasMessageContaining("原升级命令未核实为派发前失败");
+                assertThat(f.recovery.reconcileInterrupted(CLUSTER_ID, id, first, true, "admin").reconciled()).isTrue();
+                var history = UpgradeJson.parseObjectList(f.store.findActive(INSTANCE_ID).getOperationHistoryJson());
+                assertThat(history.getLast()).containsEntry("operation", "RECONCILE_INTERRUPTED")
+                        .containsEntry("commandId", first).containsEntry("beforeDispatch", true);
+                String retry = dag.admission.executeUpgrade(CLUSTER_ID, id, "admin").commandId();
+                assertThat(retry).isNotEqualTo(first);
+                assertThat(f.store.findByCommandId(first)).isNull();
+
+                CountDownLatch enteredUpgrade = new CountDownLatch(1);
+                holders.add(pool.submit(() -> service.executeWithInstanceLock(INSTANCE_ID, retry, CommandType.UPGRADE_SERVICE, () -> {
+                    enteredUpgrade.countDown();
+                    awaitRelease(releaseOthers);
+                })));
+                assertThat(enteredUpgrade.await(5, TimeUnit.SECONDS)).isTrue();
+                assertThatThrownBy(() -> service.executeWithInstanceLock(100, "lifecycle-100", CommandType.START_SERVICE, unexpectedDispatch))
+                        .isInstanceOf(ServiceUpgradeAttemptStore.ExecutionLockBusyException.class).hasMessageContaining("并发上限");
+                verifyNoInteractions(f.workers);
+            } finally {
+                releaseFirst.countDown();
+                releaseOthers.countDown();
+                for (var holder : holders) {
+                    holder.get(5, TimeUnit.SECONDS);
+                }
+            }
+        }
+    }
+
+    private static void awaitRelease(CountDownLatch release) {
+        try {
+            assertThat(release.await(30, TimeUnit.SECONDS)).isTrue();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new AssertionError(e);
+        }
+    }
+
+    @Test
     void acceptDoesNotLockTheInstanceOutsideItsTransaction() throws Exception {
         try (Fixture f = new Fixture()) {
             ServiceUpgradeAttemptStoreImpl store = spy(f.store);
@@ -2800,6 +2891,7 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
 
     private static class StatelessFixture {
 
+        private final ClusterServiceInstanceService instances = mock(ClusterServiceInstanceService.class);
         private final FrameServiceRoleService definitions = mock(FrameServiceRoleService.class);
         private final DAGExecutor executor = mock(DAGExecutor.class);
         private final DAGService dag = mock(DAGService.class);
@@ -2862,7 +2954,6 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
             when(hostCommands.saveBatch(any())).thenReturn(true);
             when(dag.saveDAG(eq(CLUSTER_ID), any())).thenReturn("upgrade-dag");
             var transactionManager = new DataSourceTransactionManager(fixture.db);
-            ClusterServiceInstanceService instances = mock(ClusterServiceInstanceService.class);
             when(instances.getById(INSTANCE_ID)).thenAnswer(call -> fixture.instanceMapper.selectById(INSTANCE_ID));
             admission = new ServiceUpgradeAdmissionServiceImpl(fixture.store, clusters,
                     instances, roles, groups, mock(ClusterServiceRoleGroupConfigService.class),
@@ -2893,6 +2984,7 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
 
         private final SqlSession session;
         private final JdbcDataSource db = new JdbcDataSource();
+        private final DataSource lockSource = mock(DataSource.class);
         private final ClusterServiceRoleInstanceMapper roleInstanceMapper = mock(ClusterServiceRoleInstanceMapper.class);
         private final ServiceUpgradeAttemptMapper mapper;
         private final ClusterServiceInstanceMapper instanceMapper;
@@ -2983,7 +3075,6 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
             seedClusterData();
 
             AtomicBoolean lockHeld = new AtomicBoolean();
-            DataSource lockSource = mock(DataSource.class);
             when(lockSource.getConnection()).thenAnswer(inv -> lockConnection(lockHeld));
 
             store = new ServiceUpgradeAttemptStoreImpl(
@@ -3055,10 +3146,14 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
         }
 
         private void insertCommand(String id, CommandType type, CommandState state) {
+            insertCommand(INSTANCE_ID, id, type, state);
+        }
+
+        private void insertCommand(int instanceId, String id, CommandType type, CommandState state) {
             ClusterServiceCommandEntity cmd = new ClusterServiceCommandEntity();
             cmd.setCommandId(id);
             cmd.setClusterId(CLUSTER_ID);
-            cmd.setServiceInstanceId(INSTANCE_ID);
+            cmd.setServiceInstanceId(instanceId);
             cmd.setServiceName("ZOOKEEPER");
             cmd.setCommandType(type.getValue());
             cmd.setCommandState(state);
