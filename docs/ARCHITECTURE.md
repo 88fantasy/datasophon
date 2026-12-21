@@ -82,17 +82,17 @@ flowchart LR
 
 ### 3.1 Maven 模块矩阵
 
-|           模块           |             角色             |          运行形态           |              端口              |                     主要技术栈                     |
-|------------------------|----------------------------|-------------------------|------------------------------|-----------------------------------------------|
-| `datasophon-api`       | Master 主服务                 | Spring Boot 进程          | HTTP 8081(`/ddh`)、gRPC 18081 | Spring Boot 3.4.5、MyBatis-Plus 3.5.9、Flyway 9 |
-| `datasophon-worker`    | Worker 节点进程                | 每节点 1 进程,纯 main         | gRPC 18082                   | grpc-java 1.68.1、Hutool 5.8.40                |
-| `datasophon-grpc-api`  | gRPC 共享 stub               | 库,无进程                   | —                            | protobuf 3.25.5(stub 已 checked-in)            |
-| `datasophon-common`    | 公共库(K8s 客户端、模型、命令消息、Nexus) | 库,无进程                   | —                            | fabric8 K8s client、fastjson2、Jackson          |
-| `datasophon-cli-go`    | 节点初始化 CLI                  | Go 二进制 `datasophon-cli` | —                            | Go 1.21、Cobra、`golang.org/x/crypto/ssh`       |
-| `datasophon-k8s-agent` | K8s 内 Agent                | Spring Boot Web         | HTTP(可配置)                    | RSA 签名鉴权                                      |
-| `datasophon-flink-metrics-otel` | Flink 1.20.x OTLP 指标插件 | Flink plugin shaded jar | — | Flink Metrics SPI、OpenTelemetry OTLP/gRPC |
-| `datasophon-ui`        | 前端                         | 静态资源,Nginx/Spring 静态服务  | —                            | React 19、Antd 6、Antd Pro 2.8、Vite、pnpm        |
-| `datasophon-cli`(Java) | **历史遗留**,逐步被 `cli-go` 替代   | 命令行                     | —                            | 仅用于兼容                                         |
+|               模块                |             角色             |          运行形态           |              端口              |                     主要技术栈                     |
+|---------------------------------|----------------------------|-------------------------|------------------------------|-----------------------------------------------|
+| `datasophon-api`                | Master 主服务                 | Spring Boot 进程          | HTTP 8081(`/ddh`)、gRPC 18081 | Spring Boot 3.4.5、MyBatis-Plus 3.5.9、Flyway 9 |
+| `datasophon-worker`             | Worker 节点进程                | 每节点 1 进程,纯 main         | gRPC 18082                   | grpc-java 1.68.1、Hutool 5.8.40                |
+| `datasophon-grpc-api`           | gRPC 共享 stub               | 库,无进程                   | —                            | protobuf 3.25.5(stub 已 checked-in)            |
+| `datasophon-common`             | 公共库(K8s 客户端、模型、命令消息、Nexus) | 库,无进程                   | —                            | fabric8 K8s client、fastjson2、Jackson          |
+| `datasophon-cli-go`             | 节点初始化 CLI                  | Go 二进制 `datasophon-cli` | —                            | Go 1.21、Cobra、`golang.org/x/crypto/ssh`       |
+| `datasophon-k8s-agent`          | K8s 内 Agent                | Spring Boot Web         | HTTP(可配置)                    | RSA 签名鉴权                                      |
+| `datasophon-flink-metrics-otel` | Flink 1.20.x OTLP 指标插件     | Flink plugin shaded jar | —                            | Flink Metrics SPI、OpenTelemetry OTLP/gRPC     |
+| `datasophon-ui`                 | 前端                         | 静态资源,Nginx/Spring 静态服务  | —                            | React 19、Antd 6、Antd Pro 2.8、Vite、pnpm        |
+| `datasophon-cli`(Java)          | **历史遗留**,逐步被 `cli-go` 替代   | 命令行                     | —                            | 仅用于兼容                                         |
 
 > ⚠️ **Pekko(原 Akka)已于 2026-05-23 完全移除**(commit `d0b93b09`)。Master↔Worker 跨进程通信改为 gRPC,Master 内部本地调度改为 Spring `@Async` / `@Scheduled`。后文涉及"原 Actor"字样均为代码注释中的历史脚注,不再真实存在。
 
@@ -289,9 +289,9 @@ flowchart TB
 
 服务版本定义由 Nexus 同步至元数据中心。物理服务实例绑定当前版本的 DDL，可通过 `/v2/cluster/{clusterId}/service-upgrades` 查询候选、预览配置差异、准备并执行升级。预览按目标定义保留仍有效的现网配置，列出新增、废弃和默认值变化。执行接口将升级尝试、命令和单服务 DAG 一起提交，随后启动 DAG。旧 DS REST 路由沿用原请求和响应结构，委托给同一个 `ServiceUpgradeService`。
 
-| 模式 | 升级 | 回滚 |
-|------|------|------|
-| `STATELESS_DIRECT` | `StatelessDirectUpgradeStrategy` 停止旧角色，准备节点，验证并安装新包，应用合并配置，启动并核对新版。目标策略决定是否要求人工验收。 | 一次确认后恢复节点程序、稳定软链和配置，再启动旧角色。 |
+|          模式          |                                                    升级                                                     |                          回滚                          |
+|----------------------|-----------------------------------------------------------------------------------------------------------|------------------------------------------------------|
+| `STATELESS_DIRECT`   | `StatelessDirectUpgradeStrategy` 停止旧角色，准备节点，验证并安装新包，应用合并配置，启动并核对新版。目标策略决定是否要求人工验收。                        | 一次确认后恢复节点程序、稳定软链和配置，再启动旧角色。                          |
 | `STATEFUL_FULL_STOP` | `StatefulFullStopUpgradeStrategy` 在确认排空和备份后停止所有旧角色，通过迁移适配器迁移并核对 schema，再部署和启动新版，进入 `AWAITING_ACCEPTANCE`。 | 首次确认停止新版并核对迁移静默。运维独立恢复原备份并核对库身份，第二次确认后恢复节点及配置并启动旧角色。 |
 
 **正常升级与验收**
@@ -532,13 +532,13 @@ erDiagram
 
 ### 7.1 构建产物
 
-|          模块          |                                   产物                                   |
-|----------------------|------------------------------------------------------------------------|
-| datasophon-api       | `target/datasophon-manager-3.0-SNAPSHOT.tar.gz`(assembly 内嵌前端 `dist/`) |
-| datasophon-worker    | `target/` 包含可执行脚本 + 全量 jar                                             |
-| datasophon-cli-go    | `dist/datasophon-cli-{linux,darwin}-{amd64,arm64}`                     |
-| datasophon-k8s-agent | Docker 镜像(`docker/`)+ Helm Chart(`helm/`)                              |
-| datasophon-flink-metrics-otel | `target/flink-metrics-otel-1.20-<version>.jar`（独立构建的 shaded plugin） |
+|              模块               |                                   产物                                   |
+|-------------------------------|------------------------------------------------------------------------|
+| datasophon-api                | `target/datasophon-manager-3.0-SNAPSHOT.tar.gz`(assembly 内嵌前端 `dist/`) |
+| datasophon-worker             | `target/` 包含可执行脚本 + 全量 jar                                             |
+| datasophon-cli-go             | `dist/datasophon-cli-{linux,darwin}-{amd64,arm64}`                     |
+| datasophon-k8s-agent          | Docker 镜像(`docker/`)+ Helm Chart(`helm/`)                              |
+| datasophon-flink-metrics-otel | `target/flink-metrics-otel-1.20-<version>.jar`（独立构建的 shaded plugin）    |
 
 ### 7.2 部署形态
 
@@ -627,3 +627,5 @@ Worker 进程要小、启动要快、对节点环境无侵入。`WorkerApplicati
 | DB 迁移           | `datasophon-api/src/main/resources/db/migration/`                                    |
 
 ---
+
+通用巡检的状态写入、告警和命令重放场景见[巡检基线与复测方法](inspection-baseline/README.md)。
