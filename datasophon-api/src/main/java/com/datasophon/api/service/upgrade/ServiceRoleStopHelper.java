@@ -35,7 +35,7 @@ import java.util.List;
 import lombok.extern.slf4j.Slf4j;
 
 /**
- * Centralizes role stop receipt interpretation and failure persistence across deployment and rollback paths (N3).
+ * Centralizes role stop receipt interpretation and failure persistence across deployment and rollback paths.
  */
 @Slf4j
 public final class ServiceRoleStopHelper {

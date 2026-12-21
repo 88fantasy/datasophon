@@ -42,7 +42,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 
-/** Serializes metadata/topology mutations across ALL physical services during an active upgrade attempt (SP-13). */
+/** Serializes metadata/topology mutations across ALL physical services during an active upgrade attempt. */
 @Service
 @Transactional(propagation = Propagation.MANDATORY)
 public class ServiceUpgradeMutationGuardImpl implements ServiceUpgradeMutationGuard {

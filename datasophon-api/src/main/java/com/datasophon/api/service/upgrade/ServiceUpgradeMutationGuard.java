@@ -25,7 +25,7 @@ package com.datasophon.api.service.upgrade;
 import com.datasophon.dao.entity.ClusterServiceInstanceEntity;
 import com.datasophon.dao.entity.FrameServiceEntity;
 
-/** Guards mutable service operations against concurrent active upgrades across all physical services (SP-13). */
+/** Guards mutable service operations against concurrent active upgrades across all physical services. */
 public interface ServiceUpgradeMutationGuard {
 
     ClusterServiceInstanceEntity lockMutableInstance(Integer instanceId, String operation);

@@ -1160,7 +1160,7 @@ public class ServiceUpgradeRecoveryServiceImpl implements ServiceUpgradeRecovery
                 && !"REJECTED_UNTOUCHED".equals(prepareState);
     }
 
-    /** SP-04 / S1: block rollback if PREPARED or nodePlanJson is missing/empty before any side-effect RPC. */
+    /** Block rollback if PREPARED or nodePlanJson is missing/empty before any side-effect RPC. */
     private void assertRollbackScopeInitialized(ServiceUpgradeAttemptEntity attempt) {
         ServiceUpgradePhase phase = ServiceUpgradePhase.valueOf(attempt.getPhase());
         if (phase == ServiceUpgradePhase.PREPARED || phase.isTerminal()) {
