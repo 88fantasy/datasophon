@@ -1123,7 +1123,12 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
             assertThatThrownBy(() -> dag.admission.assertCommandAllowed(INSTANCE_ID, first, CommandType.UPGRADE_SERVICE))
                     .isInstanceOf(BusinessException.class);
             failDeployment(f, retry, stateful, failure);
-            assertThat(f.store.findByUpgradeId(id).getOperationHistoryJson()).contains(first, retry);
+            var events = UpgradeJson.parseObjectList(f.store.findByUpgradeId(id).getOperationHistoryJson());
+            assertThat(events).filteredOn(event -> "COMMAND_FENCE_V1_REQUIRED".equals(event.get("operation")))
+                    .extracting(event -> event.get("commandId")).containsExactly(first, retry);
+            assertThat(events).filteredOn(event -> "RECONCILE_INTERRUPTED".equals(event.get("operation"))
+                    && Boolean.TRUE.equals(event.get("beforeDispatch")))
+                    .extracting(event -> event.get("commandId")).containsExactly(first, retry);
             assertThat(f.commandMapper.selectById(retry).getCommandState()).isEqualTo(CommandState.FAILED);
             assertThat(f.recovery.cancel(CLUSTER_ID, id, "admin").getPhase()).isEqualTo("CANCELLED");
             assertThat(f.store.findByUpgradeId(id).getActiveServiceInstanceId()).isNull();
@@ -2153,6 +2158,41 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
             assertThat(response.attempt().getReconciledTime()).isNotNull();
             assertThat(f.store.findActive(INSTANCE_ID)).isNotNull();
             assertThat(f.commandMapper.selectById("cmd-upg").getCommandState()).isEqualTo(CommandState.FAILED);
+        }
+    }
+
+    @Test
+    void longHistoryKeepsFenceAndRepairsMissingOriginalStateFromEarlyReceipt() throws Exception {
+        try (Fixture f = new Fixture()) {
+            String id = "upg-history";
+            String command = "cmd-history";
+            var attempt = f.attempt(id, "UPGRADE", ServiceUpgradePhase.PREPARING_NODES, command, nodePlan("node-a", "node-b"));
+            var original = Map.of("nodeKind", "EXISTING", "originalLinkTarget", "/opt/zk-3.6.3", "targetWasAbsent", true);
+            var history = new ArrayList<Map<String, Object>>();
+            history.add(fenceEvent(id, command, "COMMAND_FENCE_V1_REQUIRED", null));
+            history.add(fenceEvent(id, command, "COMMAND_FENCE_V1_READY", List.of("node-a", "node-b")));
+            history.add(Map.of("operation", "PREPARE_NODE", "hostname", "node-a", "result", "NODE_PREPARED",
+                    "nodeStateJson", UpgradeJson.toJson(original)));
+            // Seed a long history without replaying hundreds of database writes.
+            for (int i = 0; i < 256; i++) {
+                history.add(Map.of("operation", "INSPECT_NODE", "hostname", "node-b", "result", "IN_PROGRESS", "recordedAt", i));
+            }
+            attempt.setOperationHistoryJson(UpgradeJson.toJson(history));
+            f.mapper.insert(attempt);
+
+            f.store.withExecutionLock(INSTANCE_ID, () -> {
+                f.store.recordOperation(id, "INSPECT_NODE", "node-b", null, "NODE_PREPARED", null);
+                f.store.recordOperation(id, "PREPARE_NODE", "node-a", null, "NODE_PREPARED", null);
+                return null;
+            });
+
+            var repaired = f.store.requireCommandFenceEnrollment(id, command);
+            var events = UpgradeJson.parseObjectList(repaired.getOperationHistoryJson());
+            assertThat(events).hasSize(history.size() + 2);
+            assertThat(events.subList(0, history.size())).isEqualTo(history);
+            var nodes = UpgradeJson.parseObjectOrEmpty(repaired.getNodeStateJson());
+            assertThat(nodes.get("node-a")).isEqualTo(Map.of("_service", Map.of(
+                    "PREPARE_NODE", "NODE_PREPARED", "nodeOriginalState", original, "originalStateRepairedFromHistory", true)));
         }
     }
 
