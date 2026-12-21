@@ -153,7 +153,7 @@ import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.MybatisSqlSessionFactoryBuilder;
 
 /**
- * Verifies SP-03 / SP-04 / SP-05 / SP-08 / SP-09 recovery, concurrency,
+ * Verifies recovery, concurrency,
  * and optimistic CAS invariants directly against H2 {@code t_ddh_service_upgrade_attempt}.
  */
 class ServiceUpgradeRecoveryAndConcurrencyTest {
@@ -610,7 +610,7 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
                 var configs = mockStatic(ServiceConfigUtils.class);
                 var commands = mockStatic(ServiceCommandUtils.class);
                 var statuses = mockConstruction(ServiceStatusHandler.class, (handler, context) -> when(handler.handlerRequest(any(ServiceRoleInfo.class))).thenReturn(ExecResult.success()))) {
-            String id = "upg-r3-restore";
+            String id = "upg-recovery-restore";
             var attempt = recoveryAttempt(f, id, ServiceUpgradePhase.ROLLBACK_RESTORING_NODES, "node-a", "node-b");
             attempt.setRecoveryCommandId("cmd-recovery");
             Map<String, Object> original = Map.of("nodeKind", "EXISTING", "currentInstallDir", "zk-3.6.3",
@@ -683,7 +683,7 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
                     running.add(role.getHostname());
                     return ExecResult.success();
                 }))) {
-            String id = "upg-r3-close";
+            String id = "upg-recovery-close";
             var attempt = recoveryAttempt(f, id, ServiceUpgradePhase.ROLLBACK_STARTING_OLD, "node-a", "node-b");
             attempt.setRecoveryCommandId("cmd-recovery");
             f.mapper.insert(attempt);

@@ -84,7 +84,7 @@ import org.mockito.MockedStatic;
 
 /**
  * Verifies {@link StatelessDirectUpgradeStrategy} full lifecycle (manual acceptance vs auto-acceptance)
- * and 1-step stateless rollback sorting old roles ascending by {@code sortNum} (SP-17).
+ * and 1-step stateless rollback sorting old roles ascending by {@code sortNum}.
  */
 class StatelessDirectUpgradeStrategyTest {
 
@@ -257,7 +257,7 @@ class StatelessDirectUpgradeStrategyTest {
 
         ServiceRoleInfo slowWorker = role("WorkerB", ServiceRoleType.WORKER, 20);
         ServiceRoleInfo fastMaster = role("MasterA", ServiceRoleType.MASTER, 10);
-        // Supply roles intentionally out of order (sortNum 20 first, then 10) to verify SP-17 ascending sort.
+        // Supply roles intentionally out of order (sortNum 20 first, then 10) to verify ascending sort.
         when(admission.sourceRoles(attempt)).thenReturn(List.of(slowWorker, fastMaster));
         when(admission.targetRoles(attempt)).thenReturn(List.of(fastMaster, slowWorker));
 
@@ -310,7 +310,7 @@ class StatelessDirectUpgradeStrategyTest {
             recovery.rollbackStateless(1, UPGRADE_ID, true, "admin");
         }
 
-        // Verify reverse-sorted stop happened, then ascending-sorted start (SP-17: MasterA (10) -> WorkerB (20)).
+        // Verify reverse-sorted stop happened, then ascending-sorted start (MasterA (10) -> WorkerB (20)).
         assertThat(startedOrder).containsExactly("MasterA", "WorkerB");
         verify(store).finishRollback(UPGRADE_ID);
         ArgumentCaptor<String> ops = ArgumentCaptor.forClass(String.class);

@@ -67,7 +67,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 /**
- * Verifies thin controller delegation (HV-3) and version/upgrade summary enrichment
+ * Verifies thin controller delegation and version/upgrade summary enrichment
  * in {@link ClusterServiceInstanceServiceImpl}.
  */
 class ClusterServiceInstanceV2ControllerTest {

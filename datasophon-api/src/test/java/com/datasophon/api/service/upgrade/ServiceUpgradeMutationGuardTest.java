@@ -82,7 +82,7 @@ import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 
 /**
- * Verifies SP-13 full-path mutation guards apply uniformly to non-DS physical services
+ * Verifies full-path mutation guards apply uniformly to non-DS physical services
  * (e.g. {@code ZOOKEEPER}, {@code KAFKA}) during an active upgrade attempt.
  */
 class ServiceUpgradeMutationGuardTest {

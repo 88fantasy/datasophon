@@ -879,7 +879,7 @@ class DsVersionedDdlPersistenceTest {
     void activeTransactionPublishesStaticCachesOnlyAfterCommit() {
         FrameInfoEntity isolated = new FrameInfoEntity();
         isolated.setId(9);
-        isolated.setFrameCode("s8-cache-frame");
+        isolated.setFrameCode("cache-frame");
         String infoKey = isolated.getFrameCode() + "_DS";
         TransactionSynchronizationManager.initSynchronization();
         try {
@@ -906,7 +906,7 @@ class DsVersionedDdlPersistenceTest {
     void abandonedTransactionLeavesStaticCachesEmpty() {
         FrameInfoEntity isolated = new FrameInfoEntity();
         isolated.setId(8);
-        isolated.setFrameCode("s8-rollback-frame");
+        isolated.setFrameCode("rollback-frame");
         String infoKey = isolated.getFrameCode() + "_DS";
         TransactionSynchronizationManager.initSynchronization();
         try {

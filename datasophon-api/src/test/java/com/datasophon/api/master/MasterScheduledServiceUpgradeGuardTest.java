@@ -98,13 +98,13 @@ import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 
 /**
- * S7：巡检在升级占位期间不得改写角色状态，写库时必须同步状态码。
+ * 巡检在升级占位期间不得改写角色状态，写库时必须同步状态码。
  */
 class MasterScheduledServiceUpgradeGuardTest {
 
     @BeforeAll
     static void initAttemptTables() {
-        MapperBuilderAssistant assistant = new MapperBuilderAssistant(new MybatisConfiguration(), "s7-upgrade-guard");
+        MapperBuilderAssistant assistant = new MapperBuilderAssistant(new MybatisConfiguration(), "upgrade-guard");
         TableInfoHelper.initTableInfo(assistant, ServiceUpgradeAttemptEntity.class);
     }
 

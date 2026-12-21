@@ -68,7 +68,7 @@ class ClusterDeleteServiceTest {
 
     @BeforeAll
     static void initAttemptTables() {
-        MapperBuilderAssistant assistant = new MapperBuilderAssistant(new MybatisConfiguration(), "s7-cluster-delete");
+        MapperBuilderAssistant assistant = new MapperBuilderAssistant(new MybatisConfiguration(), "cluster-delete");
         TableInfoHelper.initTableInfo(assistant, ServiceUpgradeAttemptEntity.class);
     }
 

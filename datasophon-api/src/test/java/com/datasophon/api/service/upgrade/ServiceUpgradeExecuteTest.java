@@ -152,7 +152,7 @@ class ServiceUpgradeExecuteTest {
         var cluster = new ClusterInfoEntity();
         cluster.setId(5);
         cluster.setArchType(ClusterArchType.physical);
-        cluster.setClusterCode("phase4-execute-test");
+        cluster.setClusterCode("upgrade-execute-test");
         doReturn(cluster).when(clusters).getById(5);
         var instance = new ClusterServiceInstanceEntity();
         instance.setId(17);
@@ -208,7 +208,7 @@ class ServiceUpgradeExecuteTest {
         var cluster = new ClusterInfoEntity();
         cluster.setId(1);
         cluster.setArchType(ClusterArchType.physical);
-        cluster.setClusterCode("phase6-otel-test");
+        cluster.setClusterCode("otel-upgrade-test");
         doReturn(cluster).when(clusters).getById(1);
 
         var instance = new ClusterServiceInstanceEntity();
@@ -266,10 +266,10 @@ class ServiceUpgradeExecuteTest {
 
         var installedRole = new ClusterServiceRoleInstanceEntity();
         installedRole.setServiceRoleName("OtelCollector");
-        installedRole.setHostname("phase6-worker");
+        installedRole.setHostname("otel-worker");
         ClusterHostDO host = new ClusterHostDO();
         host.setCpuArchitecture("x86_64");
-        when(hosts.getClusterHostByHostname("phase6-worker")).thenReturn(host);
+        when(hosts.getClusterHostByHostname("otel-worker")).thenReturn(host);
         when(roleInstances.getServiceRoleInstanceListByServiceId(30)).thenReturn(new ArrayList<>(List.of(installedRole)));
 
         var roleDef = new FrameServiceRoleEntity();
@@ -293,17 +293,17 @@ class ServiceUpgradeExecuteTest {
         var cmd = new ClusterServiceCommandEntity();
         cmd.setCommandId("cmd-otel-1");
         var hostEntity = new ClusterServiceCommandHostEntity();
-        hostEntity.setHostname("phase6-worker");
+        hostEntity.setHostname("otel-worker");
         var hostCmd = new ClusterServiceCommandHostCommandEntity();
         hostCmd.setHostCommandId("hcmd-1");
-        hostCmd.setHostname("phase6-worker");
+        hostCmd.setHostname("otel-worker");
         hostCmd.setServiceRoleName("OtelCollector");
         hostCmd.setCommandType(CommandType.UPGRADE_SERVICE.getValue());
 
         try (var commandFactory = mockStatic(ServiceCommandUtils.class)) {
             commandFactory.when(() -> ServiceCommandUtils.generateCommandEntity(1, CommandType.UPGRADE_SERVICE, "OTELCOLLECTOR"))
                     .thenReturn(cmd);
-            commandFactory.when(() -> ServiceCommandUtils.generateCommandHostEntity("cmd-otel-1", "phase6-worker"))
+            commandFactory.when(() -> ServiceCommandUtils.generateCommandHostEntity("cmd-otel-1", "otel-worker"))
                     .thenReturn(hostEntity);
             commandFactory.when(() -> ServiceCommandUtils.generateCommandHostCommandEntity(
                     CommandType.UPGRADE_SERVICE, "cmd-otel-1", "OtelCollector", RoleType.WORKER, hostEntity))
