@@ -347,7 +347,7 @@ class WorkerCommandGrpcServiceTest {
     @ValueSource(booleans = {false, true})
     @EnabledOnOs(OS.LINUX)
     void realOtelControlScriptDistinguishesTransientAndStableProcesses(boolean stable) throws Exception {
-        Path root = Files.createDirectory(Path.of(Constants.INSTALL_PATH, "pr54-health-" + java.util.UUID.randomUUID()));
+        Path root = Files.createDirectory(Path.of(Constants.INSTALL_PATH, "test-health-" + java.util.UUID.randomUUID()));
         String officialScripts = System.getenv("DS_OFFICIAL343_SCRIPTS");
         Path control = officialScripts == null
                 ? Path.of("..", "package", "raw", "meta", "datacluster-physical", "OTELCOLLECTOR", "script", "control.sh")
@@ -663,7 +663,7 @@ class WorkerCommandGrpcServiceTest {
         command.setServiceRoleName("AlertServer");
         command.setFrameCode("DDH");
         command.setPackageName("test.tar.gz");
-        String directory = "pr54-download-" + java.util.UUID.randomUUID();
+        String directory = "test-download-" + java.util.UUID.randomUUID();
         command.setDecompressPackageName(directory);
         command.setDsCommandIdentity(new DsCommandIdentity(5, 17, "upgrade", "command"));
         var hook = new com.datasophon.common.model.HookConfig();
@@ -706,7 +706,7 @@ class WorkerCommandGrpcServiceTest {
 
     @Test
     void longUpgradeInstallBlocksRoleStatusButNotTheScheduledRunner() throws Exception {
-        String upgrade = "pr54-busy-" + java.util.UUID.randomUUID();
+        String upgrade = "test-busy-" + java.util.UUID.randomUUID();
         String target = upgrade + "-target";
         var plan = commandRequest(ServiceUpgradeOperation.PREPARE_NODE).toBuilder().setUpgradeId(upgrade)
                 .setNodeKind(com.datasophon.grpc.api.ServiceNodeKind.ADDED).setServiceName("DS")
@@ -770,9 +770,9 @@ class WorkerCommandGrpcServiceTest {
 
     @Test
     void reservedTargetStopRejectsHooksBeforeAnyShellOrStrategy() throws Exception {
-        String target = "pr54-reserved-" + java.util.UUID.randomUUID();
+        String target = "test-reserved-" + java.util.UUID.randomUUID();
         var plan = commandRequest(ServiceUpgradeOperation.PREPARE_NODE).toBuilder().setNodeKind(com.datasophon.grpc.api.ServiceNodeKind.ADDED)
-                .setServiceName("DS").setTargetInstallDir(target).setStableLink("pr54-reserved-link").setSourceProgramVersion("3.4.1").build();
+                .setServiceName("DS").setTargetInstallDir(target).setStableLink("test-reserved-link").setSourceProgramVersion("3.4.1").build();
         var deployment = new ServiceNodeDeployment();
         try (var shell = mockStatic(ShellUtils.class); var strategies = mockStatic(ServiceRoleStrategyContext.class)) {
             stub.executeServiceUpgrade(commandRequest(ServiceUpgradeOperation.OPEN_COMMAND));
@@ -806,14 +806,14 @@ class WorkerCommandGrpcServiceTest {
     @Test
     void restoredSourceStatusCannotUseProcessOnlyRunningEvidence() throws Exception {
         String suffix = java.util.UUID.randomUUID().toString();
-        String upgradeId = "pr54-status-" + suffix;
+        String upgradeId = "test-status-" + suffix;
         Path root = Path.of(Constants.INSTALL_PATH);
-        Path source = Files.createDirectory(root.resolve("pr54-source-" + suffix + "-3.4.1"));
-        Path link = root.resolve("pr54-link-" + suffix);
+        Path source = Files.createDirectory(root.resolve("test-source-" + suffix + "-3.4.1"));
+        Path link = root.resolve("test-link-" + suffix);
         Files.createSymbolicLink(link, source.getFileName());
         var plan = recoveryRequest().toBuilder().setOperation(ServiceUpgradeOperation.PREPARE_NODE).setUpgradeId(upgradeId)
                 .setSourceProgramVersion("3.4.1").setCurrentInstallDir(source.getFileName().toString())
-                .setTargetInstallDir("pr54-target-" + suffix + "-3.4.3").setStableLink(link.getFileName().toString()).build();
+                .setTargetInstallDir("test-target-" + suffix + "-3.4.3").setStableLink(link.getFileName().toString()).build();
         var deployment = new ServiceNodeDeployment();
         var command = new ServiceRoleOperateCommand();
         command.setClusterId(5);
@@ -1052,8 +1052,8 @@ class WorkerCommandGrpcServiceTest {
     @Test
     void postInstallMd5FailureAfterRealInstallCanRevokeButUnknownPreHookCannot(@TempDir Path root) throws Exception {
         String suffix = java.util.UUID.randomUUID().toString().replace("-", "");
-        String directory = "pr54-post-" + suffix;
-        String service = "PR54" + suffix;
+        String directory = "test-post-" + suffix;
+        String service = "TEST" + suffix;
         trackTestLock("operation-" + service.toUpperCase(java.util.Locale.ROOT) + ".lock");
         Path archive = root.resolve("fixture.zip");
         try (var zip = new java.util.zip.ZipOutputStream(Files.newOutputStream(archive))) {

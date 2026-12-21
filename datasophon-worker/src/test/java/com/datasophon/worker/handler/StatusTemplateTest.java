@@ -60,7 +60,8 @@ class StatusTemplateTest {
         Path pid = home.resolve(pidFile);
         Files.createDirectories(binary.getParent());
         Files.createDirectories(pid.getParent());
-        Files.createSymbolicLink(binary, Path.of("/bin/sleep"));
+        // A multicall sleep can exit when renamed. Bash waits on the open stdin pipe.
+        Files.createSymbolicLink(binary, Path.of("/bin/bash"));
         String[] args = role.isEmpty() ? new String[]{"status"} : new String[]{"status", role};
         String name = switch (role) {
             case "es_exporter" -> "EsExporter";
@@ -77,12 +78,14 @@ class StatusTemplateTest {
         check(4, "bash", script, args);
         Files.writeString(pid, Long.toString(ProcessHandle.current().pid()));
         check(4, "bash", script, args);
-        Process process = new ProcessBuilder(binary.toString(), "60").start();
+        Process process = new ProcessBuilder(binary.toString(), "-c", "read -r -t 60").start();
         try {
+            assertTrue(process.isAlive());
             Files.writeString(pid, Long.toString(process.pid()));
             check(0, "bash", script, args);
             Files.delete(pid);
             check(4, "bash", script, args);
+            assertTrue(process.isAlive());
         } finally {
             process.destroyForcibly().waitFor();
         }

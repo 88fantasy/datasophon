@@ -343,12 +343,16 @@ class OtelCollectorRoleStopVerifierTest {
     @Test
     @EnabledOnOs(OS.LINUX)
     void realLinuxTargetProcessCanNeverBeReportedStopped() throws Exception {
-        Path binary = Files.copy(Path.of("/bin/sleep"), target.resolve("otelcol-contrib"));
+        // A multicall sleep can exit when renamed. Bash waits on the open stdin pipe.
+        Path binary = Files.copy(Path.of("/bin/bash"), target.resolve("otelcol-contrib"));
         assertThat(binary.toFile().setExecutable(true)).isTrue();
         verifier = new OtelCollectorRoleStopVerifier(root, Path.of("/proc"));
-        Process process = new ProcessBuilder(binary.toString(), "30").directory(target.toFile()).start();
+        Process process = new ProcessBuilder(binary.toString(), "-c", "read -r -t 30").directory(target.toFile()).start();
         try {
+            assertThat(process.isAlive()).isTrue();
+            assertThat(Files.isSameFile(Path.of("/proc", Long.toString(process.pid()), "exe"), binary)).isTrue();
             assertThat(verify().isSuccess()).isFalse();
+            assertThat(process.isAlive()).isTrue();
         } finally {
             process.destroyForcibly().waitFor();
         }
@@ -445,8 +449,8 @@ class OtelCollectorRoleStopVerifierTest {
         assertThat(verify().isSuccess()).isFalse();
     }
 
-    // SB-01..SB-03: independent physical Collector instance with the same directory name.
-    @ParameterizedTest(name = "SB-0{0}: independent same-basename Collector")
+    // Independent physical Collector instance with the same directory name.
+    @ParameterizedTest(name = "Independent same-basename Collector {0}")
     @ValueSource(ints = {1, 2, 3})
     void sameBasenameCollectorWithProvenAbsolutePathsIsIndependent(int scenario) throws Exception {
         Path other = otherCollector();
@@ -462,14 +466,14 @@ class OtelCollectorRoleStopVerifierTest {
         assertThat(scriptCalls).hasValue(0);
     }
 
-    // SB-04..SB-14: every ambiguous or target-related argument must remain fail-closed.
+    // Every ambiguous or target-related argument must remain fail-closed.
     @ParameterizedTest(name = "{0}")
-    @ValueSource(strings = {"SB-04-target", "SB-05-stable", "SB-06-relative", "SB-06-dot-relative",
-            "SB-07-parent", "SB-07-dot", "SB-08-link-to-target", "SB-09-link-back",
-            "SB-10-missing", "SB-10-dangling", "SB-11-uri", "SB-11-colon", "SB-11-comma",
-            "SB-11-semicolon", "SB-11-space", "SB-11-control", "SB-11-short-option",
-            "SB-11-text", "SB-12-argv0", "SB-13-deleted", "SB-14-cwd", "SB-14-shell",
-            "SB-14-ancestor", "SB-14-descendant"})
+    @ValueSource(strings = {"target", "stable", "relative", "dot-relative",
+            "parent", "dot", "link-to-target", "link-back",
+            "missing", "dangling", "uri", "colon", "comma",
+            "semicolon", "space", "control", "short-option",
+            "text", "argv0", "deleted", "cwd", "shell",
+            "ancestor", "descendant"})
     void sameBasenameCannotHideTargetOrAmbiguousEvidence(String scenario) throws Exception {
         Path other = otherCollector();
         Path executable = other.resolve("otelcol-contrib");
@@ -479,40 +483,40 @@ class OtelCollectorRoleStopVerifierTest {
         Path targetConfig = Files.createDirectories(target.resolve("config")).resolve("otelcol.yaml");
         Files.writeString(targetConfig, "target");
         switch (scenario) {
-            case "SB-04-target" -> config = "--config=" + targetConfig;
-            case "SB-05-stable" -> {
+            case "target" -> config = "--config=" + targetConfig;
+            case "stable" -> {
                 Files.createSymbolicLink(root.resolve("otelcollector"), target);
                 config = "--config=" + root.resolve("otelcollector/config/otelcol.yaml");
             }
-            case "SB-06-relative" -> config = "--config=otel-0.157.0/config/otelcol.yaml";
-            case "SB-06-dot-relative" -> config = "./otel-0.157.0/config/otelcol.yaml";
-            case "SB-07-parent" -> config = "--config=" + other + "/config/../config/otelcol.yaml";
-            case "SB-07-dot" -> config = "--config=" + other + "/config/./otelcol.yaml";
-            case "SB-08-link-to-target" -> config = "--config=" + Files.createSymbolicLink(other.resolve("config/target.yaml"), targetConfig);
-            case "SB-09-link-back" -> config = "--config=" + Files.createSymbolicLink(target.resolve("back.yaml"), other.resolve("config/otelcol.yaml"));
-            case "SB-10-missing" -> config = "--config=" + other.resolve("config/missing.yaml");
-            case "SB-10-dangling" -> config = "--config=" + Files.createSymbolicLink(other.resolve("config/dangling.yaml"), other.resolve("missing.yaml"));
-            case "SB-11-uri" -> config = "--config=file:" + other.resolve("config/otelcol.yaml");
-            case "SB-11-colon" -> config += ":" + other.resolve("config/otelcol.yaml");
-            case "SB-11-comma" -> config += ",other";
-            case "SB-11-semicolon" -> config += ";other";
-            case "SB-11-space" -> config += " other";
-            case "SB-11-control" -> config += "\tother";
-            case "SB-11-short-option" -> config = "-c=" + other.resolve("config/otelcol.yaml");
-            case "SB-11-text" -> config = "--extra=foo " + other.resolve("config/otelcol.yaml");
-            case "SB-12-argv0" -> argv0 = Files.writeString(other.resolve("other-bin"), "spoof").toString();
-            case "SB-13-deleted" -> executable = Path.of(executable + " (deleted)");
-            case "SB-14-cwd" -> cwd = root;
-            case "SB-14-shell" -> {
+            case "relative" -> config = "--config=otel-0.157.0/config/otelcol.yaml";
+            case "dot-relative" -> config = "./otel-0.157.0/config/otelcol.yaml";
+            case "parent" -> config = "--config=" + other + "/config/../config/otelcol.yaml";
+            case "dot" -> config = "--config=" + other + "/config/./otelcol.yaml";
+            case "link-to-target" -> config = "--config=" + Files.createSymbolicLink(other.resolve("config/target.yaml"), targetConfig);
+            case "link-back" -> config = "--config=" + Files.createSymbolicLink(target.resolve("back.yaml"), other.resolve("config/otelcol.yaml"));
+            case "missing" -> config = "--config=" + other.resolve("config/missing.yaml");
+            case "dangling" -> config = "--config=" + Files.createSymbolicLink(other.resolve("config/dangling.yaml"), other.resolve("missing.yaml"));
+            case "uri" -> config = "--config=file:" + other.resolve("config/otelcol.yaml");
+            case "colon" -> config += ":" + other.resolve("config/otelcol.yaml");
+            case "comma" -> config += ",other";
+            case "semicolon" -> config += ";other";
+            case "space" -> config += " other";
+            case "control" -> config += "\tother";
+            case "short-option" -> config = "-c=" + other.resolve("config/otelcol.yaml");
+            case "text" -> config = "--extra=foo " + other.resolve("config/otelcol.yaml");
+            case "argv0" -> argv0 = Files.writeString(other.resolve("other-bin"), "spoof").toString();
+            case "deleted" -> executable = Path.of(executable + " (deleted)");
+            case "cwd" -> cwd = root;
+            case "shell" -> {
                 executable = Files.writeString(other.resolve("sh"), "shell");
                 argv0 = executable.toString();
             }
-            case "SB-14-ancestor" -> {
+            case "ancestor" -> {
                 executable = Files.writeString(root.resolve("otelcol-contrib"), "collector");
                 cwd = root;
                 argv0 = executable.toString();
             }
-            case "SB-14-descendant" -> {
+            case "descendant" -> {
                 cwd = Files.createDirectory(target.resolve("nested"));
                 executable = Files.writeString(cwd.resolve("otelcol-contrib"), "collector");
                 argv0 = executable.toString();
@@ -524,7 +528,7 @@ class OtelCollectorRoleStopVerifierTest {
     }
 
     @Test
-    void sb15UnreadableConfigNeverProvesAnIndependentInstance() throws Exception {
+    void unreadableConfigNeverProvesAnIndependentInstance() throws Exception {
         Path other = otherCollector();
         Path configDir = other.resolve("config");
         process(other.resolve("otelcol-contrib"), other, other.resolve("otelcol-contrib") + "\0--config="
@@ -538,9 +542,9 @@ class OtelCollectorRoleStopVerifierTest {
         }
     }
 
-    @ParameterizedTest(name = "SB-16: inaccessible {0}")
+    @ParameterizedTest(name = "inaccessible {0}")
     @ValueSource(strings = {"cmdline", "exe", "cwd"})
-    void sb16SameBasenameCannotExemptUnreadableProcessEvidence(String entry) throws Exception {
+    void sameBasenameCannotExemptUnreadableProcessEvidence(String entry) throws Exception {
         Path other = otherCollector();
         Path directory = process(other.resolve("otelcol-contrib"), other, other.resolve("otelcol-contrib")
                 + "\0--config=" + other.resolve("config/otelcol.yaml") + "\0");
@@ -556,9 +560,9 @@ class OtelCollectorRoleStopVerifierTest {
         }
     }
 
-    @ParameterizedTest(name = "SB-17: {0} external directory file identity")
+    @ParameterizedTest(name = "{0} external directory file identity")
     @ValueSource(strings = {"same", "null"})
-    void sb17BindMountAliasOrMissingFileIdentityCannotBeExempted(String kind) throws Exception {
+    void bindMountAliasOrMissingFileIdentityCannotBeExempted(String kind) throws Exception {
         Path other = otherCollector();
         process(other.resolve("otelcol-contrib"), other, other.resolve("otelcol-contrib") + "\0");
         var attributes = org.mockito.Mockito.mock(java.nio.file.attribute.BasicFileAttributes.class);
@@ -571,9 +575,9 @@ class OtelCollectorRoleStopVerifierTest {
         }
     }
 
-    @ParameterizedTest(name = "SB-18: relative stable link {0}")
+    @ParameterizedTest(name = "relative stable link {0}")
     @ValueSource(strings = {"--config=otelcollector/config/otelcol.yaml", "otelcollector/config/otelcol.yaml"})
-    void sb18RelativeStableLinkFromInstallRootCannotEscapeDetection(String argument) throws Exception {
+    void relativeStableLinkFromInstallRootCannotEscapeDetection(String argument) throws Exception {
         Path other = Files.createDirectory(root.resolve("different-version"));
         Path exe = Files.writeString(other.resolve("otelcol-contrib"), "collector");
         Files.createSymbolicLink(root.resolve("otelcollector"), target);
@@ -581,18 +585,18 @@ class OtelCollectorRoleStopVerifierTest {
         assertThat(verify().isSuccess()).isFalse();
     }
 
-    @ParameterizedTest(name = "SB-18: exited process missing {0}")
+    @ParameterizedTest(name = "exited process missing {0}")
     @ValueSource(strings = {"exe", "cwd"})
-    void sb18ExitedExternalCollectorMayBeSkipped(String entry) throws Exception {
+    void exitedExternalCollectorMayBeSkipped(String entry) throws Exception {
         Path other = otherCollector();
         Path directory = process(other.resolve("otelcol-contrib"), other, other.resolve("otelcol-contrib") + "\0");
         Files.delete(directory.resolve(entry));
         assertThat(verify().isSuccess()).isTrue();
     }
 
-    @ParameterizedTest(name = "SB-18: live process missing {0}")
+    @ParameterizedTest(name = "live process missing {0}")
     @ValueSource(strings = {"exe", "cwd"})
-    void sb18LiveExternalCollectorWithDisappearingEvidenceIsUnavailable(String entry) throws Exception {
+    void liveExternalCollectorWithDisappearingEvidenceIsUnavailable(String entry) throws Exception {
         Path other = otherCollector();
         Process child = new ProcessBuilder("sleep", "30").start();
         try {
@@ -610,7 +614,7 @@ class OtelCollectorRoleStopVerifierTest {
     }
 
     @Test
-    void sb04ExecutableAliasResolvingIntoTargetCannotBeExempted() throws Exception {
+    void executableAliasResolvingIntoTargetCannotBeExempted() throws Exception {
         Path other = otherCollector();
         Path binary = Files.writeString(target.resolve("otelcol-contrib"), "target Collector");
         Path alias = Files.createSymbolicLink(other.resolve("alias"), binary);
