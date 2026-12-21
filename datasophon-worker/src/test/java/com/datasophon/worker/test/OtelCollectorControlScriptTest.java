@@ -37,7 +37,8 @@ class OtelCollectorControlScriptTest {
     @Test
     void packagedCopiesStayIdenticalAndUsePosixSleep() throws Exception {
         String packaged = Files.readString(packagedScript("0.157.0"));
-        assertThat(Files.readString(packagedScript("0.156.0"))).isEqualTo(packaged);
+        // 0.156.0 is the original flat definition.
+        assertThat(Files.readString(packagedScript(""))).isEqualTo(packaged);
         assertThat(Files.readString(embeddedScript())).isEqualTo(packaged);
         assertThat(packaged).doesNotContain("sleep 2s").contains("sleep 2;");
     }
@@ -154,8 +155,8 @@ class OtelCollectorControlScriptTest {
         }
     }
 
-    private static Path packagedScript(String version) {
-        return Path.of("..", "package", "raw", "meta", "datacluster-physical", "OTELCOLLECTOR", version, "script",
+    private static Path packagedScript(String versionDirectory) {
+        return Path.of("..", "package", "raw", "meta", "datacluster-physical", "OTELCOLLECTOR", versionDirectory, "script",
                 "control.sh");
     }
 
