@@ -102,7 +102,7 @@
             <fileMode>0755</fileMode>
         </fileSet>
         <fileSet>
-            <directory>${project.parent.basedir}/static</directory>
+            <directory>${project.build.directory}/ui</directory>
             <outputDirectory>static</outputDirectory>
             <directoryMode>0755</directoryMode>
             <fileMode>0755</fileMode>

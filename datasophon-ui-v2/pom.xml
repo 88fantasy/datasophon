@@ -29,10 +29,11 @@
     </parent>
 
     <artifactId>datasophon-ui-v2</artifactId>
+    <packaging>pom</packaging>
 
     <properties>
-        <!-- Node ≥ 22 required by datasophon-ui-v2 (package-lock.json, not pnpm) -->
-        <build.node.version>v22.14.0</build.node.version>
+        <!-- Node 22.22.2 satisfies the current ini and lint-staged engine constraints. -->
+        <build.node.version>v22.22.2</build.node.version>
         <build.npm.version>10.9.2</build.npm.version>
     </properties>
 
@@ -49,12 +50,6 @@
                         <!-- 清理前端构建产物 -->
                         <fileset>
                             <directory>${basedir}/dist</directory>
-                            <followSymlinks>false</followSymlinks>
-                            <useDefaultExcludes>true</useDefaultExcludes>
-                        </fileset>
-                        <!-- 清理父项目 static/，避免 v1 旧资源与 v2 混包 -->
-                        <fileset>
-                            <directory>${project.parent.basedir}/static</directory>
                             <followSymlinks>false</followSymlinks>
                             <useDefaultExcludes>true</useDefaultExcludes>
                         </fileset>
@@ -103,52 +98,26 @@
             </plugin>
 
             <plugin>
-                <groupId>org.apache.maven.plugins</groupId>
-                <artifactId>maven-resources-plugin</artifactId>
+                <groupId>org.codehaus.mojo</groupId>
+                <artifactId>exec-maven-plugin</artifactId>
+                <version>3.3.0</version>
                 <executions>
-                    <!--
-                      路线②：后端 BasicValidRequestInterceptor 白名单只放行 /static 前缀。
-                      v2 publicPath=/ddh/static/，资源 URL 均为 /ddh/static/<chunk>。
-                      磁盘结构与 v1 同构：
-                        static/index.html          ← SPA 入口
-                        static/static/<chunk>.js   ← JS/CSS/资源（命中 /static 白名单）
-                    -->
-                    <!-- A: index.html → static/ (SPA 入口) -->
                     <execution>
-                        <id>copy-index-html</id>
+                        <id>pack-ui</id>
                         <goals>
-                            <goal>copy-resources</goal>
+                            <goal>exec</goal>
                         </goals>
-                        <phase>compile</phase>
+                        <phase>package</phase>
                         <configuration>
-                            <outputDirectory>${project.parent.basedir}/static</outputDirectory>
-                            <resources>
-                                <resource>
-                                    <directory>${basedir}/dist</directory>
-                                    <includes>
-                                        <include>index.html</include>
-                                    </includes>
-                                </resource>
-                            </resources>
-                        </configuration>
-                    </execution>
-                    <!-- B: 其余产物(JS/CSS/map/icons/scripts) → static/static/ -->
-                    <execution>
-                        <id>copy-assets</id>
-                        <goals>
-                            <goal>copy-resources</goal>
-                        </goals>
-                        <phase>compile</phase>
-                        <configuration>
-                            <outputDirectory>${project.parent.basedir}/static/static</outputDirectory>
-                            <resources>
-                                <resource>
-                                    <directory>${basedir}/dist</directory>
-                                    <excludes>
-                                        <exclude>index.html</exclude>
-                                    </excludes>
-                                </resource>
-                            </resources>
+                            <executable>python3</executable>
+                            <arguments>
+                                <argument>-B</argument>
+                                <argument>${project.parent.basedir}/package/ui_bundle.py</argument>
+                                <argument>pack</argument>
+                                <argument>${project.version}</argument>
+                                <argument>${project.basedir}/dist</argument>
+                                <argument>${project.build.directory}/${project.build.finalName}.zip</argument>
+                            </arguments>
                         </configuration>
                     </execution>
                 </executions>

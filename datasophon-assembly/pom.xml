@@ -32,6 +32,27 @@
 
     <build>
         <plugins>
+            <!-- Even without clean, never overlay the previous release or reuse its unpack markers. -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-antrun-plugin</artifactId>
+                <version>3.1.0</version>
+                <executions>
+                    <execution>
+                        <id>clear-unpack</id>
+                        <goals>
+                            <goal>run</goal>
+                        </goals>
+                        <phase>prepare-package</phase>
+                        <configuration>
+                            <target>
+                                <delete dir="${project.build.directory}/unpack" />
+                                <delete dir="${project.build.directory}/dependency-maven-plugin-markers" />
+                            </target>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
             <!-- 解包 api 和 worker tar.gz 到 target/unpack/ -->
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>

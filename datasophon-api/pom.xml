@@ -106,13 +106,6 @@
             <artifactId>commons-lang3</artifactId>
         </dependency>
 
-        <!-- ui 工程打包是一个空包，这里依赖主要是让 ui 先编译，这样前端就能自动打包到 tar 介质中-->
-        <dependency>
-            <groupId>com.datasophon</groupId>
-            <artifactId>datasophon-ui-v2</artifactId>
-            <version>${project.version}</version>
-        </dependency>
-
         <dependency>
             <groupId>org.springdoc</groupId>
             <artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>
@@ -166,14 +159,16 @@
               覆盖父 pom 的 skipTests 硬编码，改为读取 ${skipTests} 属性：
               - 默认（不传 -DskipTests）：false → 测试执行
               - 传 -DskipTests=true：跳过（兼容 CI 全局跳过逻辑）
-              同时排除有本机路径依赖的历史遗留测试，避免在 CI 中失败。
+              同时默认排除依赖外部 MySQL / 本机路径的测试，避免无外部环境时全量 ./mvnw test 阻塞或失败；
+              需要运行时通过 -Pintegration-tests 或显式 -Dtest=DataSophonMySQLStartupTest 触发。
             -->
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-surefire-plugin</artifactId>
                 <configuration>
                     <skipTests>${skipTests}</skipTests>
-                    <excludes>
+                    <excludes combine.children="append">
+                        <exclude>${surefire.mysqlTestExclude}</exclude>
                         <exclude>**/MetaUtilsTaskTest.java</exclude>
                         <exclude>**/NexusUtilsTaskTest.java</exclude>
                     </excludes>
@@ -269,6 +264,32 @@
                                     <destFileName>opentelemetry-javaagent.jar</destFileName>
                                 </artifactItem>
                             </artifactItems>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+            <plugin>
+                <groupId>org.codehaus.mojo</groupId>
+                <artifactId>exec-maven-plugin</artifactId>
+                <version>3.3.0</version>
+                <executions>
+                    <execution>
+                        <id>stage-ui</id>
+                        <goals>
+                            <goal>exec</goal>
+                        </goals>
+                        <phase>prepare-package</phase>
+                        <configuration>
+                            <executable>python3</executable>
+                            <arguments>
+                                <argument>-B</argument>
+                                <argument>${project.parent.basedir}/package/ui_bundle.py</argument>
+                                <argument>stage</argument>
+                                <argument>${project.version}</argument>
+                                <argument>${ui.archive}</argument>
+                                <argument>${ui.sha256}</argument>
+                                <argument>${project.build.directory}</argument>
+                            </arguments>
                         </configuration>
                     </execution>
                 </executions>

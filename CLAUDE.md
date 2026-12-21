@@ -24,10 +24,10 @@ Datasophon 是大数据 / 云原生平台自动化部署与运维管理系统,�
 | `datasophon-k8s-agent` | `datasophon-k8s-agent/` | K8s 内 Agent,RSA 签名鉴权远端执行 | Spring Boot Web Pod;Helm Chart + Docker 镜像 | HTTP `12552`(可由 Helm 配 NodePort `32552`) |
 | `datasophon-ui-v2` | `datasophon-ui-v2/` | **当前默认前端**(Umi Max 4 + antd 6 + ProComponents 3) | 静态资源;`npm run build`;Node ≥ 22,npm + Biome(禁 pnpm/yarn/ESLint/Prettier) | 开发服务器 `8000` |
 | `datasophon-ui` | `datasophon-ui/` | 旧前端(React 19 + Vite + pnpm),已从 Maven 模块列表移除 | 仅历史参考,不再迭代 | `5180` |
-| `datasophon-assembly` | `datasophon-assembly/` | Maven 顶层 assembly 打包模块 | 纯 `pom` 模块,无 Java 源码;`target/datasophon-<version>-package.tar.gz` | — |
+| `datasophon-assembly` | `datasophon-assembly/` | Maven 顶层 assembly 打包模块 | 纯 `pom` 模块,无 Java 源码;`target/datasophon-<version>.tar.gz` | — |
 | `datasophon-flink-metrics-otel` | `datasophon-flink-metrics-otel/` | Flink 1.20.x OTLP metrics reporter | 独立 Maven 工程;shaded Flink plugin jar,不在根 reactor | — |
 
-> 顶层 `pom.xml` 当前模块列表:`datasophon-common` → `datasophon-grpc-api` → `datasophon-worker` → `datasophon-cli-go` → `datasophon-ui-v2` → `datasophon-api` → `datasophon-k8s-agent` → `datasophon-assembly`(后者 `package` 依赖前面所有 `tar.gz` 产物)。
+> `datasophon-ui-v2` 只由 `-Pbuild-ui` 加入。顶层 `pom.xml` 默认模块列表:`datasophon-common` → `datasophon-grpc-api` → `datasophon-worker` → `datasophon-cli-go` → `datasophon-api` → `datasophon-k8s-agent` → `datasophon-assembly`(后者 `package` 依赖前面所有 `tar.gz` 产物)。
 
 ## 3. 常用命令
 
@@ -36,11 +36,14 @@ Datasophon 是大数据 / 云原生平台自动化部署与运维管理系统,�
 ### 3.1 全量 / 后端
 
 ```bash
-# 全量构建(编译 + 打包 + 内嵌前端)
-./mvnw clean package -DskipTests
+# 独立生产 UI 制品，发布时使用 Python 3.9+ 检查版本和摘要
+./mvnw -Pbuild-ui -pl datasophon-ui-v2 clean package
+ui="$PWD/datasophon-ui-v2/target/datasophon-ui-v2-3.0-SNAPSHOT.zip"
+sha=$(cat "$ui.sha256")
+./mvnw clean package -DskipTests -Dui.archive="$ui" -Dui.sha256="$sha"
 
-# 仅后端(前端不参与)
-./mvnw clean package -DskipTests -pl datasophon-api -am
+# 仅后端测试
+./mvnw -pl datasophon-api -am test
 
 # 单元测试
 ./mvnw test
@@ -61,8 +64,8 @@ Datasophon 是大数据 / 云原生平台自动化部署与运维管理系统,�
 # 例:仅 worker
 ./mvnw -pl datasophon-worker -am clean package -DskipTests
 
-# 仅 api(会顺带构建 datasophon-ui 并内嵌 dist)
-./mvnw -pl datasophon-api -am clean package -DskipTests
+# 独立 Manager，使用 3.1 的制品和摘要
+./mvnw -pl datasophon-api -am clean package -DskipTests -Dui.archive="$ui" -Dui.sha256="$sha"
 
 # 仅 grpc stub(无 protoc,直接 compile 即可)
 ./mvnw -pl datasophon-grpc-api -am compile
@@ -71,18 +74,13 @@ Datasophon 是大数据 / 云原生平台自动化部署与运维管理系统,�
 ./mvnw -pl datasophon-grpc-api -am generate-sources -Pgenerate-proto
 ```
 
-**只跑单个测试类**(避免全量 `./mvnw test`):`datasophon-api` 把 `datasophon-ui-v2` 声明为
-jar 依赖,前端 npm install/build 绑在 `generate-resources` 阶段,直接 `-pl datasophon-api -am`
-跑测试会顺带触发一次前端构建;单独 `-pl datasophon-api`(不带完整模块链)又会报
-`Could not find artifact com.datasophon:datasophon:pom:${revision}`。已验证有效的写法是显式
-列出模块链 + 跳过前端:
+**只跑单个测试类**。API 不依赖 UI，使用 `-am` 加入后端依赖。检查目标类的 Surefire 报告，避免误把未匹配到测试当作成功。
 
 ```bash
-./mvnw -pl datasophon-common,datasophon-grpc-api,datasophon-ui-v2,datasophon-api \
-  -Dskip.installnodenpm -Dskip.npm \
-  -Dtest=<TestClass> -DfailIfNoTests=false \
-  test
+./mvnw -pl datasophon-api -am -Dtest=WorkerCommandClientTest -Dsurefire.failIfNoSpecifiedTests=false test
 ```
+
+制品传递与校验见[发布说明](package/docs/manager-ui.md)。执行含 API 的 `package` 或后续阶段时须提供 UI 包绝对路径与摘要。
 
 > 若改动后 `test-compile` 报 "Nothing to compile - all classes are up to date" 但预期应有编译
 > 错误,是增量编译误判,用 `clean test-compile` 强制重新检查。
@@ -200,7 +198,7 @@ Datasophon 是典型的「控制面 + 工作面」结构:
 - **Master 启动预热**:`WorkerRegistryPrewarmer` 在 `@PostConstruct` 从 DB 加载已知主机预填注册表,给 Worker 90s 窗口完成真实注册。**新加任何"Master 重启后立刻向 Worker 派命令"的逻辑前,先确认预热窗口覆盖到对应 hostname**,否则会出现"Master 重启 → 命令全部失败"。
 - **Worker 启动顺序**(`WorkerApplicationServer.main`):`createDefaultUser` → `WorkerGrpcServer.start()` → `MasterCallbackClient.init()` → `MasterRegistryClient.register()` → `awaitTermination`。顺序不可换;OLAP 策略的 `MasterCallbackClient.getInstance()` 必须在 register 前 init。
 - **Worker 离线事件**:任何"移除 Worker"的路径都必须最终触发 `WorkerOfflineEvent`(`registry.unregister` / `registry.remove`),由 `WorkerCommandClient` 监听并 `channel.shutdown()`,否则会泄漏 gRPC Channel 句柄。
-- **测试默认行为**:根 `pom.xml` surefire `skipTests=${skipTests}`,**不传参时执行测试**;父 pom 不再硬编码跳过。`-DskipTests=true` 跳过。`datasophon-api` 强排除 `MetaUtilsTaskTest` / `NexusUtilsTaskTest`(本机路径依赖,CI 上等同于不存在)。
+- **测试默认行为**:根 `pom.xml` surefire `skipTests=${skipTests}`,**不传参时执行测试**;父 pom 不再硬编码跳过。`-DskipTests=true` 跳过。默认排除依赖外部环境的测试:根 pom 排除 `**/*ExternalTest.java`,`datasophon-api` 额外排除 `DataSophonMySQLStartupTest`(需本机 MySQL 3306)及历史本机路径测试 `MetaUtilsTaskTest` / `NexusUtilsTaskTest`;仅在显式传 `-Pintegration-tests` 或 `-Dtest=DataSophonMySQLStartupTest` 时才运行外部依赖测试。
 - **`datasophon-api` 全量测试端口冲突**:多个 `@SpringBootTest` 上下文并存时会争抢 gRPC `18081`,全量测试必现失败,**报错表象常被误判为 MySQL 连接问题**。已用 `@DirtiesContext` 修复;新增 `@SpringBootTest` 集成测试时须沿用同样处理,不要让两个上下文同时占用 18081。
 - **Maven Central 国内镜像**:根 pom 配 `google-mirror` profile(`-Pgoogle-mirror`),直连 Maven Central 失败时优先切到 GCS 镜像。
 
