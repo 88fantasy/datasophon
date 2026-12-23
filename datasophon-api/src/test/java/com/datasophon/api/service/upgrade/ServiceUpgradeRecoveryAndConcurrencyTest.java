@@ -747,6 +747,7 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
             f.insertCommand(stop, CommandType.STOP_SERVICE, CommandState.RUNNING);
 
             List<String> enrolled = new ArrayList<>();
+            List<String> cleanup = new ArrayList<>();
             List<String> revoked = new ArrayList<>();
             List<String> granted = new ArrayList<>();
             stubRecoveryNodeRequests(f);
@@ -770,6 +771,13 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
                     return recoveryReply(request, ServiceUpgradeResult.NODE_UNTOUCHED);
                 }
                 assertThat(request.getOperation()).isEqualTo(ServiceUpgradeOperation.REVOKE_COMMAND);
+                if (!"cmd-original".equals(request.getCommandId())) {
+                    cleanup.add(host + ":" + request.getCommandId());
+                    if (!enrolled.contains(host)) {
+                        throw io.grpc.Status.UNAVAILABLE.asRuntimeException();
+                    }
+                    return recoveryReply(request, ServiceUpgradeResult.COMMAND_REVOKED_QUIESCENT);
+                }
                 revoked.add(host + ":" + request.getCommandId());
                 assertThat(request.getCommandId()).isEqualTo("cmd-original");
                 return recoveryReply(request, ServiceUpgradeResult.COMMAND_REVOKED_QUIESCENT);
@@ -793,10 +801,15 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
                 }
                 node.setCommandId(command);
                 enrolled.clear();
+                cleanup.clear();
                 tx.executeWithoutResult(status -> assertThatThrownBy(() -> strategy.execute(node))
                         .isInstanceOf(io.grpc.StatusRuntimeException.class));
                 verifyNoInteractions(executor);
                 assertThat(enrolled).hasSize(partialEnrollment ? 1 : 0);
+                assertThat(cleanup).containsExactlyElementsOf(partialEnrollment
+                        ? List.of("node-a:" + command, "node-b:" + command)
+                        : List.of("node-a:" + command));
+                assertThat(revoked).isEmpty();
                 var retained = f.store.findActive(INSTANCE_ID);
                 assertThat(retained.getPhase()).isEqualTo("AWAITING_ACCEPTANCE");
                 assertThat(retained.getOperatorStopCommandId()).isNull();
@@ -808,8 +821,10 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
                 assertThatThrownBy(() -> f.store.requireCommandFenceEnrollment(id, command)).isInstanceOf(BusinessException.class);
             }
             if (next.equals("rollback")) {
+                cleanup.clear();
                 assertThat(f.recovery.confirmRollbackStop(CLUSTER_ID, id, true, "admin").getPhase())
                         .isEqualTo("ROLLBACK_WAIT_BACKUP_RESTORE");
+                assertThat(cleanup).isEmpty();
                 assertThat(revoked).containsExactly("node-a:cmd-original", "node-b:cmd-original");
                 assertThat(granted).containsExactly("node-a", "node-b");
                 return;

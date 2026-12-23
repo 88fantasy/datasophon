@@ -28,6 +28,7 @@ import com.datasophon.api.service.ClusterServiceInstanceService;
 import com.datasophon.api.service.ClusterServiceRoleGroupConfigService;
 import com.datasophon.api.service.ServiceInstallService;
 import com.datasophon.api.service.frame.ServiceDefinitionResolver;
+import com.datasophon.api.service.upgrade.ServiceUpgradeAttemptStore;
 import com.datasophon.api.utils.PackageUtils;
 import com.datasophon.api.utils.ServiceConfigUtils;
 import com.datasophon.common.command.GenerateServiceConfigCommand;
@@ -41,11 +42,14 @@ import com.datasophon.dao.entity.ClusterServiceInstanceEntity;
 import com.datasophon.dao.entity.ClusterServiceInstanceRoleGroup;
 import com.datasophon.dao.entity.ClusterServiceRoleGroupConfig;
 import com.datasophon.dao.entity.FrameServiceEntity;
+import com.datasophon.dao.enums.ServiceRoleState;
+import com.datasophon.dao.mapper.ClusterServiceRoleInstanceMapper;
 
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -62,8 +66,8 @@ public class OtelCollectorConfigService {
 
     private static final Logger log = LoggerFactory.getLogger(OtelCollectorConfigService.class);
 
-    static final String SERVICE_NAME = "OTELCOLLECTOR";
-    static final String ROLE_NAME = "OtelCollector";
+    public static final String SERVICE_NAME = "OTELCOLLECTOR";
+    public static final String ROLE_NAME = "OtelCollector";
     static final String LOCAL_SCRAPE_JOBS_YAML = "localScrapeJobsYaml";
     static final String NODE_HOSTNAME = "nodeHostname";
 
@@ -74,6 +78,8 @@ public class OtelCollectorConfigService {
     private final ClusterServiceInstanceRoleGroupService roleGroupService;
     private final ClusterServiceRoleGroupConfigService roleGroupConfigService;
     private final ServiceDefinitionResolver definitionResolver;
+    private final ClusterServiceRoleInstanceMapper roles;
+    private final ServiceUpgradeAttemptStore attempts;
 
     public OtelCollectorConfigService(WorkerCallAdapter workerCallAdapter,
                                       ServiceInstallService installService,
@@ -81,7 +87,9 @@ public class OtelCollectorConfigService {
                                       ClusterServiceInstanceService serviceInstanceService,
                                       ClusterServiceInstanceRoleGroupService roleGroupService,
                                       ClusterServiceRoleGroupConfigService roleGroupConfigService,
-                                      ServiceDefinitionResolver definitionResolver) {
+                                      ServiceDefinitionResolver definitionResolver,
+                                      ClusterServiceRoleInstanceMapper roles,
+                                      ServiceUpgradeAttemptStore attempts) {
         this.workerCallAdapter = workerCallAdapter;
         this.installService = installService;
         this.scrapeConfigBuilder = scrapeConfigBuilder;
@@ -89,6 +97,8 @@ public class OtelCollectorConfigService {
         this.roleGroupService = roleGroupService;
         this.roleGroupConfigService = roleGroupConfigService;
         this.definitionResolver = definitionResolver;
+        this.roles = roles;
+        this.attempts = attempts;
     }
 
     /**
@@ -96,6 +106,12 @@ public class OtelCollectorConfigService {
      */
     public GenerateServiceConfigCommand buildConfigCommand(
                                                            Integer clusterId, String hostname, Map<String, String> params) {
+        return buildConfigCommand(clusterId, params,
+                serviceInstanceService.getServiceInstanceByClusterIdAndServiceName(clusterId, SERVICE_NAME));
+    }
+
+    private GenerateServiceConfigCommand buildConfigCommand(Integer clusterId, Map<String, String> params,
+                                                            ClusterServiceInstanceEntity instance) {
         Map<Generators, List<ServiceConfig>> fileMap = new HashMap<>();
         fileMap.put(generator("otelcol.yaml", "otelcol.ftl"), toConfigs(params));
         fileMap.put(generator("otelcol.env", "otelcol-env.ftl"), toConfigs(params));
@@ -106,8 +122,6 @@ public class OtelCollectorConfigService {
         cmd.setFrameCode(OtelSchema.FRAMEWORK);
         cmd.setServiceRoleName(ROLE_NAME);
         cmd.setCofigFileMap(fileMap);
-        ClusterServiceInstanceEntity instance = serviceInstanceService
-                .getServiceInstanceByClusterIdAndServiceName(clusterId, SERVICE_NAME);
         if (instance != null && instance.getFrameServiceId() != null) {
             FrameServiceEntity definition = definitionResolver.resolveForInstance(instance);
             cmd.setFrameCode(definition.getFrameCode());
@@ -134,8 +148,40 @@ public class OtelCollectorConfigService {
      */
     public ExecResult pushNodeConfig(
                                      Integer clusterId, String hostname, Map<String, String> params) {
-        Map<String, String> effectiveParams = effectiveParams(clusterId, hostname, params);
-        GenerateServiceConfigCommand cfg = buildConfigCommand(clusterId, hostname, effectiveParams);
+        if (clusterId == null || hostname == null || hostname.isBlank()) {
+            return ExecResult.error("缺少采集器集群或主机");
+        }
+        var instance = serviceInstanceService.getServiceInstanceByClusterIdAndServiceName(clusterId, SERVICE_NAME);
+        if (instance == null || instance.getId() == null) {
+            return ExecResult.error("集群未安装采集器");
+        }
+        try {
+            return attempts.withExecutionLock(instance.getId(), () -> pushUnderLock(instance, clusterId, hostname, params));
+        } catch (ServiceUpgradeAttemptStore.ExecutionLockException e) {
+            log.warn("Cannot confirm collector execution lock on {}: {}", hostname, e.getMessage());
+            return ExecResult.error(e.getMessage());
+        }
+    }
+
+    // 注册、命令收尾和手动推送共用入口。锁外查询只用于定位实例，必须在锁内重读版本和角色。
+    private ExecResult pushUnderLock(ClusterServiceInstanceEntity expected, Integer clusterId,
+                                     String hostname, Map<String, String> params) {
+        Integer id = expected.getId();
+        var current = serviceInstanceService.getServiceInstanceByClusterIdAndServiceName(clusterId, SERVICE_NAME);
+        if (current == null || !id.equals(current.getId())
+                || !Objects.equals(expected.getFrameServiceId(), current.getFrameServiceId())) {
+            return ExecResult.error("采集器实例或版本已变化，请重新确认后推送");
+        }
+        var role = roles.getOneServiceRole(ROLE_NAME, hostname, clusterId);
+        if (role == null || !id.equals(role.getServiceId()) || role.getServiceRoleState() != ServiceRoleState.RUNNING) {
+            return ExecResult.error("节点没有正在运行的采集器");
+        }
+        if (attempts.findActive(id) != null || attempts.hasPendingCommand(id)) {
+            log.info("Skipping collector refresh on {} during upgrade or pending command", hostname);
+            return ExecResult.error("采集器存在未完成的升级或命令");
+        }
+        GenerateServiceConfigCommand cfg = buildConfigCommand(clusterId, effectiveParams(clusterId, hostname, params), current);
+        attempts.assertExecutionLockHeld(id);
         ExecResult configured = workerCallAdapter.configureServiceRole(hostname, cfg);
         if (configured == null || !configured.getExecResult()) {
             log.warn("otelcol configure failed on {}, skip restart", hostname);
@@ -146,9 +192,11 @@ public class OtelCollectorConfigService {
         op.setServiceRoleName(ROLE_NAME);
         op.setCommandType(CommandType.RESTART_SERVICE);
         op.setRestartRunner(restartRunner());
+        attempts.assertExecutionLockHeld(id);
         ExecResult restarted = workerCallAdapter.restartServiceRole(hostname, op);
         if (restarted != null && restarted.getExecResult()) {
-            persistConfig(clusterId, params);
+            attempts.assertExecutionLockHeld(id);
+            persistConfig(id, params);
         }
         return restarted;
     }
@@ -159,17 +207,12 @@ public class OtelCollectorConfigService {
      * params(如 exporterMode/doris* 连接信息)，不落 effectiveParams 里按节点计算出来的
      * localScrapeJobsYaml/nodeHostname，避免把单节点的临时值污染成全组共享的声明式配置。
      */
-    private void persistConfig(Integer clusterId, Map<String, String> params) {
+    private void persistConfig(Integer instanceId, Map<String, String> params) {
         if (params == null || params.isEmpty()) {
             return;
         }
-        ClusterServiceInstanceEntity serviceInstance =
-                serviceInstanceService.getServiceInstanceByClusterIdAndServiceName(clusterId, SERVICE_NAME);
-        if (serviceInstance == null) {
-            return;
-        }
         ClusterServiceInstanceRoleGroup roleGroup =
-                roleGroupService.getDefaultRoleGroupByServiceInstanceId(serviceInstance.getId());
+                roleGroupService.getDefaultRoleGroupByServiceInstanceId(instanceId);
         if (roleGroup == null) {
             return;
         }

@@ -39,6 +39,7 @@ import com.datasophon.api.service.ClusterServiceInstanceRoleGroupService;
 import com.datasophon.api.service.ClusterServiceInstanceService;
 import com.datasophon.api.service.ClusterServiceRoleGroupConfigService;
 import com.datasophon.api.service.ServiceInstallService;
+import com.datasophon.api.service.upgrade.ServiceUpgradeAttemptStore;
 import com.datasophon.api.utils.PackageUtils;
 import com.datasophon.common.command.GenerateServiceConfigCommand;
 import com.datasophon.common.command.ServiceRoleOperateCommand;
@@ -48,12 +49,17 @@ import com.datasophon.common.utils.ExecResult;
 import com.datasophon.dao.entity.ClusterServiceInstanceEntity;
 import com.datasophon.dao.entity.ClusterServiceInstanceRoleGroup;
 import com.datasophon.dao.entity.ClusterServiceRoleGroupConfig;
+import com.datasophon.dao.entity.ClusterServiceRoleInstanceEntity;
+import com.datasophon.dao.entity.ServiceUpgradeAttemptEntity;
+import com.datasophon.dao.enums.ServiceRoleState;
+import com.datasophon.dao.mapper.ClusterServiceRoleInstanceMapper;
 
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 import org.junit.jupiter.api.Test;
@@ -64,6 +70,68 @@ import com.alibaba.fastjson2.JSONArray;
 import com.alibaba.fastjson2.JSONObject;
 
 class OtelCollectorConfigServiceTest {
+
+    private final ClusterServiceInstanceService instances = mock(ClusterServiceInstanceService.class);
+    private final ClusterServiceRoleInstanceMapper roles = mock(ClusterServiceRoleInstanceMapper.class);
+    private final ServiceUpgradeAttemptStore attempts = mock(ServiceUpgradeAttemptStore.class);
+    private final ClusterServiceRoleInstanceEntity role = new ClusterServiceRoleInstanceEntity();
+
+    @org.junit.jupiter.api.BeforeEach
+    void runningCollector() {
+        var instance = new ClusterServiceInstanceEntity();
+        instance.setId(9);
+        when(instances.getServiceInstanceByClusterIdAndServiceName(1, "OTELCOLLECTOR")).thenReturn(instance);
+        role.setServiceId(9);
+        role.setServiceRoleState(ServiceRoleState.RUNNING);
+        when(roles.getOneServiceRole("OtelCollector", "app1", 1)).thenReturn(role);
+        when(attempts.withExecutionLock(eq(9), any())).thenAnswer(inv -> inv.getArgument(1, Supplier.class).get());
+    }
+
+    @Test
+    void activeUpgradeOrPendingCommandBlocksRefreshBeforeAnyWorkerCall() {
+        var adapter = mock(WorkerCallAdapter.class);
+        var svc = service(adapter);
+        var attempt = new ServiceUpgradeAttemptEntity();
+        when(attempts.findActive(9)).thenReturn(attempt);
+        for (String phase : List.of("PREPARED", "AWAITING_ACCEPTANCE", "STOPPED_OPERATOR", "INDETERMINATE")) {
+            attempt.setPhase(phase);
+            assertFalse(svc.pushNodeConfig(1, "app1", Map.of()).getExecResult());
+        }
+        when(attempts.findActive(9)).thenReturn(null);
+        when(attempts.hasPendingCommand(9)).thenReturn(true);
+        assertFalse(svc.pushNodeConfig(1, "app1", Map.of("exporterMode", "doris")).getExecResult());
+        org.mockito.Mockito.verifyNoInteractions(adapter);
+    }
+
+    @Test
+    void stoppedOrReplacedRoleAndChangedVersionCannotBeRestarted() {
+        var adapter = mock(WorkerCallAdapter.class);
+        var svc = service(adapter);
+        role.setServiceRoleState(ServiceRoleState.STOP);
+        assertFalse(svc.pushNodeConfig(1, "app1", Map.of()).getExecResult());
+        role.setServiceRoleState(ServiceRoleState.RUNNING);
+        role.setServiceId(10);
+        assertFalse(svc.pushNodeConfig(1, "app1", Map.of()).getExecResult());
+        role.setServiceId(9);
+        var next = new ClusterServiceInstanceEntity();
+        next.setId(9);
+        next.setFrameServiceId(12);
+        var old = instances.getServiceInstanceByClusterIdAndServiceName(1, "OTELCOLLECTOR");
+        when(instances.getServiceInstanceByClusterIdAndServiceName(1, "OTELCOLLECTOR")).thenReturn(old, next);
+        assertFalse(svc.pushNodeConfig(1, "app1", Map.of()).getExecResult());
+        org.mockito.Mockito.verifyNoInteractions(adapter);
+    }
+
+    @Test
+    void lostLockAfterConfigurationPreventsRestart() {
+        var adapter = mock(WorkerCallAdapter.class);
+        when(adapter.configureServiceRole(eq("app1"), any())).thenReturn(ok());
+        org.mockito.Mockito.doNothing().doThrow(new ServiceUpgradeAttemptStore.ExecutionLockLostException("lost"))
+                .when(attempts).assertExecutionLockHeld(9);
+        assertFalse(service(adapter).pushNodeConfig(1, "app1", Map.of()).getExecResult());
+        verify(adapter).configureServiceRole(eq("app1"), any());
+        verify(adapter, never()).restartServiceRole(any(), any());
+    }
 
     @Test
     void builds_command_with_two_generators() {
@@ -83,6 +151,14 @@ class OtelCollectorConfigServiceTest {
                 .collect(Collectors.toSet());
         assertTrue(files.contains("otelcol.yaml"), "缺 otelcol.yaml generator");
         assertTrue(files.contains("otelcol.env"), "缺 otelcol.env generator(凭据)");
+    }
+
+    @Test
+    void missingCollectorCannotReceiveConfigurationOrRestart() {
+        WorkerCallAdapter adapter = mock(WorkerCallAdapter.class);
+        var svc = service(adapter);
+        assertFalse(svc.pushNodeConfig(1, "uninstalled", Map.of()).getExecResult());
+        org.mockito.Mockito.verifyNoInteractions(adapter);
     }
 
     @Test
@@ -164,9 +240,9 @@ class OtelCollectorConfigServiceTest {
         OtelScrapeConfigBuilder builder = mock(OtelScrapeConfigBuilder.class);
         when(builder.build(any(), any())).thenReturn("");
         OtelCollectorConfigService svc = new OtelCollectorConfigService(adapter, installService, builder,
-                mock(ClusterServiceInstanceService.class),
+                instances,
                 mock(ClusterServiceInstanceRoleGroupService.class),
-                mock(ClusterServiceRoleGroupConfigService.class), null);
+                mock(ClusterServiceRoleGroupConfigService.class), null, roles, attempts);
 
         svc.pushNodeConfig(1, "app1", new HashMap<>());
 
@@ -194,9 +270,9 @@ class OtelCollectorConfigServiceTest {
         OtelScrapeConfigBuilder builder = mock(OtelScrapeConfigBuilder.class);
         when(builder.build(any(), any())).thenReturn("");
         OtelCollectorConfigService svc = new OtelCollectorConfigService(adapter, installService, builder,
-                mock(ClusterServiceInstanceService.class),
+                instances,
                 mock(ClusterServiceInstanceRoleGroupService.class),
-                mock(ClusterServiceRoleGroupConfigService.class), null);
+                mock(ClusterServiceRoleGroupConfigService.class), null, roles, attempts);
 
         svc.pushNodeConfig(1, "app1", new HashMap<>());
 
@@ -217,9 +293,9 @@ class OtelCollectorConfigServiceTest {
         OtelScrapeConfigBuilder builder = mock(OtelScrapeConfigBuilder.class);
         when(builder.build(any(), any())).thenReturn("");
         OtelCollectorConfigService svc = new OtelCollectorConfigService(adapter, installService, builder,
-                mock(ClusterServiceInstanceService.class),
+                instances,
                 mock(ClusterServiceInstanceRoleGroupService.class),
-                mock(ClusterServiceRoleGroupConfigService.class), null);
+                mock(ClusterServiceRoleGroupConfigService.class), null, roles, attempts);
 
         svc.pushNodeConfig(1, "app1", new HashMap<>());
 
@@ -259,15 +335,15 @@ class OtelCollectorConfigServiceTest {
         return e;
     }
 
-    private static OtelCollectorConfigService service(WorkerCallAdapter adapter) {
+    private OtelCollectorConfigService service(WorkerCallAdapter adapter) {
         ServiceInstallService installService = mock(ServiceInstallService.class);
         when(installService.getServiceConfigOption(any(), any())).thenReturn(List.of());
         OtelScrapeConfigBuilder builder = mock(OtelScrapeConfigBuilder.class);
         when(builder.build(any(), any())).thenReturn("");
         return new OtelCollectorConfigService(adapter, installService, builder,
-                mock(ClusterServiceInstanceService.class),
+                instances,
                 mock(ClusterServiceInstanceRoleGroupService.class),
-                mock(ClusterServiceRoleGroupConfigService.class), null);
+                mock(ClusterServiceRoleGroupConfigService.class), null, roles, attempts);
     }
 
     /**
@@ -300,7 +376,7 @@ class OtelCollectorConfigServiceTest {
         config.setConfigJson(JSONObject.toJSONString(List.of(existing)));
         when(roleGroupConfigService.getConfigByRoleGroupId(3)).thenReturn(config);
         OtelCollectorConfigService svc = new OtelCollectorConfigService(adapter, installService, builder,
-                serviceInstanceService, roleGroupService, roleGroupConfigService, null);
+                serviceInstanceService, roleGroupService, roleGroupConfigService, null, roles, attempts);
 
         Map<String, String> params = new HashMap<>();
         params.put("exporterMode", "doris");
@@ -325,9 +401,9 @@ class OtelCollectorConfigServiceTest {
         OtelScrapeConfigBuilder builder = mock(OtelScrapeConfigBuilder.class);
         when(builder.build(any(), any())).thenReturn("");
         OtelCollectorConfigService svc = new OtelCollectorConfigService(adapter, installService, builder,
-                mock(ClusterServiceInstanceService.class),
+                instances,
                 mock(ClusterServiceInstanceRoleGroupService.class),
-                roleGroupConfigService, null);
+                roleGroupConfigService, null, roles, attempts);
 
         Map<String, String> params = new HashMap<>();
         params.put("exporterMode", "doris");

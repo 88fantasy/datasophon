@@ -1065,35 +1065,71 @@ public class ServiceUpgradeAdmissionServiceImpl implements ServiceUpgradeAdmissi
             throw new BusinessException("派发前缺少固定节点计划，拒绝服务变更");
         }
         List<String> hosts = plan.keySet().stream().sorted().toList();
-        for (String hostname : hosts) {
-            attempts.assertExecutionLockHeld(attempt.getServiceInstanceId());
-            ServiceUpgradeRequest request = ServiceUpgradeRequest.newBuilder()
-                    .setOperation(ServiceUpgradeOperation.OPEN_COMMAND)
-                    .setServiceName(attempt.getServiceName())
-                    .setUpgradeId(attempt.getUpgradeId())
-                    .setCommandId(commandId)
-                    .setClusterId(attempt.getClusterId())
-                    .setServiceInstanceId(attempt.getServiceInstanceId())
-                    .setTargetPackageSha256(attempt.getTargetPackageSha256())
-                    .build();
-            ServiceUpgradeReply reply;
-            try {
-                reply = workerCalls.executeServiceUpgrade(hostname, request, 30);
-            } catch (io.grpc.StatusRuntimeException e) {
-                if (e.getStatus().getCode() == io.grpc.Status.Code.UNIMPLEMENTED) {
-                    throw new BusinessException("Worker 不支持命令围栏协议，请先升级 Worker：" + hostname, e);
+        ServiceUpgradeRequest request = ServiceUpgradeRequest.newBuilder()
+                .setOperation(ServiceUpgradeOperation.OPEN_COMMAND)
+                .setServiceName(attempt.getServiceName())
+                .setUpgradeId(attempt.getUpgradeId())
+                .setCommandId(commandId)
+                .setClusterId(attempt.getClusterId())
+                .setServiceInstanceId(attempt.getServiceInstanceId())
+                .setTargetPackageSha256(attempt.getTargetPackageSha256())
+                .build();
+        List<String> contacted = new ArrayList<>();
+        try {
+            for (String hostname : hosts) {
+                attempts.assertExecutionLockHeld(attempt.getServiceInstanceId());
+                contacted.add(hostname);
+                ServiceUpgradeReply reply;
+                try {
+                    reply = workerCalls.executeServiceUpgrade(hostname, request, 30);
+                } catch (io.grpc.StatusRuntimeException e) {
+                    if (e.getStatus().getCode() == io.grpc.Status.Code.UNIMPLEMENTED) {
+                        throw new BusinessException("Worker 不支持命令围栏协议，请先升级 Worker：" + hostname, e);
+                    }
+                    throw e;
                 }
-                throw e;
+                if (!matchesFenceReply(request, reply, ServiceUpgradeResult.COMMAND_FENCE_READY)) {
+                    throw new BusinessException("Worker 未确认命令持久撤销协议，拒绝服务变更：" + hostname);
+                }
             }
-            if (reply == null || reply.getResult() != ServiceUpgradeResult.COMMAND_FENCE_READY
-                    || !Objects.equals(reply.getCommandId(), commandId)
-                    || !Objects.equals(reply.getUpgradeId(), attempt.getUpgradeId())
-                    || !StringUtils.equalsIgnoreCase(reply.getTargetPackageSha256(), attempt.getTargetPackageSha256())) {
-                throw new BusinessException("Worker 未确认命令持久撤销协议，拒绝服务变更：" + hostname);
+            attempts.assertExecutionLockHeld(attempt.getServiceInstanceId());
+            attempts.pinCommandFenceReady(attempt.getUpgradeId(), commandId, attempt.getNodePlanJson(), hosts);
+        } catch (ServiceUpgradeAttemptStore.ExecutionLockException e) {
+            throw e;
+        } catch (RuntimeException failure) {
+            // 升级和待验收停机重试均使用新命令。超时的节点也可能已经落盘，按原身份逐台撤销。
+            if ("UPGRADE".equals(attempt.getOperationKind())) {
+                revokePartialEnrollment(request, contacted);
+            }
+            throw failure;
+        }
+    }
+
+    private void revokePartialEnrollment(ServiceUpgradeRequest opened, List<String> hosts) {
+        var revoke = opened.toBuilder().setOperation(ServiceUpgradeOperation.REVOKE_COMMAND).build();
+        for (String hostname : hosts) {
+            attempts.assertExecutionLockHeld(opened.getServiceInstanceId());
+            try {
+                ServiceUpgradeReply reply = workerCalls.executeServiceUpgrade(hostname, revoke, 30);
+                if (!matchesFenceReply(revoke, reply, ServiceUpgradeResult.COMMAND_REVOKED_QUIESCENT)) {
+                    log.warn("Partial enrollment revocation unconfirmed on {} for command {}", hostname, opened.getCommandId());
+                }
+            } catch (ServiceUpgradeAttemptStore.ExecutionLockException e) {
+                throw e;
+            } catch (RuntimeException e) {
+                log.warn("Cannot confirm partial enrollment revocation on {} for command {} ({})",
+                        hostname, opened.getCommandId(), e.getClass().getSimpleName());
             }
         }
-        attempts.assertExecutionLockHeld(attempt.getServiceInstanceId());
-        attempts.pinCommandFenceReady(attempt.getUpgradeId(), commandId, attempt.getNodePlanJson(), hosts);
+        attempts.assertExecutionLockHeld(opened.getServiceInstanceId());
+    }
+
+    private static boolean matchesFenceReply(ServiceUpgradeRequest request, ServiceUpgradeReply reply,
+                                             ServiceUpgradeResult expected) {
+        return reply != null && reply.getResult() == expected
+                && request.getCommandId().equals(reply.getCommandId())
+                && request.getUpgradeId().equals(reply.getUpgradeId())
+                && StringUtils.equalsIgnoreCase(request.getTargetPackageSha256(), reply.getTargetPackageSha256());
     }
 
     @Override

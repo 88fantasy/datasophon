@@ -66,6 +66,10 @@ import com.datasophon.dao.enums.ClusterArchType;
 import com.datasophon.dao.enums.ClusterState;
 import com.datasophon.dao.enums.RoleType;
 import com.datasophon.dao.enums.ServiceState;
+import com.datasophon.grpc.api.ServiceUpgradeOperation;
+import com.datasophon.grpc.api.ServiceUpgradeReply;
+import com.datasophon.grpc.api.ServiceUpgradeRequest;
+import com.datasophon.grpc.api.ServiceUpgradeResult;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -414,6 +418,42 @@ class ServiceUpgradeAdmissionAndConfigPreviewTest {
             assertThat(item.mergedValue()).isEqualTo("new-default");
         });
         verify(f.attempts, never()).withExecutionLock(any(), any());
+    }
+
+    @Test
+    void failedOperatorStopRevokesPartialEnrollmentWithoutTouchingMainCommand() {
+        Fixture f = new Fixture();
+        var attempt = new ServiceUpgradeAttemptEntity();
+        attempt.setUpgradeId("upgrade");
+        attempt.setClusterId(5);
+        attempt.setServiceInstanceId(17);
+        attempt.setTargetPackageSha256(SHA);
+        attempt.setNodePlanJson("{\"lab01\":{},\"lab05\":{}}");
+        attempt.setServiceName("OTELCOLLECTOR");
+        attempt.setOperationKind("UPGRADE");
+        attempt.setCommandId("main");
+        attempt.setOperatorStopCommandId("stop");
+        attempt.setPhase("STOPPING_OPERATOR");
+        when(f.attempts.requireCommandFenceEnrollment("upgrade", "stop")).thenReturn(attempt);
+        var calls = new java.util.ArrayList<String>();
+        when(f.workerCalls.executeServiceUpgrade(any(), any(), eq(30L))).thenAnswer(inv -> {
+            ServiceUpgradeRequest request = inv.getArgument(1);
+            String host = inv.getArgument(0);
+            calls.add(host + ":" + request.getOperation() + ":" + request.getCommandId());
+            if (host.equals("lab05")) {
+                throw io.grpc.Status.UNAVAILABLE.asRuntimeException();
+            }
+            return ServiceUpgradeReply.newBuilder().setCommandId("stop").setUpgradeId("upgrade")
+                    .setTargetPackageSha256(SHA)
+                    .setResult(request.getOperation() == ServiceUpgradeOperation.OPEN_COMMAND
+                            ? ServiceUpgradeResult.COMMAND_FENCE_READY
+                            : ServiceUpgradeResult.COMMAND_REVOKED_QUIESCENT)
+                    .build();
+        });
+        assertThatThrownBy(() -> f.service.openCommandFence(attempt, "stop")).hasMessageContaining("UNAVAILABLE");
+        assertThat(calls).containsExactly("lab01:OPEN_COMMAND:stop", "lab05:OPEN_COMMAND:stop",
+                "lab01:REVOKE_COMMAND:stop", "lab05:REVOKE_COMMAND:stop");
+        verify(f.attempts, never()).pinCommandFenceReady(any(), any(), any(), any());
     }
 
     @Test
