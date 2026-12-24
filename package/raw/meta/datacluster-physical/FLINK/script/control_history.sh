@@ -24,7 +24,7 @@ pid=$PID_DIR/flink-hive-historyserver.pid
 exec_command_start="$current_path/bin/historyserver.sh start"
 exec_command_stop="$current_path/bin/historyserver.sh stop"
 
-function start() {
+start() {
 
   [ -w "$PID_DIR" ] ||  mkdir -p "$PID_DIR"
 
@@ -43,7 +43,7 @@ function start() {
 
 }
 
-function stop() {
+stop() {
 
   if [ -f $pid ]; then
     TARGET_PID=`tail -n 1 $pid`
@@ -66,21 +66,42 @@ function stop() {
 
 }
 
-function status() {
-  if [ -f $pid ]; then
-      TARGET_PID=`tail -n 1 $pid`
-      kill -0 $TARGET_PID
-      if [ $? -eq 0 ]
-      then
-        echo "history is  running"
-      else
-        echo "history  is not running"
-        exit 1
-      fi
-    else
-      echo "history pid file[$pid] is not exists"
-      exit 1
-  	fi
+status() {
+  main=org.apache.flink.runtime.webmonitor.history.HistoryServer
+  # Missing PID alone is inconclusive. Only a successful, independent process scan can prove absence.
+  home=$(cd "$current_path" && pwd -P) || exit 4
+  pid_dir=${pid%/*}
+  if [ -e "$pid_dir" ] || [ -L "$pid_dir" ]; then
+    [ -d "$pid_dir" ] && [ -x "$pid_dir" ] || exit 4
+  fi
+  target=
+  [ ! -L "$pid" ] || exit 4
+  if [ -e "$pid" ]; then
+    [ -f "$pid" ] || exit 4
+    target=$(tail -n 1 "$pid") || exit 4
+    case "$target" in ''|0*|*[!0-9]*) exit 4 ;; esac
+    [ "$target" -le 2147483647 ] 2>/dev/null || exit 4
+  fi
+  processes=$(ps -ww -axo pid=,command=) || exit 4
+  state=$(printf '%s\n' "$processes" | awk -v target="$target" -v home="$home" -v main="$main" '
+    $1 !~ /^[0-9]+$/ || NF < 2 { invalid = 1 }
+    $1 == 1 { init = 1 }
+    $1 == target { occupied = 1 }
+    index($0, main) {
+      found = 1
+      if ($1 == target && $2 ~ /(^|\/)java$/ && index($0, home "/")) running = 1
+    }
+    END {
+      if (!invalid && init && running) print "running"
+      if (!invalid && init && !found && !occupied) print "absent"
+    }') || exit 4
+  case "$state" in
+    absent)
+      if [ -n "$target" ] && kill -0 "$target" 2>/dev/null; then exit 4; fi
+      exit 3 ;;
+    running) kill -0 "$target" 2>/dev/null || exit 4 ;;
+    *) exit 4 ;;
+  esac
 }
 
 case $startStop in

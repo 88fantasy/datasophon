@@ -31,11 +31,18 @@ import static org.mockito.Mockito.when;
 import com.datasophon.api.observability.OtelCollectorConfigService;
 import com.datasophon.api.service.ClusterAlertQuotaService;
 import com.datasophon.api.service.ClusterInfoService;
+import com.datasophon.api.service.ClusterServiceRoleInstanceService;
 import com.datasophon.api.service.ClusterServiceRoleInstanceWebuisService;
 import com.datasophon.api.service.cmd.ClusterServiceCommandHostCommandService;
 import com.datasophon.api.service.cmd.ClusterServiceCommandHostService;
 import com.datasophon.api.service.cmd.ClusterServiceCommandService;
+import com.datasophon.api.service.extrepo.PhysicalProductInstallService;
+import com.datasophon.api.service.host.ClusterHostService;
 import com.datasophon.common.enums.CommandType;
+import com.datasophon.common.model.StartWorkerMessage;
+import com.datasophon.dao.entity.ClusterHostDO;
+import com.datasophon.dao.entity.ClusterInfoEntity;
+import com.datasophon.dao.entity.ClusterServiceRoleInstanceEntity;
 import com.datasophon.dao.entity.cmd.ClusterServiceCommandEntity;
 import com.datasophon.dao.entity.cmd.ClusterServiceCommandHostCommandEntity;
 
@@ -65,6 +72,51 @@ class ServiceCommandServiceTest {
         assertThat(shouldRefresh(CommandType.INSTALL_SERVICE)).isTrue();
         assertThat(shouldRefresh(CommandType.UPGRADE_SERVICE)).isTrue();
         assertThat(shouldRefresh(CommandType.CHECK_STATUS)).isFalse();
+    }
+
+    @Test
+    void collectorLifecycleMustNotRestartItselfOnCompletion() {
+        var command = new ClusterServiceCommandEntity();
+        command.setCommandId("stop");
+        command.setServiceName("OTELCOLLECTOR");
+        command.setCommandType(CommandType.STOP_SERVICE.getValue());
+        when(hostCommandService.getHostCommandListByCommandId("stop")).thenReturn(List.of(hostCommand("lab01")));
+
+        ReflectionTestUtils.invokeMethod(service, "refreshAffectedOtelCollectors", command);
+
+        org.mockito.Mockito.verifyNoInteractions(collectorConfigService);
+    }
+
+    @Test
+    void registrationLeavesStoppedCollectorAloneButExplicitHostStartStillIncludesIt() {
+        var hosts = mock(ClusterHostService.class);
+        var clusters = mock(ClusterInfoService.class);
+        var roles = mock(ClusterServiceRoleInstanceService.class);
+        var commands = mock(PhysicalProductInstallService.class);
+        var worker = new WorkerStartService(hosts, clusters, roles, commands, collectorConfigService);
+        var cluster = new ClusterInfoEntity();
+        cluster.setId(7);
+        cluster.setClusterCode("test");
+        when(clusters.getById(7)).thenReturn(cluster);
+        when(hosts.getClusterHostByHostname("lab01")).thenReturn(new ClusterHostDO());
+        var otel = new ClusterServiceRoleInstanceEntity();
+        otel.setServiceId(1);
+        otel.setId(11);
+        otel.setServiceRoleName("OtelCollector");
+        var other = new ClusterServiceRoleInstanceEntity();
+        other.setServiceId(2);
+        other.setId(22);
+        other.setServiceRoleName("WorkerServer");
+        when(roles.listStoppedServiceRoleListByHostnameAndClusterId("lab01", 7)).thenReturn(List.of(otel, other));
+        var event = new StartWorkerMessage();
+        event.setHostname("lab01");
+        event.setClusterId(7);
+
+        worker.handleWorkerRegistration(event);
+        verify(commands).generateAndExecSrvRoleCommands(7, CommandType.START_SERVICE, Map.of(2, List.of(22)));
+        worker.autoManageHostServices("lab01", 7, CommandType.START_SERVICE, false);
+        verify(commands).generateAndExecSrvRoleCommands(7, CommandType.START_SERVICE, Map.of(1, List.of(11), 2, List.of(22)));
+        org.mockito.Mockito.verifyNoMoreInteractions(commands);
     }
 
     @Test

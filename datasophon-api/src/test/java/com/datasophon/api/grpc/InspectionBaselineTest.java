@@ -26,22 +26,19 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-import com.datasophon.api.load.Application;
-import com.datasophon.api.load.ServiceRoleMap;
+import com.datasophon.api.master.service.ServiceRoleStatusCheckService;
 import com.datasophon.api.service.ClusterAlertHistoryService;
 import com.datasophon.api.service.ClusterServiceInstanceService;
 import com.datasophon.api.service.ClusterServiceRoleInstanceService;
-import com.datasophon.api.utils.CheckUtils;
-import com.datasophon.api.utils.ServiceConfigUtils;
+import com.datasophon.api.service.frame.ServiceDefinitionResolver;
+import com.datasophon.api.service.upgrade.ServiceUpgradeAttemptStore;
 import com.datasophon.common.model.ServiceRoleInfo;
 import com.datasophon.common.model.ServiceRoleRunner;
 import com.datasophon.common.utils.ExecResult;
 import com.datasophon.dao.entity.ClusterAlertHistory;
-import com.datasophon.dao.entity.ClusterInfoEntity;
 import com.datasophon.dao.entity.ClusterServiceInstanceEntity;
 import com.datasophon.dao.entity.ClusterServiceRoleInstanceEntity;
 import com.datasophon.dao.enums.ServiceRoleState;
@@ -52,7 +49,6 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.TimeUnit;
 
@@ -159,7 +155,10 @@ class InspectionBaselineTest {
         definition.setParentName("PROBE");
         definition.setStatusRunner(runner);
         ClusterServiceInstanceService services = mock(ClusterServiceInstanceService.class);
-        when(services.getById(1)).thenReturn(new ClusterServiceInstanceEntity());
+        ClusterServiceInstanceEntity instance = new ClusterServiceInstanceEntity();
+        when(services.getById(entity.getServiceId())).thenReturn(instance);
+        ServiceDefinitionResolver resolver = mock(ServiceDefinitionResolver.class);
+        when(resolver.resolveRoleInfoForInstance(instance, entity.getServiceRoleName())).thenReturn(definition);
         ClusterServiceRoleInstanceService roles = mock(ClusterServiceRoleInstanceService.class);
         ClusterAlertHistoryService alerts = mock(ClusterAlertHistoryService.class);
         List<String> writes = new ArrayList<>();
@@ -172,7 +171,10 @@ class InspectionBaselineTest {
             alarms.add(call.<ClusterAlertHistory>getArgument(0).getAlertTargetName());
             return true;
         });
-        runInspection(entity, definition, services, roles, alerts);
+
+        ServiceRoleStatusCheckService inspection = new ServiceRoleStatusCheckService(
+                resolver, services, mock(ServiceUpgradeAttemptStore.class), client, roles, alerts);
+        inspection.checkStatusRunner(entity);
 
         assertThat(role.isAlive()).isEqualTo(!stopped);
         boolean ready = false;
@@ -197,24 +199,5 @@ class InspectionBaselineTest {
         }
         report.add(String.join(",", id, mode, String.valueOf(role.isAlive()), String.valueOf(ready), events(id),
                 String.join("|", writes), String.join("|", alarms)));
-    }
-
-    private void runInspection(ClusterServiceRoleInstanceEntity entity, ServiceRoleInfo definition,
-                               ClusterServiceInstanceService services, ClusterServiceRoleInstanceService roles,
-                               ClusterAlertHistoryService alerts) {
-        try (
-                var application = mockStatic(Application.class);
-                var config = mockStatic(ServiceConfigUtils.class);
-                var definitions = mockStatic(ServiceRoleMap.class)) {
-            ClusterInfoEntity cluster = new ClusterInfoEntity();
-            cluster.setClusterFrame("test");
-            config.when(() -> ServiceConfigUtils.getClusterInfo(1)).thenReturn(cluster);
-            definitions.when(() -> ServiceRoleMap.get("test_PROBE_Echo")).thenReturn(definition);
-            application.when(() -> Application.getBean(WorkerCommandClient.class)).thenReturn(client);
-            application.when(() -> Application.getBean(ClusterServiceInstanceService.class)).thenReturn(services);
-            application.when(() -> Application.getBean(ClusterServiceRoleInstanceService.class)).thenReturn(roles);
-            application.when(() -> Application.getBean(ClusterAlertHistoryService.class)).thenReturn(alerts);
-            CheckUtils.handlerServiceRoleStatusRunnerCheck(entity, Map.of());
-        }
     }
 }

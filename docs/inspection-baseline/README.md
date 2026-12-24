@@ -7,8 +7,8 @@
 在仓库根目录执行，使用包含这三份测试源文件的干净副本。API 测试会创建一个只监听 127.0.0.1 随机端口的假 Worker 和一个通过标准流应答的 Echo 角色。两者均为独立 JVM，最大堆各 128 MiB。测试结束后关闭进程。无需部署服务、远程执行命令或向现有 Worker 注入故障。
 
 ~~~bash
-./mvnw -pl datasophon-common,datasophon-grpc-api,datasophon-ui-v2,datasophon-api \
-  -Dskip.installnodenpm -Dskip.npm -DskipTests=false -DfailIfNoTests=false \
+./mvnw -pl datasophon-api -am \
+  -DskipTests=false -DfailIfNoTests=false \
   -Dsurefire.failIfNoSpecifiedTests=false -Dtest=InspectionBaselineTest,WorkerCommandClientTest test
 ./mvnw -pl datasophon-worker -am -Dtest=WorkerCommandGrpcServiceTest \
   -DskipTests=false -DfailIfNoTests=false -Dsurefire.failIfNoSpecifiedTests=false test
@@ -38,7 +38,7 @@ python3 docs/inspection-baseline/compare.py datasophon-api/target/inspection-bas
 ## 两条调用链与影响范围
 
 - `0350419c` 的 MasterScheduledService 通过默认策略或无策略分支调用 CheckUtils.handlerServiceRoleStatusRunnerCheck。它从 ServiceRoleMap 取定义并调用 executeCmd，限时 30 秒。ServiceAlertUtils 负责写角色、服务与告警，失败时服务写 EXISTS_EXCEPTION。
-- `6608efbe` 的 MasterScheduledService 过滤活动升级及其共享映射，通用检查交给 ServiceRoleStatusCheckService.checkStatusRunner。它按实例解析版本，在调用前和写入前检查升级所有权，并同步角色状态码。测试只在无升级的通用路径比较两分支，升级并发由原有 MasterScheduledServiceUpgradeGuardTest 覆盖。当前测试仅调用 main 的 CheckUtils 入口，#54 合并后需改为调用 ServiceRoleStatusCheckService。
+- `6608efbe` 的 MasterScheduledService 过滤活动升级及其共享映射，通用检查交给 ServiceRoleStatusCheckService.checkStatusRunner。它按实例解析版本，在调用前和写入前检查升级所有权，并同步角色状态码。测试只在无升级的通用路径比较两分支，升级并发由原有 MasterScheduledServiceUpgradeGuardTest 覆盖。当前测试直接调用 ServiceRoleStatusCheckService.checkStatusRunner，保留真实的 WorkerCommandClient，并通过模拟的实例查询和定义解析器提供 Echo 的探测命令。
 - 两分支的自定义分支需分别验证。NameNode 和 RM 用 executeCmdLine 更新主备 WebUI，FE、BE、FEObserver 依据进程信息处理告警，Flink 的自定义检查为空。角色状态码读端包括 UI v2 的 ServiceInstance/Instance、Topology/topologyData、HostManage/components/RoleListModal。
 
 |                                                 main 上的直接调用方                                                 |              操作与客户端时限              |       需要区分的影响        |

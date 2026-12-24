@@ -83,7 +83,7 @@
           "action": "download",
           "params": {
             "to": "fe/bin/status_fe.sh",
-            "md5": "e16e258a2278e15c07db4b43e175ec15",
+            "md5": "6d125514b28c9f569a965aaf04f411d6",
             "from": "script/status_fe.sh",
             "templateId": "2019333119884447746"
           }
@@ -150,7 +150,7 @@
           "action": "download",
           "params": {
             "to": "be/bin/status_be.sh",
-            "md5": "ad75f5dba8c99790396b5a52d3360932",
+            "md5": "c35733e9a92e1f33e95ca03cdecd076d",
             "from": "script/status_be.sh",
             "templateId": "2019333287606276097"
           }

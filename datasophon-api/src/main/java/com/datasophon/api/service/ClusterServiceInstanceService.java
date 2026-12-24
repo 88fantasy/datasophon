@@ -22,6 +22,7 @@
 
 package com.datasophon.api.service;
 
+import com.datasophon.api.dto.v2.ServiceInstanceResponse;
 import com.datasophon.common.utils.Result;
 import com.datasophon.dao.entity.ClusterServiceInstanceEntity;
 
@@ -35,21 +36,25 @@ import com.baomidou.mybatisplus.extension.service.IService;
  * @author dygao2
  */
 public interface ClusterServiceInstanceService extends IService<ClusterServiceInstanceEntity> {
-    
+
     ClusterServiceInstanceEntity getServiceInstanceByClusterIdAndServiceName(Integer clusterId, String parentName);
-    
+
     List<ClusterServiceInstanceEntity> getServiceInstanceByClusterId(Integer clusterId);
-    
+
     List<ClusterServiceInstanceEntity> listAll(Integer clusterId);
-    
+
+    List<ServiceInstanceResponse> listResponses(Integer clusterId);
+
+    ServiceInstanceResponse infoResponse(Integer clusterId, Integer instanceId);
+
     Result getServiceRoleType(Integer serviceInstanceId);
-    
+
     Result configVersionCompare(Integer serviceInstanceId, Integer roleGroupId);
-    
+
     Result delServiceInstance(Integer serviceInstanceId);
-    
+
     List<ClusterServiceInstanceEntity> listRunningServiceInstance(Integer clusterId);
-    
+
     boolean hasRunningRoleInstance(Integer serviceInstanceId);
-    
+
 }

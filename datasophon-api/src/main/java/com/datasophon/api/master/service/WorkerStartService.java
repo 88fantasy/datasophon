@@ -125,12 +125,12 @@ public class WorkerStartService {
             clusterHostService.updateById(hostEntity);
         }
 
-        if (roleInstanceService.getOneServiceRole("OtelCollector", hostname, cluster.getId()) != null) {
+        if (roleInstanceService.getOneServiceRole(OtelCollectorConfigService.ROLE_NAME, hostname, cluster.getId()) != null) {
             otelCollectorConfigService.pushNodeConfig(cluster.getId(), hostname, Map.of());
         }
 
         // Auto-start services on the new worker
-        autoAddServiceOperatorNeeded(hostname, cluster.getId(), CommandType.START_SERVICE, false);
+        autoAddServiceOperatorNeeded(hostname, cluster.getId(), CommandType.START_SERVICE, false, true);
     }
 
     /**
@@ -139,13 +139,13 @@ public class WorkerStartService {
     @Async("masterExecutor")
     public void autoManageHostServices(String hostname, Integer clusterId,
                                        CommandType commandType, boolean needRestart) {
-        autoAddServiceOperatorNeeded(hostname, clusterId, commandType, needRestart);
+        autoAddServiceOperatorNeeded(hostname, clusterId, commandType, needRestart, false);
     }
 
     // ─── private helpers ─────────────────────────────────────────────────────
 
     private void autoAddServiceOperatorNeeded(String hostname, Integer clusterId,
-                                              CommandType commandType, boolean needRestart) {
+                                              CommandType commandType, boolean needRestart, boolean registration) {
         List<ClusterServiceRoleInstanceEntity> serviceRoleList = null;
 
         if (CommandType.START_SERVICE.equals(commandType)) {
@@ -168,8 +168,13 @@ public class WorkerStartService {
         }
 
         Map<Integer, List<Integer>> serviceRoleMap = serviceRoleList.stream()
+                // 注册不能覆盖采集器停机意图。显式主机启停保留原行为。
+                .filter(role -> !registration || !OtelCollectorConfigService.ROLE_NAME.equalsIgnoreCase(role.getServiceRoleName()))
                 .collect(groupingBy(ClusterServiceRoleInstanceEntity::getServiceId,
                         mapping(ClusterServiceRoleInstanceEntity::getId, toList())));
+        if (serviceRoleMap.isEmpty()) {
+            return;
+        }
         try {
             physicalProductActionService.generateAndExecSrvRoleCommands(clusterId, commandType, serviceRoleMap);
             logger.info("Auto-start services successful for host {}", hostname);

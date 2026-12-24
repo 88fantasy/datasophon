@@ -21,6 +21,7 @@ usage="Usage: control_nacos.sh (start|stop|restart) <command>"
 # if no args specified, show usage
 if [ $# -le 1 ]; then
   echo $usage
+  [ "$1" != status ] || exit 4
   exit 1
 fi
 startStop=$1
@@ -33,7 +34,7 @@ export PID_DIR=$NACOS_DIR/pid
 export HOSTNAME=`hostname`
 
 
-if [ ! -d "$LOG_DIR" ]; then
+if [ "$startStop" != status ] && [ ! -d "$LOG_DIR" ]; then
   mkdir $LOG_DIR
 fi
 
@@ -42,17 +43,26 @@ restart(){
 	sleep 10
 	start
 }
-status(){
-  echo "start check $command status"
-  cd `dirname $0`/../target
-  target_dir=`pwd`
-
-  pid=`pgrep -f nacos.nacos`
-  if [ -z "$pid" ] ; then
-      echo "No nacosServer running."
-      exit 1;
-  fi
-  echo "The nacosServer(${pid}) is running..."
+status() {
+  [ "$command" = standalone ] || exit 4
+  home=$(cd "$(dirname "$0")/.." && pwd -P) || exit 4
+  processes=$(ps -ww -axo pid=,command=) || exit 4
+  result=$(printf '%s\n' "$processes" | awk -v home="$home" '
+    $1 !~ /^[0-9]+$/ || NF < 2 { invalid = 1 }
+    $1 == 1 { init = 1 }
+    index($0, "-Dnacos.home=") || index($0, "/target/nacos-server.jar") {
+      found = 1
+      if ($2 ~ /(^|\/)java$/ && index($0, "-Dnacos.home=" home " ") && index($0, home "/target/nacos-server.jar")) pid = $1
+    }
+    END {
+      if (!invalid && init && !found) print "absent"
+      if (!invalid && init && pid) print pid
+    }') || exit 4
+  case "$result" in
+    absent) exit 3 ;;
+    ''|0*|*[!0-9]*) exit 4 ;;
+    *) kill -0 "$result" 2>/dev/null || exit 4 ;;
+  esac
 }
 
 case $startStop in

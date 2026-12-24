@@ -105,26 +105,29 @@ def get_top_level_dir(pkg_path, pkg_name):
 def build_ddl_index():
     """预扫描所有 service_ddl.json，构建 packageName → [ddl_path] 索引，避免每次重扫。"""
     index = {}
-    for service_dir in sorted(META_BASE.iterdir()):
-        ddl = service_dir / "service_ddl.json"
-        if not ddl.exists():
-            continue
-        with open(ddl) as f:
-            data = json.load(f)
-        for arch_val in data.get("arch", {}).values():
-            pkg = arch_val.get("packageName")
-            if pkg:
+    layouts = ("*/service_ddl.json", "*/*/service_ddl.json", "*/versions/*/service_ddl.json")
+    reserved = {"templates", "script", "sql", "versions"}
+    for layout in layouts:
+        for ddl in sorted(META_BASE.glob(layout)):
+            is_flat = ddl.parent.parent == META_BASE
+            if not is_flat and ddl.parent.name.lower() in reserved:
+                continue
+            with open(ddl) as f:
+                data = json.load(f)
+            packages = {arch.get("packageName") for arch in data.get("arch", {}).values()}
+            packages.discard(None)
+            for pkg in packages:
                 index.setdefault(pkg, []).append(ddl)
-                break
     return index
 
 
-def update_decompress_name(ddl_path, new_name):
+def update_decompress_name(ddl_path, pkg_name, new_name):
     """原子写入（写临时文件后 os.replace），避免写失败时 DDL 损坏。"""
     with open(ddl_path) as f:
         data = json.load(f)
-    old = data.get("decompressPackageName")
-    data["decompressPackageName"] = new_name
+    for arch in data.get("arch", {}).values():
+        if arch.get("packageName") == pkg_name:
+            arch["decompressPackageName"] = new_name
     tmp = ddl_path.parent / (ddl_path.name + ".tmp")
     try:
         with open(tmp, "w", encoding="utf-8") as f:
@@ -135,7 +138,7 @@ def update_decompress_name(ddl_path, new_name):
         if tmp.exists():
             tmp.unlink()
         raise
-    print(f"  [FIXED] {ddl_path.parent.name}/service_ddl.json: {old!r} → {new_name!r}")
+    print(f"  [FIXED] {ddl_path.relative_to(META_BASE)}: {pkg_name} → {new_name!r}")
 
 
 def update_manifest_decompress_name(manifest_data, pkg_name, new_name):
@@ -237,7 +240,7 @@ def main():
             print(f"           manifest.decompressPackageName = {expected!r}")
             print(f"           实际顶层目录                   = {actual!r}")
             for ddl_path in ddl_index.get(pkg_name, []):
-                update_decompress_name(ddl_path, actual)
+                update_decompress_name(ddl_path, pkg_name, actual)
             if update_manifest_decompress_name(manifest, pkg_name, actual):
                 manifest_dirty = True
 

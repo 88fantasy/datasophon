@@ -36,7 +36,6 @@ import com.datasophon.api.service.instance.K8sServiceInstanceService;
 import com.datasophon.api.service.instance.K8sServiceInstanceValuesService;
 import com.datasophon.api.service.k8s.K8sService;
 import com.datasophon.api.utils.ServiceConfigUtils;
-import com.datasophon.api.utils.ServiceLifecycleUtils;
 import com.datasophon.api.vo.k8s.K8sConnectionResult;
 import com.datasophon.common.Constants;
 import com.datasophon.common.model.Generators;
@@ -47,10 +46,14 @@ import com.datasophon.dao.entity.ClusterInfoEntity;
 import com.datasophon.dao.entity.ClusterServiceInstanceEntity;
 import com.datasophon.dao.entity.ClusterServiceRoleGroupConfig;
 import com.datasophon.dao.entity.ClusterServiceRoleInstanceEntity;
+import com.datasophon.dao.entity.ServiceUpgradeAttemptEntity;
 import com.datasophon.dao.entity.cluster.K8sClusterConfig;
 import com.datasophon.dao.enums.ClusterArchType;
 import com.datasophon.dao.enums.ManageMode;
+import com.datasophon.dao.mapper.ServiceUpgradeAttemptMapper;
 
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -58,10 +61,12 @@ import java.util.concurrent.ConcurrentHashMap;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 
 import com.alibaba.fastjson2.JSONArray;
+import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 
 import cn.hutool.core.date.DateUtil;
 
@@ -86,6 +91,8 @@ public class ClusterDeleteService {
     private final K8sService k8sService;
     private final ClusterVariableService clusterVariableService;
     private final OtelDorisReaderFactory otelDorisReaderFactory;
+    private final ServiceRoleConfigDispatcher serviceRoleConfigDispatcher;
+    private final ServiceUpgradeAttemptMapper serviceUpgradeAttemptMapper;
 
     public ClusterDeleteService(ClusterInfoService clusterInfoService,
                                 ClusterServiceRoleInstanceService roleInstanceService,
@@ -99,6 +106,46 @@ public class ClusterDeleteService {
                                 K8sService k8sService,
                                 ClusterVariableService clusterVariableService,
                                 OtelDorisReaderFactory otelDorisReaderFactory) {
+        this(clusterInfoService, roleInstanceService, roleGroupConfigService, serviceInstanceService,
+                hostService, k8sClusterConfigService, k8sServiceInstanceService,
+                k8sServiceInstanceValuesService, k8sClusterNamespaceService, k8sService,
+                clusterVariableService, otelDorisReaderFactory, null, null);
+    }
+
+    public ClusterDeleteService(ClusterInfoService clusterInfoService,
+                                ClusterServiceRoleInstanceService roleInstanceService,
+                                ClusterServiceRoleGroupConfigService roleGroupConfigService,
+                                ClusterServiceInstanceService serviceInstanceService,
+                                ClusterHostService hostService,
+                                K8sClusterConfigService k8sClusterConfigService,
+                                K8sServiceInstanceService k8sServiceInstanceService,
+                                K8sServiceInstanceValuesService k8sServiceInstanceValuesService,
+                                K8sClusterNamespaceService k8sClusterNamespaceService,
+                                K8sService k8sService,
+                                ClusterVariableService clusterVariableService,
+                                OtelDorisReaderFactory otelDorisReaderFactory,
+                                ServiceRoleConfigDispatcher serviceRoleConfigDispatcher) {
+        this(clusterInfoService, roleInstanceService, roleGroupConfigService, serviceInstanceService,
+                hostService, k8sClusterConfigService, k8sServiceInstanceService,
+                k8sServiceInstanceValuesService, k8sClusterNamespaceService, k8sService,
+                clusterVariableService, otelDorisReaderFactory, serviceRoleConfigDispatcher, null);
+    }
+
+    @Autowired
+    public ClusterDeleteService(ClusterInfoService clusterInfoService,
+                                ClusterServiceRoleInstanceService roleInstanceService,
+                                ClusterServiceRoleGroupConfigService roleGroupConfigService,
+                                ClusterServiceInstanceService serviceInstanceService,
+                                ClusterHostService hostService,
+                                K8sClusterConfigService k8sClusterConfigService,
+                                K8sServiceInstanceService k8sServiceInstanceService,
+                                K8sServiceInstanceValuesService k8sServiceInstanceValuesService,
+                                K8sClusterNamespaceService k8sClusterNamespaceService,
+                                K8sService k8sService,
+                                ClusterVariableService clusterVariableService,
+                                OtelDorisReaderFactory otelDorisReaderFactory,
+                                ServiceRoleConfigDispatcher serviceRoleConfigDispatcher,
+                                ServiceUpgradeAttemptMapper serviceUpgradeAttemptMapper) {
         this.clusterInfoService = clusterInfoService;
         this.roleInstanceService = roleInstanceService;
         this.roleGroupConfigService = roleGroupConfigService;
@@ -111,6 +158,8 @@ public class ClusterDeleteService {
         this.k8sService = k8sService;
         this.clusterVariableService = clusterVariableService;
         this.otelDorisReaderFactory = otelDorisReaderFactory;
+        this.serviceRoleConfigDispatcher = serviceRoleConfigDispatcher;
+        this.serviceUpgradeAttemptMapper = serviceUpgradeAttemptMapper;
     }
 
     /**
@@ -130,7 +179,10 @@ public class ClusterDeleteService {
             if (!success) {
                 return;
             }
-            deletePhysicalClusterComponents(clusterId);
+            if (!deletePhysicalClusterComponents(clusterId)) {
+                logger.error("集群 {} 仍有服务实例删除失败，保留集群记录与主机", clusterId);
+                return;
+            }
         } else {
             // 接管集群的 agent 不是平台装的，卸载它等于动了别人的集群，与只读接管的承诺相悖
             if (!ManageMode.IMPORTED.equals(clusterInfo.getManageMode())) {
@@ -226,7 +278,7 @@ public class ClusterDeleteService {
         String hostname = roleInstance.getHostname();
         try {
             logger.info("start to uninstall {} in host {}", roleName, hostname);
-            ExecResult execResult = ServiceLifecycleUtils.configServiceRoleInstance(clusterInfo, configFileMap, roleInstance);
+            ExecResult execResult = serviceRoleConfigDispatcher.configServiceRoleInstance(clusterInfo, configFileMap, roleInstance);
             boolean success = Objects.nonNull(execResult) && execResult.getExecResult();
             if (success) {
                 logger.info("{} uninstall success in {}", roleName, hostname);
@@ -247,15 +299,31 @@ public class ClusterDeleteService {
         return null;
     }
 
-    private void deletePhysicalClusterComponents(Integer clusterId) {
-        List<ClusterServiceInstanceEntity> serviceInstanceList = serviceInstanceService.listAll(clusterId);
+    private boolean deletePhysicalClusterComponents(Integer clusterId) {
+        List<ClusterServiceInstanceEntity> ordered = new ArrayList<>(serviceInstanceService.listAll(clusterId));
+        ordered.sort(Comparator.comparing(ClusterServiceInstanceEntity::getId, Comparator.nullsLast(Comparator.naturalOrder())));
         boolean success = true;
-        for (ClusterServiceInstanceEntity instance : serviceInstanceList) {
+        for (ClusterServiceInstanceEntity instance : ordered) {
             Result result = serviceInstanceService.delServiceInstance(instance.getId());
-            success = success && result.isSuccess();
+            if (result == null || !result.isSuccess()) {
+                success = false;
+                logger.error("删除集群 {} 的服务实例 {} 失败: {}", clusterId, instance.getId(),
+                        result == null ? "null" : result.get(Constants.MSG));
+            }
         }
-        if (success) {
-            hostService.removeHostByClusterId(clusterId);
+        if (!success) {
+            return false;
+        }
+        deleteTerminalUpgradeAttempts(clusterId);
+        hostService.removeHostByClusterId(clusterId);
+        return true;
+    }
+
+    private void deleteTerminalUpgradeAttempts(Integer clusterId) {
+        if (serviceUpgradeAttemptMapper != null) {
+            serviceUpgradeAttemptMapper.delete(Wrappers.<ServiceUpgradeAttemptEntity>lambdaQuery()
+                    .eq(ServiceUpgradeAttemptEntity::getClusterId, clusterId)
+                    .isNull(ServiceUpgradeAttemptEntity::getActiveServiceInstanceId));
         }
     }
 }

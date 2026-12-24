@@ -48,14 +48,24 @@ public class ServiceStatusHandler extends ServiceHandler {
     private static final Logger logger = LoggerFactory.getLogger(ServiceStatusHandler.class);
 
     private boolean quickCheck = false;
+    private boolean verifyStableHealth;
     @Override
     public ExecResult handlerRequest(ServiceRoleInfo serviceRoleInfo) throws Exception {
+        return handlerRequest(serviceRoleInfo, null);
+    }
+
+    public ExecResult handlerRequest(ServiceRoleInfo serviceRoleInfo, com.datasophon.common.model.DsCommandIdentity identity) throws Exception {
         logger.info("start to check service status {} in {}", serviceRoleInfo.getName(), serviceRoleInfo.getHostname());
         // 启动
         Map<String, String> globalVariables = GlobalVariables.getVariables(serviceRoleInfo.getClusterId());
         ServiceRoleOperateCommand cmd = new ServiceRoleOperateCommand();
+        cmd.setClusterId(serviceRoleInfo.getClusterId());
+        cmd.setVerifyStableHealth(verifyStableHealth);
+        cmd.setDsCommandIdentity(identity);
         cmd.setServiceName(serviceRoleInfo.getParentName());
         cmd.setServiceRoleName(serviceRoleInfo.getName());
+        cmd.setUpgradeId(serviceRoleInfo.getUpgradeId());
+        cmd.setExpectedPackageSha256(serviceRoleInfo.getExpectedPackageSha256());
         cmd.setStartRunner(serviceRoleInfo.getStartRunner());
         cmd.setDecompressPackageName(resolveDecompressPackageName(serviceRoleInfo));
         cmd.setCreateDecompressDir(serviceRoleInfo.getCreateDecompressDir());

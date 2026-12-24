@@ -23,6 +23,7 @@
 package com.datasophon.worker.handler;
 
 import com.datasophon.common.Constants;
+import com.datasophon.common.command.BaseCommand;
 import com.datasophon.common.command.ServiceRoleResource;
 import com.datasophon.common.model.RunAs;
 import com.datasophon.common.model.ServiceRoleRunner;
@@ -36,31 +37,32 @@ import com.datasophon.worker.utils.TaskConstants;
 import org.apache.commons.lang3.StringUtils;
 
 import java.io.File;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 
-import lombok.Data;
-
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import lombok.Data;
+
 @Data
 public class ServiceHandler {
-    
+
     private String serviceName;
-    
+
     private String serviceRoleName;
-    
+
     private Logger logger;
-    
+
     public ServiceHandler(String serviceName, String serviceRoleName) {
         this.serviceName = serviceName;
         this.serviceRoleName = serviceRoleName;
         String loggerName = TaskConstants.createLoggerName(serviceName, serviceRoleName, ServiceHandler.class);
         logger = LoggerFactory.getLogger(loggerName);
     }
-    
+
     public ExecResult start(ServiceRoleRunner startRunner, ServiceRoleRunner statusRunner, ServiceRoleResource resource,
                             RunAs runAs, boolean checkStatus) {
         logger.info("开始执行服务{} {}的启动命令", resource.getServiceName(), resource.getServiceRoleName());
@@ -72,10 +74,10 @@ public class ServiceHandler {
             execResult.setExecResult(true);
             return execResult;
         }
-        
+
         // start service
         ExecResult startResult = execRunner(startRunner, linkName, runAs);
-        
+
         // check start result
         if (startResult.getExecResult() && checkStatus) {
             int times = PropertyUtils.getInt("times");
@@ -90,7 +92,7 @@ public class ServiceHandler {
                     try {
                         Thread.sleep(5 * 1000);
                     } catch (InterruptedException ignored) {
-                        
+
                     }
                 }
                 count++;
@@ -100,62 +102,95 @@ public class ServiceHandler {
                 startResult.setExecResult(false);
             }
         }
-        
+
         return startResult;
     }
-    
+
     public ExecResult start(ServiceRoleRunner startRunner, ServiceRoleRunner statusRunner, ServiceRoleResource resource, RunAs runAs) {
         return start(startRunner, statusRunner, resource, runAs, true);
     }
-    
+
+    public static final String STOP_VERIFIED = "STOP_VERIFIED";
+
     public ExecResult stop(ServiceRoleRunner runner, ServiceRoleRunner statusRunner, ServiceRoleResource resource,
                            RunAs runAs) {
-        String linkName = PkgInstallPathUtils.getLinkDirName(resource);
-        ExecResult statusResult = execRunner(statusRunner, linkName, runAs);
-        ExecResult execResult = new ExecResult();
-        if (statusResult.getExecResult()) {
-            execResult = execRunner(runner, linkName, runAs);
-            // 检测是否停止成功
-            if (execResult.getExecResult()) {
-                int times = PropertyUtils.getInt("times");
-                int count = 0;
-                while (count < times) {
-                    logger.info("check stop result at times {}", count + 1);
-                    ExecResult result = execRunner(statusRunner, linkName, runAs);
-                    if (!result.getExecResult()) {
-                        logger.info("服务{} {}关闭成功", resource.getServiceName(), resource.getServiceRoleName());
-                        break;
-                    } else {
-                        try {
-                            Thread.sleep(5 * 1000);
-                        } catch (InterruptedException e) {
-                            Thread.currentThread().interrupt();
-                        }
-                    }
-                    count++;
-                }
-                if (count == times) {// 超时，置为失败
-                    execResult.setExecResult(false);
+        String home = resolveStatusWorkDir(resource);
+        boolean protectedStop = resource instanceof BaseCommand cmd
+                && (cmd.getDsCommandIdentity() != null || StringUtils.isNotBlank(cmd.getUpgradeId()));
+        Status initial = inspect(statusRunner, home, runAs);
+        if (!initial.result().isSuccess()) {
+            return stopOutcome(initial, protectedStop);
+        }
+        if (protectedStop && !initial.trusted()) {
+            return ExecResult.error("Unverified status program");
+        }
+        ExecResult stopped = execRunner(runner, home, runAs);
+        if (!stopped.isSuccess()) {
+            return stopped;
+        }
+        int times = Math.max(1, PropertyUtils.getInt("times"));
+        for (int count = 0; count < times; count++) {
+            Status current = inspect(statusRunner, home, runAs);
+            if (!current.result().isSuccess()) {
+                return stopOutcome(current, protectedStop || initial.trusted());
+            }
+            if (count + 1 < times) {
+                try {
+                    Thread.sleep(5_000L);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return ExecResult.error("Stop verification interrupted");
                 }
             }
-        } else {// 已经是停止状态，直接返回
-            logger.info("服务{} {}已经停止，无需执行停止命令", resource.getServiceName(), resource.getServiceRoleName());
-            execResult.setExecResult(true);
         }
-        return execResult;
+        return ExecResult.error("Role is still running");
     }
-    
+
+    private static ExecResult stopOutcome(Status status, boolean strict) {
+        if (STOP_VERIFIED.equals(status.result().getExecOut())) {
+            return ExecResult.success(STOP_VERIFIED);
+        }
+        // Legacy scripts only support the ordinary lifecycle, never an upgrade receipt.
+        return !strict && !status.trusted() && status.completed() ? ExecResult.success() : status.result();
+    }
+
+    private record Status(ExecResult result, boolean trusted, boolean completed) {
+    }
+
+    private Status inspect(ServiceRoleRunner runner, String home, RunAs runAs) {
+        Path directory = Path.of(Constants.INSTALL_PATH, home);
+        boolean trusted = StatusProgram.trusted(serviceName, serviceRoleName, directory, runner);
+        ShellUtils.Execution execution = executeRunner(runner, home, runAs);
+        if (trusted && Integer.valueOf(3).equals(execution.exitCode())
+                && StatusProgram.trusted(serviceName, serviceRoleName, directory, runner)) {
+            return new Status(ExecResult.error(STOP_VERIFIED), true, true);
+        }
+        return new Status(execution.result(), trusted, execution.exitCode() != null);
+    }
+
     public ExecResult restart(ServiceRoleRunner runner, ServiceRoleResource resource) {
         ExecResult result = execRunner(runner, PkgInstallPathUtils.getLinkDirName(resource), null);
         return result;
     }
-    
+
     public ExecResult status(ServiceRoleRunner runner, ServiceRoleResource resource) {
-        ExecResult result = execRunner(runner, PkgInstallPathUtils.getLinkDirName(resource), null);
-        return result;
+        return inspect(runner, resolveStatusWorkDir(resource), null).result();
     }
-    
+
+    public static String resolveStatusWorkDir(ServiceRoleResource resource) {
+        if (resource instanceof BaseCommand cmd
+                && (cmd.getDsCommandIdentity() != null || StringUtils.isNotBlank(cmd.getUpgradeId()))
+                && StringUtils.isNotBlank(resource.getDecompressPackageName())) {
+            return resource.getDecompressPackageName();
+        }
+        return PkgInstallPathUtils.getLinkDirName(resource);
+    }
+
     public ExecResult execRunner(ServiceRoleRunner runner, String installHome, RunAs runAs) {
+        return executeRunner(runner, installHome, runAs).result();
+    }
+
+    private ShellUtils.Execution executeRunner(ServiceRoleRunner runner, String installHome, RunAs runAs) {
         String shell = runner.getProgram();
         List<String> args = runner.getArgs();
         long timeout = Long.parseLong(runner.getTimeout());
@@ -193,8 +228,8 @@ public class ServiceHandler {
         command.add(shell);
         command.addAll(args);
         logger.info("execute shell command : {}", command);
-        return ShellUtils.execWithStatus(Constants.INSTALL_PATH + Constants.SLASH + installHome, command,
+        return ShellUtils.executeWithExitCode(Constants.INSTALL_PATH + Constants.SLASH + installHome, command,
                 timeout, logger);
     }
-    
+
 }

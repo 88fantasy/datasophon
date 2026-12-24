@@ -16,7 +16,12 @@ declare namespace DATASOPHON {
     userType?: number;
   }
 
-  interface CurrentUser extends UserInfo {
+  interface CurrentUser {
+    /** CurrentUserVO uses userid; older responses used id. */
+    userid?: number;
+    id?: number;
+    username?: string;
+    email?: string;
     /** 'admin' | 'user' — used by access.ts for permission gating */
     access?: string;
     /** display name shown in ProLayout avatar */

@@ -97,6 +97,11 @@ public class RMHandlerStrategy extends ServiceHandlerAbstract implements Service
     }
 
     @Override
+    public boolean hasCustomRoleCheck() {
+        return true;
+    }
+
+    @Override
     public void handlerServiceRoleCheck(ClusterServiceRoleInstanceEntity roleInstanceEntity,
                                         Map<String, ClusterServiceRoleInstanceEntity> map) {
         Integer clusterId = roleInstanceEntity.getClusterId();

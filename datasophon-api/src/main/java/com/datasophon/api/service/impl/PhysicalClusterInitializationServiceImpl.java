@@ -36,23 +36,29 @@ import com.datasophon.api.observability.RustfsEndpointProvider;
 import com.datasophon.api.service.ClusterInfoService;
 import com.datasophon.api.service.ClusterServiceInstanceService;
 import com.datasophon.api.service.ClusterServiceRoleInstanceService;
+import com.datasophon.api.service.FrameServiceService;
 import com.datasophon.api.service.PhysicalClusterInitializationService;
 import com.datasophon.api.service.ServiceInstallService;
 import com.datasophon.api.service.cmd.ClusterServiceCommandService;
 import com.datasophon.api.service.extrepo.ExtRepoInstallDelegateService;
 import com.datasophon.api.service.host.ClusterHostService;
+import com.datasophon.api.utils.ServicePkgNameUtils;
+import com.datasophon.common.model.ArchInfo;
 import com.datasophon.common.model.ServiceConfig;
 import com.datasophon.common.model.ServiceRoleHostMapping;
+import com.datasophon.common.model.ServiceRoleInfo;
 import com.datasophon.common.utils.ExecResult;
 import com.datasophon.dao.entity.ClusterHostDO;
 import com.datasophon.dao.entity.ClusterInfoEntity;
 import com.datasophon.dao.entity.ClusterServiceInstanceEntity;
 import com.datasophon.dao.entity.ClusterServiceRoleInstanceEntity;
+import com.datasophon.dao.entity.FrameServiceEntity;
 import com.datasophon.dao.entity.cmd.ClusterServiceCommandEntity;
 import com.datasophon.dao.enums.ClusterArchType;
 import com.datasophon.dao.enums.ClusterState;
 import com.datasophon.dao.enums.CommandState;
 import com.datasophon.dao.enums.ServiceRoleState;
+import com.datasophon.dao.mapper.FrameServiceMapper;
 import com.datasophon.domain.host.enums.MANAGED;
 
 import org.apache.commons.lang3.StringUtils;
@@ -88,6 +94,7 @@ public class PhysicalClusterInitializationServiceImpl implements PhysicalCluster
     private final ClusterServiceRoleInstanceService roleInstanceService;
     private final OtelSelfMetricsClient metricsClient;
     private final RustfsEndpointProvider rustfsEndpointProvider;
+    private final FrameServiceService frameServiceService;
     private final Executor nodeStatusExecutor;
 
     public PhysicalClusterInitializationServiceImpl(
@@ -102,6 +109,7 @@ public class PhysicalClusterInitializationServiceImpl implements PhysicalCluster
                                                     ClusterServiceRoleInstanceService roleInstanceService,
                                                     OtelSelfMetricsClient metricsClient,
                                                     RustfsEndpointProvider rustfsEndpointProvider,
+                                                    FrameServiceService frameServiceService,
                                                     @Qualifier("physicalInitializationExecutor") Executor nodeStatusExecutor) {
         this.clusterInfoService = clusterInfoService;
         this.clusterHostService = clusterHostService;
@@ -114,6 +122,7 @@ public class PhysicalClusterInitializationServiceImpl implements PhysicalCluster
         this.roleInstanceService = roleInstanceService;
         this.metricsClient = metricsClient;
         this.rustfsEndpointProvider = rustfsEndpointProvider;
+        this.frameServiceService = frameServiceService;
         this.nodeStatusExecutor = nodeStatusExecutor;
     }
 
@@ -139,14 +148,14 @@ public class PhysicalClusterInitializationServiceImpl implements PhysicalCluster
             return getStatus(clusterId);
         }
 
+        FrameServiceEntity selected = selectCompatibleDefinition(cluster, hosts);
         ServiceRoleHostMapping mapping = new ServiceRoleHostMapping();
         mapping.setServiceRole(OTEL_ROLE);
         mapping.setHosts(hosts.stream().map(ClusterHostDO::getHostname).toList());
         serviceInstallService.saveServiceRoleHostMapping(clusterId, List.of(mapping));
-
-        List<ServiceConfig> configs = serviceInstallService.getServiceConfigFromDdl(clusterId, OTEL_SERVICE);
+        List<ServiceConfig> configs = serviceInstallService.getServiceConfigFromDdl(clusterId, OTEL_SERVICE, selected.getId());
         applyS3Endpoint(configs);
-        serviceInstallService.saveServiceConfig(clusterId, OTEL_SERVICE, configs, -1);
+        serviceInstallService.saveServiceConfig(clusterId, OTEL_SERVICE, configs, -1, selected.getId());
 
         String dagId = installDelegateService.generateGenericInstallCommand(clusterId, List.of(OTEL_SERVICE));
         RunDagDto runDag = new RunDagDto();
@@ -205,6 +214,45 @@ public class PhysicalClusterInitializationServiceImpl implements PhysicalCluster
             response.setCanRetry(true);
         }
         return response;
+    }
+
+    private FrameServiceEntity selectCompatibleDefinition(ClusterInfoEntity cluster, List<ClusterHostDO> hosts) {
+        for (ClusterHostDO host : hosts) {
+            if (StringUtils.isBlank(host.getCpuArchitecture())) {
+                throw new ServiceException(400, "节点 " + host.getHostname() + " 缺少 CPU 架构信息");
+            }
+        }
+        List<FrameServiceEntity> definitions = frameServiceService.getAllFrameServiceByFrameCode(cluster.getClusterFrame());
+        FrameServiceEntity selected = null;
+        if (definitions != null) {
+            for (FrameServiceEntity definition : definitions) {
+                if (definition == null || definition.getId() == null
+                        || !OTEL_SERVICE.equalsIgnoreCase(definition.getServiceName())
+                        || !coversArchitectures(definition, hosts)) {
+                    continue;
+                }
+                if (selected == null
+                        || FrameServiceMapper.compareVersions(definition.getServiceVersion(), selected.getServiceVersion()) > 0) {
+                    selected = definition;
+                }
+            }
+        }
+        if (selected == null) {
+            throw new ServiceException(400, "没有覆盖全部节点架构的 OTELCOLLECTOR 版本");
+        }
+        return selected;
+    }
+
+    private static boolean coversArchitectures(FrameServiceEntity definition, List<ClusterHostDO> hosts) {
+        ServiceRoleInfo packageRole = new ServiceRoleInfo();
+        packageRole.setArchInfoMap(ServicePkgNameUtils.getArchInfo(definition));
+        for (ClusterHostDO host : hosts) {
+            ArchInfo arch = ServicePkgNameUtils.getArchInfo(packageRole, host.getCpuArchitecture());
+            if (arch == null || StringUtils.isAnyBlank(arch.getPackageName(), arch.getDecompressPackageName())) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private ClusterInfoEntity requirePhysicalCluster(Integer clusterId) {

@@ -22,11 +22,12 @@
 
 package com.datasophon.dao.mapper;
 
+import com.datasophon.common.utils.SemanticVersionUtils;
 import com.datasophon.dao.entity.FrameServiceEntity;
 
-import org.apache.hadoop.util.VersionUtil;
 import org.apache.ibatis.annotations.Mapper;
 
+import java.io.Serializable;
 import java.util.List;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
@@ -39,14 +40,27 @@ import com.baomidou.mybatisplus.core.toolkit.Wrappers;
  */
 @Mapper
 public interface FrameServiceMapper extends BaseMapper<FrameServiceEntity> {
-    
+
+    default FrameServiceEntity selectByIdForUpdate(Serializable id) {
+        return selectOne(Wrappers.<FrameServiceEntity>lambdaQuery()
+                .eq(FrameServiceEntity::getId, id)
+                .last("FOR UPDATE"));
+    }
+
     default FrameServiceEntity getServiceByFrameCodeAndServiceName(String clusterFrame, String serviceName) {
         // changlog: 旧版本没有版本之分，新需求有了版本，为了兼容，约定使用最新版本
         List<FrameServiceEntity> list = selectList(Wrappers.<FrameServiceEntity>lambdaQuery()
                 .eq(FrameServiceEntity::getFrameCode, clusterFrame)
                 .eq(FrameServiceEntity::getServiceName, serviceName));
-        list.sort((s1, s2) -> VersionUtil.compareVersions(s1.getServiceVersion(), s2.getServiceVersion()));
+        if (list == null || list.isEmpty()) {
+            return null;
+        }
+        list.sort((s1, s2) -> compareVersions(s1.getServiceVersion(), s2.getServiceVersion()));
         // 返回版本最新的定义
         return list.get(list.size() - 1);
+    }
+
+    static int compareVersions(String left, String right) {
+        return SemanticVersionUtils.compareWithFallback(left, right);
     }
 }

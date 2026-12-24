@@ -210,6 +210,125 @@ describe('requestErrorConfig', () => {
       expect(message.error).toHaveBeenCalledWith('Response status:500');
     });
 
+    it('shows the server errorMessage for a non-2xx response', () => {
+      const error = Object.assign(
+        new Error('Request failed with status code 403'),
+        {
+          response: {
+            status: 403,
+            data: {
+              success: false,
+              errorMessage: '当前用户没有操作权限',
+            },
+          },
+        },
+      );
+
+      errorHandler(error, {});
+
+      expect(message.error).toHaveBeenCalledExactlyOnceWith(
+        '当前用户没有操作权限',
+      );
+    });
+
+    it('preserves page-owned handling for a non-2xx response', () => {
+      const error = Object.assign(
+        new Error('Request failed with status code 403'),
+        {
+          response: {
+            status: 403,
+            data: { errorMessage: '当前用户没有操作权限' },
+          },
+        },
+      );
+
+      expect(() => errorHandler(error, { skipErrorHandler: true })).toThrow(
+        error,
+      );
+      expect(message.error).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      [{ msg: '参数不合法' }, '参数不合法'],
+      [{ errorMessage: '  没有权限  ', msg: '旧消息' }, '没有权限'],
+      [{ errorMessage: ' ', msg: '  参数不合法  ' }, '参数不合法'],
+      [
+        Object.assign(Object.create(null), { errorMessage: '没有权限' }),
+        '没有权限',
+      ],
+    ])('uses only a nonempty server errorMessage or msg: %j', (data, expected) => {
+      const error = Object.assign(new Error('HTTP 403'), {
+        response: { status: 403, data },
+      });
+      errorHandler(error, {});
+
+      expect(message.error).toHaveBeenCalledExactlyOnceWith(expected);
+    });
+
+    it.each([
+      '   ',
+      null,
+      123,
+    ])('falls back when errorMessage is not a nonempty string: %j', (errorMessage) => {
+      const error = Object.assign(new Error('HTTP 403'), {
+        response: { status: 403, data: { errorMessage } },
+      });
+      errorHandler(error, {});
+
+      expect(message.error).toHaveBeenCalledExactlyOnceWith(
+        'Response status:403',
+      );
+    });
+
+    it.each([
+      '<html>502 Bad Gateway</html>',
+      null,
+      undefined,
+      [],
+      123,
+      false,
+      Object.assign([], { errorMessage: 'array message' }),
+      Object.assign(new Blob(['html']), { errorMessage: 'binary message' }),
+      Object.assign(new ArrayBuffer(8), { msg: 'buffer message' }),
+      Object.assign(new Date(0), { errorMessage: 'class instance message' }),
+      { message: 'Spring default English message' },
+    ])('does not interpret non-JSON-object response bodies as messages: %j', (data) => {
+      const error = Object.assign(new Error('HTTP 502'), {
+        response: { status: 502, data },
+      });
+      errorHandler(error, {});
+
+      expect(message.error).toHaveBeenCalledExactlyOnceWith(
+        'Response status:502',
+      );
+    });
+
+    it.each([
+      true,
+      false,
+    ])('redirects HTTP 401 with a server message before showing errors, skip=%s', (skipErrorHandler) => {
+      const original = window.location;
+      Object.defineProperty(window, 'location', {
+        configurable: true,
+        value: { href: '/ddh/cluster/3/service/32' },
+      });
+      const error = Object.assign(new Error('expired'), {
+        response: { status: 401, data: { errorMessage: '登录已过期' } },
+      });
+      try {
+        const handle = () => errorHandler(error, { skipErrorHandler });
+        if (skipErrorHandler) expect(handle).toThrow(error);
+        else expect(handle()).toBeUndefined();
+        expect(window.location.href).toBe('/ddh/user/login');
+        expect(message.error).not.toHaveBeenCalled();
+      } finally {
+        Object.defineProperty(window, 'location', {
+          configurable: true,
+          value: original,
+        });
+      }
+    });
+
     it('should handle offline error', () => {
       const error: any = new Error('Network error');
       error.request = {};

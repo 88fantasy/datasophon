@@ -63,10 +63,14 @@ export function saveRoleHostMapping(
 }
 
 /** 从服务 DDL 定义读取配置项（未安装服务的初始配置）。 */
-export function getConfigFromDdl(clusterId: number, serviceName: string) {
+export function getConfigFromDdl(
+  clusterId: number,
+  serviceName: string,
+  frameServiceId?: number,
+) {
   return request<{ data: DATASOPHON.ConfigField[] }>(
     `/cluster/${clusterId}/add-service/config-from-ddl`,
-    { method: 'GET', params: { serviceName } },
+    { method: 'GET', params: { serviceName, frameServiceId } },
   );
 }
 
@@ -77,6 +81,7 @@ export function saveServiceConfig(
     serviceName: string;
     serviceConfig: DATASOPHON.ConfigField[];
     roleGroupId?: number;
+    frameServiceId?: number;
   },
 ) {
   return request<{ data: unknown }>(

@@ -26,6 +26,7 @@ import com.datasophon.dao.entity.ClusterServiceInstanceEntity;
 
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 
@@ -36,8 +37,11 @@ import com.baomidou.mybatisplus.core.mapper.BaseMapper;
  */
 @Mapper
 public interface ClusterServiceInstanceMapper extends BaseMapper<ClusterServiceInstanceEntity> {
-    
+
+    @Select("SELECT * FROM t_ddh_cluster_service_instance WHERE id = #{id} FOR UPDATE")
+    ClusterServiceInstanceEntity selectByIdForUpdate(@Param("id") Integer id);
+
     String getServiceConfigByClusterIdAndServiceName(@Param("clusterId") Integer clusterId,
                                                      @Param("serviceName") String serviceName);
-    
+
 }

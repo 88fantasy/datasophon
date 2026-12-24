@@ -29,6 +29,7 @@ import com.datasophon.api.dto.v2.DsPageVO;
 import com.datasophon.api.dto.v2.DsProjectVO;
 import com.datasophon.api.dto.v2.DsWorkflowDefinitionVO;
 import com.datasophon.api.dto.v2.DsWorkflowInstanceVO;
+import com.datasophon.api.security.UserPermission;
 import com.datasophon.api.service.ds.DsWorkflowService;
 
 import org.springframework.web.bind.annotation.GetMapping;
@@ -48,11 +49,13 @@ public class DsWorkflowV2Controller extends ApiController {
     }
 
     @GetMapping("/projects")
+    @UserPermission
     public ApiResponse<DsPageVO<DsProjectVO>> projects(@RequestParam Integer clusterId) {
         return ApiResponse.ok(workflowService.projects(clusterId));
     }
 
     @GetMapping("/workflows")
+    @UserPermission
     public ApiResponse<DsPageVO<DsWorkflowDefinitionVO>> workflows(
                                                                    @RequestParam Integer clusterId,
                                                                    @RequestParam long projectCode,
@@ -63,6 +66,7 @@ public class DsWorkflowV2Controller extends ApiController {
     }
 
     @GetMapping("/workflows/{workflowCode}/instances")
+    @UserPermission
     public ApiResponse<DsPageVO<DsWorkflowInstanceVO>> instances(
                                                                  @RequestParam Integer clusterId,
                                                                  @RequestParam long projectCode,
@@ -72,6 +76,7 @@ public class DsWorkflowV2Controller extends ApiController {
     }
 
     @GetMapping("/instances/{instanceId}/dag")
+    @UserPermission
     public ApiResponse<DsDagVO> dag(@RequestParam Integer clusterId,
                                     @RequestParam long projectCode,
                                     @PathVariable int instanceId) {

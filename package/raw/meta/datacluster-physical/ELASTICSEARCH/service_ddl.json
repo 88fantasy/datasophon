@@ -81,7 +81,7 @@
           "action": "download",
           "params": {
             "to": "control_es.sh",
-            "md5": "dd40cb085d3f4199f14fc74b666a1fdd",
+            "md5": "6c7ddde4fdd365aa8ff4087162c1acf6",
             "from": "script/control_es.sh",
             "templateId": "2003757981428420609"
           }

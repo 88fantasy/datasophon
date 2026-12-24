@@ -26,6 +26,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
@@ -43,10 +44,19 @@ import com.datasophon.dao.entity.FrameInfoEntity;
 
 import java.util.List;
 
+import org.h2.jdbcx.JdbcDataSource;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.MockedStatic;
+import org.springframework.aop.framework.ProxyFactory;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.transaction.annotation.AnnotationTransactionAttributeSource;
+import org.springframework.transaction.interceptor.MatchAlwaysTransactionAttributeSource;
+import org.springframework.transaction.interceptor.TransactionInterceptor;
 
 class LoadServiceMetaReloadTest {
 
@@ -76,7 +86,7 @@ class LoadServiceMetaReloadTest {
         FrameInfoEntity frameInfo = new FrameInfoEntity();
         when(metaStorage.listService(MetaStorage.PHYSICAL)).thenReturn(List.of(physical));
         when(metaStorage.listService(MetaStorage.K8S)).thenReturn(List.of(k8s));
-        when(metaStorage.getServiceDdL(physical)).thenReturn("physical ddl");
+        when(metaStorage.getServiceDdL(physical)).thenReturn(ddl("HDFS"));
         when(metaStorage.getServiceDdL(k8s)).thenReturn("k8s ddl");
         when(frameInfoService.saveFrameIfAbsent("BIGDATA")).thenReturn(frameInfo);
 
@@ -100,12 +110,12 @@ class LoadServiceMetaReloadTest {
         ServiceMetaItem valid = item("BIGDATA", "HDFS");
         when(metaStorage.listService(MetaStorage.PHYSICAL)).thenReturn(List.of(invalid, valid));
         when(metaStorage.listService(MetaStorage.K8S)).thenReturn(List.of());
-        when(metaStorage.getServiceDdL(invalid)).thenReturn("invalid ddl");
-        when(metaStorage.getServiceDdL(valid)).thenReturn("valid ddl");
+        when(metaStorage.getServiceDdL(invalid)).thenReturn(ddl("INVALID"));
+        when(metaStorage.getServiceDdL(valid)).thenReturn(ddl("HDFS"));
         when(frameInfoService.saveFrameIfAbsent("BIGDATA")).thenReturn(new FrameInfoEntity());
         doThrow(new IllegalArgumentException("invalid ddl"))
                 .when(ddlMetaService)
-                .loadServicePhysicalDdl(anyList(), any(), eq("INVALID"), any());
+                .reloadServicePhysicalDdl(anyList(), any(), eq(invalid), any(), eq(metaStorage));
 
         try (MockedStatic<StorageUtils> storageUtils = mockStatic(StorageUtils.class)) {
             storageUtils.when(StorageUtils::getMetaStorage).thenReturn(metaStorage);
@@ -114,7 +124,7 @@ class LoadServiceMetaReloadTest {
             assertThat(result.getPhysicalTotal()).isEqualTo(2);
             assertThat(result.getPhysicalLoaded()).isEqualTo(1);
             assertThat(result.getErrors()).containsExactly("BIGDATA/INVALID: invalid ddl");
-            verify(ddlMetaService).loadServicePhysicalDdl(anyList(), any(), eq("HDFS"), eq("valid ddl"));
+            verify(ddlMetaService).reloadServicePhysicalDdl(anyList(), any(), eq(valid), eq(ddl("HDFS")), eq(metaStorage));
         }
     }
 
@@ -130,6 +140,113 @@ class LoadServiceMetaReloadTest {
             assertThat(result.getK8sTotal()).isZero();
             assertThat(result.getErrors()).isEmpty();
         }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void invalidDdlRollsBackOnlyItsOwnTransactionAndDoesNotAbortStartup(boolean startup) throws Exception {
+        JdbcDataSource db = new JdbcDataSource();
+        db.setURL("jdbc:h2:mem:meta-reload-" + java.util.UUID.randomUUID() + ";DB_CLOSE_DELAY=-1");
+        JdbcTemplate jdbc = new JdbcTemplate(db);
+        jdbc.execute("create table loaded_meta(name varchar(64) primary key)");
+        var transactions = new DataSourceTransactionManager(db);
+        DdlMetaService target = mock(DdlMetaService.class);
+        doAnswer(call -> {
+            String name = call.getArgument(2, ServiceMetaItem.class).getServiceName();
+            jdbc.update("insert into loaded_meta(name) values (?)", name);
+            if ("INVALID".equals(name)) {
+                throw new IllegalArgumentException("invalid ddl");
+            }
+            return null;
+        }).when(target).reloadServicePhysicalDdl(anyList(), any(), any(), any(), any());
+        ProxyFactory ddlProxy = new ProxyFactory(target);
+        ddlProxy.addAdvice(new TransactionInterceptor(transactions, new MatchAlwaysTransactionAttributeSource()));
+        ReflectionTestUtils.setField(loadServiceMeta, "ddlMetaService", ddlProxy.getProxy());
+        ProxyFactory loaderProxy = new ProxyFactory(loadServiceMeta);
+        loaderProxy.setProxyTargetClass(true);
+        loaderProxy.addAdvice(new TransactionInterceptor(transactions, new AnnotationTransactionAttributeSource()));
+        LoadServiceMeta loader = (LoadServiceMeta) loaderProxy.getProxy();
+        MetaStorage storage = mock(MetaStorage.class);
+        ServiceMetaItem invalid = item("BIGDATA", "INVALID");
+        ServiceMetaItem valid = item("BIGDATA", "HDFS");
+        when(storage.listService(MetaStorage.PHYSICAL)).thenReturn(List.of(invalid, valid));
+        when(storage.listService(MetaStorage.K8S)).thenReturn(List.of());
+        when(storage.getServiceDdL(invalid)).thenReturn(ddl("INVALID"));
+        when(storage.getServiceDdL(valid)).thenReturn(ddl("HDFS"));
+        when(frameInfoService.saveFrameIfAbsent("BIGDATA")).thenReturn(new FrameInfoEntity());
+        try (MockedStatic<StorageUtils> mocked = mockStatic(StorageUtils.class)) {
+            mocked.when(StorageUtils::getMetaStorage).thenReturn(storage);
+            if (startup) {
+                loader.run(mock(org.springframework.boot.ApplicationArguments.class));
+            } else {
+                MetaReloadResult result = loader.reloadAllMeta();
+                assertThat(result.getPhysicalLoaded()).isEqualTo(1);
+                assertThat(result.getErrors()).containsExactly("BIGDATA/INVALID: invalid ddl");
+            }
+        }
+        assertThat(jdbc.queryForList("select name from loaded_meta", String.class)).containsExactly("HDFS");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"schemaUpgrade", "upgradePolicy"})
+    void migrationTimeoutRejectsOnlyInvalidVersions(String policy) throws Exception {
+        MetaStorage storage = mock(MetaStorage.class);
+        var items = new java.util.ArrayList<ServiceMetaItem>();
+        for (String value : List.of("0", "59", "60", "86400", "86401", "60.5", "4294967356", "absent")) {
+            ServiceMetaItem definition = item("BIGDATA", "DS");
+            definition.setVersionPath("1." + items.size());
+            items.add(definition);
+            String field = value.equals("absent") ? "" : "\"migrationTimeoutSeconds\":" + value;
+            when(storage.getServiceDdL(definition)).thenReturn("""
+                    {"name":"DS","version":"%s","%s":{%s}}
+                    """.formatted(definition.getVersionPath(), policy, field));
+        }
+        when(storage.listService(MetaStorage.PHYSICAL)).thenReturn(items);
+        when(frameInfoService.saveFrameIfAbsent("BIGDATA")).thenReturn(new FrameInfoEntity());
+        try (var mocked = mockStatic(StorageUtils.class)) {
+            mocked.when(StorageUtils::getMetaStorage).thenReturn(storage);
+            var result = loadServiceMeta.reloadAllMeta();
+            assertThat(result.getPhysicalLoaded()).isEqualTo(3);
+            assertThat(result.getErrors()).hasSize(5).allMatch(message -> message.contains("migrationTimeoutSeconds"));
+            for (var path : List.of("1.2", "1.3", "1.7")) {
+                verify(ddlMetaService).reloadServicePhysicalDdl(anyList(), any(), org.mockito.ArgumentMatchers.argThat(i -> path.equals(i.getVersionPath())), any(), eq(storage));
+            }
+            org.mockito.Mockito.verifyNoMoreInteractions(ddlMetaService);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void duplicateVersionNeverReachesPersistenceWhileOtherVersionsStillLoad(boolean invalidTimeout) throws Exception {
+        MetaStorage storage = mock(MetaStorage.class);
+        ServiceMetaItem flat = item("BIGDATA", "HDFS");
+        ServiceMetaItem duplicate = item("BIGDATA", "HDFS");
+        duplicate.setVersionPath("1.0");
+        ServiceMetaItem newer = item("BIGDATA", "HDFS");
+        newer.setVersionPath("1.1");
+        String newerDdl = ddl("HDFS").replace("1.0", "1.1");
+        when(storage.listService(MetaStorage.PHYSICAL)).thenReturn(List.of(flat, duplicate, newer));
+        when(storage.getServiceDdL(flat)).thenReturn(ddl("HDFS"));
+        // An invalid policy in one copy cannot make the other copy authoritative.
+        when(storage.getServiceDdL(duplicate)).thenReturn(invalidTimeout ? """
+                {"name":"HDFS","version":"1.0","upgradePolicy":{"migrationTimeoutSeconds":0}}
+                """ : ddl("HDFS"));
+        when(storage.getServiceDdL(newer)).thenReturn(newerDdl);
+        when(frameInfoService.saveFrameIfAbsent("BIGDATA")).thenReturn(new FrameInfoEntity());
+
+        try (MockedStatic<StorageUtils> mocked = mockStatic(StorageUtils.class)) {
+            mocked.when(StorageUtils::getMetaStorage).thenReturn(storage);
+            MetaReloadResult result = loadServiceMeta.reloadAllMeta();
+            assertThat(result.getPhysicalTotal()).isEqualTo(3);
+            assertThat(result.getPhysicalLoaded()).isEqualTo(1);
+            assertThat(result.getErrors()).singleElement().asString().contains("HDFS@1.0", "[., 1.0]");
+            verify(ddlMetaService).reloadServicePhysicalDdl(anyList(), any(), eq(newer), eq(newerDdl), eq(storage));
+            org.mockito.Mockito.verifyNoMoreInteractions(ddlMetaService);
+        }
+    }
+
+    private String ddl(String name) {
+        return "{\"name\":\"%s\",\"version\":\"1.0\"}".formatted(name);
     }
 
     private ServiceMetaItem item(String framework, String serviceName) {

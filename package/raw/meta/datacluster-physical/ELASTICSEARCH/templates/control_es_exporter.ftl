@@ -16,6 +16,56 @@
 #  limitations under the License.
 #
 
+if [ "$1" = status ]; then
+  base_dir=$(cd "$(dirname "$0")" && pwd) || exit 4
+  [ "$2" = es_exporter ] || exit 4
+  binary=$base_dir/elasticsearch_exporter
+  pid=$base_dir/pid/es_exporter.pid
+  # Read the process table even if the PID file is missing or stale.
+  [ -x "$binary" ] && [ -f "$binary" ] || exit 4
+  pid_dir=$(dirname "$pid") || exit 4
+  if [ -L "$pid_dir" ] || { [ -e "$pid_dir" ] && [ ! -x "$pid_dir" ]; }; then exit 4; fi
+  target=
+  if [ -e "$pid" ] || [ -L "$pid" ]; then
+    [ -f "$pid" ] && [ ! -L "$pid" ] || exit 4
+    target=$(cat "$pid") || exit 4
+    [[ $target =~ ^[1-9][0-9]{0,8}$ ]] || exit 4
+  fi
+  name=$(basename "$binary") || exit 4
+  set -o pipefail
+  result=$(ps -Aww -o pid=,comm=,args= | LC_ALL=C awk -v self="$$" -v target="$target" -v binary="$binary" -v name="$name" '
+    $1 == self { seen = 1 }
+    $1 == target {
+      running = ($3 == binary ? "running" : "other")
+      next
+    }
+    {
+      sub(/^.*\//, "", $2)
+      sub(/^.*\//, "", $3)
+      if ($2 == substr(name, 1, 15) || $3 == name) unknown = 1
+    }
+    END {
+      if (!seen || unknown) print "unknown"
+      else if (running) print running
+      else print "absent"
+    }') || exit 4
+  case "$result" in
+    running|other)
+      kill -0 "$target" 2>/dev/null || exit 4
+      if [ -d /proc/self ]; then
+        [ "$binary" -ef "/proc/$target/exe" ] || exit 4
+      else
+        [ "$result" = running ] || exit 4
+      fi
+      exit 0 ;;
+    absent)
+      if [ -n "$target" ] && { [ -d "/proc/$target" ] || kill -0 "$target" 2>/dev/null; }; then exit 4; fi
+      exit 3 ;;
+    *) exit 4 ;;
+  esac
+fi
+# DDH_STATUS_END
+
 usage="Usage: start.sh (start|stop|restart) <command> "
 
 # if no args specified, show usage
@@ -76,22 +126,6 @@ stop(){
         echo no $command to stop
       fi
 }
-status(){
-  if [ -f $pid ]; then
-    ARGET_PID=`cat $pid`
-    kill -0 $ARGET_PID
-    if [ $? -eq 0 ]
-    then
-      echo "$command is  running "
-    else
-      echo "$command  is not running"
-      exit 1
-    fi
-  else
-    echo "$command  pid file is not exists"
-    exit 1
-	fi
-}
 restart(){
 	stop
 	sleep 10
@@ -104,9 +138,6 @@ case $startStop in
   (stop)
     stop
       ;;
-  (status)
-	  status
-	;;
   (restart)
 	  restart
       ;;

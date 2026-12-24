@@ -47,6 +47,7 @@ public class ServiceConfigureHandler extends ServiceHandler {
         cmd.setClusterId(serviceRoleInfo.getClusterId());
         cmd.setServiceName(serviceRoleInfo.getParentName());
         cmd.setFrameCode(serviceRoleInfo.getFrameCode());
+        cmd.setMetaPath(serviceRoleInfo.getMetaPath());
         cmd.setCofigFileMap(serviceRoleInfo.getConfigFileMap());
         cmd.setDecompressPackageName(resolveDecompressPackageName(serviceRoleInfo));
         cmd.setCreateDecompressDir(serviceRoleInfo.getCreateDecompressDir());
@@ -56,6 +57,8 @@ public class ServiceConfigureHandler extends ServiceHandler {
             cmd.setMyid((Integer) CacheUtils.get("zkserver_" + serviceRoleInfo.getHostname()));
         }
         cmd.setServiceRoleName(serviceRoleInfo.getName());
+        cmd.setUpgradeId(serviceRoleInfo.getUpgradeId());
+        cmd.setExpectedPackageSha256(serviceRoleInfo.getExpectedPackageSha256());
         WorkerCallAdapter adapter = Application.getBean(WorkerCallAdapter.class);
         ExecResult configResult = adapter.configureServiceRole(serviceRoleInfo.getHostname(), cmd);
         if (Objects.nonNull(configResult) && configResult.getExecResult()) {

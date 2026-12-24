@@ -3,6 +3,7 @@ usage="Usage: control.sh (start|stop|restart|status) <master|worker>"
 
 if [[ $# -ne 2 ]]; then
   echo "$usage"
+  [ "$1" != status ] || exit 4
   exit 1
 fi
 
@@ -10,7 +11,7 @@ action=$1
 role=$2
 case "$role" in
   master|worker) ;;
-  *) echo "$usage"; exit 1 ;;
+  *) echo "$usage"; [ "$action" != status ] || exit 4; exit 1 ;;
 esac
 
 current_path=$(cd -- "$(dirname -- "$0")" && pwd -P)
@@ -22,10 +23,10 @@ pid_file=$PID_DIR/seatunnel-$role.pid
 log_file=$LOG_DIR/control-$role.log
 out_file=$LOG_DIR/seatunnel-$role.out
 
-mkdir -p "$PID_DIR" "$LOG_DIR"
 # 按角色加锁：同机 master/worker 互不阻塞；status 只读不加锁。
 # 等待上限要覆盖一次完整 stop（STOP_TIMEOUT + SIGKILL 收尾），否则并发 restart 会误报失败。
 if [[ "$action" != status ]]; then
+  mkdir -p "$PID_DIR" "$LOG_DIR"
   exec 200>"$PID_DIR/control-$role.lock"
   flock -w $((STOP_TIMEOUT + 30)) 200 || { echo "another control.sh $role operation holds the lock, giving up"; exit 1; }
 fi
@@ -130,12 +131,42 @@ stop() {
 }
 
 status() {
-  if is_running; then
-    log "SeaTunnel $role is running as $(read_pid)"
-    return 0
+  # Missing PID alone is inconclusive. Only a successful, independent process scan can prove absence.
+  home=$(cd "$HOME_DIR" && pwd -P) || exit 4
+  pid_dir=${pid_file%/*}
+  if [ -e "$pid_dir" ] || [ -L "$pid_dir" ]; then
+    [ -d "$pid_dir" ] && [ -x "$pid_dir" ] || exit 4
   fi
-  log "SeaTunnel $role is not running"
-  return 1
+  target=
+  [ ! -L "$pid_file" ] || exit 4
+  if [ -e "$pid_file" ]; then
+    [ -f "$pid_file" ] || exit 4
+    target=$(cat "$pid_file") || exit 4
+    case "$target" in ''|0*|*[!0-9]*) exit 4 ;; esac
+    [ "$target" -le 2147483647 ] 2>/dev/null || exit 4
+  fi
+  processes=$(ps -ww -axo pid=,command=) || exit 4
+  state=$(printf '%s\n' "$processes" | awk -v target="$target" -v home="$home" -v role="$role" '
+    $1 !~ /^[0-9]+$/ || NF < 2 { invalid = 1 }
+    $1 == 1 { init = 1 }
+    $1 == target { occupied = 1 }
+    (index($0, "seatunnel-engine-" role) && index($0, "org.apache.seatunnel.core.starter.seatunnel.SeaTunnelServer")) ||
+      (index($0, "/bin/seatunnel-cluster.sh") && index($0, "-r " role)) {
+      found = 1
+      if ($1 == target && (index($0, "-Dseatunnel.home=" home " ") || index($0, home "/bin/seatunnel-cluster.sh"))) running = 1
+    }
+    END {
+      if (!invalid && init && running) print "running"
+      if (!invalid && init && !found && !occupied) print "absent"
+    }') || exit 4
+  case "$state" in
+    absent)
+      if [ -n "$target" ] && kill -0 "$target" 2>/dev/null; then exit 4; fi
+      exit 3 ;;
+    running) kill -0 "$target" 2>/dev/null || exit 4 ;;
+    *) exit 4 ;;
+  esac
+  echo "SeaTunnel $role is running as $target"
 }
 
 case "$action" in

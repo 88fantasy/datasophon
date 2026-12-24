@@ -26,8 +26,8 @@ import com.datasophon.api.dto.v2.ApisixGatewayPushResult;
 import com.datasophon.api.dto.v2.ApisixGatewayResponse;
 import com.datasophon.api.dto.v2.ApisixGatewayRole;
 import com.datasophon.api.exceptions.BusinessHintException;
+import com.datasophon.api.master.service.ServiceRoleConfigDispatcher;
 import com.datasophon.api.utils.ServiceConfigUtils;
-import com.datasophon.api.utils.ServiceLifecycleUtils;
 import com.datasophon.common.Constants;
 import com.datasophon.common.model.Generators;
 import com.datasophon.common.model.ServiceConfig;
@@ -51,6 +51,7 @@ import java.util.function.Supplier;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
 import org.yaml.snakeyaml.LoaderOptions;
@@ -62,7 +63,7 @@ import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 /**
  * APISIX(standalone) 网关配置 Tab 的读写主干：真相源是隐藏参数 {@code apisixGatewayYaml}，
  * 保存时复用 {@link ServiceInstallService#saveServiceConfig} 落库，再只对 {@code apisix.yaml}
- * 这一个 generator 调 {@link ServiceLifecycleUtils#configServiceRoleInstance} 下发（不重启）。
+ * 这一个 generator 调 {@link ServiceRoleConfigDispatcher#configServiceRoleInstance} 下发（不重启）。
  */
 @Service
 public class ApisixGatewayConfigService {
@@ -104,6 +105,7 @@ public class ApisixGatewayConfigService {
     private final ClusterServiceRoleInstanceService roleInstanceService;
     private final ServiceInstallService serviceInstallService;
     private final Executor masterExecutor;
+    private final ServiceRoleConfigDispatcher serviceRoleConfigDispatcher;
 
     public ApisixGatewayConfigService(ClusterInfoService clusterInfoService,
                                       ClusterServiceInstanceService serviceInstanceService,
@@ -112,6 +114,19 @@ public class ApisixGatewayConfigService {
                                       ClusterServiceRoleInstanceService roleInstanceService,
                                       ServiceInstallService serviceInstallService,
                                       @Qualifier("masterExecutor") Executor masterExecutor) {
+        this(clusterInfoService, serviceInstanceService, roleGroupService, roleGroupConfigService,
+                roleInstanceService, serviceInstallService, masterExecutor, null);
+    }
+
+    @Autowired
+    public ApisixGatewayConfigService(ClusterInfoService clusterInfoService,
+                                      ClusterServiceInstanceService serviceInstanceService,
+                                      ClusterServiceInstanceRoleGroupService roleGroupService,
+                                      ClusterServiceRoleGroupConfigService roleGroupConfigService,
+                                      ClusterServiceRoleInstanceService roleInstanceService,
+                                      ServiceInstallService serviceInstallService,
+                                      @Qualifier("masterExecutor") Executor masterExecutor,
+                                      ServiceRoleConfigDispatcher serviceRoleConfigDispatcher) {
         this.clusterInfoService = clusterInfoService;
         this.serviceInstanceService = serviceInstanceService;
         this.roleGroupService = roleGroupService;
@@ -119,6 +134,7 @@ public class ApisixGatewayConfigService {
         this.roleInstanceService = roleInstanceService;
         this.serviceInstallService = serviceInstallService;
         this.masterExecutor = masterExecutor;
+        this.serviceRoleConfigDispatcher = serviceRoleConfigDispatcher;
     }
 
     public ApisixGatewayResponse getGatewayConfig(Integer clusterId, Integer instanceId) {
@@ -218,7 +234,7 @@ public class ApisixGatewayConfigService {
                                                Map<Generators, List<ServiceConfig>> configFileMap,
                                                ClusterServiceRoleInstanceEntity role) {
         try {
-            ExecResult result = ServiceLifecycleUtils.configServiceRoleInstance(clusterInfo, configFileMap, role);
+            ExecResult result = serviceRoleConfigDispatcher.configServiceRoleInstance(clusterInfo, configFileMap, role);
             return new ApisixGatewayPushResult(role.getHostname(), result != null && result.isSuccess(),
                     result != null ? result.getExecOut() : "下发结果为空");
         } catch (Exception e) {

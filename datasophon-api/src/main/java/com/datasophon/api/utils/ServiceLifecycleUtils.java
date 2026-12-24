@@ -22,24 +22,14 @@
 
 package com.datasophon.api.utils;
 
-import com.datasophon.api.load.Application;
 import com.datasophon.api.master.handler.service.ServiceConfigureHandler;
 import com.datasophon.api.master.handler.service.ServiceHandler;
 import com.datasophon.api.master.handler.service.ServiceInstallHandler;
 import com.datasophon.api.master.handler.service.ServiceStartHandler;
 import com.datasophon.api.master.handler.service.ServiceStopHandler;
 import com.datasophon.api.master.handler.service.ServiceUpgradeHandler;
-import com.datasophon.api.service.FrameServiceService;
-import com.datasophon.common.model.Generators;
-import com.datasophon.common.model.ServiceConfig;
 import com.datasophon.common.model.ServiceRoleInfo;
 import com.datasophon.common.utils.ExecResult;
-import com.datasophon.dao.entity.ClusterInfoEntity;
-import com.datasophon.dao.entity.ClusterServiceRoleInstanceEntity;
-import com.datasophon.dao.entity.FrameServiceEntity;
-
-import java.util.List;
-import java.util.Map;
 
 /** 服务启停/安装/升级 Handler 链装配(原 ProcessUtils 拆出)。 */
 public class ServiceLifecycleUtils {
@@ -110,24 +100,5 @@ public class ServiceLifecycleUtils {
 
         ExecResult execResult = handler.handlerRequest(serviceRoleInfo);
         return execResult;
-    }
-
-    public static ExecResult configServiceRoleInstance(ClusterInfoEntity clusterInfo,
-                                                       Map<Generators, List<ServiceConfig>> configFileMap,
-                                                       ClusterServiceRoleInstanceEntity roleInstanceEntity) throws Exception {
-        ServiceRoleInfo serviceRoleInfo = new ServiceRoleInfo();
-        serviceRoleInfo.setName(roleInstanceEntity.getServiceRoleName());
-        serviceRoleInfo.setParentName(roleInstanceEntity.getServiceName());
-        serviceRoleInfo.setFrameCode(clusterInfo.getClusterFrame());
-        serviceRoleInfo.setConfigFileMap(configFileMap);
-        serviceRoleInfo.setHostname(roleInstanceEntity.getHostname());
-        // ServiceConfigureHandler.resolvePackageName 依赖 archInfoMap 按主机架构解析安装包名，
-        // 不填充会在任何主机上都报"未找到匹配 CPU 架构的安装包"（ServicePkgNameUtils.getArchInfo 直接返回 null）。
-        FrameServiceService frameServiceService = Application.getBean(FrameServiceService.class);
-        FrameServiceEntity frameServiceEntity = frameServiceService.getServiceByFrameCodeAndServiceName(
-                clusterInfo.getClusterFrame(), roleInstanceEntity.getServiceName());
-        serviceRoleInfo.setArchInfoMap(ServicePkgNameUtils.getArchInfo(frameServiceEntity));
-        ServiceConfigureHandler configureHandler = new ServiceConfigureHandler();
-        return configureHandler.handlerRequest(serviceRoleInfo);
     }
 }

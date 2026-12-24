@@ -4,13 +4,13 @@ import { Alert, Button } from 'antd';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useFillViewportHeight } from '@/pages/Cluster/_shared/useFillViewportHeight';
 import { FLOWING_LINEAGE_EDGE } from '@/pages/Cluster/Lineage/flowingLineageEdge';
+import styles from './DsWorkflow.module.less';
 import {
   formatOutputSize,
   formatRate,
   formatRows,
   shortDatasetName,
 } from './formatters';
-import styles from './DsWorkflow.module.less';
 
 // 结构签名：只看节点/边的拓扑（taskCode 集合 + from-to 集合），不含 state/metrics 等
 // 会随每轮轮询变化的字段。用于区分“数据更新”（可以增量刷新，不打扰画布）与
@@ -30,6 +30,9 @@ function structureKey(dag: DATASOPHON.DsDag): string {
 interface DsDagGraphProps {
   dag: DATASOPHON.DsDag;
 }
+
+const NODE_WIDTH = 290;
+const NODE_HEIGHT = 145;
 
 const STATE_COLORS: Record<string, string> = {
   SUCCESS: '#52c41a',
@@ -150,8 +153,20 @@ const DsDagGraph: React.FC<DsDagGraphProps> = ({ dag }) => {
         location,
       ]),
     );
-    const hasPinnedLayout = appliedDag.nodes.every((node) =>
-      locations.has(node.taskCode),
+    const positions = appliedDag.nodes.map((node) =>
+      locations.get(node.taskCode),
+    );
+    const hasPinnedLayout = positions.every(
+      (position, index) =>
+        position != null &&
+        positions
+          .slice(index + 1)
+          .every(
+            (other) =>
+              other != null &&
+              (Math.abs(position.x - other.x) >= NODE_WIDTH ||
+                Math.abs(position.y - other.y) >= NODE_HEIGHT),
+          ),
     );
     const data = {
       nodes: appliedDag.nodes.map((node) => {
@@ -159,7 +174,10 @@ const DsDagGraph: React.FC<DsDagGraphProps> = ({ dag }) => {
         return {
           id: String(node.taskCode),
           data: node,
-          style: location ? { x: location.x, y: location.y } : undefined,
+          style:
+            hasPinnedLayout && location
+              ? { x: location.x, y: location.y }
+              : undefined,
         };
       }),
       edges: appliedDag.edges.map((edge) => ({
@@ -181,7 +199,7 @@ const DsDagGraph: React.FC<DsDagGraphProps> = ({ dag }) => {
       node: {
         type: 'rect',
         style: {
-          size: [290, 145],
+          size: [NODE_WIDTH, NODE_HEIGHT],
           radius: 10,
           fill: '#ffffff',
           stroke: (datum) =>

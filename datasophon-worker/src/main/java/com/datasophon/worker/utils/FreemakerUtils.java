@@ -90,19 +90,17 @@ public class FreemakerUtils {
 
     public static void generateConfigFile(Generators generators, List<ServiceConfig> configs,
                                           String serviceInstallHome) throws IOException, TemplateException {
-        generateConfigFile(generators, configs, serviceInstallHome, null, null, null);
+        generateConfigFile(generators, configs, serviceInstallHome, null, null, null, null);
     }
 
     public static void generateConfigFile(Generators generators, List<ServiceConfig> configs,
                                           String serviceInstallHome, String extPath) throws IOException, TemplateException {
-        generateConfigFile(generators, configs, serviceInstallHome, extPath, null, null);
+        generateConfigFile(generators, configs, serviceInstallHome, extPath, null, null, null);
     }
 
     public static void generateConfigFile(Generators generators, List<ServiceConfig> configs,
                                           String serviceInstallHome, String extPath, String frameCode,
-                                          String serviceName) throws IOException, TemplateException {
-        Configuration config = initConfiguration(extPath, frameCode, serviceName);
-
+                                          String serviceName, String metaPath) throws IOException, TemplateException {
         // 获取模板的名称
         String tplName = determinateTplName(generators);
         logger.info("begin to generate config file, tplName: {}, additional tpl path is: {}", tplName, extPath);
@@ -110,7 +108,16 @@ public class FreemakerUtils {
         Template template = null;
         // 加载模板，有些configFormat不需要模板
         if (tplName != null) {
-            template = config.getTemplate(tplName);
+            boolean versioned = StringUtils.isNotBlank(metaPath) && Constants.CUSTOM.equals(generators.getConfigFormat());
+            Configuration config = initConfiguration(extPath, frameCode, serviceName, metaPath, versioned);
+            try {
+                template = config.getTemplate(tplName);
+            } catch (IOException e) {
+                if (versioned) {
+                    throw new IOException("无法加载版本模板：" + serviceName + "/" + metaPath + "/" + tplName, e);
+                }
+                throw e;
+            }
         }
 
         String content = renderTemplate(generators, template, configs);
@@ -122,20 +129,26 @@ public class FreemakerUtils {
 
     }
 
-    private static Configuration initConfiguration(String extPath, String frameCode, String serviceName) throws IOException {
+    private static Configuration initConfiguration(String extPath, String frameCode, String serviceName, String metaPath, boolean versioned) throws IOException {
         // 创建核心配置对象
         Configuration config = new Configuration(Configuration.getVersion());
         List<TemplateLoader> loaderList = new ArrayList<>();
 
         String masterHost = PropertyUtils.getString(Constants.MASTER_HOST);
         String masterPort = PropertyUtils.getString(Constants.MASTER_WEB_PORT);
+        var remote = new RemoteTemplateLoader(String.format("http://%s:%s", masterHost, masterPort), frameCode, serviceName, metaPath);
+        if (versioned) {
+            // 版本专属模板只能来自固定的元数据目录。通用格式仍可使用内置模板。
+            config.setTemplateLoader(remote);
+            return config;
+        }
         // 安装包的模板优先
         if (StringUtils.isNotBlank(extPath) && new File(extPath).exists()) {
             // 如果 三方的 package 中存在 templates 模版，则直接加载
             loaderList.add(new FileTemplateLoader(new File(extPath)));
         }
         // master的下发的模板优先，服务级模板从 meta 存储按 frameCode/serviceName 坐标解析
-        loaderList.add(new RemoteTemplateLoader(String.format("http://%s:%s", masterHost, masterPort), frameCode, serviceName));
+        loaderList.add(remote);
         loaderList.add(new ClassTemplateLoader(FreemakerUtils.class, "/templates"));
 
         MultiTemplateLoader loader = new MultiTemplateLoader(loaderList.toArray(new TemplateLoader[0]));

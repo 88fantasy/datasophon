@@ -35,7 +35,7 @@ import java.util.List;
 import java.util.Map;
 
 public class FlinkHandlerStrategy extends ServiceHandlerAbstract implements ServiceRoleStrategy {
-    
+
     @Override
     public void handlerConfig(Integer clusterId, List<ServiceConfig> list, String serviceName) {
         Map<String, String> globalVariables = GlobalVariables.getVariables(clusterId);
@@ -48,7 +48,7 @@ public class FlinkHandlerStrategy extends ServiceHandlerAbstract implements Serv
                 enableKerberos = decideEnableKerberos(clusterId, enableKerberos, serviceConfig, "FLINK");
             }
         }
-        
+
         for (ServiceConfig config : list) {
             if ("enableJMHA".equals(config.getName())) {
                 enableJM2HA = decideEnableHA(clusterId, enableJM2HA, config, "FLINK");
@@ -62,18 +62,23 @@ public class FlinkHandlerStrategy extends ServiceHandlerAbstract implements Serv
         } else {
             removeConfigWithHA(list, map, configs);
         }
-        
+
         ArrayList<ServiceConfig> kbConfigs = new ArrayList<>();
         if (enableKerberos) {
             addConfigWithKerberos(globalVariables, map, configs, kbConfigs);
         } else {
             removeConfigWithKerberos(list, map, configs);
         }
-        
+
         list.addAll(haConfigs);
         list.addAll(kbConfigs);
     }
-    
+
+    @Override
+    public boolean hasCustomRoleCheck() {
+        return true;
+    }
+
     @Override
     public void handlerServiceRoleCheck(ClusterServiceRoleInstanceEntity roleInstanceEntity,
                                         Map<String, ClusterServiceRoleInstanceEntity> map) {

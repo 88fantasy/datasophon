@@ -233,6 +233,10 @@ public class ServiceCommandService {
     }
 
     private void refreshAffectedOtelCollectors(ClusterServiceCommandEntity command) {
+        // 采集器自身的生命周期命令已处理配置和进程，收尾刷新会把刚停止的进程再次拉起。
+        if (OtelCollectorConfigService.SERVICE_NAME.equalsIgnoreCase(command.getServiceName())) {
+            return;
+        }
         hostCommandService.getHostCommandListByCommandId(command.getCommandId()).stream()
                 .map(ClusterServiceCommandHostCommandEntity::getHostname)
                 .filter(StringUtils::isNotBlank)

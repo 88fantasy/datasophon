@@ -29,18 +29,22 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 public class ServiceConfigMap {
-    
+
     private static Map<String, List<ServiceConfig>> map = new ConcurrentHashMap<>();
-    
+
     public static void put(String key, List<ServiceConfig> configs) {
         map.put(key, configs);
     }
-    
+
     public static List<ServiceConfig> get(String key) {
         return map.get(key);
     }
-    
+
     public static boolean exists(String key) {
         return map.containsKey(key);
+    }
+
+    public static void remove(String key) {
+        map.remove(key);
     }
 }

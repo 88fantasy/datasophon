@@ -1,5 +1,7 @@
 package com.datasophon.worker.utils;
 
+import org.apache.commons.lang3.StringUtils;
+
 import java.io.ByteArrayInputStream;
 import java.io.FileNotFoundException;
 import java.io.IOException;
@@ -10,8 +12,7 @@ import java.net.URLEncoder;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 
-import org.apache.commons.lang3.StringUtils;
-
+import cn.hutool.http.HttpRequest;
 import cn.hutool.http.HttpResponse;
 import cn.hutool.http.HttpUtil;
 import freemarker.cache.TemplateLoader;
@@ -21,11 +22,21 @@ import freemarker.cache.TemplateLoader;
  */
 public class RemoteTemplateLoader implements TemplateLoader {
 
+    public static final int DEFAULT_CONNECT_TIMEOUT_MS = 5_000;
+
+    public static final int DEFAULT_READ_TIMEOUT_MS = 30_000;
+
     private final String baseUrl;
 
     private final String frameCode;
 
     private final String serviceName;
+
+    private final String metaPath;
+
+    private final int connectTimeoutMs;
+
+    private final int readTimeoutMs;
 
     public RemoteTemplateLoader(String baseUrl) {
         this(baseUrl, null, null);
@@ -36,22 +47,51 @@ public class RemoteTemplateLoader implements TemplateLoader {
      * @param serviceName 服务名，与 frameCode 配合使用，可为空
      */
     public RemoteTemplateLoader(String baseUrl, String frameCode, String serviceName) {
+        this(baseUrl, frameCode, serviceName, null);
+    }
+
+    public RemoteTemplateLoader(String baseUrl, String frameCode, String serviceName, String metaPath) {
+        this(baseUrl, frameCode, serviceName, metaPath, DEFAULT_CONNECT_TIMEOUT_MS, DEFAULT_READ_TIMEOUT_MS);
+    }
+
+    public RemoteTemplateLoader(String baseUrl, String frameCode, String serviceName, String metaPath,
+                                int connectTimeoutMs, int readTimeoutMs) {
         this.baseUrl = baseUrl;
         this.frameCode = frameCode;
         this.serviceName = serviceName;
+        this.metaPath = metaPath;
+        this.connectTimeoutMs = connectTimeoutMs;
+        this.readTimeoutMs = readTimeoutMs;
+    }
+
+    public int getConnectTimeoutMs() {
+        return connectTimeoutMs;
+    }
+
+    public int getReadTimeoutMs() {
+        return readTimeoutMs;
+    }
+
+    protected HttpRequest createRequest(String url) {
+        return HttpUtil.createGet(url)
+                .setConnectionTimeout(connectTimeoutMs)
+                .setReadTimeout(readTimeoutMs);
     }
 
     @Override
     public Object findTemplateSource(String name) throws FileNotFoundException {
         StringBuilder downloadUrl = new StringBuilder(
-                String.format("%s/ddh/api/service/install/downloadTemplate?templateName=%s", baseUrl, name));
+                String.format("%s/ddh/api/service/install/downloadTemplate?templateName=%s", baseUrl, URLEncoder.encode(name, StandardCharsets.UTF_8)));
         if (StringUtils.isNotBlank(frameCode)) {
             downloadUrl.append("&frameCode=").append(URLEncoder.encode(frameCode, StandardCharsets.UTF_8));
         }
         if (StringUtils.isNotBlank(serviceName)) {
             downloadUrl.append("&serviceName=").append(URLEncoder.encode(serviceName, StandardCharsets.UTF_8));
         }
-        try (HttpResponse resp = HttpUtil.createGet(downloadUrl.toString()).execute()) {
+        if (StringUtils.isNotBlank(metaPath)) {
+            downloadUrl.append("&metaPath=").append(URLEncoder.encode(metaPath, StandardCharsets.UTF_8));
+        }
+        try (HttpResponse resp = createRequest(downloadUrl.toString()).execute()) {
             if (resp.getStatus() < 200 || resp.getStatus() >= 300) {
                 return null;
             }

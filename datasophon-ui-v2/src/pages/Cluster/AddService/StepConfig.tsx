@@ -10,7 +10,7 @@ interface Props {
   active: boolean;
   /** 容器持有的原始（未转换）配置 ref，提交时用于 invokeFormatTemplateData 还原 */
   rawConfigMapRef: React.MutableRefObject<
-    Record<string, DATASOPHON.ConfigField[]>
+    Record<number, DATASOPHON.ConfigField[]>
   >;
 }
 
@@ -22,30 +22,32 @@ const StepConfig: React.FC<Props> = ({
   rawConfigMapRef,
 }) => {
   const [templateMap, setTemplateMap] = useState<
-    Record<string, DATASOPHON.ConfigField[]>
+    Record<number, DATASOPHON.ConfigField[]>
   >({});
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
     if (!active || services.length === 0) return;
     let cancelled = false;
+    rawConfigMapRef.current = {};
+    setTemplateMap({});
     setLoading(true);
 
     Promise.all(
       services.map((svc) =>
-        getConfigFromDdl(clusterId, svc.serviceName).then((res) => ({
-          serviceName: svc.serviceName,
+        getConfigFromDdl(clusterId, svc.serviceName, svc.id).then((res) => ({
+          frameServiceId: svc.id,
           raw: res.data ?? [],
         })),
       ),
     )
       .then((results) => {
         if (cancelled) return;
-        const rawMap: Record<string, DATASOPHON.ConfigField[]> = {};
-        const converted: Record<string, DATASOPHON.ConfigField[]> = {};
-        for (const { serviceName, raw } of results) {
-          rawMap[serviceName] = raw;
-          converted[serviceName] = invokeHandleTemplateData(raw);
+        const rawMap: Record<number, DATASOPHON.ConfigField[]> = {};
+        const converted: Record<number, DATASOPHON.ConfigField[]> = {};
+        for (const { frameServiceId, raw } of results) {
+          rawMap[frameServiceId] = raw;
+          converted[frameServiceId] = invokeHandleTemplateData(raw);
         }
         rawConfigMapRef.current = rawMap;
         setTemplateMap(converted);
@@ -77,15 +79,15 @@ const StepConfig: React.FC<Props> = ({
     <div style={{ maxHeight: '50vh', overflow: 'auto', paddingRight: 8 }}>
       <Tabs
         items={services.map((svc) => ({
-          key: svc.serviceName,
+          key: String(svc.id),
           label: svc.label || svc.serviceName,
           // forceRender 确保所有服务的字段注册进表单，
           // 否则未访问 Tab 的配置在 onFinish values 中缺失，保存时会覆盖默认值
           forceRender: true,
           children: (
             <ConfigForm
-              templateData={templateMap[svc.serviceName] ?? []}
-              namePrefix={[svc.serviceName]}
+              templateData={templateMap[svc.id] ?? []}
+              namePrefix={[String(svc.id)]}
             />
           ),
         }))}

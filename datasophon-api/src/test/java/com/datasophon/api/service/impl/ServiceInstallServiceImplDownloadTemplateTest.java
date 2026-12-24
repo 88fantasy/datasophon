@@ -23,6 +23,7 @@
 package com.datasophon.api.service.impl;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
@@ -44,8 +45,10 @@ import com.datasophon.api.service.FrameInfoService;
 import com.datasophon.api.service.FrameServiceRoleService;
 import com.datasophon.api.service.FrameServiceService;
 import com.datasophon.api.service.cmd.ClusterServiceCommandService;
+import com.datasophon.api.service.upgrade.ServiceUpgradeMutationGuard;
 import com.datasophon.common.storage.MetaStorage;
 import com.datasophon.common.storage.StorageUtils;
+import com.datasophon.common.storage.vo.ServiceMetaItem;
 import com.datasophon.common.utils.nexus.NexusFacade;
 import com.datasophon.common.utils.nexus.client.CommonNexusClient;
 import com.datasophon.common.utils.nexus.client.RawRepoClient;
@@ -80,7 +83,8 @@ class ServiceInstallServiceImplDownloadTemplateTest {
             mock(ClusterVariableService.class),
             mock(ClusterServiceInstanceRoleGroupService.class),
             mock(ClusterServiceRoleGroupConfigService.class),
-            mock(ClusterServiceRoleInstanceService.class));
+            mock(ClusterServiceRoleInstanceService.class),
+            mock(ServiceUpgradeMutationGuard.class));
 
     @Test
     void hitsMetaStorageAndSkipsFlatFallback() throws Exception {
@@ -107,6 +111,66 @@ class ServiceInstallServiceImplDownloadTemplateTest {
                             && MetaStorage.PHYSICAL.equals(item.getType())),
                     eq("templates/apisix-config.ftl"),
                     any());
+        }
+    }
+
+    @Test
+    void selectsOnlyTheRequestedVersionEvenWhenFlatTemplateExists() throws Exception {
+        MetaStorage storage = mock(MetaStorage.class);
+        doAnswer(invocation -> {
+            ServiceMetaItem item = invocation.getArgument(0);
+            MetaStorage.OutputStreamSupplier out = invocation.getArgument(2);
+            String path = item.getVersionPath();
+            if ("1.2".equals(path)) {
+                throw new FileNotFoundException("version template absent");
+            }
+            out.get().write(java.util.Objects.toString(path, "flat").getBytes(StandardCharsets.UTF_8));
+            return null;
+        }).when(storage).downResource(any(), eq("templates/config.ftl"), any());
+        try (MockedStatic<StorageUtils> mocked = mockStatic(StorageUtils.class)) {
+            mocked.when(StorageUtils::getMetaStorage).thenReturn(storage);
+            for (String path : java.util.List.of("1.0", "1.1", "1.2")) {
+                MockHttpServletResponse response = new MockHttpServletResponse();
+                service.downloadTemplate("datacluster-physical", "APISIX", "config.ftl", path, response);
+                if ("1.2".equals(path)) {
+                    assertThat(response.getStatus()).isEqualTo(404);
+                    assertThat(response.getErrorMessage()).contains("APISIX", path, "config.ftl");
+                    assertThat(response.getContentAsByteArray()).isEmpty();
+                } else {
+                    assertThat(response.getStatus()).isEqualTo(200);
+                    assertThat(response.getContentAsString(StandardCharsets.UTF_8)).isEqualTo(path);
+                }
+            }
+        }
+    }
+
+    @Test
+    void versionedDownloadCannotBypassMissingCoordinatesOrUnavailableStorage() throws Exception {
+        try (
+                MockedStatic<StorageUtils> storage = mockStatic(StorageUtils.class);
+                MockedStatic<NexusFacade> nexus = mockStatic(NexusFacade.class)) {
+            storage.when(StorageUtils::getMetaStorage).thenThrow(new IllegalStateException("disabled"));
+            var raw = mock(RawRepoClient.class);
+            var client = mock(CommonNexusClient.class);
+            nexus.when(NexusFacade::getRawRepoClient).thenReturn(raw);
+            nexus.when(NexusFacade::getCommonClient).thenReturn(client);
+            var unavailable = new MockHttpServletResponse();
+            service.downloadTemplate("datacluster-physical", "APISIX", "config.ftl", "1.2", unavailable);
+            assertThat(unavailable.getStatus()).isEqualTo(503);
+            assertThat(unavailable.getErrorMessage()).contains("APISIX", "1.2", "config.ftl");
+            var invalid = new MockHttpServletResponse();
+            service.downloadTemplate("datacluster-physical", "", "config.ftl", "1.2", invalid);
+            assertThat(invalid.getStatus()).isEqualTo(400);
+            nexus.verifyNoInteractions();
+        }
+    }
+
+    @Test
+    void rejectsInvalidVersionPathBeforeAccessingStorage() throws Exception {
+        for (String path : java.util.List.of("../1.1", "/1.1", "versions/../1.1", "1.1%2Fetc", "script")) {
+            MockHttpServletResponse response = new MockHttpServletResponse();
+            service.downloadTemplate("datacluster-physical", "APISIX", "config.ftl", path, response);
+            assertThat(response.getStatus()).isEqualTo(400);
         }
     }
 
@@ -161,6 +225,20 @@ class ServiceInstallServiceImplDownloadTemplateTest {
     }
 
     @Test
+    void flatDefinitionStillSurfacesStorageReadErrors() throws Exception {
+        var storage = mock(MetaStorage.class);
+        doThrow(new IllegalStateException("repository failed")).when(storage).downResource(any(), anyString(), any());
+        try (
+                MockedStatic<StorageUtils> storageUtils = mockStatic(StorageUtils.class);
+                MockedStatic<NexusFacade> nexus = mockStatic(NexusFacade.class)) {
+            storageUtils.when(StorageUtils::getMetaStorage).thenReturn(storage);
+            assertThatThrownBy(() -> service.downloadTemplate("datacluster-physical", "APISIX", "config.ftl", new MockHttpServletResponse()))
+                    .isInstanceOf(IllegalStateException.class).hasMessage("repository failed");
+            nexus.verifyNoInteractions();
+        }
+    }
+
+    @Test
     void fallsBackToFlatPathWhenMetaStorageMisses() throws Exception {
         MetaStorage metaStorage = mock(MetaStorage.class);
         doThrow(new FileNotFoundException("not found in meta"))
@@ -176,7 +254,8 @@ class ServiceInstallServiceImplDownloadTemplateTest {
             return null;
         }).when(commonClient).download(eq("http://nexus/repository/raw/template/legacy.ftl"), any());
 
-        try (MockedStatic<StorageUtils> storageUtils = mockStatic(StorageUtils.class);
+        try (
+                MockedStatic<StorageUtils> storageUtils = mockStatic(StorageUtils.class);
                 MockedStatic<NexusFacade> nexusFacade = mockStatic(NexusFacade.class)) {
             storageUtils.when(StorageUtils::getMetaStorage).thenReturn(metaStorage);
             nexusFacade.when(NexusFacade::getRawRepoClient).thenReturn(rawRepoClient);
@@ -202,7 +281,8 @@ class ServiceInstallServiceImplDownloadTemplateTest {
         doThrow(new FileNotFoundException("not found in flat path"))
                 .when(commonClient).download(anyString(), any());
 
-        try (MockedStatic<StorageUtils> storageUtils = mockStatic(StorageUtils.class);
+        try (
+                MockedStatic<StorageUtils> storageUtils = mockStatic(StorageUtils.class);
                 MockedStatic<NexusFacade> nexusFacade = mockStatic(NexusFacade.class)) {
             storageUtils.when(StorageUtils::getMetaStorage).thenReturn(metaStorage);
             nexusFacade.when(NexusFacade::getRawRepoClient).thenReturn(rawRepoClient);
