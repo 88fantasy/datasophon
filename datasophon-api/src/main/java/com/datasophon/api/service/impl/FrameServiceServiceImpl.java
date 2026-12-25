@@ -72,6 +72,7 @@ import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import com.alibaba.fastjson2.JSON;
+import com.alibaba.fastjson2.JSONException;
 import com.alibaba.fastjson2.TypeReference;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
@@ -380,23 +381,14 @@ public class FrameServiceServiceImpl extends ServiceImpl<FrameServiceMapper, Fra
         }
         boolean hasSiblingVersions = !sameServiceRemaining.isEmpty();
         try {
+            String remoteVersion = readRemoteDdlVersion(metaStorage, removedEntity, normalizedRemovedPath);
+            if (StringUtils.isBlank(remoteVersion) || !Objects.equals(remoteVersion, removedEntity.getServiceVersion())) {
+                log.info("服务 {} (path='{}') 远端 DDL 版本缺失或不匹配，跳过远端元数据清理 (远端版本={}, 被删版本={})",
+                        removedEntity.getServiceName(), normalizedRemovedPath, remoteVersion, removedEntity.getServiceVersion());
+                return;
+            }
             if (hasSiblingVersions && StringUtils.isEmpty(normalizedRemovedPath)) {
-                // 历史上平铺 DDL 曾被原地改版本号，多行可共用空路径；只有平铺文件里存的正是被删版本时才删
-                String flatVersion = readRemoteDdlVersion(metaStorage, removedEntity, "");
-                if (Objects.equals(flatVersion, removedEntity.getServiceVersion())) {
-                    metaStorage.removeFlatPhysicalDdl(removedEntity.getFrameCode(), removedEntity.getServiceName());
-                } else {
-                    log.info("服务 {} 平铺 DDL 当前为版本 {}，与被删版本 {} 不符，保留",
-                            removedEntity.getServiceName(), flatVersion, removedEntity.getServiceVersion());
-                }
-            } else if (StringUtils.isNotEmpty(normalizedRemovedPath)) {
-                String remoteVersion = readRemoteDdlVersion(metaStorage, removedEntity, normalizedRemovedPath);
-                if (Objects.equals(remoteVersion, removedEntity.getServiceVersion())) {
-                    metaStorage.removeMetaByPath(removedEntity.getFrameCode(), removedEntity.getServiceName(), removedEntity.getMetaPath());
-                } else {
-                    log.info("服务 {} 路径 {} 远端 DDL 当前为版本 {}，与被删版本 {} 不符，保留",
-                            removedEntity.getServiceName(), normalizedRemovedPath, remoteVersion, removedEntity.getServiceVersion());
-                }
+                metaStorage.removeFlatPhysicalDdl(removedEntity.getFrameCode(), removedEntity.getServiceName());
             } else {
                 metaStorage.removeMetaByPath(removedEntity.getFrameCode(), removedEntity.getServiceName(), removedEntity.getMetaPath());
             }
@@ -420,7 +412,7 @@ public class FrameServiceServiceImpl extends ServiceImpl<FrameServiceMapper, Fra
             }
             var ddl = JSON.parseObject(raw);
             return ddl == null ? null : ddl.getString("version");
-        } catch (FileNotFoundException e) {
+        } catch (FileNotFoundException | JSONException e) {
             return null;
         }
     }

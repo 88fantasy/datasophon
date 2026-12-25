@@ -55,19 +55,28 @@
         </dependency>
     </dependencies>
 
-    <!--
-      ┌─────────────────────────────────────────────────────────────────────┐
-      │  generate-proto profile                                             │
-      │                                                                     │
-      │  生成的 Java stub 已 checked-in 到 src/main/java/，正常构建不运行 protoc。  │
-      │  修改 .proto 文件后，在本地执行以下命令重新生成并 commit：              │
-      │    mvn generate-sources -Pgenerate-proto -s ~/.m2/setting.xml       │
-      │  需要：protoc（brew install protobuf）+ grpc-java 插件（Maven 镜像） │
-      └─────────────────────────────────────────────────────────────────────┘
-    -->
-    <!-- os-maven-plugin 需要在顶层 build.extensions，profile 里不支持 extensions -->
+    <!-- generate-sources 按当前平台解析 protoc 和 protoc-gen-grpc-java，
+         将消息类和 gRPC stub 生成到 target/generated-sources/protobuf 下。 -->
     <build>
         <plugins>
+            <plugin>
+                <groupId>org.xolstice.maven.plugins</groupId>
+                <artifactId>protobuf-maven-plugin</artifactId>
+                <version>${protobuf-maven-plugin.version}</version>
+                <configuration>
+                    <protocArtifact>com.google.protobuf:protoc:${protobuf.version}:exe:${os.detected.classifier}</protocArtifact>
+                    <pluginId>grpc-java</pluginId>
+                    <pluginArtifact>io.grpc:protoc-gen-grpc-java:${grpc.version}:exe:${os.detected.classifier}</pluginArtifact>
+                </configuration>
+                <executions>
+                    <execution>
+                        <goals>
+                            <goal>compile</goal>
+                            <goal>compile-custom</goal>
+                        </goals>
+                    </execution>
+                </executions>
+            </plugin>
             <plugin>
                 <groupId>com.diffplug.spotless</groupId>
                 <artifactId>spotless-maven-plugin</artifactId>
@@ -89,35 +98,4 @@
             </extension>
         </extensions>
     </build>
-
-    <profiles>
-        <profile>
-            <id>generate-proto</id>
-            <build>
-                <plugins>
-                    <plugin>
-                        <groupId>org.xolstice.maven.plugins</groupId>
-                        <artifactId>protobuf-maven-plugin</artifactId>
-                        <version>${protobuf-maven-plugin.version}</version>
-                        <configuration>
-                            <protocArtifact>com.google.protobuf:protoc:${protobuf.version}:exe:${os.detected.classifier}</protocArtifact>
-                            <pluginId>grpc-java</pluginId>
-                            <pluginArtifact>io.grpc:protoc-gen-grpc-java:${grpc.version}:exe:${os.detected.classifier}</pluginArtifact>
-                            <!-- 生成到 src/main/java（checked-in 模式） -->
-                            <outputDirectory>${project.basedir}/src/main/java</outputDirectory>
-                            <clearOutputDirectory>false</clearOutputDirectory>
-                        </configuration>
-                        <executions>
-                            <execution>
-                                <goals>
-                                    <goal>compile</goal>
-                                    <goal>compile-custom</goal>
-                                </goals>
-                            </execution>
-                        </executions>
-                    </plugin>
-                </plugins>
-            </build>
-        </profile>
-    </profiles>
 </project>

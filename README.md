@@ -57,7 +57,7 @@ flowchart LR
 |---|---|---|---|
 | `datasophon-api` | Master、REST API、DAG 编排、监控与血缘查询 | Spring Boot；`datasophon-manager-<version>.tar.gz` | HTTP `8080`、gRPC `18081` |
 | `datasophon-worker` | 在受管节点执行服务生命周期与资源操作 | 非 Spring Boot Java 进程；`datasophon-worker.tar.gz` | gRPC `18082`、JMX exporter `8585` |
-| `datasophon-grpc-api` | Master/Worker gRPC proto 与 checked-in stub | Java 库 | — |
+| `datasophon-grpc-api` | Master/Worker gRPC 协议与构建时自动生成的 stub | Java 库 | — |
 | `datasophon-common` | 公共命令模型、K8s/Nexus 客户端和工具 | Java 库 | — |
 | `datasophon-cli-go` | 节点初始化、基础设施安装和制品上传 | `datasophon-cli` 单二进制 | — |
 | `datasophon-ui-v2` | 当前默认 Web 前端 | Umi Max 静态资源，内嵌到 Manager 包 | 开发端口 `8000` |

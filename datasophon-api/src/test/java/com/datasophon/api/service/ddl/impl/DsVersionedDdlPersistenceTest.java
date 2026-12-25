@@ -59,6 +59,7 @@ import com.datasophon.dao.mapper.ServiceUpgradeAttemptMapper;
 
 import org.apache.ibatis.builder.MapperBuilderAssistant;
 
+import java.io.FileNotFoundException;
 import java.lang.reflect.Method;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
@@ -76,6 +77,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.core.env.PropertyResolver;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -830,10 +832,11 @@ class DsVersionedDdlPersistenceTest {
     }
 
     @Test
-    void deletingDefinitionDefersNexusCleanupUntilCommit() {
+    void deletingDefinitionDefersNexusCleanupUntilCommit() throws FileNotFoundException {
         FrameServiceEntity target = loader.loadServicePhysicalDdl(List.of(), frame, "DS", targetDdl);
         var roleRemoval = stubDefinitionDeletion(target.getId());
         MetaStorage metaStorage = mock(MetaStorage.class);
+        when(metaStorage.getServiceDdL(any())).thenReturn(targetDdl);
         PackageStorage packageStorage = mock(PackageStorage.class);
 
         TransactionSynchronizationManager.initSynchronization();
@@ -852,6 +855,72 @@ class DsVersionedDdlPersistenceTest {
         } finally {
             TransactionSynchronizationManager.getSynchronizations().forEach(sync -> sync.afterCompletion(TransactionSynchronization.STATUS_COMMITTED));
             TransactionSynchronizationManager.clearSynchronization();
+        }
+    }
+
+    @Test
+    void deletingLastFlatDefinitionChecksRemoteVersionBeforeRemovingItsPath() throws FileNotFoundException {
+        var target = loader.loadServicePhysicalDdl(List.of(), frame, "DS", targetDdl);
+        stubDefinitionDeletion(target.getId());
+        var flat = dsItem();
+        flat.setVersionPath("");
+        var metaStorage = mock(MetaStorage.class);
+        when(metaStorage.getServiceDdL(flat)).thenReturn(targetDdl);
+        try (var storageUtils = mockStatic(StorageUtils.class)) {
+            storageUtils.when(StorageUtils::getMetaStorage).thenReturn(metaStorage);
+            storageUtils.when(StorageUtils::getPackageStorage).thenReturn(mock(PackageStorage.class));
+
+            assertTrue(service.removeById(target.getId()));
+
+            var order = inOrder(metaStorage);
+            order.verify(metaStorage).getServiceDdL(flat);
+            order.verify(metaStorage).removeMetaByPath(frame.getFrameCode(), "DS", "");
+            verifyNoMoreInteractions(metaStorage);
+        }
+    }
+
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(strings = {"{\"version\":\"3.4.4\"}", "", "invalid JSON", "{}"})
+    void deletingLastFlatDefinitionKeepsChangedOrUnverifiableDdl(String remoteDdl) throws FileNotFoundException {
+        var target = loader.loadServicePhysicalDdl(List.of(), frame, "DS", targetDdl);
+        stubDefinitionDeletion(target.getId());
+        var metaStorage = mock(MetaStorage.class);
+        if (remoteDdl == null) {
+            when(metaStorage.getServiceDdL(any())).thenThrow(new FileNotFoundException());
+        } else {
+            when(metaStorage.getServiceDdL(any())).thenReturn(remoteDdl);
+        }
+        try (var storageUtils = mockStatic(StorageUtils.class)) {
+            storageUtils.when(StorageUtils::getMetaStorage).thenReturn(metaStorage);
+            storageUtils.when(StorageUtils::getPackageStorage).thenReturn(mock(PackageStorage.class));
+
+            assertTrue(service.removeById(target.getId()));
+
+            verify(metaStorage, never()).removeMetaByPath(any(), any(), any());
+            verify(metaStorage, never()).removeFlatPhysicalDdl(any(), any());
+            verify(metaStorage).getServiceDdL(any());
+        }
+    }
+
+    @Test
+    void deletingLastFlatDefinitionSkipsCleanupIfSameVersionReloadedBeforeCommit() {
+        var target = loader.loadServicePhysicalDdl(List.of(), frame, "DS", targetDdl);
+        stubDefinitionDeletion(target.getId());
+        var metaStorage = mock(MetaStorage.class);
+        try (var storageUtils = mockStatic(StorageUtils.class)) {
+            storageUtils.when(StorageUtils::getMetaStorage).thenReturn(metaStorage);
+            storageUtils.when(StorageUtils::getPackageStorage).thenReturn(mock(PackageStorage.class));
+
+            metadataTransaction().executeWithoutResult(status -> {
+                assertTrue(service.removeById(target.getId()));
+                services.remove(target.getId());
+                var reloaded = new FrameServiceEntity().setId(9988).setFrameId(frame.getId())
+                        .setFrameCode(frame.getFrameCode()).setServiceName("DS").setServiceVersion("3.4.3").setMetaPath("");
+                services.put(reloaded.getId(), reloaded);
+            });
+
+            verifyNoInteractions(metaStorage);
         }
     }
 

@@ -86,7 +86,7 @@ flowchart LR
 |---------------------------------|----------------------------|-------------------------|------------------------------|-----------------------------------------------|
 | `datasophon-api`                | Master 主服务                 | Spring Boot 进程          | HTTP 8081(`/ddh`)、gRPC 18081 | Spring Boot 3.4.5、MyBatis-Plus 3.5.9、Flyway 9 |
 | `datasophon-worker`             | Worker 节点进程                | 每节点 1 进程,纯 main         | gRPC 18082                   | grpc-java 1.68.1、Hutool 5.8.40                |
-| `datasophon-grpc-api`           | gRPC 共享 stub               | 库,无进程                   | —                            | protobuf 3.25.5(stub 已 checked-in)            |
+| `datasophon-grpc-api`           | gRPC 共享 stub               | 库,无进程                   | —                            | protobuf 3.25.5（构建时自动生成 stub）                 |
 | `datasophon-common`             | 公共库(K8s 客户端、模型、命令消息、Nexus) | 库,无进程                   | —                            | fabric8 K8s client、fastjson2、Jackson          |
 | `datasophon-cli-go`             | 节点初始化 CLI                  | Go 二进制 `datasophon-cli` | —                            | Go 1.21、Cobra、`golang.org/x/crypto/ssh`       |
 | `datasophon-k8s-agent`          | K8s 内 Agent                | Spring Boot Web         | HTTP(可配置)                    | RSA 签名鉴权                                      |
@@ -168,15 +168,18 @@ src/main/proto/
 └── master.proto       # MasterCallbackService.RegisterOlapNode
 
 src/main/java/com/datasophon/grpc/api/
-├── GrpcConstants      # ⭐ 端口/心跳 SSOT
-│   ├── MASTER_GRPC_PORT = 18081
-│   ├── WORKER_GRPC_PORT = 18082
-│   ├── HEARTBEAT_INTERVAL_SECONDS = 30
-│   └── HEARTBEAT_TIMEOUT_SECONDS = 90
-└── *.java             # protoc 产物（checked-in）
+└── GrpcConstants.java # ⭐ 端口/心跳 SSOT
+    ├── MASTER_GRPC_PORT = 18081
+    ├── WORKER_GRPC_PORT = 18082
+    ├── HEARTBEAT_INTERVAL_SECONDS = 30
+    └── HEARTBEAT_TIMEOUT_SECONDS = 90
+
+target/generated-sources/protobuf/
+├── java/              # Protobuf 消息类和描述符
+└── grpc-java/         # gRPC 服务 stub
 ```
 
-stub 已提交,日常 `./mvnw compile` 不必重新生成;只有 proto 改动时使用 `-Pgenerate-proto`。
+Maven 在 `generate-sources` 阶段调用 `protoc` 和 `protoc-gen-grpc-java`，自动生成并注册两个源码目录。Master 和 Worker 依赖同一个 gRPC 模块，生成文件不入库。
 
 ---
 
@@ -287,12 +290,12 @@ flowchart TB
 
 物理服务可在 Nexus 的 `raw/meta/datacluster-physical/<SERVICE>/<version>/` 下并存发布多个版本，每个版本目录包含自己的 `service_ddl.json`、模板和 Hook 资源。`t_ddh_frame_service` 以 `(frame_id, service_name, service_version)` 唯一标识版本定义，`meta_path` 记录版本子目录，平铺定义使用空字符串。初装列表返回 `availableVersions`，默认选中最新版本，用户可选择其他可用版本。安装按选定的 `frameServiceId` 绑定定义，并将 `meta_path` 随角色命令传给 Worker，供配置模板和 Hook 下载定位相应版本。
 
-服务版本定义由 Nexus 同步至元数据中心。物理服务实例绑定当前版本的 DDL，可通过 `/v2/cluster/{clusterId}/service-upgrades` 查询候选、预览配置差异、准备并执行升级。预览按目标定义保留仍有效的现网配置，列出新增、废弃和默认值变化。执行接口将升级尝试、命令和单服务 DAG 一起提交，随后启动 DAG。旧 DS REST 路由沿用原请求和响应结构，委托给同一个 `ServiceUpgradeService`。
+服务版本定义由 Nexus 同步至元数据中心。物理服务实例绑定当前版本的 DDL，可通过 `/v2/cluster/{clusterId}/service-upgrades` 查询候选、预览配置差异、准备并执行升级。预览按目标定义保留仍有效的现网配置，列出新增、废弃和默认值变化。执行接口将升级尝试、命令和单服务 DAG 一起提交，随后启动 DAG。
 
-|          模式          |                                                    升级                                                     |                          回滚                          |
-|----------------------|-----------------------------------------------------------------------------------------------------------|------------------------------------------------------|
-| `STATELESS_DIRECT`   | `StatelessDirectUpgradeStrategy` 停止旧角色，准备节点，验证并安装新包，应用合并配置，启动并核对新版。目标策略决定是否要求人工验收。                        | 一次确认后恢复节点程序、稳定软链和配置，再启动旧角色。                          |
-| `STATEFUL_FULL_STOP` | `StatefulFullStopUpgradeStrategy` 在确认排空和备份后停止所有旧角色，通过迁移适配器迁移并核对 schema，再部署和启动新版，进入 `AWAITING_ACCEPTANCE`。 | 首次确认停止新版并核对迁移静默。运维独立恢复原备份并核对库身份，第二次确认后恢复节点及配置并启动旧角色。 |
+|          模式          |                                                                                   升级                                                                                    |                          回滚                          |
+|----------------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------|------------------------------------------------------|
+| `STATELESS_DIRECT`   | `StatelessDirectUpgradeStrategy` 停止旧角色，准备节点，验证并安装新包，应用合并配置，启动并核对新版。目标策略决定是否要求人工验收。                                                                                      | 一次确认后恢复节点程序、稳定软链和配置，再启动旧角色。                          |
+| `STATEFUL_FULL_STOP` | `StatefulFullStopUpgradeStrategy` 在确认排空和备份后停止所有旧角色，通过迁移适配器迁移并核对 schema，再部署和启动新版。目标策略决定进入 `AWAITING_ACCEPTANCE` 等待人工验收，还是自动验收并进入 `SUCCEEDED`。旧 `schemaUpgrade` 默认要求人工验收。 | 首次确认停止新版并核对迁移静默。运维独立恢复原备份并核对库身份，第二次确认后恢复节点及配置并启动旧角色。 |
 
 **正常升级与验收**
 
@@ -310,9 +313,9 @@ flowchart TB
     Configure -->|有状态| Verify["VERIFYING_SCHEMA<br/>核验目标 schema 和节点"]
     Verify --> Start["STARTING_TARGET<br/>启动新版并核对角色"]
     Configure -->|无状态| Start
-    Start -->|有状态或策略要求人工验收| Await["AWAITING_ACCEPTANCE<br/>等待验收"]
+    Start -->|无目标策略或 policy.requiresAcceptance = true| Await["AWAITING_ACCEPTANCE<br/>等待验收"]
     Await -->|确认验收| Success["SUCCEEDED<br/>写回目标版本和配置，释放占位"]
-    Start -->|无状态且策略允许自动验收| Success
+    Start -->|policy.requiresAcceptance = false，自动验收| Success
 ```
 
 **失败、中断核对与回滚**
