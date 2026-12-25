@@ -1,5 +1,6 @@
 package com.datasophon.api.service.ddl.impl;
 
+import static com.datasophon.api.utils.TransactionCallbacks.runAfterCommit;
 import static com.datasophon.common.Constants.FRAMEWORK_TPL;
 
 import com.datasophon.api.ds.DsManagedConfig;
@@ -860,20 +861,6 @@ public class DdlMetaServiceImpl implements DdlMetaService {
         return versions.stream().anyMatch(row -> row != null
                 && Objects.equals(version, row.getServiceVersion())
                 && Objects.equals(frameId, row.getFrameId()));
-    }
-
-    private void runAfterCommit(Runnable action) {
-        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
-            action.run();
-            return;
-        }
-        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-
-            @Override
-            public void afterCommit() {
-                action.run();
-            }
-        });
     }
 
     private record HomeWrite(Integer clusterId, String key, String value, boolean installedBound) {

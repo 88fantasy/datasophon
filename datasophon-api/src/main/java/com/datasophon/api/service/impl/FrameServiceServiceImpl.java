@@ -22,6 +22,8 @@
 
 package com.datasophon.api.service.impl;
 
+import static com.datasophon.api.utils.TransactionCallbacks.runAfterCommit;
+
 import com.datasophon.api.exceptions.BusinessHintException;
 import com.datasophon.api.load.ServiceDefinitionMutex;
 import com.datasophon.api.service.ClusterServiceInstanceService;
@@ -68,8 +70,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import com.alibaba.fastjson2.JSON;
 import com.alibaba.fastjson2.JSONException;
@@ -340,20 +340,6 @@ public class FrameServiceServiceImpl extends ServiceImpl<FrameServiceMapper, Fra
                 : rawRemaining.stream()
                         .filter(other -> !Objects.equals(removedEntity.getId(), other.getId()))
                         .toList();
-    }
-
-    private void runAfterCommit(Runnable action) {
-        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
-            action.run();
-            return;
-        }
-        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-
-            @Override
-            public void afterCommit() {
-                action.run();
-            }
-        });
     }
 
     private void cleanupUnusedMeta(FrameServiceEntity removedEntity, List<FrameServiceEntity> remaining) {
