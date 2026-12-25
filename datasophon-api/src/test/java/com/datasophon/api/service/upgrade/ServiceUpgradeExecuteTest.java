@@ -22,8 +22,17 @@
 
 package com.datasophon.api.service.upgrade;
 
+import static com.datasophon.api.service.upgrade.UpgradeAdmissionFixture.host;
+import static com.datasophon.api.service.upgrade.UpgradeAdmissionFixture.installed;
+import static com.datasophon.api.service.upgrade.UpgradeAdmissionFixture.physicalCluster;
+import static com.datasophon.api.service.upgrade.UpgradeAdmissionFixture.prepareRequest;
+import static com.datasophon.api.service.upgrade.UpgradeAdmissionFixture.stubExecutionLock;
+import static com.datasophon.api.service.upgrade.UpgradeAdmissionFixture.stubVersions;
+import static com.datasophon.api.service.upgrade.UpgradeTestFixtures.instance;
+import static com.datasophon.api.service.upgrade.UpgradeTestFixtures.preparedUpgrade;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.junit.jupiter.params.provider.Arguments.arguments;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
@@ -38,7 +47,6 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.datasophon.api.dto.upgrade.ServiceUpgradeCandidateResponse.Candidate;
-import com.datasophon.api.dto.upgrade.ServiceUpgradePrepareRequest;
 import com.datasophon.api.exceptions.BusinessException;
 import com.datasophon.api.master.DAGExecutor;
 import com.datasophon.api.service.ClusterInfoService;
@@ -57,7 +65,6 @@ import com.datasophon.api.utils.ServiceCommandUtils;
 import com.datasophon.common.enums.CommandType;
 import com.datasophon.common.model.ServiceNode;
 import com.datasophon.dao.entity.ClusterHostDO;
-import com.datasophon.dao.entity.ClusterInfoEntity;
 import com.datasophon.dao.entity.ClusterServiceInstanceEntity;
 import com.datasophon.dao.entity.ClusterServiceInstanceRoleGroup;
 import com.datasophon.dao.entity.ClusterServiceRoleInstanceEntity;
@@ -68,7 +75,6 @@ import com.datasophon.dao.entity.cmd.ClusterServiceCommandEntity;
 import com.datasophon.dao.entity.cmd.ClusterServiceCommandHostCommandEntity;
 import com.datasophon.dao.entity.cmd.ClusterServiceCommandHostEntity;
 import com.datasophon.dao.entity.dag.NodeDefinitionEntity;
-import com.datasophon.dao.enums.ClusterArchType;
 import com.datasophon.dao.enums.RoleType;
 import com.datasophon.dao.enums.ServiceState;
 import com.datasophon.grpc.api.ServiceUpgradeReply;
@@ -76,10 +82,13 @@ import com.datasophon.grpc.api.ServiceUpgradeResult;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.function.Supplier;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
@@ -89,7 +98,6 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionStatus;
 
 import com.alibaba.fastjson2.JSONObject;
-import com.baomidou.mybatisplus.extension.conditions.query.LambdaQueryChainWrapper;
 
 @ExtendWith(MockitoExtension.class)
 class ServiceUpgradeExecuteTest {
@@ -149,30 +157,8 @@ class ServiceUpgradeExecuteTest {
 
     @Test
     void missingTopologyRollsBackCommandAndAttemptBindingWithoutDispatchingDag() {
-        var cluster = new ClusterInfoEntity();
-        cluster.setId(5);
-        cluster.setArchType(ClusterArchType.physical);
-        cluster.setClusterCode("upgrade-execute-test");
-        doReturn(cluster).when(clusters).getById(5);
-        var instance = new ClusterServiceInstanceEntity();
-        instance.setId(17);
-        instance.setServiceName("DS");
-        when(attempts.lockServiceInstance(17)).thenReturn(instance);
-        var attempt = new ServiceUpgradeAttemptEntity();
-        attempt.setUpgradeId("u");
-        attempt.setServiceInstanceId(17);
-        attempt.setClusterId(5);
-        attempt.setOperationKind("UPGRADE");
-        attempt.setPhase("PREPARED");
-        attempt.setTargetFrameServiceId(23);
-        attempt.setTargetDdlMd5("digest");
-        when(attempts.findByUpgradeId("u")).thenReturn(attempt);
-        when(attempts.withExecutionLock(eq(17), any())).thenAnswer(call -> call.<Supplier<?>>getArgument(1).get());
-        var target = new FrameServiceEntity();
-        target.setId(23);
-        target.setServiceVersion("3.4.3");
-        target.setServiceJsonMd5("digest");
-        doReturn(target).when(frameServices).getById(23);
+        var target = new FrameServiceEntity().setId(23).setServiceVersion("3.4.3").setServiceJsonMd5("digest");
+        stubExecution(5, "upgrade-execute-test", 17, "DS", "u", target);
         var defaultGroup = new ClusterServiceInstanceRoleGroup();
         defaultGroup.setId(8);
         when(roleGroups.getDefaultRoleGroupByServiceInstanceId(17)).thenReturn(defaultGroup);
@@ -205,31 +191,6 @@ class ServiceUpgradeExecuteTest {
     @Test
     @SuppressWarnings("unchecked")
     void executeUpgradePropagatesCreateDecompressDirIntoSerializedDagNode() {
-        var cluster = new ClusterInfoEntity();
-        cluster.setId(1);
-        cluster.setArchType(ClusterArchType.physical);
-        cluster.setClusterCode("otel-upgrade-test");
-        doReturn(cluster).when(clusters).getById(1);
-
-        var instance = new ClusterServiceInstanceEntity();
-        instance.setId(30);
-        instance.setServiceName("OTELCOLLECTOR");
-        when(attempts.lockServiceInstance(30)).thenReturn(instance);
-
-        var attempt = new ServiceUpgradeAttemptEntity();
-        attempt.setUpgradeId("otel-u1");
-        attempt.setServiceInstanceId(30);
-        attempt.setClusterId(1);
-        attempt.setServiceName("OTELCOLLECTOR");
-        attempt.setUpgradeMode("STATELESS_DIRECT");
-        attempt.setOperationKind("UPGRADE");
-        attempt.setPhase("PREPARED");
-        attempt.setTargetFrameServiceId(23);
-        attempt.setTargetDdlMd5("md5-0157");
-        attempt.setTargetPackageSha256("a".repeat(64));
-        when(attempts.findByUpgradeId("otel-u1")).thenReturn(attempt);
-        when(attempts.withExecutionLock(eq(30), any())).thenAnswer(call -> call.<Supplier<?>>getArgument(1).get());
-
         var target = new FrameServiceEntity();
         target.setId(23);
         target.setFrameCode("DATACLUSTER-1.0");
@@ -258,7 +219,10 @@ class ServiceUpgradeExecuteTest {
                   }
                 }
                 """);
-        doReturn(target).when(frameServices).getById(23);
+        var attempt = stubExecution(1, "otel-upgrade-test", 30, "OTELCOLLECTOR", "otel-u1", target);
+        attempt.setServiceName("OTELCOLLECTOR");
+        attempt.setUpgradeMode("STATELESS_DIRECT");
+        attempt.setTargetPackageSha256("a".repeat(64));
 
         var defaultGroup = new ClusterServiceInstanceRoleGroup();
         defaultGroup.setId(9);
@@ -320,55 +284,58 @@ class ServiceUpgradeExecuteTest {
         assertThat(savedNode.getWorkerRoles().get(0).getMetaPath()).isEqualTo("0.157.0");
     }
 
-    @Test
-    void candidatesAndPrepareRejectUndeclaredOrUnsignedUpgradePolicies() {
-        Candidate doris = candidate("DORIS", "2.1.0", "2.1.6", "{\"name\":\"DORIS\",\"version\":\"2.1.6\"}");
-        Candidate kafka = candidate("KAFKA", "3.4.0", "3.6.0", "{\"name\":\"KAFKA\",\"version\":\"3.6.0\"}");
-        Candidate missingMode = candidate("KAFKA", "3.4.0", "3.6.0", """
-                {"name":"KAFKA","version":"3.6.0","upgradePolicy":{"mode":null,"packageSha256":"%s"}}
-                """.formatted(OTHER_SHA));
-        Candidate missingSha = candidate("OTELCOLLECTOR", "0.156.0", "0.157.0", """
-                {"name":"OTELCOLLECTOR","version":"0.157.0","upgradePolicy":{"mode":"STATELESS_DIRECT"}}
-                """);
-        Candidate invalidSha = candidate("OTELCOLLECTOR", "0.156.0", "0.157.0", """
-                {"name":"OTELCOLLECTOR","version":"0.157.0","upgradePolicy":{"mode":"STATELESS_DIRECT","packageSha256":"abcd"}}
-                """);
+    private ServiceUpgradeAttemptEntity stubExecution(int clusterId, String clusterCode, int instanceId,
+                                                      String service, String id, FrameServiceEntity target) {
+        var cluster = physicalCluster(clusterId);
+        cluster.setClusterCode(clusterCode);
+        doReturn(cluster).when(clusters).getById(clusterId);
+        when(attempts.lockServiceInstance(instanceId)).thenReturn(instance(instanceId, service));
+        var attempt = preparedUpgrade(id, clusterId, instanceId, target);
+        when(attempts.findByUpgradeId(id)).thenReturn(attempt);
+        stubExecutionLock(attempts, instanceId);
+        doReturn(target).when(frameServices).getById(target.getId());
+        return attempt;
+    }
 
-        assertThat(doris.isCompatible()).isFalse();
-        assertThat(doris.getIncompatibleReason()).isEqualTo("目标版本 DDL 未声明 upgradePolicy，暂不支持平台自动升级");
-        assertThat(kafka.getIncompatibleReason()).isEqualTo(doris.getIncompatibleReason());
-        assertThat(missingMode.getIncompatibleReason()).isEqualTo("目标版本 upgradePolicy 缺少有效的 mode 配置");
-        assertThat(missingSha.getIncompatibleReason()).isEqualTo("目标版本 DDL 缺少有效的 upgradePolicy.packageSha256");
-        assertThat(invalidSha.getIncompatibleReason()).isEqualTo(missingSha.getIncompatibleReason());
+    private static Stream<Arguments> unsupportedPolicies() {
+        String missingPolicy = "目标版本 DDL 未声明 upgradePolicy，暂不支持平台自动升级";
+        String missingSha = "目标版本 DDL 缺少有效的 upgradePolicy.packageSha256";
+        return Stream.of(
+                arguments("DORIS", "2.1.0", "2.1.6", null, missingPolicy),
+                arguments("KAFKA", "3.4.0", "3.6.0", null, missingPolicy),
+                arguments("KAFKA", "3.4.0", "3.6.0", policy(null, OTHER_SHA), "目标版本 upgradePolicy 缺少有效的 mode 配置"),
+                arguments("KAFKA", "3.4.0", "3.6.0", policy("ROLLING_STATEFUL", OTHER_SHA), "当前平台尚未实现 ROLLING_STATEFUL 滚动升级策略"),
+                arguments("OTELCOLLECTOR", "0.156.0", "0.157.0", "{\"mode\":\"STATELESS_DIRECT\"}", missingSha),
+                arguments("OTELCOLLECTOR", "0.156.0", "0.157.0", policy("STATELESS_DIRECT", "abcd"), missingSha));
+    }
 
-        assertThatThrownBy(() -> prepare("KAFKA", "3.4.0", "3.6.0",
-                "{\"name\":\"KAFKA\",\"version\":\"3.6.0\"}", false, null, false))
-                .isInstanceOf(BusinessException.class)
-                .hasMessage("目标版本 DDL 未声明 upgradePolicy，暂不支持平台自动升级");
-        assertThatThrownBy(() -> prepare("OTELCOLLECTOR", "0.156.0", "0.157.0", """
-                {"name":"OTELCOLLECTOR","version":"0.157.0","upgradePolicy":{"mode":"STATELESS_DIRECT"}}
-                """, false, null, false))
-                .isInstanceOf(BusinessException.class)
-                .hasMessage("目标版本 DDL 缺少有效的 upgradePolicy.packageSha256");
+    @ParameterizedTest
+    @MethodSource("unsupportedPolicies")
+    void candidatesAndPrepareRejectUnsupportedPolicies(String service, String source, String target, String policy, String reason) {
+        String json = ddl(service, target, policy);
+        var rejected = candidate(service, source, target, json);
+        assertThat(rejected.isCompatible()).isFalse();
+        assertThat(rejected.getIncompatibleReason()).isEqualTo(reason);
+        assertThatThrownBy(() -> prepare(service, source, target, json, false, null, false))
+                .isInstanceOf(BusinessException.class).hasMessage(reason);
         verify(attempts, never()).createAfterAdmission(any());
     }
 
     @Test
-    void candidatesRejectRollingButAllowDeclaredFullStopWithoutSchemaAdapter() {
-        Candidate rolling = candidate("KAFKA", "3.4.0", "3.6.0", """
-                {"name":"KAFKA","version":"3.6.0","upgradePolicy":{"mode":"ROLLING_STATEFUL","packageSha256":"%s"}}
-                """.formatted(OTHER_SHA));
-        Candidate hive = candidate("HIVE", "3.1.3", "4.0.0", """
-                {"name":"HIVE","version":"4.0.0","upgradePolicy":{"mode":"STATEFUL_FULL_STOP","packageSha256":"%s"}}
-                """.formatted(OTHER_SHA));
+    void allowsDeclaredFullStopWithoutSchemaAdapter() {
+        String json = ddl("HIVE", "4.0.0", policy("STATEFUL_FULL_STOP", OTHER_SHA));
+        assertThat(candidate("HIVE", "3.1.3", "4.0.0", json).isCompatible()).isTrue();
+        assertThat(prepare("HIVE", "3.1.3", "4.0.0", json, true, null, true).getPhase()).isEqualTo("PREPARED");
+    }
 
-        assertThat(rolling.isCompatible()).isFalse();
-        assertThat(rolling.getIncompatibleReason()).isEqualTo("当前平台尚未实现 ROLLING_STATEFUL 滚动升级策略");
-        assertThat(hive.isCompatible()).isTrue();
+    private static String policy(String mode, String digest) {
+        return """
+                {"mode":%s,"packageSha256":"%s"}""".formatted(UpgradeJson.toJson(mode), digest);
+    }
 
-        assertThat(prepare("HIVE", "3.1.3", "4.0.0", """
-                {"name":"HIVE","version":"4.0.0","upgradePolicy":{"mode":"STATEFUL_FULL_STOP","packageSha256":"%s"}}
-                """.formatted(OTHER_SHA), true, null, true).getPhase()).isEqualTo("PREPARED");
+    private static String ddl(String service, String version, String policy) {
+        return """
+                {"name":"%s","version":"%s"%s}""".formatted(service, version, policy == null ? "" : ",\"upgradePolicy\":" + policy);
     }
 
     @Test
@@ -398,23 +365,9 @@ class ServiceUpgradeExecuteTest {
     }
 
     private Candidate candidate(String serviceName, String currentVersion, String targetVersion, String targetJson) {
-        physicalCluster();
-        var instance = new ClusterServiceInstanceEntity();
-        instance.setId(17);
-        instance.setClusterId(5);
-        instance.setServiceName(serviceName);
-        instance.setFrameServiceId(11);
-        when(serviceInstances.getById(17)).thenReturn(instance);
-        FrameServiceEntity current = definition(11, serviceName, currentVersion, "{\"name\":\"" + serviceName
-                + "\",\"version\":\"" + currentVersion + "\"}");
-        FrameServiceEntity target = definition(23, serviceName, targetVersion, targetJson);
-        when(frameServices.getById(11)).thenReturn(current);
-        target.setArch(arch(targetVersion));
-        var host = new ClusterHostDO();
-        host.setHostname("node-1");
-        host.setCpuArchitecture("x86_64");
-        when(hosts.getHostListByClusterId(5)).thenReturn(List.of(host));
-        stubVersions(current, target);
+        var versions = stubAdmission(serviceName, currentVersion, targetVersion, targetJson);
+        when(hosts.getHostListByClusterId(5)).thenReturn(List.of(host("node-1", "x86_64")));
+        stubVersions(frameServices, versions.source(), versions.target());
         return admission.candidates(5, 17).getCandidates().get(0);
     }
 
@@ -422,16 +375,12 @@ class ServiceUpgradeExecuteTest {
                                                                                 String targetVersion, String targetJson,
                                                                                 boolean backup, ServiceMigrationAdapter adapter,
                                                                                 boolean reachInstall) {
-        physicalCluster();
+        var versions = stubAdmission(serviceName, currentVersion, targetVersion, targetJson);
         ReflectionTestUtils.setField(admission, "migrationAdapters", adapter == null ? List.of() : List.of(adapter));
-        when(attempts.withExecutionLock(eq(17), any())).thenAnswer(call -> call.<Supplier<?>>getArgument(1).get());
-        var instance = new ClusterServiceInstanceEntity();
-        instance.setId(17);
-        instance.setClusterId(5);
-        instance.setServiceName(serviceName);
-        instance.setFrameServiceId(11);
-        instance.setServiceState(ServiceState.RUNNING);
-        when(serviceInstances.getById(17)).thenReturn(instance);
+        stubExecutionLock(attempts, 17);
+        versions.instance().setServiceState(ServiceState.RUNNING);
+        versions.source().setArch(arch(currentVersion));
+        when(frameServices.getById(23)).thenReturn(versions.target());
         when(attempts.hasPendingCommand(17)).thenReturn(false);
         when(attempts.findActive(17)).thenReturn(null);
         if (reachInstall) {
@@ -440,21 +389,7 @@ class ServiceUpgradeExecuteTest {
                 saved.setPhase("PREPARED");
                 return saved;
             }).when(attempts).createAfterAdmission(any());
-        }
-        FrameServiceEntity source = definition(11, serviceName, currentVersion, "{\"name\":\"" + serviceName
-                + "\",\"version\":\"" + currentVersion + "\"}");
-        source.setArch(arch(currentVersion));
-        FrameServiceEntity target = definition(23, serviceName, targetVersion, targetJson);
-        target.setArch(arch(targetVersion));
-        when(frameServices.getById(11)).thenReturn(source);
-        when(frameServices.getById(23)).thenReturn(target);
-        if (reachInstall) {
-            var installed = new ClusterServiceRoleInstanceEntity();
-            installed.setId(99);
-            installed.setRoleGroupId(88);
-            installed.setServiceRoleName("FixtureRole");
-            installed.setHostname("node-1");
-            installed.setRoleType(RoleType.MASTER);
+            var installed = installed("node-1", "FixtureRole");
             when(roleInstances.getServiceRoleInstanceListByServiceId(17)).thenReturn(List.of(installed));
             var role = new FrameServiceRoleEntity().setServiceRoleName("FixtureRole")
                     .setServiceRoleJson("{\"name\":\"FixtureRole\",\"roleType\":\"MASTER\"}");
@@ -465,43 +400,30 @@ class ServiceUpgradeExecuteTest {
             when(hosts.getClusterHostByHostname("node-1")).thenReturn(host);
         }
 
-        var request = new ServiceUpgradePrepareRequest();
-        request.setServiceInstanceId(17);
-        request.setTargetFrameServiceId(23);
-        request.setSchedulingDrained(true);
+        var request = prepareRequest(17, 23);
         request.setBackupRecoverabilityConfirmed(backup);
         request.setBackupReference(backup ? "backup-1" : null);
         return admission.prepare(5, request, "operator");
     }
 
-    private void stubVersions(FrameServiceEntity current, FrameServiceEntity target) {
-        @SuppressWarnings("rawtypes")
-        LambdaQueryChainWrapper query = mock(LambdaQueryChainWrapper.class);
-        doReturn(query).when(frameServices).lambdaQuery();
-        doReturn(query).when(query).eq(any(), any());
-        doReturn(List.of(current, target)).when(query).list();
+    private record Versions(ClusterServiceInstanceEntity instance, FrameServiceEntity source, FrameServiceEntity target) {
     }
 
-    private ClusterInfoEntity physicalCluster() {
-        var cluster = new ClusterInfoEntity();
-        cluster.setId(5);
-        cluster.setArchType(ClusterArchType.physical);
+    private Versions stubAdmission(String service, String currentVersion, String targetVersion, String targetJson) {
+        var cluster = physicalCluster(5);
         cluster.setClusterFrame("DDH");
         cluster.setClusterCode("admission-gate");
         doReturn(cluster).when(clusters).getById(5);
-        return cluster;
-    }
-
-    private static FrameServiceEntity definition(int id, String serviceName, String version, String json) {
-        var entity = new FrameServiceEntity();
-        entity.setId(id);
-        entity.setFrameCode("DDH");
-        entity.setServiceName(serviceName);
-        entity.setServiceVersion(version);
-        entity.setServiceJson(json);
-        entity.setServiceJsonMd5("md5-" + id);
-        entity.setMetaPath(version);
-        return entity;
+        var instance = instance(17, service);
+        instance.setClusterId(5);
+        instance.setFrameServiceId(11);
+        when(serviceInstances.getById(17)).thenReturn(instance);
+        var source = UpgradeAdmissionFixture.definition(11, service, currentVersion, "md5-11")
+                .setServiceJson(ddl(service, currentVersion, null)).setMetaPath(currentVersion);
+        var target = UpgradeAdmissionFixture.definition(23, service, targetVersion, "md5-23")
+                .setServiceJson(targetJson).setMetaPath(targetVersion).setArch(arch(targetVersion));
+        when(frameServices.getById(11)).thenReturn(source);
+        return new Versions(instance, source, target);
     }
 
     private static String arch(String version) {

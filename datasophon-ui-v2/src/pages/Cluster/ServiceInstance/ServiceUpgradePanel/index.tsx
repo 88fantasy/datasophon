@@ -13,7 +13,6 @@ import {
   useCallback,
   useContext,
   useEffect,
-  useId,
   useMemo,
   useRef,
   useState,
@@ -27,17 +26,21 @@ import {
   upgradeError,
 } from '@/services/serviceUpgrade';
 import { canManageCluster } from '@/utils/clusterPermission';
-import { isUpgradePhase, useUpgradeText } from '@/utils/upgradeText';
+import {
+  isFailedPhase,
+  isTerminalPhase,
+  upgradePhaseText,
+  useUpgradeText,
+  versionChange,
+} from '@/utils/upgradeText';
+import { useUpgradeAction } from '../../_shared/useUpgradeAction';
 import ServiceUpgradeWizard from '../ServiceUpgradeWizard';
+import { dialogProps, useUpgradeConfirmation } from '../useUpgradeConfirmation';
 
 interface Props {
   service: DATASOPHON.ServiceInstanceInfo;
   onRefresh: () => Promise<void>;
 }
-
-const terminal = (phase?: string) =>
-  ['SUCCEEDED', 'ROLLED_BACK', 'CANCELLED'].includes(phase ?? '');
-const failed = (phase: string) => ['FAILED', 'INDETERMINATE'].includes(phase);
 
 type Action = UpgradeAction | 'reconcile';
 const actionLabels = {
@@ -56,56 +59,36 @@ function attachedCommand(status: UpgradeStatus) {
     : status.commandId;
 }
 
-const ROLLBACK_RESUME_PHASES = [
-  'ROLLBACK_STOPPING_TARGET',
-  'ROLLBACK_RESTORING_NODES',
-  'ROLLBACK_STARTING_OLD',
-];
-
 function availableActions(status: UpgradeStatus): Action[] {
   const { phase, operationKind, upgradeMode } = status;
+  if (isTerminalPhase(phase)) return [];
   const actions: Action[] = [];
-  if (operationKind === 'UPGRADE' && phase === 'PREPARED')
-    actions.push('cancel');
-  if (operationKind === 'INSTALL' && status.commandId && !terminal(phase))
+  if (operationKind === 'INSTALL' && status.commandId)
     actions.push('close-failed-install');
   if (operationKind === 'UPGRADE') {
+    if (phase === 'PREPARED') actions.push('cancel');
     if (phase === 'AWAITING_ACCEPTANCE')
       actions.push('acceptance-confirmation');
-    if (
-      upgradeMode === 'STATEFUL_FULL_STOP' &&
-      (phase === 'ROLLBACK_WAIT_BACKUP_RESTORE' ||
-        phase === 'ROLLBACK_RESTORING_NODES' ||
-        phase === 'ROLLBACK_STARTING_OLD')
-    ) {
-      actions.push('rollback/restore-confirmation');
+
+    const canStop =
+      isFailedPhase(phase) ||
+      [
+        'AWAITING_ACCEPTANCE',
+        'STOPPED_OPERATOR',
+        'ROLLBACK_STOPPING_TARGET',
+      ].includes(phase);
+    const restoring =
+      phase === 'ROLLBACK_RESTORING_NODES' || phase === 'ROLLBACK_STARTING_OLD';
+    if (upgradeMode === 'STATEFUL_FULL_STOP') {
+      if (phase === 'ROLLBACK_WAIT_BACKUP_RESTORE' || restoring)
+        actions.push('rollback/restore-confirmation');
+      if (canStop) actions.push('rollback/stop-confirmation');
     }
-    if (
-      failed(phase) ||
-      phase === 'AWAITING_ACCEPTANCE' ||
-      phase === 'STOPPED_OPERATOR' ||
-      phase === 'ROLLBACK_STOPPING_TARGET'
-    ) {
-      if (upgradeMode === 'STATEFUL_FULL_STOP')
-        actions.push('rollback/stop-confirmation');
-    }
-    if (
-      upgradeMode === 'STATELESS_DIRECT' &&
-      (failed(phase) ||
-        phase === 'AWAITING_ACCEPTANCE' ||
-        phase === 'STOPPED_OPERATOR' ||
-        ROLLBACK_RESUME_PHASES.includes(phase))
-    ) {
+    if (upgradeMode === 'STATELESS_DIRECT' && (canStop || restoring))
       actions.push('rollback/execute');
-    }
   }
-  if (
-    attachedCommand(status) &&
-    !terminal(phase) &&
-    !phase.startsWith('ROLLBACK_')
-  ) {
+  if (attachedCommand(status) && !phase.startsWith('ROLLBACK_'))
     actions.push('reconcile');
-  }
   return actions;
 }
 
@@ -133,29 +116,29 @@ export default function ServiceUpgradePanel(props: Props) {
 
 function UpgradeControls({ service, onRefresh }: Props) {
   const t = useUpgradeText();
-  const cleanupReasonId = useId();
   const { id: instanceId, clusterId } = service;
   const api = useMemo(() => serviceUpgradeApi(clusterId), [clusterId]);
   const summary = service.serviceUpgrade;
-  const [status, setStatus] = useState<UpgradeStatus | null>(null);
-  const [loaded, setLoaded] = useState(false);
+  const [status, setStatus] = useState<UpgradeStatus | null>();
+  const loaded = status !== undefined;
   const [wizard, setWizard] = useState(false);
   const [open, setOpen] = useState(false);
   const [dag, setDag] = useState<{ commandId: string; dagId: string }>();
   const [reading, setReading] = useState(false);
-  const [working, setWorking] = useState(false);
+  const { run, working, busy, alive, error, setError } = useUpgradeAction(
+    t('actionFailed'),
+  );
   const [loadError, setLoadError] = useState('');
-  const [actionError, setActionError] = useState<string>();
   const [confirmation, setConfirmation] = useState<{
     status: UpgradeStatus;
     action: Action;
   }>();
-  const [ack, setAck] = useState(false);
-  const [cleanupConfirmed, setCleanupConfirmed] = useState(false);
-  const [cleanupReason, setCleanupReason] = useState('');
+  const action = confirmation?.action;
+  const form = useUpgradeConfirmation(
+    action === 'close-failed-install',
+    working,
+  );
   const [checks, setChecks] = useState<ReconcileResult>();
-  const alive = useRef(false);
-  const busy = useRef(false);
   const readPending = useRef(false);
   const epoch = useRef(0);
   const loadFailed = t('loadFailed');
@@ -169,7 +152,7 @@ function UpgradeControls({ service, onRefresh }: Props) {
     ) {
       throw new Error(changed);
     }
-    return data;
+    return data ?? null;
   }, [api, changed, clusterId, instanceId]);
 
   const load = useCallback(async () => {
@@ -182,7 +165,6 @@ function UpgradeControls({ service, onRefresh }: Props) {
       const data = await readCurrent();
       if (applicable()) {
         setStatus(data);
-        setLoaded(true);
         setLoadError('');
       }
     } catch (cause) {
@@ -194,9 +176,7 @@ function UpgradeControls({ service, onRefresh }: Props) {
   }, [loadFailed, readCurrent]);
 
   useEffect(() => {
-    alive.current = true;
     return () => {
-      alive.current = false;
       ++epoch.current;
     };
   }, []);
@@ -208,63 +188,54 @@ function UpgradeControls({ service, onRefresh }: Props) {
       void load();
   }, [load, open, service.upgradeAvailable, summaryPhase, summaryTime, wizard]);
 
-  const active = status != null && !terminal(status.phase);
+  const active = status != null && !isTerminalPhase(status.phase);
+  const paused = wizard || Boolean(confirmation);
+  const wakeOnVisible =
+    !paused && (open || active || summaryPhase || service.upgradeAvailable);
   useEffect(() => {
-    const wake = () => {
-      if (
-        !document.hidden &&
-        (open || active || summaryPhase || service.upgradeAvailable) &&
-        !wizard &&
-        !confirmation
-      )
-        void load();
-    };
-    document.addEventListener('visibilitychange', wake);
-    return () => document.removeEventListener('visibilitychange', wake);
-  }, [
-    active,
-    confirmation,
-    load,
-    open,
-    service.upgradeAvailable,
-    summaryPhase,
-    wizard,
-  ]);
+    if (!wakeOnVisible) return;
+    document.addEventListener('visibilitychange', load);
+    return () => document.removeEventListener('visibilitychange', load);
+  }, [load, wakeOnVisible]);
 
   useEffect(() => {
-    if ((!open && !active) || wizard || confirmation) return;
-    const timer = window.setInterval(() => {
-      void load();
-    }, 5_000);
+    if ((!open && !active) || paused) return;
+    const timer = window.setInterval(load, 5_000);
     return () => window.clearInterval(timer);
-  }, [active, confirmation, load, open, wizard]);
+  }, [active, load, open, paused]);
 
   function ask(action: Action, current: UpgradeStatus) {
     if (busy.current) return;
     ++epoch.current;
-    setAck(false);
-    setCleanupConfirmed(false);
-    setCleanupReason('');
-    setActionError(undefined);
+    form.reset();
+    setError('');
     setChecks(undefined);
     setConfirmation({ status: current, action });
   }
 
-  async function submit() {
-    if (
-      busy.current ||
-      !confirmation ||
-      !ack ||
-      (confirmation.action === 'close-failed-install' &&
-        (!cleanupConfirmed || cleanupReason.trim().length === 0))
-    )
-      return;
-    busy.current = true;
-    ++epoch.current;
-    setWorking(true);
-    setActionError(undefined);
-    const { status: snapshot, action } = confirmation;
+  function dismiss(closeDrawer = false) {
+    if (busy.current) return;
+    setConfirmation(undefined);
+    setError('');
+    if (closeDrawer) {
+      setChecks(undefined);
+      setOpen(false);
+    }
+  }
+
+  async function refresh() {
     try {
+      await onRefresh();
+    } catch {
+      if (alive.current) setLoadError(t('refreshFailed'));
+    }
+  }
+
+  function submit() {
+    if (!confirmation || !form.ready) return;
+    const { status: snapshot, action } = confirmation;
+    return run(async () => {
+      ++epoch.current;
       const latest = await readCurrent();
       if (!alive.current) return;
       if (
@@ -276,7 +247,6 @@ function UpgradeControls({ service, onRefresh }: Props) {
         !availableActions(latest).includes(action)
       ) {
         setStatus(latest);
-        setAck(false);
         setConfirmation(undefined);
         throw new Error(changed);
       }
@@ -289,7 +259,7 @@ function UpgradeControls({ service, onRefresh }: Props) {
         if (report.commandId !== commandId) throw new Error(changed);
         setChecks(report);
         result = report.attempt;
-        if (!report.reconciled) setActionError(t('reconcileIncomplete'));
+        if (!report.reconciled) setError(t('reconcileIncomplete'));
       } else {
         result = await api.action(
           latest.upgradeId,
@@ -298,8 +268,8 @@ function UpgradeControls({ service, onRefresh }: Props) {
             ? latest.backupReference
             : action === 'close-failed-install'
               ? {
-                  cleanupConfirmed,
-                  cleanupReason: cleanupReason.trim(),
+                  cleanupConfirmed: form.confirmed.checked,
+                  cleanupReason: form.detail.value.trim(),
                 }
               : undefined,
         );
@@ -315,40 +285,31 @@ function UpgradeControls({ service, onRefresh }: Props) {
       setStatus(result);
       if (action === 'acceptance-confirmation' && result.phase !== 'SUCCEEDED')
         throw new Error(changed);
-      setAck(false);
+      form.reset();
       setConfirmation(
         action === 'rollback/stop-confirmation' &&
           result.phase === 'ROLLBACK_WAIT_BACKUP_RESTORE'
           ? { status: result, action: 'rollback/restore-confirmation' }
           : undefined,
       );
-      try {
-        await onRefresh();
-      } catch {
-        if (alive.current) setLoadError(t('refreshFailed'));
-      }
-    } catch (cause) {
-      if (alive.current) setActionError(upgradeError(cause, t('actionFailed')));
-    } finally {
-      busy.current = false;
-      if (alive.current) setWorking(false);
-    }
+    }, refresh);
   }
 
-  const action = confirmation?.action;
   const rollback = action?.startsWith('rollback/');
+  const errorAlert = error && <Alert type="error" title={error} showIcon />;
   const canStart =
     loaded && !active && !loadError && service.upgradeAvailable && !wizard;
   const commandId = status && attachedCommand(status);
+  const linkedDag = dag && dag.commandId === commandId;
+  function showCommand() {
+    const path = linkedDag ? `dag/${encodeURIComponent(dag.dagId)}` : 'command';
+    history.push(`/cluster/${clusterId}/${path}`);
+  }
+
   const confirmationBody = confirmation && action && (
     <div className="grid gap-3">
-      {actionError && <Alert type="error" title={actionError} showIcon />}
-      <p>
-        {t('versionChange', {
-          source: confirmation.status.sourceProgramVersion ?? '—',
-          target: confirmation.status.targetProgramVersion ?? '—',
-        })}
-      </p>
+      {errorAlert}
+      <p>{versionChange(t, confirmation.status)}</p>
       {action === 'reconcile' && (
         <p>
           {t('command', { id: attachedCommand(confirmation.status) ?? '—' })}
@@ -369,11 +330,7 @@ function UpgradeControls({ service, onRefresh }: Props) {
           </dl>
         </>
       )}
-      <Checkbox
-        checked={ack}
-        disabled={working}
-        onChange={(event) => setAck(event.target.checked)}
-      >
+      <Checkbox {...form.ack}>
         {t(
           action === 'reconcile'
             ? 'reconcileAck'
@@ -384,29 +341,17 @@ function UpgradeControls({ service, onRefresh }: Props) {
       </Checkbox>
       {action === 'close-failed-install' && (
         <>
-          <Checkbox
-            checked={cleanupConfirmed}
-            disabled={working}
-            onChange={(event) => setCleanupConfirmed(event.target.checked)}
-          >
-            {t('cleanupConfirmed')}
-          </Checkbox>
-          <label htmlFor={cleanupReasonId}>
+          <Checkbox {...form.confirmed}>{t('cleanupConfirmed')}</Checkbox>
+          <label htmlFor={form.detail.id}>
             {t('cleanupReason')}
-            <Input
-              id={cleanupReasonId}
-              value={cleanupReason}
-              disabled={working}
-              onChange={(event) => setCleanupReason(event.target.value)}
-            />
+            <Input {...form.detail} />
           </label>
         </>
       )}
     </div>
   );
-  const cleanupReady =
-    action !== 'close-failed-install' ||
-    (cleanupConfirmed && cleanupReason.trim().length > 0);
+  const confirm = t('confirm');
+  const confirmProps = { disabled: !form.ready, 'aria-label': confirm };
 
   if (!service.upgradeAvailable && !summary && !status && !wizard && !open)
     return null;
@@ -441,44 +386,28 @@ function UpgradeControls({ service, onRefresh }: Props) {
       <Drawer
         open={open}
         title={t('progress')}
-        onClose={() => {
-          if (busy.current) return;
-          setConfirmation(undefined);
-          setActionError(undefined);
-          setChecks(undefined);
-          setOpen(false);
-        }}
-        closable={!working}
-        mask={{ closable: !working }}
+        onClose={() => dismiss(true)}
+        {...dialogProps(working)}
       >
         <div className="grid gap-3">
           {loadError && <Alert type="warning" title={loadError} showIcon />}
-          {!confirmation && actionError && (
-            <Alert type="error" title={actionError} showIcon />
-          )}
+          {!confirmation && errorAlert}
           {rollback && action ? (
             <>
               <h3>{t(actionLabels[action])}</h3>
               {confirmationBody}
               <Space wrap>
-                <Button
-                  disabled={working}
-                  onClick={() => {
-                    setConfirmation(undefined);
-                    setActionError(undefined);
-                  }}
-                >
+                <Button disabled={working} onClick={() => dismiss()}>
                   {t('back')}
                 </Button>
                 <Button
                   danger
                   type="primary"
-                  aria-label={t('confirm')}
-                  disabled={!ack || !cleanupReady}
+                  {...confirmProps}
                   loading={working}
                   onClick={() => void submit()}
                 >
-                  {t('confirm')}
+                  {confirm}
                 </Button>
               </Space>
             </>
@@ -496,38 +425,18 @@ function UpgradeControls({ service, onRefresh }: Props) {
                 <>
                   <strong>
                     {t('stage', {
-                      phase: isUpgradePhase(status.phase)
-                        ? t(status.phase)
-                        : status.phase,
+                      phase: upgradePhaseText(t, status.phase, 'raw'),
                     })}
                   </strong>
-                  <p>
-                    {t('versionChange', {
-                      source: status.sourceProgramVersion ?? '—',
-                      target: status.targetProgramVersion ?? '—',
-                    })}
-                  </p>
+                  <p>{versionChange(t, status)}</p>
                   {status.lastError && (
                     <Alert type="error" title={status.lastError} showIcon />
                   )}
                   {commandId && (
                     <Space wrap>
                       <span>{t('command', { id: commandId })}</span>
-                      <Button
-                        type="link"
-                        onClick={() =>
-                          history.push(
-                            dag && dag.commandId === commandId
-                              ? `/cluster/${clusterId}/dag/${encodeURIComponent(dag.dagId)}`
-                              : `/cluster/${clusterId}/command`,
-                          )
-                        }
-                      >
-                        {t(
-                          dag?.commandId === commandId
-                            ? 'dag'
-                            : 'commandHistory',
-                        )}
+                      <Button type="link" onClick={showCommand}>
+                        {t(linkedDag ? 'dag' : 'commandHistory')}
                       </Button>
                     </Space>
                   )}
@@ -592,22 +501,14 @@ function UpgradeControls({ service, onRefresh }: Props) {
         <Modal
           title={action && t(actionLabels[action])}
           open
-          onCancel={() => {
-            if (busy.current) return;
-            setConfirmation(undefined);
-            setActionError(undefined);
-          }}
+          onCancel={() => dismiss()}
           onOk={() => void submit()}
-          okText={t('confirm')}
+          okText={confirm}
           cancelText={t('cancel')}
-          okButtonProps={{
-            disabled: !ack || !cleanupReady,
-            'aria-label': t('confirm'),
-          }}
+          okButtonProps={confirmProps}
           cancelButtonProps={{ disabled: working }}
           confirmLoading={working}
-          closable={!working}
-          mask={{ closable: !working }}
+          {...dialogProps(working)}
         >
           {confirmationBody}
         </Modal>

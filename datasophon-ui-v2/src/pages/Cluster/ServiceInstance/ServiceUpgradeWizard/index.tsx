@@ -1,5 +1,5 @@
 import { Alert, Button, Checkbox, Input, Modal, Tag } from 'antd';
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   type ConfigPreview,
   serviceUpgradeApi,
@@ -8,7 +8,9 @@ import {
   type UpgradeStatus,
   upgradeError,
 } from '@/services/serviceUpgrade';
-import { useUpgradeText } from '@/utils/upgradeText';
+import { upgradeModeText, useUpgradeText } from '@/utils/upgradeText';
+import { useUpgradeAction } from '../../_shared/useUpgradeAction';
+import { dialogProps, useUpgradeConfirmation } from '../useUpgradeConfirmation';
 
 interface Props {
   clusterId: number;
@@ -39,24 +41,29 @@ export default function ServiceUpgradeWizard({
     useState<Awaited<ReturnType<typeof api.candidates>>>();
   const [target, setTarget] = useState<UpgradeCandidate>();
   const [preview, setPreview] = useState<ConfigPreview>();
-  const [step, setStep] = useState(0);
+  const [step, setStep] = useState<'versions' | 'preview' | 'checks'>(
+    'versions',
+  );
   const [overrides, setOverrides] = useState<Record<string, unknown>>({});
   const [numericDrafts, setNumericDrafts] = useState<Record<string, string>>(
     {},
   );
-  const [drained, setDrained] = useState(false);
-  const backupInput = useId();
-  const [backup, setBackup] = useState('');
-  const [recoverable, setRecoverable] = useState(false);
   const [prepared, setPrepared] = useState<UpgradeStatus>();
-  const [working, setWorking] = useState(false);
-  const [error, setError] = useState('');
   const [revision, setRevision] = useState(0);
-  const busy = useRef(false);
-  const live = useRef(false);
+  const { run, working, busy, alive, error, setError } = useUpgradeAction(
+    t('actionFailed'),
+  );
+  const needsBackup = Boolean(
+    target?.requiresBackup || target?.upgradeMode === 'STATEFUL_FULL_STOP',
+  );
+  const form = useUpgradeConfirmation(
+    needsBackup,
+    working || Boolean(prepared),
+  );
+  const canContinue = target && (step !== 'checks' || form.ready);
+  const buttonText = t(step === 'checks' ? 'start' : 'next');
 
   useEffect(() => {
-    live.current = true;
     let cancelled = false;
     void api
       .candidates(instanceId)
@@ -68,48 +75,28 @@ export default function ServiceUpgradeWizard({
       });
     return () => {
       cancelled = true;
-      live.current = false;
     };
   }, [api, instanceId, loadFailed, revision]);
 
-  const needsBackup =
-    target?.requiresBackup || target?.upgradeMode === 'STATEFUL_FULL_STOP';
-  async function next() {
-    if (busy.current || !target) return;
-    if (step === 1) {
-      setStep(2);
+  function advance() {
+    if (busy.current || !canContinue) return;
+    if (step === 'versions') {
+      return run(
+        () => api.preview(instanceId, target.frameServiceId),
+        (data) => {
+          setPreview(data);
+          setOverrides({});
+          setNumericDrafts({});
+          setStep('preview');
+        },
+        loadFailed,
+      );
+    }
+    if (step === 'preview') {
+      setStep('checks');
       return;
     }
-    busy.current = true;
-    setWorking(true);
-    setError('');
-    try {
-      const data = await api.preview(instanceId, target.frameServiceId);
-      if (!live.current) return;
-      setPreview(data);
-      setOverrides({});
-      setNumericDrafts({});
-      setStep(1);
-    } catch (cause) {
-      if (live.current) setError(upgradeError(cause, loadFailed));
-    } finally {
-      busy.current = false;
-      if (live.current) setWorking(false);
-    }
-  }
-
-  async function execute() {
-    if (
-      busy.current ||
-      !target ||
-      !drained ||
-      (needsBackup && (!backup.trim() || !recoverable))
-    )
-      return;
-    busy.current = true;
-    setWorking(true);
-    setError('');
-    try {
+    return run(async () => {
       const attempt =
         prepared ??
         (await api.prepare({
@@ -118,13 +105,13 @@ export default function ServiceUpgradeWizard({
           schedulingDrained: true,
           ...(needsBackup
             ? {
-                backupReference: backup.trim(),
+                backupReference: form.detail.value.trim(),
                 backupRecoverabilityConfirmed: true,
               }
             : {}),
           configOverrides: overrides,
         }));
-      if (!live.current) return;
+      if (!alive.current) return;
       if (
         attempt.clusterId !== clusterId ||
         attempt.serviceInstanceId !== instanceId ||
@@ -135,7 +122,7 @@ export default function ServiceUpgradeWizard({
       setPrepared(attempt);
       onPrepared(attempt);
       const result = await api.execute(attempt.upgradeId);
-      if (!live.current) return;
+      if (!alive.current) return;
       if (
         result.upgradeId !== attempt.upgradeId ||
         result.serviceInstanceId !== instanceId ||
@@ -145,12 +132,26 @@ export default function ServiceUpgradeWizard({
         throw new Error(t('changed'));
       }
       onExecuted(result);
-    } catch (cause) {
-      if (live.current) setError(upgradeError(cause, t('actionFailed')));
-    } finally {
-      busy.current = false;
-      if (live.current) setWorking(false);
+    });
+  }
+
+  function updateOverride(
+    name: string,
+    value: string | boolean,
+    numeric = false,
+  ) {
+    if (!numeric || typeof value !== 'string') {
+      setOverrides((old) => ({ ...old, [name]: value }));
+      return;
     }
+    setNumericDrafts((old) => ({ ...old, [name]: value }));
+    setOverrides((old) => {
+      const next = { ...old };
+      if (value.trim() && Number.isFinite(Number(value)))
+        next[name] = Number(value);
+      else delete next[name];
+      return next;
+    });
   }
 
   const sections =
@@ -162,46 +163,38 @@ export default function ServiceUpgradeWizard({
       onCancel={() => {
         if (!busy.current) onClose();
       }}
-      closable={!working}
-      mask={{ closable: !working }}
+      {...dialogProps(working)}
       footer={[
         <Button key="close" disabled={working} onClick={onClose}>
           {t('close')}
         </Button>,
-        ...(step > 0 && !prepared
-          ? [
-              <Button
-                key="back"
-                disabled={working}
-                onClick={() => {
-                  setError('');
-                  setStep(step - 1);
-                }}
-              >
-                {t('back')}
-              </Button>,
-            ]
-          : []),
+        step !== 'versions' && !prepared && (
+          <Button
+            key="back"
+            disabled={working}
+            onClick={() => {
+              setError('');
+              setStep(step === 'preview' ? 'versions' : 'preview');
+            }}
+          >
+            {t('back')}
+          </Button>
+        ),
         <Button
           key="continue"
-          aria-label={t(step === 2 ? 'start' : 'next')}
+          aria-label={buttonText}
           type="primary"
           loading={working}
-          disabled={
-            !target ||
-            (step === 2 &&
-              (!drained ||
-                Boolean(needsBackup && (!backup.trim() || !recoverable))))
-          }
-          onClick={() => void (step === 2 ? execute() : next())}
+          disabled={!canContinue}
+          onClick={() => void advance()}
         >
-          {t(step === 2 ? 'start' : 'next')}
+          {buttonText}
         </Button>,
       ]}
     >
       {error && <Alert className="mb-3" type="error" showIcon title={error} />}
-      <h3>{t(step === 0 ? 'versions' : step === 1 ? 'preview' : 'checks')}</h3>
-      {step === 0 &&
+      <h3>{t(step)}</h3>
+      {step === 'versions' &&
         (candidates ? (
           <fieldset className="grid gap-2">
             <legend>
@@ -219,24 +212,13 @@ export default function ServiceUpgradeWizard({
                   disabled={!item.compatible || working}
                   checked={target?.frameServiceId === item.frameServiceId}
                   onChange={() => {
-                    if (target?.frameServiceId !== item.frameServiceId) {
-                      setDrained(false);
-                      setBackup('');
-                      setRecoverable(false);
-                    }
+                    if (target?.frameServiceId !== item.frameServiceId)
+                      form.reset();
                     setTarget(item);
                   }}
                 />
                 <strong>v{item.version}</strong>
-                <Tag>
-                  {item.upgradeMode === 'STATEFUL_FULL_STOP'
-                    ? t('stateful')
-                    : item.upgradeMode === 'STATELESS_DIRECT'
-                      ? t('stateless')
-                      : item.upgradeMode === 'ROLLING_STATEFUL'
-                        ? t('rolling')
-                        : item.upgradeMode}
-                </Tag>
+                <Tag>{upgradeModeText(t, item.upgradeMode)}</Tag>
                 <span>
                   {item.compatible
                     ? t('compatible')
@@ -257,141 +239,95 @@ export default function ServiceUpgradeWizard({
         ) : (
           <p>{t('loading')}</p>
         ))}
-      {step === 1 &&
+      {step === 'preview' &&
         sections &&
         sections.map((section) => (
           <section className="mb-3" key={section}>
             <h4>{t(section)}</h4>
             <ul className="max-h-48 overflow-auto">
-              {preview[section]
-                .filter(({ name }) => {
-                  const parameter = preview.mergedParameters.find(
-                    (item) => item.name === name,
-                  );
-                  return !parameter?.hidden;
-                })
-                .map((item) => {
-                  const parameter = preview.mergedParameters.find(
-                    ({ name }) => name === item.name,
-                  );
-                  const value = item.mergedValue ?? item.targetDefaultValue;
-                  const sensitive =
-                    item.sensitive || parameter?.type === 'password';
-                  const editable =
-                    section === 'added' &&
-                    parameter &&
-                    !sensitive &&
-                    (value == null ||
-                      ['string', 'number', 'boolean'].includes(typeof value));
-                  return (
-                    <li className="mb-1" key={item.name}>
-                      <strong>{item.label ?? item.name}</strong>{' '}
-                      {section !== 'removed' && !sensitive && (
-                        <span>
-                          {section === 'changedDefaults' ? (
-                            <>
-                              <span>
-                                {t('retainedCurrent', {
-                                  value: show(item.currentValue),
-                                })}
-                              </span>{' '}
-                              <span>
-                                {t('targetDefault', {
-                                  value: show(item.targetDefaultValue),
-                                })}
-                              </span>
-                            </>
-                          ) : section === 'added' ? (
-                            show(value)
-                          ) : (
-                            `${show(item.currentValue)} → ${show(value)}`
-                          )}
-                        </span>
-                      )}
-                      {editable && typeof value === 'boolean' && (
+              {preview[section].map((item) => {
+                const { name, currentValue, targetDefaultValue } = item;
+                const parameter = preview.mergedParameters.find(
+                  (field) => field.name === name,
+                );
+                if (parameter?.hidden) return null;
+                const value = item.mergedValue ?? targetDefaultValue;
+                const sensitive =
+                  item.sensitive || parameter?.type === 'password';
+                const editable =
+                  section === 'added' &&
+                  parameter &&
+                  !sensitive &&
+                  (value == null ||
+                    ['string', 'number', 'boolean'].includes(typeof value));
+                const numeric = typeof value === 'number';
+                return (
+                  <li className="mb-1" key={name}>
+                    <strong>{item.label ?? name}</strong>{' '}
+                    {section !== 'removed' && !sensitive && (
+                      <span>
+                        {section === 'changedDefaults' ? (
+                          <>
+                            <span>
+                              {t('retainedCurrent', {
+                                value: show(currentValue),
+                              })}
+                            </span>{' '}
+                            <span>
+                              {t('targetDefault', {
+                                value: show(targetDefaultValue),
+                              })}
+                            </span>
+                          </>
+                        ) : section === 'added' ? (
+                          show(value)
+                        ) : (
+                          `${show(currentValue)} → ${show(value)}`
+                        )}
+                      </span>
+                    )}
+                    {editable &&
+                      (typeof value === 'boolean' ? (
                         <Checkbox
-                          aria-label={t('override', { name: item.name })}
-                          checked={Boolean(overrides[item.name] ?? value)}
+                          aria-label={t('override', { name })}
+                          checked={Boolean(overrides[name] ?? value)}
                           disabled={working}
                           onChange={(event) =>
-                            setOverrides((old) => ({
-                              ...old,
-                              [item.name]: event.target.checked,
-                            }))
+                            updateOverride(name, event.target.checked)
                           }
                         />
-                      )}
-                      {editable && typeof value !== 'boolean' && (
+                      ) : (
                         <Input
-                          aria-label={t('override', { name: item.name })}
-                          type={typeof value === 'number' ? 'number' : 'text'}
+                          aria-label={t('override', { name })}
+                          type={numeric ? 'number' : 'text'}
                           disabled={working}
                           value={
-                            typeof value === 'number'
-                              ? (numericDrafts[item.name] ??
-                                String(overrides[item.name] ?? value ?? ''))
-                              : String(overrides[item.name] ?? value ?? '')
+                            (numeric ? numericDrafts[name] : undefined) ??
+                            String(overrides[name] ?? value ?? '')
                           }
-                          onChange={(event) => {
-                            const input = event.target.value;
-                            if (typeof value === 'number') {
-                              setNumericDrafts((old) => ({
-                                ...old,
-                                [item.name]: input,
-                              }));
-                              setOverrides((old) => {
-                                const next = { ...old };
-                                const trimmed = input.trim();
-                                if (
-                                  trimmed !== '' &&
-                                  Number.isFinite(Number(trimmed))
-                                )
-                                  next[item.name] = Number(trimmed);
-                                else delete next[item.name];
-                                return next;
-                              });
-                              return;
-                            }
-                            setOverrides((old) => ({
-                              ...old,
-                              [item.name]: input,
-                            }));
-                          }}
+                          onChange={(event) =>
+                            updateOverride(name, event.target.value, numeric)
+                          }
                         />
-                      )}
-                    </li>
-                  );
-                })}
+                      ))}
+                  </li>
+                );
+              })}
             </ul>
           </section>
         ))}
-      {step === 2 && (
+      {step === 'checks' && (
         <div className="grid gap-3">
-          <Checkbox
-            checked={drained}
-            disabled={working || Boolean(prepared)}
-            onChange={(e) => setDrained(e.target.checked)}
-          >
+          <Checkbox {...form.ack}>
             {t(needsBackup ? 'drained' : 'window')}
           </Checkbox>
           {needsBackup && (
             <>
-              <label htmlFor={backupInput}>
+              <label htmlFor={form.detail.id}>
                 {t('backup')}
-                <Input
-                  id={backupInput}
-                  value={backup}
-                  disabled={working || Boolean(prepared)}
-                  onChange={(e) => setBackup(e.target.value)}
-                />
+                <Input {...form.detail} />
               </label>
-              <Checkbox
-                checked={recoverable}
-                disabled={working || Boolean(prepared)}
-                onChange={(e) => setRecoverable(e.target.checked)}
-              >
-                {t('recoverable')}
-              </Checkbox>
+              <Checkbox {...form.confirmed}>{t('recoverable')}</Checkbox>
             </>
           )}
         </div>

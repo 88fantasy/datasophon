@@ -247,12 +247,22 @@ class DsVersionedDdlPersistenceTest {
         }
     }
 
+    private void stubFrameLookup() {
+        var frames = mock(FrameInfoService.class);
+        when(frames.getById(frame.getId())).thenReturn(frame);
+        ReflectionTestUtils.setField(loader, "frameInfoService", frames);
+    }
+
     private ServiceMetaItem dsItem() {
+        return dsItem("3.4.3");
+    }
+
+    private ServiceMetaItem dsItem(String versionPath) {
         var item = new ServiceMetaItem();
         item.setType(MetaStorage.PHYSICAL);
         item.setFramework(frame.getFrameCode());
         item.setServiceName("DS");
-        item.setVersionPath("3.4.3");
+        item.setVersionPath(versionPath);
         return item;
     }
 
@@ -286,9 +296,7 @@ class DsVersionedDdlPersistenceTest {
             local.when(StorageUtils::getPackageStorage).thenReturn(mock(PackageStorage.class));
             var transaction = metadataTransaction();
             if (operation.equals("edit")) {
-                var frames = mock(FrameInfoService.class);
-                when(frames.getById(frame.getId())).thenReturn(frame);
-                ReflectionTestUtils.setField(loader, "frameInfoService", frames);
+                stubFrameLookup();
                 ReflectionTestUtils.setField(loader, "transactionManager", transaction.getTransactionManager());
                 when(storage.readServiceDdlForEdit(item)).thenReturn(targetDdl, targetDdl + " ");
             }
@@ -473,11 +481,7 @@ class DsVersionedDdlPersistenceTest {
                 .setArch("{\"common\":{\"packageName\":\"apisix-3.11.0.tar.gz\",\"decompressPackageName\":\"apisix-3.11.0\"}}");
         services.put(sibling.getId(), sibling);
 
-        stubDefinitionDeletion(v2.getId());
-        doAnswer(inv -> {
-            services.remove(inv.getArgument(0));
-            return 1;
-        }).when(mapper).deleteById(eq(v2.getId()));
+        stubDeletionFromServiceMap(v2.getId());
 
         MetaStorage metaStorage = mock(MetaStorage.class);
         when(metaStorage.getServiceDdL(any())).thenReturn(ddlV2);
@@ -512,9 +516,7 @@ class DsVersionedDdlPersistenceTest {
     })
     void physicalEditVerifiesOnePutAndReportsPartialFailure(String scenario, String expectedDb,
                                                             String expectedRemote, String hint) throws Exception {
-        var frames = mock(FrameInfoService.class);
-        when(frames.getById(frame.getId())).thenReturn(frame);
-        ReflectionTestUtils.setField(loader, "frameInfoService", frames);
+        stubFrameLookup();
         var initial = loader.loadServicePhysicalDdl(List.of(), frame, "DS", targetDdl, "3.4.3");
         String edited = targetDdl.replace("调度组件", "edited-definition-probe");
         assertNotEquals(targetDdl, edited);
@@ -638,9 +640,7 @@ class DsVersionedDdlPersistenceTest {
     void refreshRestoresMissingDdlSnapshotBeforeEditingEvenWithUnchangedDigest() throws Exception {
         var initial = loader.loadServicePhysicalDdl(List.of(), frame, "DS", targetDdl, "3.4.3");
         initial.setServiceJson(null);
-        var frames = mock(FrameInfoService.class);
-        when(frames.getById(frame.getId())).thenReturn(frame);
-        ReflectionTestUtils.setField(loader, "frameInfoService", frames);
+        stubFrameLookup();
         var storage = mock(MetaStorage.class);
         when(storage.getServiceDdL(dsItem())).thenReturn(targetDdl);
         when(storage.readServiceDdlForEdit(dsItem())).thenReturn(targetDdl);
@@ -659,9 +659,7 @@ class DsVersionedDdlPersistenceTest {
     @ParameterizedTest
     @ValueSource(strings = {"missing", "wrongVersion", "drift", "unavailable"})
     void editRefusesToOverwriteChangedOrUnavailableRemote(String scenario) throws Exception {
-        var frames = mock(FrameInfoService.class);
-        when(frames.getById(frame.getId())).thenReturn(frame);
-        ReflectionTestUtils.setField(loader, "frameInfoService", frames);
+        stubFrameLookup();
         var initial = loader.loadServicePhysicalDdl(List.of(), frame, "DS", targetDdl, "3.4.3");
         var storage = mock(MetaStorage.class);
         when(storage.readServiceDdlForEdit(dsItem())).thenAnswer(inv -> switch (scenario) {
@@ -683,9 +681,7 @@ class DsVersionedDdlPersistenceTest {
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
     void rejectedDatabaseWriteMustNotUpload(boolean roleWrite) throws Exception {
-        var frames = mock(FrameInfoService.class);
-        when(frames.getById(frame.getId())).thenReturn(frame);
-        ReflectionTestUtils.setField(loader, "frameInfoService", frames);
+        stubFrameLookup();
         var initial = loader.loadServicePhysicalDdl(List.of(), frame, "DS", targetDdl, "3.4.3");
         if (roleWrite) {
             doReturn(false).when(roleService).saveOrUpdate(any(FrameServiceRoleEntity.class));
@@ -706,24 +702,14 @@ class DsVersionedDdlPersistenceTest {
 
     @Test
     void editingAndReadingDefinitionsUsePersistedFlatAndVersionPaths() throws Exception {
-        var frameInfo = mock(com.datasophon.api.service.FrameInfoService.class);
-        when(frameInfo.getById(frame.getId())).thenReturn(frame);
-        ReflectionTestUtils.setField(loader, "frameInfoService", frameInfo);
+        stubFrameLookup();
         when(clusters.list()).thenReturn(List.of());
         String oldDdl = targetDdl.replace("3.4.3", "3.4.1");
         FrameServiceEntity older = loader.loadServicePhysicalDdl(List.of(), frame, "DS", oldDdl);
         FrameServiceEntity newer = loader.loadServicePhysicalDdl(List.of(), frame, "DS", targetDdl, "3.4.3");
         MetaStorage storage = mock(MetaStorage.class);
-        var oldItem = new com.datasophon.common.storage.vo.ServiceMetaItem();
-        oldItem.setType(MetaStorage.PHYSICAL);
-        oldItem.setFramework(frame.getFrameCode());
-        oldItem.setServiceName("DS");
-        oldItem.setVersionPath("");
-        var newItem = new com.datasophon.common.storage.vo.ServiceMetaItem();
-        newItem.setType(MetaStorage.PHYSICAL);
-        newItem.setFramework(frame.getFrameCode());
-        newItem.setServiceName("DS");
-        newItem.setVersionPath("3.4.3");
+        var oldItem = dsItem("");
+        var newItem = dsItem();
         try (var storageUtils = mockStatic(StorageUtils.class)) {
             storageUtils.when(StorageUtils::getMetaStorage).thenReturn(storage);
             when(storage.readServiceDdlForEdit(oldItem)).thenReturn(oldDdl);
@@ -753,11 +739,7 @@ class DsVersionedDdlPersistenceTest {
         String oldDdl = targetDdl.replace("3.4.3", "3.4.1");
         FrameServiceEntity older = loader.loadServicePhysicalDdl(List.of(), frame, "DS", oldDdl);
         loader.loadServicePhysicalDdl(List.of(), frame, "DS", targetDdl);
-        stubDefinitionDeletion(older.getId());
-        doAnswer(inv -> {
-            services.remove(inv.getArgument(0));
-            return 1;
-        }).when(mapper).deleteById(eq(older.getId()));
+        stubDeletionFromServiceMap(older.getId());
 
         MetaStorage metaStorage = mock(MetaStorage.class);
         when(metaStorage.getServiceDdL(any())).thenReturn(targetDdl);
@@ -853,8 +835,7 @@ class DsVersionedDdlPersistenceTest {
             verify(metaStorage).removeMetaByPath(frame.getFrameCode(), "DS", "");
             verify(packageStorage).deletePackage("apache-dolphinscheduler-3.4.3-bin.tar.gz");
         } finally {
-            TransactionSynchronizationManager.getSynchronizations().forEach(sync -> sync.afterCompletion(TransactionSynchronization.STATUS_COMMITTED));
-            TransactionSynchronizationManager.clearSynchronization();
+            completeCommittedTransaction();
         }
     }
 
@@ -862,8 +843,7 @@ class DsVersionedDdlPersistenceTest {
     void deletingLastFlatDefinitionChecksRemoteVersionBeforeRemovingItsPath() throws FileNotFoundException {
         var target = loader.loadServicePhysicalDdl(List.of(), frame, "DS", targetDdl);
         stubDefinitionDeletion(target.getId());
-        var flat = dsItem();
-        flat.setVersionPath("");
+        var flat = dsItem("");
         var metaStorage = mock(MetaStorage.class);
         when(metaStorage.getServiceDdL(flat)).thenReturn(targetDdl);
         try (var storageUtils = mockStatic(StorageUtils.class)) {
@@ -944,48 +924,53 @@ class DsVersionedDdlPersistenceTest {
         assertEquals(0, invokeCompare(null, null, ServiceUpgradeAdmissionServiceImpl.class));
     }
 
-    @Test
-    void activeTransactionPublishesStaticCachesOnlyAfterCommit() {
+    @ParameterizedTest
+    @CsvSource({"9, cache-frame, true", "8, rollback-frame, false"})
+    void transactionPublishesStaticCachesOnlyOnCommit(int id, String frameCode, boolean commit) {
         FrameInfoEntity isolated = new FrameInfoEntity();
-        isolated.setId(9);
-        isolated.setFrameCode("cache-frame");
-        String infoKey = isolated.getFrameCode() + "_DS";
+        isolated.setId(id);
+        isolated.setFrameCode(frameCode);
+        String infoKey = frameCode + "_DS";
         TransactionSynchronizationManager.initSynchronization();
         try {
             loader.loadServicePhysicalDdl(List.of(), isolated, "DS", targetDdl);
             assertNull(ServiceInfoMap.get(infoKey));
-            assertNull(PackageUtils.getServiceDcPackageName(isolated.getFrameCode(), "DS"));
+            assertNull(PackageUtils.getServiceDcPackageName(frameCode, "DS"));
 
-            TransactionSynchronizationManager.getSynchronizations().forEach(TransactionSynchronization::afterCommit);
-            ServiceInfo cached = ServiceInfoMap.get(infoKey);
-            assertNotNull(cached);
-            assertEquals("3.4.3", cached.getVersion());
-            assertNotNull(PackageUtils.getServiceDcPackageName(isolated.getFrameCode(), "DS"));
+            if (commit) {
+                TransactionSynchronizationManager.getSynchronizations().forEach(TransactionSynchronization::afterCommit);
+                ServiceInfo cached = ServiceInfoMap.get(infoKey);
+                assertNotNull(cached);
+                assertEquals("3.4.3", cached.getVersion());
+                assertNotNull(PackageUtils.getServiceDcPackageName(frameCode, "DS"));
+            } else {
+                TransactionSynchronizationManager.clearSynchronization();
+                assertNull(ServiceInfoMap.get(infoKey));
+                assertNull(PackageUtils.getServiceDcPackageName(frameCode, "DS"));
+            }
         } finally {
-            TransactionSynchronizationManager.clearSynchronization();
-            ServiceInfoMap.remove(infoKey);
-            ServiceRoleMap.removeByService(isolated.getFrameCode(), "DS");
-            ServiceConfigMap.remove(infoKey + "_config");
-            ServiceConfigFileMap.remove(infoKey + "_config_file");
-            PackageUtils.removeServicePackageName(isolated.getFrameCode(), "DS");
+            if (TransactionSynchronizationManager.isSynchronizationActive()) {
+                TransactionSynchronizationManager.clearSynchronization();
+            }
+            clearDsCaches(frameCode);
         }
     }
 
-    @Test
-    void abandonedTransactionLeavesStaticCachesEmpty() {
-        FrameInfoEntity isolated = new FrameInfoEntity();
-        isolated.setId(8);
-        isolated.setFrameCode("rollback-frame");
-        String infoKey = isolated.getFrameCode() + "_DS";
-        TransactionSynchronizationManager.initSynchronization();
+    private static void completeCommittedTransaction() {
         try {
-            loader.loadServicePhysicalDdl(List.of(), isolated, "DS", targetDdl);
-            assertNull(ServiceInfoMap.get(infoKey));
+            TransactionSynchronizationManager.getSynchronizations().forEach(sync -> sync.afterCompletion(TransactionSynchronization.STATUS_COMMITTED));
         } finally {
             TransactionSynchronizationManager.clearSynchronization();
         }
-        assertNull(ServiceInfoMap.get(infoKey));
-        assertNull(PackageUtils.getServiceDcPackageName(isolated.getFrameCode(), "DS"));
+    }
+
+    private static void clearDsCaches(String frameCode) {
+        String infoKey = frameCode + "_DS";
+        ServiceInfoMap.remove(infoKey);
+        ServiceRoleMap.removeByService(frameCode, "DS");
+        ServiceConfigMap.remove(infoKey + "_config");
+        ServiceConfigFileMap.remove(infoKey + "_config_file");
+        PackageUtils.removeServicePackageName(frameCode, "DS");
     }
 
     @Test
@@ -1036,15 +1021,10 @@ class DsVersionedDdlPersistenceTest {
             verify(metaStorage, never()).removeMetaByPath(anyString(), anyString(), any());
             verify(metaStorage, never()).removeFlatPhysicalDdl(anyString(), anyString());
         } finally {
-            TransactionSynchronizationManager.getSynchronizations().forEach(sync -> sync.afterCompletion(TransactionSynchronization.STATUS_COMMITTED));
-            TransactionSynchronizationManager.clearSynchronization();
+            completeCommittedTransaction();
             GlobalVariables.removeValue(71, "ROOT.DS.INSTALL_PATH");
-            ServiceInfoMap.remove(infoKey);
-            ServiceRoleMap.removeByService(frame.getFrameCode(), "DS");
-            ServiceConfigMap.remove(infoKey + "_config");
-            ServiceConfigFileMap.remove(infoKey + "_config_file");
             ServiceConfigMap.remove(clusterConfigKey);
-            PackageUtils.removeServicePackageName(frame.getFrameCode(), "DS");
+            clearDsCaches(frame.getFrameCode());
         }
     }
 
@@ -1071,8 +1051,7 @@ class DsVersionedDdlPersistenceTest {
             assertTrue(service.removeById(only.getId()));
             TransactionSynchronizationManager.getSynchronizations().forEach(TransactionSynchronization::afterCommit);
         } finally {
-            TransactionSynchronizationManager.getSynchronizations().forEach(sync -> sync.afterCompletion(TransactionSynchronization.STATUS_COMMITTED));
-            TransactionSynchronizationManager.clearSynchronization();
+            completeCommittedTransaction();
         }
 
         assertNull(ServiceInfoMap.get(infoKey));
@@ -1088,9 +1067,7 @@ class DsVersionedDdlPersistenceTest {
     void editingEmptyMetaPathRejectsAFlatFileOfAnotherVersion() throws Exception {
         loader.loadServicePhysicalDdl(List.of(), frame, "DS", targetDdl.replace("3.4.3", "3.4.1"));
         FrameServiceEntity current = loader.loadServicePhysicalDdl(List.of(), frame, "DS", targetDdl);
-        FrameInfoService frameInfos = mock(FrameInfoService.class);
-        when(frameInfos.getById(frame.getId())).thenReturn(frame);
-        ReflectionTestUtils.setField(loader, "frameInfoService", frameInfos);
+        stubFrameLookup();
         MetaStorage metaStorage = mock(MetaStorage.class);
         when(metaStorage.readServiceDdlForEdit(any())).thenReturn("{\"name\":\"DS\",\"version\":\"3.4.1\"}");
 
@@ -1106,11 +1083,7 @@ class DsVersionedDdlPersistenceTest {
     @Test
     void removingVersionedDefinitionSkipsNexusDeleteWhenConcurrentlyReloadedOrRemoteVersionChanged() throws Exception {
         FrameServiceEntity v343 = loader.loadServicePhysicalDdl(List.of(), frame, "DS", targetDdl, "3.4.3");
-        stubDefinitionDeletion(v343.getId());
-        doAnswer(inv -> {
-            services.remove(inv.getArgument(0));
-            return 1;
-        }).when(mapper).deleteById(eq(v343.getId()));
+        stubDeletionFromServiceMap(v343.getId());
 
         // Case 1: remote metaPath already holds another version -> skip Nexus deletion
         MetaStorage metaStorage = mock(MetaStorage.class);
@@ -1125,11 +1098,7 @@ class DsVersionedDdlPersistenceTest {
 
         // Case 2: concurrently reloaded same version/path before afterCommit -> skip Nexus deletion
         FrameServiceEntity v343Again = loader.loadServicePhysicalDdl(List.of(), frame, "DS", targetDdl, "3.4.3");
-        stubDefinitionDeletion(v343Again.getId());
-        doAnswer(inv -> {
-            services.remove(inv.getArgument(0));
-            return 1;
-        }).when(mapper).deleteById(eq(v343Again.getId()));
+        stubDeletionFromServiceMap(v343Again.getId());
         MetaStorage metaStorageReload = mock(MetaStorage.class);
         when(metaStorageReload.getServiceDdL(any())).thenReturn(targetDdl);
         TransactionSynchronizationManager.initSynchronization();
@@ -1150,8 +1119,7 @@ class DsVersionedDdlPersistenceTest {
             TransactionSynchronizationManager.getSynchronizations().forEach(TransactionSynchronization::afterCommit);
             verify(metaStorageReload, never()).removeMetaByPath(anyString(), anyString(), any());
         } finally {
-            TransactionSynchronizationManager.getSynchronizations().forEach(sync -> sync.afterCompletion(TransactionSynchronization.STATUS_COMMITTED));
-            TransactionSynchronizationManager.clearSynchronization();
+            completeCommittedTransaction();
         }
     }
 
@@ -1179,12 +1147,7 @@ class DsVersionedDdlPersistenceTest {
                 TransactionSynchronizationManager.clearSynchronization();
             }
             GlobalVariables.removeValue(79, "ROOT.DS.INSTALL_PATH");
-            String infoKey = frame.getFrameCode() + "_DS";
-            ServiceInfoMap.remove(infoKey);
-            ServiceRoleMap.removeByService(frame.getFrameCode(), "DS");
-            ServiceConfigMap.remove(infoKey + "_config");
-            ServiceConfigFileMap.remove(infoKey + "_config_file");
-            PackageUtils.removeServicePackageName(frame.getFrameCode(), "DS");
+            clearDsCaches(frame.getFrameCode());
         }
     }
 
@@ -1222,6 +1185,14 @@ class DsVersionedDdlPersistenceTest {
         assertEquals(1, basic.size());
         assertEquals("0.157.0", basic.get(0).getServiceVersion());
         assertEquals(2, basic.get(0).getAvailableVersions().size());
+    }
+
+    private void stubDeletionFromServiceMap(Integer id) {
+        stubDefinitionDeletion(id);
+        doAnswer(inv -> {
+            services.remove(inv.getArgument(0));
+            return 1;
+        }).when(mapper).deleteById(eq(id));
     }
 
     @SuppressWarnings("unchecked")

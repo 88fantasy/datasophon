@@ -22,6 +22,19 @@
 
 package com.datasophon.api.service.upgrade;
 
+import static com.datasophon.api.service.upgrade.UpgradeAdmissionFixture.definition;
+import static com.datasophon.api.service.upgrade.UpgradeAdmissionFixture.host;
+import static com.datasophon.api.service.upgrade.UpgradeAdmissionFixture.installed;
+import static com.datasophon.api.service.upgrade.UpgradeAdmissionFixture.physicalCluster;
+import static com.datasophon.api.service.upgrade.UpgradeAdmissionFixture.prepareRequest;
+import static com.datasophon.api.service.upgrade.UpgradeAdmissionFixture.stubMasterDefinitions;
+import static com.datasophon.api.service.upgrade.UpgradeAdmissionFixture.zookeeperDdl;
+import static com.datasophon.api.service.upgrade.UpgradeTestFixtures.baseAttempt;
+import static com.datasophon.api.service.upgrade.UpgradeTestFixtures.instance;
+import static com.datasophon.api.service.upgrade.UpgradeTestFixtures.masterNode;
+import static com.datasophon.api.service.upgrade.UpgradeTestFixtures.recoveryProtocolReply;
+import static com.datasophon.api.service.upgrade.UpgradeTestFixtures.recoveryReply;
+import static com.datasophon.api.service.upgrade.UpgradeTestFixtures.serviceRole;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -39,7 +52,6 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
-import com.datasophon.api.dto.upgrade.ServiceUpgradePrepareRequest;
 import com.datasophon.api.dto.upgrade.ServiceUpgradeReconcileResponse;
 import com.datasophon.api.exceptions.BusinessException;
 import com.datasophon.api.master.DAGExecutor;
@@ -79,20 +91,15 @@ import com.datasophon.common.model.ServiceNode;
 import com.datasophon.common.model.ServiceRoleInfo;
 import com.datasophon.common.model.ServiceUpgradePolicy;
 import com.datasophon.common.utils.ExecResult;
-import com.datasophon.dao.entity.ClusterInfoEntity;
 import com.datasophon.dao.entity.ClusterServiceInstanceEntity;
 import com.datasophon.dao.entity.ClusterServiceInstanceRoleGroup;
 import com.datasophon.dao.entity.ClusterServiceRoleGroupConfig;
-import com.datasophon.dao.entity.ClusterServiceRoleInstanceEntity;
 import com.datasophon.dao.entity.FrameServiceEntity;
-import com.datasophon.dao.entity.FrameServiceRoleEntity;
 import com.datasophon.dao.entity.ServiceUpgradeAttemptEntity;
 import com.datasophon.dao.entity.cmd.ClusterServiceCommandEntity;
-import com.datasophon.dao.enums.ClusterArchType;
 import com.datasophon.dao.enums.ClusterState;
 import com.datasophon.dao.enums.CommandState;
 import com.datasophon.dao.enums.NeedRestart;
-import com.datasophon.dao.enums.RoleType;
 import com.datasophon.dao.enums.ServiceState;
 import com.datasophon.dao.mapper.ClusterInfoMapper;
 import com.datasophon.dao.mapper.ClusterServiceInstanceMapper;
@@ -111,21 +118,15 @@ import com.datasophon.grpc.api.ServiceUpgradeRequest;
 import com.datasophon.grpc.api.ServiceUpgradeResult;
 
 import org.apache.ibatis.jdbc.ScriptRunner;
-import org.apache.ibatis.mapping.Environment;
 import org.apache.ibatis.session.SqlSession;
-import org.apache.ibatis.transaction.jdbc.JdbcTransactionFactory;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.sql.Connection;
-import java.sql.PreparedStatement;
-import java.sql.ResultSet;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
@@ -140,18 +141,17 @@ import org.h2.jdbcx.JdbcDataSource;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mybatis.spring.SqlSessionTemplate;
-import org.mybatis.spring.transaction.SpringManagedTransactionFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import com.alibaba.fastjson2.JSONObject;
-import com.baomidou.mybatisplus.core.MybatisConfiguration;
-import com.baomidou.mybatisplus.core.MybatisSqlSessionFactoryBuilder;
 
 /**
  * Verifies recovery, concurrency,
@@ -169,29 +169,29 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
     private static final int TARGET_FRAME_ID = 20;
     private static final String SHA256 = "a".repeat(64);
 
-    @Test
-    void acceptanceWithRequiredSchemaRejectsMissingObservationWithoutWriting() throws Exception {
-        for (String observed : java.util.Arrays.asList(null, " ", "3.6.3")) {
-            try (Fixture f = new Fixture()) {
-                var attempt = f.attempt("missing-schema", "UPGRADE", ServiceUpgradePhase.AWAITING_ACCEPTANCE, "cmd", "{}");
-                attempt.setObservedSchemaVersion(observed);
-                f.mapper.insert(attempt);
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(strings = {" ", "3.6.3"})
+    void acceptanceWithRequiredSchemaRejectsMissingObservationWithoutWriting(String observed) throws Exception {
+        try (Fixture f = new Fixture()) {
+            var attempt = f.attempt("missing-schema", "UPGRADE", ServiceUpgradePhase.AWAITING_ACCEPTANCE, "cmd", "{}");
+            attempt.setObservedSchemaVersion(observed);
+            f.mapper.insert(attempt);
 
-                assertThatThrownBy(() -> f.store.withExecutionLock(INSTANCE_ID, () -> {
-                    f.store.finalizeAcceptance("missing-schema", "operator", new Date(), true);
-                    return null;
-                }))
-                        .isInstanceOf(BusinessException.class).hasMessageContaining("Schema");
-                assertThat(f.instanceMapper.selectById(INSTANCE_ID).getFrameServiceId()).isEqualTo(SOURCE_FRAME_ID);
-                assertThat(f.store.findByUpgradeId("missing-schema").getPhase()).isEqualTo("AWAITING_ACCEPTANCE");
-            }
+            assertThatThrownBy(() -> f.store.withExecutionLock(INSTANCE_ID, () -> {
+                f.store.finalizeAcceptance("missing-schema", "operator", new Date(), true);
+                return null;
+            }))
+                    .isInstanceOf(BusinessException.class).hasMessageContaining("Schema");
+            assertThat(f.instanceMapper.selectById(INSTANCE_ID).getFrameServiceId()).isEqualTo(SOURCE_FRAME_ID);
+            assertThat(f.store.findByUpgradeId("missing-schema").getPhase()).isEqualTo("AWAITING_ACCEPTANCE");
         }
     }
 
     @Test
     void preparedStatefulUpgradeWithoutMigrationCompletesAcceptance() throws Exception {
         try (Fixture f = new Fixture()) {
-            var prepared = ServiceUpgradeAdmissionAndConfigPreviewTest.prepareStatefulWithoutMigration();
+            var prepared = UpgradeAdmissionFixture.prepareStatefulWithoutMigration();
             // Attach the admitted row to the definitions seeded by the persistence fixture.
             prepared.setSourceFrameServiceId(SOURCE_FRAME_ID);
             prepared.setSourceDdlMd5("source-ddl");
@@ -215,22 +215,22 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
         }
     }
 
-    @Test
-    void acceptanceWithoutSchemaMigrationIgnoresHistoricalPreparedVersion() throws Exception {
-        for (String observed : java.util.Arrays.asList(null, "3.6.3")) {
-            try (Fixture f = new Fixture()) {
-                var attempt = f.attempt("no-schema", "UPGRADE", ServiceUpgradePhase.AWAITING_ACCEPTANCE, "cmd", "{}");
-                attempt.setObservedSchemaVersion(observed);
-                f.mapper.insert(attempt);
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(strings = "3.6.3")
+    void acceptanceWithoutSchemaMigrationIgnoresHistoricalPreparedVersion(String observed) throws Exception {
+        try (Fixture f = new Fixture()) {
+            var attempt = f.attempt("no-schema", "UPGRADE", ServiceUpgradePhase.AWAITING_ACCEPTANCE, "cmd", "{}");
+            attempt.setObservedSchemaVersion(observed);
+            f.mapper.insert(attempt);
 
-                f.store.withExecutionLock(INSTANCE_ID, () -> {
-                    f.store.finalizeAcceptance("no-schema", "operator", new Date(), false);
-                    return null;
-                });
+            f.store.withExecutionLock(INSTANCE_ID, () -> {
+                f.store.finalizeAcceptance("no-schema", "operator", new Date(), false);
+                return null;
+            });
 
-                assertThat(f.instanceMapper.selectById(INSTANCE_ID).getFrameServiceId()).isEqualTo(TARGET_FRAME_ID);
-                assertThat(f.store.findByUpgradeId("no-schema").getPhase()).isEqualTo("SUCCEEDED");
-            }
+            assertThat(f.instanceMapper.selectById(INSTANCE_ID).getFrameServiceId()).isEqualTo(TARGET_FRAME_ID);
+            assertThat(f.store.findByUpgradeId("no-schema").getPhase()).isEqualTo("SUCCEEDED");
         }
     }
 
@@ -241,14 +241,13 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
             attempt.setMergedConfigJson(UpgradeJson.toJson(Map.of("newFlag", "auto-enabled")));
             f.mapper.insert(attempt);
             f.insertCommand("cmd", CommandType.UPGRADE_SERVICE, CommandState.RUNNING);
-            var tx = new TransactionTemplate(new DataSourceTransactionManager(f.db));
             Date acceptedAt = new Date(1700000000123L);
             f.store.withExecutionLock(INSTANCE_ID, () -> {
                 assertThatThrownBy(() -> f.store.finalizeAutoAcceptance("auto", " ", acceptedAt))
                         .isInstanceOf(BusinessException.class).hasMessageContaining("可自动验收");
                 assertThatThrownBy(() -> f.store.finalizeAcceptance("auto", "operator", acceptedAt, false))
                         .isInstanceOf(BusinessException.class).hasMessageContaining("待验收状态");
-                tx.executeWithoutResult(status -> f.store.finalizeAutoAcceptance("auto", "operator", acceptedAt));
+                f.tx.executeWithoutResult(status -> f.store.finalizeAutoAcceptance("auto", "operator", acceptedAt));
                 return null;
             });
 
@@ -284,9 +283,7 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
             var sources = List.of(healthRole("node-a"), healthRole("node-b"));
             stubUntouchedRestore(f, id, sources);
             var hosts = mock(ClusterHostService.class);
-            var host = new com.datasophon.dao.entity.ClusterHostDO();
-            host.setCpuArchitecture("x86_64");
-            when(hosts.getClusterHostByHostname(any())).thenReturn(host);
+            when(hosts.getClusterHostByHostname(any())).thenReturn(host(null, "x86_64"));
             application.when(() -> com.datasophon.api.load.Application.getBean(ClusterHostService.class)).thenReturn(hosts);
             application.when(() -> com.datasophon.api.load.Application.getBean(WorkerCallAdapter.class)).thenReturn(f.workers);
             Set<String> running = new java.util.HashSet<>();
@@ -358,9 +355,7 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
             when(f.admission.sourceRoles(any())).thenReturn(sourceRunning ? List.of(role) : List.of());
             when(f.admission.targetRoles(any())).thenReturn(sourceRunning ? List.of() : List.of(role));
             var hosts = mock(ClusterHostService.class);
-            var host = new com.datasophon.dao.entity.ClusterHostDO();
-            host.setCpuArchitecture("x86_64");
-            when(hosts.getClusterHostByHostname(any())).thenReturn(host);
+            when(hosts.getClusterHostByHostname(any())).thenReturn(host(null, "x86_64"));
             application.when(() -> com.datasophon.api.load.Application.getBean(ClusterHostService.class)).thenReturn(hosts);
             application.when(() -> com.datasophon.api.load.Application.getBean(WorkerCallAdapter.class)).thenReturn(f.workers);
             List<Boolean> flags = new ArrayList<>();
@@ -400,9 +395,7 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
                                 .setNodeKind(ServiceNodeKind.EXISTING).setNodeStateJson(UpgradeJson.toJson(original)).build();
             });
             var hosts = mock(ClusterHostService.class);
-            var host = new com.datasophon.dao.entity.ClusterHostDO();
-            host.setCpuArchitecture("x86_64");
-            when(hosts.getClusterHostByHostname(any())).thenReturn(host);
+            when(hosts.getClusterHostByHostname(any())).thenReturn(host(null, "x86_64"));
             application.when(() -> com.datasophon.api.load.Application.getBean(ClusterHostService.class)).thenReturn(hosts);
             application.when(() -> com.datasophon.api.load.Application.getBean(WorkerCallAdapter.class)).thenReturn(f.workers);
             List<Boolean> flags = new ArrayList<>();
@@ -582,60 +575,59 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
         }
     }
 
-    @Test
-    void recoveryNeverAllocatesBeforeOriginalExitProofAndRejectsUntrustedGrantReplies() throws Exception {
-        for (String invalid : List.of("LEGACY_ACTIVE", "WRONG_REVOKE_COMMAND", "MISSING_HOST_PROOF", "PLAN_HOST_DRIFT",
-                "UNIMPLEMENTED", "WRONG_UPGRADE", "WRONG_RECOVERY", "WRONG_ORIGINAL", "WRONG_SHA", "WRONG_STAGE")) {
-            try (Fixture f = new Fixture(); var lifecycle = mockStatic(ServiceLifecycleUtils.class)) {
-                var attempt = recoveryAttempt(f, "upg-negative", ServiceUpgradePhase.FAILED, "node-1");
-                if (invalid.equals("MISSING_HOST_PROOF")) {
-                    attempt.setOperationHistoryJson("[]");
-                }
-                if (invalid.equals("PLAN_HOST_DRIFT")) {
-                    attempt.setNodePlanJson(nodePlan("other-host"));
-                }
-                f.mapper.insert(attempt);
-                f.insertCommand("cmd-original", CommandType.UPGRADE_SERVICE, CommandState.FAILED);
-                when(f.admission.sourceRoles(any())).thenReturn(List.of(rollbackRole("Collector", "node-1", 1)));
-                when(f.admission.targetRoles(any())).thenReturn(List.of());
-                when(f.workers.executeServiceUpgrade(any(), any(), anyLong())).thenAnswer(inv -> {
-                    ServiceUpgradeRequest r = inv.getArgument(1);
-                    if (r.getOperation() == ServiceUpgradeOperation.REVOKE_COMMAND) {
-                        var reply = recoveryProtocolReply(r).toBuilder();
-                        if (invalid.equals("LEGACY_ACTIVE")) {
-                            reply.setResult(ServiceUpgradeResult.INDETERMINATE);
-                        }
-                        if (invalid.equals("WRONG_REVOKE_COMMAND")) {
-                            reply.setCommandId("wrong");
-                        }
-                        return reply.build();
-                    }
-                    assertThat(r.getOperation()).isEqualTo(ServiceUpgradeOperation.OPEN_RECOVERY);
-                    if (invalid.equals("UNIMPLEMENTED")) {
-                        throw io.grpc.Status.UNIMPLEMENTED.asRuntimeException();
-                    }
+    @ParameterizedTest
+    @ValueSource(strings = {"LEGACY_ACTIVE", "WRONG_REVOKE_COMMAND", "MISSING_HOST_PROOF", "PLAN_HOST_DRIFT",
+            "UNIMPLEMENTED", "WRONG_UPGRADE", "WRONG_RECOVERY", "WRONG_ORIGINAL", "WRONG_SHA", "WRONG_STAGE"})
+    void recoveryNeverAllocatesBeforeOriginalExitProofAndRejectsUntrustedGrantReplies(String invalid) throws Exception {
+        try (Fixture f = new Fixture(); var lifecycle = mockStatic(ServiceLifecycleUtils.class)) {
+            var attempt = recoveryAttempt(f, "upg-negative", ServiceUpgradePhase.FAILED, "node-1");
+            if (invalid.equals("MISSING_HOST_PROOF")) {
+                attempt.setOperationHistoryJson("[]");
+            }
+            if (invalid.equals("PLAN_HOST_DRIFT")) {
+                attempt.setNodePlanJson(nodePlan("other-host"));
+            }
+            f.mapper.insert(attempt);
+            f.insertCommand("cmd-original", CommandType.UPGRADE_SERVICE, CommandState.FAILED);
+            when(f.admission.sourceRoles(any())).thenReturn(List.of(rollbackRole("Collector", "node-1", 1)));
+            when(f.admission.targetRoles(any())).thenReturn(List.of());
+            when(f.workers.executeServiceUpgrade(any(), any(), anyLong())).thenAnswer(inv -> {
+                ServiceUpgradeRequest r = inv.getArgument(1);
+                if (r.getOperation() == ServiceUpgradeOperation.REVOKE_COMMAND) {
                     var reply = recoveryProtocolReply(r).toBuilder();
-                    switch (invalid) {
-                        case "WRONG_UPGRADE" -> reply.setUpgradeId("wrong");
-                        case "WRONG_RECOVERY" -> reply.setCommandId("wrong");
-                        case "WRONG_ORIGINAL" -> reply.setOriginalCommandId("wrong");
-                        case "WRONG_SHA" -> reply.setTargetPackageSha256("b".repeat(64));
-                        case "WRONG_STAGE" -> reply.setRecoveryStage(com.datasophon.grpc.api.ServiceRecoveryStage.RECOVERY_RESTORE_AND_START);
-                        default -> throw new AssertionError(invalid);
+                    if (invalid.equals("LEGACY_ACTIVE")) {
+                        reply.setResult(ServiceUpgradeResult.INDETERMINATE);
+                    }
+                    if (invalid.equals("WRONG_REVOKE_COMMAND")) {
+                        reply.setCommandId("wrong");
                     }
                     return reply.build();
-                });
-                assertThatThrownBy(() -> f.recovery.confirmRollbackStop(CLUSTER_ID, attempt.getUpgradeId(), true, "admin"))
-                        .isInstanceOf(BusinessException.class);
-                var retained = f.store.findActive(INSTANCE_ID);
-                assertThat(retained).isNotNull();
-                assertThat(retained.getPhase()).isEqualTo("FAILED");
-                if (List.of("LEGACY_ACTIVE", "WRONG_REVOKE_COMMAND", "MISSING_HOST_PROOF", "PLAN_HOST_DRIFT").contains(invalid)) {
-                    assertThat(retained.getRecoveryCommandId()).isNull();
                 }
-                lifecycle.verifyNoInteractions();
-                verify(f.workers, never()).executeServiceUpgrade(any(), org.mockito.ArgumentMatchers.argThat(r -> r.getOperation() == ServiceUpgradeOperation.OPEN_COMMAND), anyLong());
+                assertThat(r.getOperation()).isEqualTo(ServiceUpgradeOperation.OPEN_RECOVERY);
+                if (invalid.equals("UNIMPLEMENTED")) {
+                    throw io.grpc.Status.UNIMPLEMENTED.asRuntimeException();
+                }
+                var reply = recoveryProtocolReply(r).toBuilder();
+                switch (invalid) {
+                    case "WRONG_UPGRADE" -> reply.setUpgradeId("wrong");
+                    case "WRONG_RECOVERY" -> reply.setCommandId("wrong");
+                    case "WRONG_ORIGINAL" -> reply.setOriginalCommandId("wrong");
+                    case "WRONG_SHA" -> reply.setTargetPackageSha256("b".repeat(64));
+                    case "WRONG_STAGE" -> reply.setRecoveryStage(com.datasophon.grpc.api.ServiceRecoveryStage.RECOVERY_RESTORE_AND_START);
+                    default -> throw new AssertionError(invalid);
+                }
+                return reply.build();
+            });
+            assertThatThrownBy(() -> f.recovery.confirmRollbackStop(CLUSTER_ID, attempt.getUpgradeId(), true, "admin"))
+                    .isInstanceOf(BusinessException.class);
+            var retained = f.store.findActive(INSTANCE_ID);
+            assertThat(retained).isNotNull();
+            assertThat(retained.getPhase()).isEqualTo("FAILED");
+            if (List.of("LEGACY_ACTIVE", "WRONG_REVOKE_COMMAND", "MISSING_HOST_PROOF", "PLAN_HOST_DRIFT").contains(invalid)) {
+                assertThat(retained.getRecoveryCommandId()).isNull();
             }
+            lifecycle.verifyNoInteractions();
+            verify(f.workers, never()).executeServiceUpgrade(any(), org.mockito.ArgumentMatchers.argThat(r -> r.getOperation() == ServiceUpgradeOperation.OPEN_COMMAND), anyLong());
         }
     }
 
@@ -778,8 +770,7 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
             var attempt = recoveryAttempt(f, id, ServiceUpgradePhase.AWAITING_ACCEPTANCE, "node-a", "node-b");
             f.mapper.insert(attempt);
             f.insertCommand("cmd-original", CommandType.UPGRADE_SERVICE, CommandState.SUCCESS);
-            var tx = new TransactionTemplate(new DataSourceTransactionManager(f.db));
-            tx.executeWithoutResult(status -> f.store.reserveOperatorStop(id, INSTANCE_ID, stop));
+            f.tx.executeWithoutResult(status -> f.store.reserveOperatorStop(id, INSTANCE_ID, stop));
             f.insertCommand(stop, CommandType.STOP_SERVICE, CommandState.RUNNING);
 
             List<String> enrolled = new ArrayList<>();
@@ -824,13 +815,10 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
                     mock(ClusterServiceRoleGroupConfigService.class));
             var role = rollbackRole("FixtureMaster", "node-a", 1);
             role.setServiceInstanceId(INSTANCE_ID);
-            ServiceNode node = new ServiceNode();
-            node.setCommandType(CommandType.STOP_SERVICE);
-            node.setServiceName(attempt.getServiceName());
-            node.setMasterRoles(List.of(role));
+            var node = masterNode(attempt.getServiceName(), CommandType.STOP_SERVICE, null, role);
             for (String command : List.of(stop, "retry-stop")) {
                 if (!command.equals(stop)) {
-                    tx.executeWithoutResult(status -> admission.assertCommandAdmission(f.instance, CommandType.STOP_SERVICE, command));
+                    f.tx.executeWithoutResult(status -> admission.assertCommandAdmission(f.instance, CommandType.STOP_SERVICE, command));
                     f.insertCommand(command, CommandType.STOP_SERVICE, CommandState.RUNNING);
                     assertThatThrownBy(() -> strategy.execute(node)).isInstanceOf(BusinessException.class);
                     assertThat(f.store.findActive(INSTANCE_ID).getOperatorStopCommandId()).isEqualTo(command);
@@ -838,7 +826,7 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
                 node.setCommandId(command);
                 enrolled.clear();
                 cleanup.clear();
-                tx.executeWithoutResult(status -> assertThatThrownBy(() -> strategy.execute(node))
+                f.tx.executeWithoutResult(status -> assertThatThrownBy(() -> strategy.execute(node))
                         .isInstanceOf(io.grpc.StatusRuntimeException.class));
                 verifyNoInteractions(executor);
                 assertThat(enrolled).hasSize(partialEnrollment ? 1 : 0);
@@ -866,7 +854,7 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
                 return;
             }
             node.setCommandId("final-stop");
-            tx.executeWithoutResult(status -> admission.assertCommandAdmission(f.instance, CommandType.STOP_SERVICE, "final-stop"));
+            f.tx.executeWithoutResult(status -> admission.assertCommandAdmission(f.instance, CommandType.STOP_SERVICE, "final-stop"));
             f.insertCommand("final-stop", CommandType.STOP_SERVICE, CommandState.RUNNING);
             if (next.equals("dispatched")) {
                 org.mockito.Mockito.doThrow(new BusinessException("stop outcome unknown")).when(executor).execute(eq(node), any(), eq(true));
@@ -892,8 +880,7 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
             var attempt = recoveryAttempt(f, id, ServiceUpgradePhase.AWAITING_ACCEPTANCE, "node-a");
             f.mapper.insert(attempt);
             f.insertCommand("cmd-original", CommandType.UPGRADE_SERVICE, CommandState.SUCCESS);
-            var tx = new TransactionTemplate(new DataSourceTransactionManager(f.db));
-            tx.executeWithoutResult(status -> f.store.reserveOperatorStop(id, INSTANCE_ID, stop));
+            f.tx.executeWithoutResult(status -> f.store.reserveOperatorStop(id, INSTANCE_ID, stop));
             f.insertCommand(stop, CommandType.STOP_SERVICE, CommandState.RUNNING);
             var service = new ServiceUpgradeServiceImpl(f.store, new StatelessFixture(f).admission, f.recovery, null, null);
             if (scenario.equals("lock-lost")) {
@@ -947,8 +934,7 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
                     Map.of("operation", "INSTALL_TARGET_ROLE", "hostname", "node-a"))));
             f.mapper.insert(attempt);
             f.insertCommand("cmd-original", CommandType.UPGRADE_SERVICE, CommandState.SUCCESS);
-            var tx = new TransactionTemplate(new DataSourceTransactionManager(f.db));
-            tx.executeWithoutResult(status -> f.store.reserveOperatorStop(id, INSTANCE_ID, "cmd-operator"));
+            f.tx.executeWithoutResult(status -> f.store.reserveOperatorStop(id, INSTANCE_ID, "cmd-operator"));
             assertThat(f.store.findByUpgradeId(id).getPhase()).isEqualTo("STOPPING_OPERATOR");
             assertThat(f.store.findByUpgradeId(id).getRecoveryCommandId()).isNull();
             f.store.withExecutionLock(INSTANCE_ID, () -> {
@@ -1039,10 +1025,11 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
         return attempt;
     }
 
-    private static ServiceUpgradeReply recoveryReply(ServiceUpgradeRequest request, ServiceUpgradeResult result) {
-        return ServiceUpgradeReply.newBuilder().setUpgradeId(request.getUpgradeId()).setCommandId(request.getCommandId())
-                .setOriginalCommandId(request.getOriginalCommandId()).setTargetPackageSha256(request.getTargetPackageSha256())
-                .setRecoveryStage(request.getRecoveryStage()).setResult(result).build();
+    private static ServiceUpgradeRequest stubInspection(Fixture f, ServiceRoleInfo target, String id, String commandId) {
+        var inspect = ServiceUpgradeRequest.newBuilder().setOperation(ServiceUpgradeOperation.INSPECT_NODE)
+                .setUpgradeId(id).setCommandId(commandId).setTargetPackageSha256(SHA256).build();
+        when(f.admission.nodeRequest(any(), eq(ServiceUpgradeOperation.INSPECT_NODE), eq(target))).thenReturn(inspect);
+        return inspect;
     }
 
     private static void stubRecoveryNodeRequests(Fixture f) {
@@ -1106,49 +1093,50 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
     }
 
     @Test
-    void recoveryIdentityIsAllocatedOnceUnderExecutionLockAndRejectsUnrecoverableAttempts() throws Exception {
+    void recoveryIdentityIsAllocatedOnceUnderExecutionLock() throws Exception {
         try (Fixture f = new Fixture(true)) {
             var method = ServiceUpgradeAttemptStoreImpl.class.getMethod("ensureRecoveryCommandId", String.class);
-            var tx = new TransactionTemplate(new DataSourceTransactionManager(f.db));
             var attempt = f.attempt("upg-recovery-allocation", "UPGRADE", ServiceUpgradePhase.FAILED, "cmd-original", nodePlan("node-1"));
             attempt.setOperatorStopCommandId("cmd-stop");
             f.mapper.insert(attempt);
             f.insertCommand("cmd-original", CommandType.UPGRADE_SERVICE, CommandState.FAILED);
             assertThatThrownBy(() -> f.store.ensureRecoveryCommandId(attempt.getUpgradeId()))
                     .isInstanceOf(ServiceUpgradeAttemptStore.ExecutionLockAcquireException.class);
-            String id = f.store.withExecutionLock(INSTANCE_ID, () -> tx.execute(status -> f.store.ensureRecoveryCommandId(attempt.getUpgradeId())));
+            String id = f.store.withExecutionLock(INSTANCE_ID, () -> f.tx.execute(status -> f.store.ensureRecoveryCommandId(attempt.getUpgradeId())));
             assertThat(id).isNotBlank().isNotIn("cmd-original", "cmd-stop");
             assertThat(method.getAnnotation(org.springframework.transaction.annotation.Transactional.class)).isNotNull();
             String repeated = f.store.withExecutionLock(INSTANCE_ID,
-                    () -> tx.execute(status -> f.store.ensureRecoveryCommandId(attempt.getUpgradeId())));
+                    () -> f.tx.execute(status -> f.store.ensureRecoveryCommandId(attempt.getUpgradeId())));
             assertThat(repeated).isEqualTo(id);
             var response = com.datasophon.api.dto.upgrade.ServiceUpgradeStatusResponse.from(f.store.findByUpgradeId(attempt.getUpgradeId()));
             assertThat(response.getRecoveryCommandId()).isEqualTo(id);
             assertThat(f.store.findByUpgradeId(attempt.getUpgradeId()).getOperationHistoryJson())
                     .containsOnlyOnce("RECOVERY_COMMAND_ALLOCATED").contains(id);
             f.insertCommand("cmd-pending", CommandType.START_SERVICE, CommandState.RUNNING);
-            assertThatThrownBy(() -> f.store.withExecutionLock(INSTANCE_ID, () -> tx.execute(status -> f.store.ensureRecoveryCommandId(attempt.getUpgradeId()))))
+            assertThatThrownBy(() -> f.store.withExecutionLock(INSTANCE_ID, () -> f.tx.execute(status -> f.store.ensureRecoveryCommandId(attempt.getUpgradeId()))))
                     .isInstanceOf(BusinessException.class);
             verifyNoInteractions(f.workers);
         }
-        for (String invalid : List.of("INSTALL", "PREPARED", "SUCCEEDED", "ROLLED_BACK", "CANCELLED", "NO_COMMAND", "NO_PLAN", "NO_OCCUPANCY")) {
-            try (Fixture f = new Fixture(true)) {
-                var attempt = f.attempt("upg-no-recovery", "INSTALL".equals(invalid) ? "INSTALL" : "UPGRADE",
-                        ServiceUpgradePhase.FAILED, "cmd-original", nodePlan("node-1"));
-                switch (invalid) {
-                    case "PREPARED", "SUCCEEDED", "ROLLED_BACK", "CANCELLED" -> attempt.setPhase(invalid);
-                    case "NO_COMMAND" -> attempt.setCommandId(null);
-                    case "NO_PLAN" -> attempt.setNodePlanJson("{}");
-                    case "NO_OCCUPANCY" -> attempt.setActiveServiceInstanceId(null);
-                    default -> {
-                    }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"INSTALL", "PREPARED", "SUCCEEDED", "ROLLED_BACK", "CANCELLED", "NO_COMMAND", "NO_PLAN", "NO_OCCUPANCY"})
+    void recoveryIdentityRejectsUnrecoverableAttempts(String invalid) throws Exception {
+        try (Fixture f = new Fixture(true)) {
+            var attempt = f.attempt("upg-no-recovery", "INSTALL".equals(invalid) ? "INSTALL" : "UPGRADE",
+                    ServiceUpgradePhase.FAILED, "cmd-original", nodePlan("node-1"));
+            switch (invalid) {
+                case "PREPARED", "SUCCEEDED", "ROLLED_BACK", "CANCELLED" -> attempt.setPhase(invalid);
+                case "NO_COMMAND" -> attempt.setCommandId(null);
+                case "NO_PLAN" -> attempt.setNodePlanJson("{}");
+                case "NO_OCCUPANCY" -> attempt.setActiveServiceInstanceId(null);
+                default -> {
                 }
-                f.mapper.insert(attempt);
-                var tx = new TransactionTemplate(new DataSourceTransactionManager(f.db));
-                assertThatThrownBy(
-                        () -> f.store.withExecutionLock(INSTANCE_ID, () -> tx.execute(status -> f.store.ensureRecoveryCommandId(attempt.getUpgradeId()))))
-                        .isInstanceOf(BusinessException.class);
             }
+            f.mapper.insert(attempt);
+            assertThatThrownBy(
+                    () -> f.store.withExecutionLock(INSTANCE_ID, () -> f.tx.execute(status -> f.store.ensureRecoveryCommandId(attempt.getUpgradeId()))))
+                    .isInstanceOf(BusinessException.class);
         }
     }
 
@@ -1227,19 +1215,14 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
             }
             throw problem;
         }).when(f.admission).openCommandFence(any(), eq(commandId));
-        var tx = new TransactionTemplate(new DataSourceTransactionManager(f.db));
-        tx.executeWithoutResult(status -> assertThatThrownBy(() -> executeDeployment(f, upgrades, commandId, stateful, executor))
+        f.tx.executeWithoutResult(status -> assertThatThrownBy(() -> executeDeployment(f, upgrades, commandId, stateful, executor))
                 .isInstanceOf(BusinessException.class).hasMessageContaining("injected " + point));
     }
 
     private static void executeDeployment(Fixture f, ServiceUpgradeService upgrades, String commandId, boolean stateful, ServiceRoleExecutor executor) {
-        ServiceNode node = new ServiceNode();
-        node.setServiceName("ZOOKEEPER");
-        node.setCommandType(CommandType.UPGRADE_SERVICE);
-        node.setCommandId(commandId);
         var role = rollbackRole("FixtureMaster", "fixture-node", 1);
         role.setServiceInstanceId(INSTANCE_ID);
-        node.setMasterRoles(List.of(role));
+        var node = masterNode("ZOOKEEPER", CommandType.UPGRADE_SERVICE, commandId, role);
         var groups = mock(ClusterServiceRoleGroupConfigService.class);
         if (stateful) {
             new StatefulFullStopUpgradeStrategy(upgrades, f.admission, f.store, f.workers, executor, groups).execute(node);
@@ -1336,14 +1319,13 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
             StatelessFixture stateless = new StatelessFixture(f);
             String dispatched = stateless.prepare();
             var bound = stateless.admission.executeUpgrade(CLUSTER_ID, dispatched, "admin");
-            var tx = new TransactionTemplate(new DataSourceTransactionManager(f.db));
             f.store.withExecutionLock(INSTANCE_ID, () -> {
-                assertThatThrownBy(() -> tx.executeWithoutResult(status -> f.store.closeRejectedPreflight(
+                assertThatThrownBy(() -> f.tx.executeWithoutResult(status -> f.store.closeRejectedPreflight(
                         CLUSTER_ID, dispatched, bound.commandId(), "missing target config")))
                         .isInstanceOf(BusinessException.class).hasMessageContaining("保留升级占位");
                 f.store.updateNodePlan(dispatched, nodePlan("fixture-node"));
                 f.store.pinCommandFenceReady(dispatched, bound.commandId(), nodePlan("fixture-node"), List.of("fixture-node"));
-                assertThatThrownBy(() -> tx.executeWithoutResult(status -> f.store.closeRejectedPreflight(
+                assertThatThrownBy(() -> f.tx.executeWithoutResult(status -> f.store.closeRejectedPreflight(
                         CLUSTER_ID, dispatched, bound.commandId(), "missing target config")))
                         .isInstanceOf(BusinessException.class).hasMessageContaining("保留升级占位");
                 return null;
@@ -1404,13 +1386,12 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
             StatelessFixture stateless = new StatelessFixture(f);
             String upgradeId = stateless.prepare();
             var command = stateless.admission.executeUpgrade(CLUSTER_ID, upgradeId, "admin");
-            var tx = new TransactionTemplate(new DataSourceTransactionManager(f.db));
             var snapshot = f.store.withExecutionLock(INSTANCE_ID, () -> {
                 String plan = nodePlan("fixture-node");
                 f.store.updateNodePlan(upgradeId, plan);
-                tx.executeWithoutResult(status -> f.store.pinCommandFenceReady(upgradeId, command.commandId(), plan,
+                f.tx.executeWithoutResult(status -> f.store.pinCommandFenceReady(upgradeId, command.commandId(), plan,
                         List.of("fixture-node")));
-                return tx.execute(status -> f.store.reconciliationSnapshot(CLUSTER_ID, upgradeId, command.commandId()));
+                return f.tx.execute(status -> f.store.reconciliationSnapshot(CLUSTER_ID, upgradeId, command.commandId()));
             });
 
             assertThat(snapshot.beforeDispatch()).isFalse();
@@ -1418,51 +1399,35 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
         }
     }
 
+    private static void seedFailedDsMigration(Fixture f, String upgradeId) {
+        ServiceUpgradeAttemptEntity attempt = f.attempt(upgradeId, "UPGRADE",
+                ServiceUpgradePhase.INDETERMINATE, "cmd-timeout",
+                "{\"node-1\":{\"nodeKind\":\"EXISTING\",\"currentInstallDir\":\"ds-3.4.1\","
+                        + "\"targetInstallDir\":\"ds-3.4.3\",\"stableLink\":\"ds\"}}");
+        attempt.setServiceName("DS");
+        prepareRecoveryFixture(f, attempt);
+        f.mapper.insert(attempt);
+    }
+
     @Test
     void statefulRollbackAfterMigrationFailureRequiresUntouchedTargetProof() throws Exception {
         try (Fixture f = new Fixture(); var lifecycle = mockStatic(ServiceLifecycleUtils.class)) {
             String upgradeId = "upg-migration-failed";
-            ServiceUpgradeAttemptEntity attempt = f.attempt(upgradeId, "UPGRADE",
-                    ServiceUpgradePhase.INDETERMINATE, "cmd-timeout",
-                    "{\"node-1\":{\"nodeKind\":\"EXISTING\",\"currentInstallDir\":\"ds-3.4.1\","
-                            + "\"targetInstallDir\":\"ds-3.4.3\",\"stableLink\":\"ds\"}}");
-            attempt.setServiceName("DS");
-            prepareRecoveryFixture(f, attempt);
-            f.mapper.insert(attempt);
-            ServiceRoleInfo target = new ServiceRoleInfo();
-            target.setName("AlertServer");
-            target.setHostname("node-1");
-            target.setRoleType(ServiceRoleType.MASTER);
+            seedFailedDsMigration(f, upgradeId);
+            var target = serviceRole("AlertServer", "node-1", ServiceRoleType.MASTER);
             lifecycle.when(() -> ServiceLifecycleUtils.stopService(target))
                     .thenReturn(ExecResult.error("目标目录不属于当前升级尝试"));
             when(f.admission.targetRoles(any())).thenReturn(List.of(target));
-            ServiceUpgradeRequest inspect = ServiceUpgradeRequest.newBuilder()
-                    .setOperation(ServiceUpgradeOperation.INSPECT_NODE)
-                    .setUpgradeId(upgradeId)
-                    .setCommandId("recovery-cmd-timeout")
-                    .setTargetPackageSha256(SHA256)
-                    .build();
-            when(f.admission.nodeRequest(any(), eq(ServiceUpgradeOperation.INSPECT_NODE), eq(target)))
-                    .thenReturn(inspect);
+            var inspect = stubInspection(f, target, upgradeId, "recovery-cmd-timeout");
             when(f.workers.executeServiceUpgrade(eq("node-1"), eq(inspect), anyLong()))
-                    .thenReturn(ServiceUpgradeReply.newBuilder()
-                            .setUpgradeId(upgradeId)
-                            .setCommandId("recovery-cmd-timeout")
-                            .setTargetPackageSha256(SHA256)
-                            .setResult(ServiceUpgradeResult.INDETERMINATE)
-                            .build());
+                    .thenReturn(recoveryReply(inspect, ServiceUpgradeResult.INDETERMINATE));
 
             assertThatThrownBy(() -> f.recovery.confirmRollbackStop(CLUSTER_ID, upgradeId, true, "operator"))
                     .isInstanceOf(BusinessException.class)
                     .hasMessageContaining("未获得新版节点未变更的明确回执");
 
             when(f.workers.executeServiceUpgrade(eq("node-1"), eq(inspect), anyLong()))
-                    .thenReturn(ServiceUpgradeReply.newBuilder()
-                            .setUpgradeId(upgradeId)
-                            .setCommandId("recovery-cmd-timeout")
-                            .setTargetPackageSha256(SHA256)
-                            .setResult(ServiceUpgradeResult.NODE_UNTOUCHED)
-                            .build());
+                    .thenReturn(recoveryReply(inspect, ServiceUpgradeResult.NODE_UNTOUCHED));
             var confirmed = f.recovery.confirmRollbackStop(CLUSTER_ID, upgradeId, true, "operator");
             assertThat(confirmed.getPhase()).isEqualTo("ROLLBACK_WAIT_BACKUP_RESTORE");
             verify(f.workers, times(2)).executeServiceUpgrade("node-1", inspect, 30);
@@ -1477,23 +1442,11 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
                 var lifecycle = mockStatic(ServiceLifecycleUtils.class);
                 var commandUtils = mockStatic(ServiceCommandUtils.class)) {
             String upgradeId = "upg-source-identity";
-            ServiceUpgradeAttemptEntity attempt = f.attempt(upgradeId, "UPGRADE",
-                    ServiceUpgradePhase.INDETERMINATE, "cmd-timeout",
-                    "{\"node-1\":{\"nodeKind\":\"EXISTING\",\"currentInstallDir\":\"ds-3.4.1\","
-                            + "\"targetInstallDir\":\"ds-3.4.3\",\"stableLink\":\"ds\"}}");
-            attempt.setServiceName("DS");
-            prepareRecoveryFixture(f, attempt);
-            f.mapper.insert(attempt);
+            seedFailedDsMigration(f, upgradeId);
 
-            ServiceRoleInfo target = new ServiceRoleInfo();
-            target.setName("AlertServer");
-            target.setHostname("node-1");
-            target.setRoleType(ServiceRoleType.MASTER);
+            var target = serviceRole("AlertServer", "node-1", ServiceRoleType.MASTER);
             target.setSortNum(2);
-            ServiceRoleInfo source = new ServiceRoleInfo();
-            source.setName("AlertServer");
-            source.setHostname("node-1");
-            source.setRoleType(ServiceRoleType.MASTER);
+            var source = serviceRole("AlertServer", "node-1", ServiceRoleType.MASTER);
             source.setSortNum(2);
             source.setUpgradeId(upgradeId);
             source.setExpectedPackageSha256(SHA256);
@@ -1501,23 +1454,11 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
             when(f.admission.targetRoles(any())).thenReturn(List.of(target));
             when(f.admission.sourceRoles(any())).thenReturn(List.of(source));
 
-            ServiceUpgradeRequest inspect = ServiceUpgradeRequest.newBuilder()
-                    .setOperation(ServiceUpgradeOperation.INSPECT_NODE)
-                    .setUpgradeId(upgradeId)
-                    .setCommandId("recovery-cmd-timeout")
-                    .setTargetPackageSha256(SHA256)
-                    .build();
-            when(f.admission.nodeRequest(any(), eq(ServiceUpgradeOperation.INSPECT_NODE), eq(target)))
-                    .thenReturn(inspect);
+            var inspect = stubInspection(f, target, upgradeId, "recovery-cmd-timeout");
 
             // Wrong commandId must be rejected even if Worker claims NODE_UNTOUCHED.
             when(f.workers.executeServiceUpgrade(eq("node-1"), eq(inspect), anyLong()))
-                    .thenReturn(ServiceUpgradeReply.newBuilder()
-                            .setUpgradeId(upgradeId)
-                            .setCommandId("cmd-other")
-                            .setTargetPackageSha256(SHA256)
-                            .setResult(ServiceUpgradeResult.NODE_UNTOUCHED)
-                            .build());
+                    .thenReturn(recoveryReply(inspect, ServiceUpgradeResult.NODE_UNTOUCHED).toBuilder().setCommandId("cmd-other").build());
             assertThatThrownBy(() -> f.recovery.confirmRollbackStop(CLUSTER_ID, upgradeId, true, "operator"))
                     .isInstanceOf(BusinessException.class)
                     .hasMessageContaining("未获得新版节点未变更的明确回执");
@@ -1526,12 +1467,7 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
 
             // Valid NODE_UNTOUCHED skips target stop but still stops source role with cleared upgrade identity.
             when(f.workers.executeServiceUpgrade(eq("node-1"), eq(inspect), anyLong()))
-                    .thenReturn(ServiceUpgradeReply.newBuilder()
-                            .setUpgradeId(upgradeId)
-                            .setCommandId("recovery-cmd-timeout")
-                            .setTargetPackageSha256(SHA256)
-                            .setResult(ServiceUpgradeResult.NODE_UNTOUCHED)
-                            .build());
+                    .thenReturn(recoveryReply(inspect, ServiceUpgradeResult.NODE_UNTOUCHED));
             List<ServiceRoleInfo> stoppedRoles = new ArrayList<>();
             lifecycle.when(() -> ServiceLifecycleUtils.stopService(any())).thenAnswer(inv -> {
                 ServiceRoleInfo role = inv.getArgument(0);
@@ -1577,60 +1513,33 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
             prepareRecoveryFixture(f, attempt);
             f.mapper.insert(attempt);
 
-            ServiceRoleInfo targetA = new ServiceRoleInfo();
-            targetA.setName("MasterServer");
-            targetA.setHostname("node-a");
-            targetA.setRoleType(ServiceRoleType.MASTER);
+            var targetA = serviceRole("MasterServer", "node-a", ServiceRoleType.MASTER);
             targetA.setSortNum(1);
-            ServiceRoleInfo targetB = new ServiceRoleInfo();
-            targetB.setName("WorkerServer");
-            targetB.setHostname("node-b");
-            targetB.setRoleType(ServiceRoleType.WORKER);
+            var targetB = serviceRole("WorkerServer", "node-b", ServiceRoleType.WORKER);
             targetB.setSortNum(2);
 
-            ServiceRoleInfo sourceA = new ServiceRoleInfo();
-            sourceA.setName("MasterServer");
-            sourceA.setHostname("node-a");
-            sourceA.setRoleType(ServiceRoleType.MASTER);
+            var sourceA = serviceRole("MasterServer", "node-a", ServiceRoleType.MASTER);
             sourceA.setSortNum(1);
-            ServiceRoleInfo sourceB = new ServiceRoleInfo();
-            sourceB.setName("WorkerServer");
-            sourceB.setHostname("node-b");
-            sourceB.setRoleType(ServiceRoleType.WORKER);
+            var sourceB = serviceRole("WorkerServer", "node-b", ServiceRoleType.WORKER);
             sourceB.setSortNum(2);
 
             ServiceRoleInfo reservedTarget = rollbackRole("WorkerServer", "node-c", 3);
             when(f.admission.targetRoles(any())).thenReturn(List.of(targetA, targetB, reservedTarget));
             when(f.admission.sourceRoles(any())).thenReturn(List.of(sourceA, sourceB));
 
-            ServiceUpgradeRequest inspectB = ServiceUpgradeRequest.newBuilder()
-                    .setOperation(ServiceUpgradeOperation.INSPECT_NODE)
-                    .setUpgradeId(upgradeId)
-                    .setCommandId("recovery-cmd-mixed")
-                    .setTargetPackageSha256(SHA256)
-                    .build();
-            when(f.admission.nodeRequest(any(), eq(ServiceUpgradeOperation.INSPECT_NODE), eq(targetB)))
-                    .thenReturn(inspectB);
+            var inspectB = stubInspection(f, targetB, upgradeId, "recovery-cmd-mixed");
             when(f.workers.executeServiceUpgrade(eq("node-b"), eq(inspectB), anyLong()))
-                    .thenReturn(ServiceUpgradeReply.newBuilder()
-                            .setUpgradeId(upgradeId)
-                            .setCommandId("recovery-cmd-mixed")
-                            .setTargetPackageSha256(SHA256)
-                            .setResult(ServiceUpgradeResult.NODE_UNTOUCHED)
-                            .build());
+                    .thenReturn(recoveryReply(inspectB, ServiceUpgradeResult.NODE_UNTOUCHED));
             when(f.admission.nodeRequest(any(), eq(ServiceUpgradeOperation.INSPECT_NODE), eq(reservedTarget))).thenReturn(inspectB);
-            when(f.workers.executeServiceUpgrade(eq("node-c"), eq(inspectB), anyLong())).thenReturn(ServiceUpgradeReply.newBuilder()
-                    .setUpgradeId(upgradeId)
-                    .setCommandId("recovery-cmd-mixed")
-                    .setTargetPackageSha256(SHA256)
-                    .setResult(ServiceUpgradeResult.NODE_PREPARED)
-                    .setNodeKind(ServiceNodeKind.ADDED)
-                    .setTargetInstallReserved(true)
-                    .setNodeStateJson("""
-                            {"nodeKind":"ADDED","currentInstallDir":"","targetInstallDir":"ds-3.4.3","stableLink":"ds",
-                             "sourceExisted":false,"stableLinkExisted":false,"originalLinkTarget":"","targetWasAbsent":true}
-                            """)
-                    .build());
+            when(f.workers.executeServiceUpgrade(eq("node-c"), eq(inspectB), anyLong()))
+                    .thenReturn(recoveryReply(inspectB, ServiceUpgradeResult.NODE_PREPARED).toBuilder()
+                            .setNodeKind(ServiceNodeKind.ADDED)
+                            .setTargetInstallReserved(true)
+                            .setNodeStateJson("""
+                                    {"nodeKind":"ADDED","currentInstallDir":"","targetInstallDir":"ds-3.4.3","stableLink":"ds",
+                                     "sourceExisted":false,"stableLinkExisted":false,"originalLinkTarget":"","targetWasAbsent":true}
+                                    """)
+                            .build());
 
             List<ServiceRoleInfo> stopped = new ArrayList<>();
             lifecycle.when(() -> ServiceLifecycleUtils.stopService(any())).thenAnswer(inv -> {
@@ -1675,10 +1584,7 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
         WorkerCallAdapter workers = mock(WorkerCallAdapter.class);
         DsMigrationAdapter adapter = new DsMigrationAdapter(workers);
 
-        ServiceUpgradeAttemptEntity attempt = new ServiceUpgradeAttemptEntity();
-        attempt.setUpgradeId("upg-q");
-        attempt.setClusterId(CLUSTER_ID);
-        attempt.setServiceInstanceId(INSTANCE_ID);
+        var attempt = baseAttempt("upg-q", CLUSTER_ID, INSTANCE_ID);
         attempt.setCommandId("cmd-q");
         attempt.setCurrentInstallDir("apache-dolphinscheduler-3.4.1-bin");
         attempt.setSourceProgramVersion("3.4.1");
@@ -1820,8 +1726,7 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
             ServiceUpgradeAttemptEntity attempt = f.attempt(upgradeId, "INSTALL", ServiceUpgradePhase.PREPARED,
                     commandId, "{}");
             f.insertCommand(commandId, CommandType.INSTALL_SERVICE, CommandState.RUNNING);
-            TransactionTemplate tx = new TransactionTemplate(new DataSourceTransactionManager(f.db));
-            tx.executeWithoutResult(status -> f.store.createInstallAfterAdmission(attempt));
+            f.tx.executeWithoutResult(status -> f.store.createInstallAfterAdmission(attempt));
 
             ServiceUpgradeService upgrades = mock(ServiceUpgradeService.class);
             ServiceUpgradeAttemptStore attempts = mock(ServiceUpgradeAttemptStore.class);
@@ -1840,18 +1745,14 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
             when(upgrades.beginDeployment(commandId)).thenAnswer(invocation -> f.store.findByCommandId(commandId));
             when(f.admission.findByCommandId(commandId)).thenAnswer(invocation -> f.store.findByCommandId(commandId));
             doAnswer(invocation -> {
-                tx.executeWithoutResult(status -> f.store.closeRejectedPreflight(invocation.getArgument(0),
+                f.tx.executeWithoutResult(status -> f.store.closeRejectedPreflight(invocation.getArgument(0),
                         invocation.getArgument(1), invocation.getArgument(2), invocation.getArgument(3)));
                 return null;
             }).when(attempts).closeRejectedPreflight(eq(CLUSTER_ID), eq(upgradeId), eq(commandId), any());
 
             ServiceRoleInfo role = rollbackRole("ApiServer", "ddh-01", 1);
             role.setServiceInstanceId(INSTANCE_ID);
-            ServiceNode node = new ServiceNode();
-            node.setServiceName("ZOOKEEPER");
-            node.setCommandId(commandId);
-            node.setCommandType(CommandType.INSTALL_SERVICE);
-            node.setMasterRoles(List.of(role));
+            var node = masterNode("ZOOKEEPER", CommandType.INSTALL_SERVICE, commandId, role);
             StatefulFullStopUpgradeStrategy strategy = new StatefulFullStopUpgradeStrategy(
                     upgrades, f.admission, attempts, mock(WorkerCallAdapter.class), executor,
                     mock(ClusterServiceRoleGroupConfigService.class));
@@ -1885,8 +1786,7 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
             attempt.setServiceName("DS");
             f.insertCommand(commandId, CommandType.INSTALL_SERVICE, CommandState.RUNNING);
             renameCommand(f, commandId, "DS");
-            TransactionTemplate tx = new TransactionTemplate(new DataSourceTransactionManager(f.db));
-            tx.executeWithoutResult(status -> f.store.createInstallAfterAdmission(attempt));
+            f.tx.executeWithoutResult(status -> f.store.createInstallAfterAdmission(attempt));
             f.store.withExecutionLock(INSTANCE_ID, () -> {
                 f.store.stopWithFailure(upgradeId, false, "DEPLOYMENT", "UNIMPLEMENTED");
                 return null;
@@ -1912,31 +1812,30 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
             String commandId = "cmd-install-with-effects";
             var attempt = f.attempt(upgradeId, "INSTALL", ServiceUpgradePhase.PREPARED, commandId, nodePlan("fixture-node"));
             f.insertCommand(commandId, CommandType.INSTALL_SERVICE, CommandState.FAILED);
-            var tx = new TransactionTemplate(new DataSourceTransactionManager(f.db));
-            tx.executeWithoutResult(status -> f.store.createInstallAfterAdmission(attempt));
+            f.tx.executeWithoutResult(status -> f.store.createInstallAfterAdmission(attempt));
 
             f.store.withExecutionLock(INSTANCE_ID, () -> {
-                tx.executeWithoutResult(status -> f.store.pinCommandFenceReady(upgradeId, commandId,
+                f.tx.executeWithoutResult(status -> f.store.pinCommandFenceReady(upgradeId, commandId,
                         attempt.getNodePlanJson(), List.of("fixture-node")));
                 f.store.stopWithFailure(upgradeId, false, "INSTALL_TARGET", "fixture failure");
-                assertThatThrownBy(() -> tx.execute(status -> f.store.closeFailedInstall(CLUSTER_ID, INSTANCE_ID, upgradeId, "admin")))
+                assertThatThrownBy(() -> f.tx.execute(status -> f.store.closeFailedInstall(CLUSTER_ID, INSTANCE_ID, upgradeId, "admin")))
                         .isInstanceOf(BusinessException.class).hasMessageContaining("撤销");
-                assertThatThrownBy(() -> tx.execute(status -> f.store.forceCloseFailedInstall(
+                assertThatThrownBy(() -> f.tx.execute(status -> f.store.forceCloseFailedInstall(
                         CLUSTER_ID, INSTANCE_ID, upgradeId, "admin", "fixture cleanup complete")))
                         .isInstanceOf(BusinessException.class).hasMessageContaining("撤销凭据");
                 assertThat(f.store.findActive(INSTANCE_ID).getUpgradeId()).isEqualTo(upgradeId);
 
-                var snapshot = tx.execute(status -> f.store.reconciliationSnapshot(CLUSTER_ID, upgradeId, commandId));
+                var snapshot = f.tx.execute(status -> f.store.reconciliationSnapshot(CLUSTER_ID, upgradeId, commandId));
                 assertThat(snapshot.beforeDispatch()).isFalse();
                 var checks = List.of(new ServiceUpgradeReconcileResponse.Check("REVOKE_COMMAND", "fixture-node", true,
                         "RPC_CHAINS_EXITED"));
-                tx.executeWithoutResult(status -> f.store.finishReconciliation(snapshot, "admin", checks, Map.of()));
+                f.tx.executeWithoutResult(status -> f.store.finishReconciliation(snapshot, "admin", checks, Map.of()));
                 when(f.roleInstanceMapper.selectCount(any())).thenReturn(1L, 0L);
-                assertThatThrownBy(() -> tx.execute(status -> f.store.forceCloseFailedInstall(
+                assertThatThrownBy(() -> f.tx.execute(status -> f.store.forceCloseFailedInstall(
                         CLUSTER_ID, INSTANCE_ID, upgradeId, "admin", "fixture cleanup complete")))
                         .isInstanceOf(BusinessException.class).hasMessageContaining("角色仍在运行");
                 assertThat(f.store.findActive(INSTANCE_ID).getUpgradeId()).isEqualTo(upgradeId);
-                var closed = tx.execute(status -> f.store.forceCloseFailedInstall(
+                var closed = f.tx.execute(status -> f.store.forceCloseFailedInstall(
                         CLUSTER_ID, INSTANCE_ID, upgradeId, "admin", "fixture cleanup complete"));
                 assertThat(closed.getPhase()).isEqualTo("CANCELLED");
                 assertThat(closed.getOperationHistoryJson()).contains("CONFIRM_FAILED_INSTALL_CLEANUP", "fixture cleanup complete");
@@ -1946,65 +1845,51 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
         }
     }
 
-    @Test
-    void failedInstallCanCloseAfterExplicitCleanupAndVerifiedHostRevocation() throws Exception {
-        for (CommandState commandState : List.of(CommandState.FAILED, CommandState.CANCEL)) {
-            try (Fixture f = new Fixture(true)) {
-                f.instance.setServiceState(ServiceState.WAIT_INSTALL);
-                f.instanceMapper.updateById(f.instance);
-                String upgradeId = "install-cleanup";
-                String commandId = "cmd-cleanup";
-                var attempt = f.attempt(upgradeId, "INSTALL", ServiceUpgradePhase.PREPARED, commandId, nodePlan("fixture-node"));
-                f.insertCommand(commandId, CommandType.INSTALL_SERVICE, commandState);
-                var tx = new TransactionTemplate(new DataSourceTransactionManager(f.db));
-                tx.executeWithoutResult(status -> f.store.createInstallAfterAdmission(attempt));
-                f.store.withExecutionLock(INSTANCE_ID, () -> {
-                    tx.executeWithoutResult(status -> f.store.pinCommandFenceReady(upgradeId, commandId,
-                            attempt.getNodePlanJson(), List.of("fixture-node")));
-                    f.store.stopWithFailure(upgradeId, true, "INSTALL_TARGET", "interrupted install");
-                    return null;
-                });
-                assertThatThrownBy(() -> f.recovery.closeFailedInstall(CLUSTER_ID, upgradeId, true, false, null, "admin"))
-                        .hasMessageContaining("清理");
-                f.insertCommand("cleanup-busy", CommandType.START_SERVICE, CommandState.RUNNING);
+    @ParameterizedTest
+    @EnumSource(value = CommandState.class, names = {"FAILED", "CANCEL"})
+    void failedInstallCanCloseAfterExplicitCleanupAndVerifiedHostRevocation(CommandState commandState) throws Exception {
+        try (Fixture f = new Fixture(true)) {
+            String upgradeId = "install-cleanup";
+            String commandId = "cmd-cleanup";
+            prepareRevocableInstall(f, upgradeId, commandId, "ZOOKEEPER", commandState);
+            assertThatThrownBy(() -> f.recovery.closeFailedInstall(CLUSTER_ID, upgradeId, true, false, null, "admin"))
+                    .hasMessageContaining("清理");
+            f.insertCommand("cleanup-busy", CommandType.START_SERVICE, CommandState.RUNNING);
+            assertThatThrownBy(() -> f.recovery.closeFailedInstall(CLUSTER_ID, upgradeId, true, true, "cleaned", "admin"))
+                    .hasMessageContaining("在途命令");
+            f.commandMapper.deleteById("cleanup-busy");
+            verifyNoInteractions(f.workers);
+            ServiceRoleInfo target = rollbackRole("QuorumPeerMain", "fixture-node", 1);
+            when(f.admission.targetRoles(any())).thenReturn(List.of(target));
+            var goodReply = revoked(upgradeId, commandId);
+            when(f.workers.executeServiceUpgrade(eq("fixture-node"), any(), anyLong()))
+                    .thenReturn(revoked("different-attempt", commandId), goodReply, goodReply);
+            assertThatThrownBy(() -> f.recovery.closeFailedInstall(CLUSTER_ID, upgradeId, true, true, "cleaned", "admin"))
+                    .hasMessageContaining("未核实全部固定主机");
+            assertThat(f.store.findActive(INSTANCE_ID)).isNotNull();
+            AtomicBoolean roleRunning = new AtomicBoolean(true);
+            try (
+                    var statuses = mockConstruction(ServiceStatusHandler.class,
+                            (handler, context) -> when(handler.handlerRequest(any(ServiceRoleInfo.class), any(DsCommandIdentity.class)))
+                                    .thenAnswer(inv -> roleRunning.get() ? ExecResult.success() : ExecResult.error(ServiceRoleStopHelper.STOP_VERIFIED)))) {
                 assertThatThrownBy(() -> f.recovery.closeFailedInstall(CLUSTER_ID, upgradeId, true, true, "cleaned", "admin"))
-                        .hasMessageContaining("在途命令");
-                f.commandMapper.deleteById("cleanup-busy");
-                verifyNoInteractions(f.workers);
-                ServiceRoleInfo target = rollbackRole("QuorumPeerMain", "fixture-node", 1);
-                when(f.admission.targetRoles(any())).thenReturn(List.of(target));
-                ServiceUpgradeReply goodReply = ServiceUpgradeReply.newBuilder().setResult(ServiceUpgradeResult.COMMAND_REVOKED_QUIESCENT)
-                        .setUpgradeId(upgradeId).setCommandId(commandId).setTargetPackageSha256(SHA256).build();
-                when(f.workers.executeServiceUpgrade(eq("fixture-node"), any(), anyLong())).thenReturn(ServiceUpgradeReply.newBuilder()
-                        .setResult(ServiceUpgradeResult.COMMAND_REVOKED_QUIESCENT).setUpgradeId(upgradeId).setCommandId(commandId)
-                        .setTargetPackageSha256(SHA256).setUpgradeId("different-attempt").build(), goodReply, goodReply);
-                assertThatThrownBy(() -> f.recovery.closeFailedInstall(CLUSTER_ID, upgradeId, true, true, "cleaned", "admin"))
-                        .hasMessageContaining("未核实全部固定主机");
+                        .hasMessageContaining("角色仍在运行");
                 assertThat(f.store.findActive(INSTANCE_ID)).isNotNull();
-                AtomicBoolean roleRunning = new AtomicBoolean(true);
-                try (
-                        var statuses = mockConstruction(ServiceStatusHandler.class,
-                                (handler, context) -> when(handler.handlerRequest(any(ServiceRoleInfo.class), any(DsCommandIdentity.class)))
-                                        .thenAnswer(inv -> roleRunning.get() ? ExecResult.success() : ExecResult.error(ServiceRoleStopHelper.STOP_VERIFIED)))) {
-                    assertThatThrownBy(() -> f.recovery.closeFailedInstall(CLUSTER_ID, upgradeId, true, true, "cleaned", "admin"))
-                            .hasMessageContaining("角色仍在运行");
-                    assertThat(f.store.findActive(INSTANCE_ID)).isNotNull();
-                    roleRunning.set(false);
-                    var closed = f.recovery.closeFailedInstall(CLUSTER_ID, upgradeId, true, true,
-                            "isolated install directory and external database cleaned", "admin");
-                    assertThat(closed.getPhase()).isEqualTo("CANCELLED");
-                    assertThat(f.store.findActive(INSTANCE_ID)).isNull();
-                    assertThat(f.store.findByUpgradeId(upgradeId).getOperationHistoryJson())
-                            .contains("CONFIRM_FAILED_INSTALL_CLEANUP", "isolated install directory and external database cleaned");
-                }
-                verify(f.workers, times(3)).executeServiceUpgrade(eq("fixture-node"), org.mockito.ArgumentMatchers.argThat(
-                        request -> request.getOperation() == ServiceUpgradeOperation.REVOKE_COMMAND), eq(30L));
+                roleRunning.set(false);
+                var closed = f.recovery.closeFailedInstall(CLUSTER_ID, upgradeId, true, true,
+                        "isolated install directory and external database cleaned", "admin");
+                assertThat(closed.getPhase()).isEqualTo("CANCELLED");
+                assertThat(f.store.findActive(INSTANCE_ID)).isNull();
+                assertThat(f.store.findByUpgradeId(upgradeId).getOperationHistoryJson())
+                        .contains("CONFIRM_FAILED_INSTALL_CLEANUP", "isolated install directory and external database cleaned");
             }
+            verify(f.workers, times(3)).executeServiceUpgrade(eq("fixture-node"), org.mockito.ArgumentMatchers.argThat(
+                    request -> request.getOperation() == ServiceUpgradeOperation.REVOKE_COMMAND), eq(30L));
         }
     }
 
     @Test
-    void dsAbsentStopReleasesAFailedInstallAndWeakProofsDoNot() throws Exception {
+    void dsAbsentStopReleasesAFailedInstall() throws Exception {
         try (Fixture f = new Fixture(true)) {
             String upgradeId = "ds-absent-stop";
             String commandId = "cmd-ds-absent";
@@ -2022,22 +1907,24 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
             assertThat(f.store.findByUpgradeId(upgradeId).getRecoveryCommandId()).isNull();
             assertThat(f.store.findByUpgradeId(upgradeId).getOperationHistoryJson()).contains("STOPPED_ABSENT");
         }
-        for (String proof : List.of(
-                "DolphinScheduler role status could not be verified",
-                "DolphinScheduler role JVM is still alive after install directory removal")) {
-            try (Fixture f = new Fixture(true)) {
-                String upgradeId = "ds-weak-" + proof.hashCode();
-                String commandId = "cmd-weak";
-                prepareRevocableInstall(f, upgradeId, commandId, "DS");
-                when(f.admission.targetRoles(any())).thenReturn(List.of(rollbackRole("MasterServer", "fixture-node", 1)));
-                when(f.workers.executeServiceUpgrade(eq("fixture-node"), any(), eq(30L)))
-                        .thenReturn(revoked(upgradeId, commandId));
-                try (var statuses = statusResult(ExecResult.error(proof))) {
-                    assertThatThrownBy(() -> f.recovery.closeFailedInstall(CLUSTER_ID, upgradeId, true, true,
-                            "cleanup attempted", "admin")).isInstanceOf(BusinessException.class);
-                }
-                assertThat(f.store.findActive(INSTANCE_ID)).isNotNull();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"DolphinScheduler role status could not be verified",
+            "DolphinScheduler role JVM is still alive after install directory removal"})
+    void weakStopProofDoesNotReleaseFailedInstall(String proof) throws Exception {
+        try (Fixture f = new Fixture(true)) {
+            String upgradeId = "ds-weak-" + proof.hashCode();
+            String commandId = "cmd-weak";
+            prepareRevocableInstall(f, upgradeId, commandId, "DS");
+            when(f.admission.targetRoles(any())).thenReturn(List.of(rollbackRole("MasterServer", "fixture-node", 1)));
+            when(f.workers.executeServiceUpgrade(eq("fixture-node"), any(), eq(30L)))
+                    .thenReturn(revoked(upgradeId, commandId));
+            try (var statuses = statusResult(ExecResult.error(proof))) {
+                assertThatThrownBy(() -> f.recovery.closeFailedInstall(CLUSTER_ID, upgradeId, true, true,
+                        "cleanup attempted", "admin")).isInstanceOf(BusinessException.class);
             }
+            assertThat(f.store.findActive(INSTANCE_ID)).isNotNull();
         }
     }
 
@@ -2068,14 +1955,20 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
         }
     }
 
-    @Test
-    void stopReceiptMustBeSuccessfulAndRoleSpecific() {
-        for (String marker : List.of("stopped", "DS_STOP_VERIFIED", "DS_ABSENT_STOP_VERIFIED", "CLIENT_NO_PROCESS", "OTEL_RESERVED_STOP_VERIFIED")) {
-            assertThat(ServiceRoleStopHelper.isStopVerified(ExecResult.success(marker), false)).isFalse();
-        }
-        assertThat(ServiceRoleStopHelper.isStopVerified(ExecResult.error("STOP_VERIFIED"), false)).isFalse();
-        assertThat(ServiceRoleStopHelper.isStopVerified(ExecResult.success("STOP_VERIFIED"), true)).isFalse();
-        assertThat(ServiceRoleStopHelper.isStopVerified(ExecResult.success("STOP_VERIFIED"), false)).isTrue();
+    @ParameterizedTest
+    @CsvSource({
+            "stopped, true, false, false",
+            "DS_STOP_VERIFIED, true, false, false",
+            "DS_ABSENT_STOP_VERIFIED, true, false, false",
+            "CLIENT_NO_PROCESS, true, false, false",
+            "OTEL_RESERVED_STOP_VERIFIED, true, false, false",
+            "STOP_VERIFIED, false, false, false",
+            "STOP_VERIFIED, true, true, false",
+            "STOP_VERIFIED, true, false, true"
+    })
+    void stopReceiptMustBeSuccessfulAndRoleSpecific(String marker, boolean success, boolean requireDsMarker, boolean verified) {
+        var result = success ? ExecResult.success(marker) : ExecResult.error(marker);
+        assertThat(ServiceRoleStopHelper.isStopVerified(result, requireDsMarker)).isEqualTo(verified);
     }
 
     @Test
@@ -2125,24 +2018,22 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
         }
     }
 
-    @Test
-    void interruptedInstallClosesFromLaterPhasesWhenItsOwnCommandIsStillRunning() throws Exception {
-        for (ServiceUpgradePhase phase : List.of(ServiceUpgradePhase.CONFIGURING_TARGET,
-                ServiceUpgradePhase.INITIALIZING_SCHEMA, ServiceUpgradePhase.STARTING_TARGET)) {
-            try (Fixture f = new Fixture(true)) {
-                String upgradeId = "install-" + phase.name();
-                String commandId = "cmd-" + phase.name();
-                pinRunningInstall(f, upgradeId, commandId, phase);
-                when(f.admission.targetRoles(any())).thenReturn(List.of(rollbackRole("QuorumPeerMain", "fixture-node", 1)));
-                when(f.workers.executeServiceUpgrade(eq("fixture-node"), any(), eq(30L))).thenReturn(revoked(upgradeId, commandId));
-                try (var statuses = statusResult(ExecResult.error(ServiceRoleStopHelper.STOP_VERIFIED))) {
-                    var closed = f.recovery.closeFailedInstall(CLUSTER_ID, upgradeId, true, true,
-                            "cleaned the interrupted install", "admin");
-                    assertThat(closed.getPhase()).isEqualTo("CANCELLED");
-                }
-                assertThat(f.store.findActive(INSTANCE_ID)).isNull();
-                assertThat(f.commandMapper.selectById(commandId).getCommandState()).isEqualTo(CommandState.FAILED);
+    @ParameterizedTest
+    @EnumSource(value = ServiceUpgradePhase.class, names = {"CONFIGURING_TARGET", "INITIALIZING_SCHEMA", "STARTING_TARGET"})
+    void interruptedInstallClosesFromLaterPhasesWhenItsOwnCommandIsStillRunning(ServiceUpgradePhase phase) throws Exception {
+        try (Fixture f = new Fixture(true)) {
+            String upgradeId = "install-" + phase.name();
+            String commandId = "cmd-" + phase.name();
+            pinRunningInstall(f, upgradeId, commandId, phase);
+            when(f.admission.targetRoles(any())).thenReturn(List.of(rollbackRole("QuorumPeerMain", "fixture-node", 1)));
+            when(f.workers.executeServiceUpgrade(eq("fixture-node"), any(), eq(30L))).thenReturn(revoked(upgradeId, commandId));
+            try (var statuses = statusResult(ExecResult.error(ServiceRoleStopHelper.STOP_VERIFIED))) {
+                var closed = f.recovery.closeFailedInstall(CLUSTER_ID, upgradeId, true, true,
+                        "cleaned the interrupted install", "admin");
+                assertThat(closed.getPhase()).isEqualTo("CANCELLED");
             }
+            assertThat(f.store.findActive(INSTANCE_ID)).isNull();
+            assertThat(f.commandMapper.selectById(commandId).getCommandState()).isEqualTo(CommandState.FAILED);
         }
     }
 
@@ -2300,7 +2191,7 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
             String first = dag.admission.executeUpgrade(CLUSTER_ID, id, "admin").commandId();
 
             // Distinct service instances have independent MySQL locks but share the Manager's permits.
-            doAnswer(inv -> lockConnection(new AtomicBoolean())).when(f.lockSource).getConnection();
+            doAnswer(inv -> UpgradeStoreFixtures.lockConnection(new AtomicBoolean())).when(f.lockSource).getConnection();
             org.mockito.Mockito.clearInvocations(f.lockSource);
             CountDownLatch ready = new CountDownLatch(16);
             CountDownLatch releaseFirst = new CountDownLatch(1);
@@ -2663,15 +2554,9 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
         }
     }
 
-    @Test
-    void crashedRollbackPhasesResumeWithoutRestartingRunningRoles() throws Exception {
-        resumeStatefulBackupRestore(ServiceUpgradePhase.ROLLBACK_RESTORING_NODES);
-        resumeStatefulBackupRestore(ServiceUpgradePhase.ROLLBACK_STARTING_OLD);
-        resumeStatelessRollback(ServiceUpgradePhase.ROLLBACK_RESTORING_NODES);
-        resumeStatelessRollback(ServiceUpgradePhase.ROLLBACK_STARTING_OLD);
-    }
-
-    private static void resumeStatefulBackupRestore(ServiceUpgradePhase phase) throws Exception {
+    @ParameterizedTest
+    @EnumSource(value = ServiceUpgradePhase.class, names = {"ROLLBACK_RESTORING_NODES", "ROLLBACK_STARTING_OLD"})
+    void resumeStatefulBackupRestoreWithoutRestartingRunningRoles(ServiceUpgradePhase phase) throws Exception {
         String upgradeId = "upg-stateful-" + phase.name();
         List<String> seen = new ArrayList<>();
         try (
@@ -2718,7 +2603,9 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
         }
     }
 
-    private static void resumeStatelessRollback(ServiceUpgradePhase phase) throws Exception {
+    @ParameterizedTest
+    @EnumSource(value = ServiceUpgradePhase.class, names = {"ROLLBACK_RESTORING_NODES", "ROLLBACK_STARTING_OLD"})
+    void resumeStatelessRollbackWithoutRestartingRunningRoles(ServiceUpgradePhase phase) throws Exception {
         String upgradeId = "upg-stateless-" + phase.name();
         try (
                 Fixture f = new Fixture();
@@ -2794,14 +2681,6 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
                 ServiceUpgradeOperation.ADVANCE_RECOVERY, ServiceUpgradeOperation.CLOSE_RECOVERY).contains(request.getOperation());
     }
 
-    private static ServiceUpgradeReply recoveryProtocolReply(ServiceUpgradeRequest request) {
-        return recoveryReply(request, switch (request.getOperation()) {
-            case REVOKE_COMMAND -> ServiceUpgradeResult.COMMAND_REVOKED_QUIESCENT;
-            case CLOSE_RECOVERY -> ServiceUpgradeResult.RECOVERY_CLOSED;
-            default -> ServiceUpgradeResult.RECOVERY_FENCE_READY;
-        });
-    }
-
     private static ServiceUpgradeAttemptEntity rollbackAttempt(Fixture f, String upgradeId, ServiceUpgradePhase phase,
                                                                String mode) {
         ServiceUpgradeAttemptEntity attempt = f.attempt(upgradeId, "UPGRADE", phase, null, nodePlan("node-1"));
@@ -2828,6 +2707,10 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
     }
 
     private static void prepareRevocableInstall(Fixture f, String upgradeId, String commandId, String serviceName) {
+        prepareRevocableInstall(f, upgradeId, commandId, serviceName, CommandState.FAILED);
+    }
+
+    private static void prepareRevocableInstall(Fixture f, String upgradeId, String commandId, String serviceName, CommandState state) {
         if (!"ZOOKEEPER".equals(serviceName)) {
             renameService(f, serviceName);
         }
@@ -2836,14 +2719,13 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
         ServiceUpgradeAttemptEntity attempt = f.attempt(upgradeId, "INSTALL", ServiceUpgradePhase.PREPARED, commandId,
                 nodePlan("fixture-node"));
         attempt.setServiceName(serviceName);
-        f.insertCommand(commandId, CommandType.INSTALL_SERVICE, CommandState.FAILED);
+        f.insertCommand(commandId, CommandType.INSTALL_SERVICE, state);
         if (!"ZOOKEEPER".equals(serviceName)) {
             renameCommand(f, commandId, serviceName);
         }
-        TransactionTemplate tx = new TransactionTemplate(new DataSourceTransactionManager(f.db));
-        tx.executeWithoutResult(status -> f.store.createInstallAfterAdmission(attempt));
+        f.tx.executeWithoutResult(status -> f.store.createInstallAfterAdmission(attempt));
         f.store.withExecutionLock(INSTANCE_ID, () -> {
-            tx.executeWithoutResult(status -> f.store.pinCommandFenceReady(upgradeId, commandId,
+            f.tx.executeWithoutResult(status -> f.store.pinCommandFenceReady(upgradeId, commandId,
                     nodePlan("fixture-node"), List.of("fixture-node")));
             f.store.stopWithFailure(upgradeId, true, "INSTALL_TARGET", "interrupted install");
             return null;
@@ -2856,10 +2738,9 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
         ServiceUpgradeAttemptEntity attempt = f.attempt(upgradeId, "INSTALL", ServiceUpgradePhase.PREPARED, commandId,
                 nodePlan("fixture-node"));
         f.insertCommand(commandId, CommandType.INSTALL_SERVICE, CommandState.RUNNING);
-        TransactionTemplate tx = new TransactionTemplate(new DataSourceTransactionManager(f.db));
-        tx.executeWithoutResult(status -> f.store.createInstallAfterAdmission(attempt));
+        f.tx.executeWithoutResult(status -> f.store.createInstallAfterAdmission(attempt));
         f.store.withExecutionLock(INSTANCE_ID, () -> {
-            tx.executeWithoutResult(status -> f.store.pinCommandFenceReady(upgradeId, commandId,
+            f.tx.executeWithoutResult(status -> f.store.pinCommandFenceReady(upgradeId, commandId,
                     nodePlan("fixture-node"), List.of("fixture-node")));
             return null;
         });
@@ -2914,10 +2795,7 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
     }
 
     private static ServiceRoleInfo rollbackRole(String name, String hostname, int sortNum) {
-        ServiceRoleInfo role = new ServiceRoleInfo();
-        role.setName(name);
-        role.setHostname(hostname);
-        role.setRoleType(ServiceRoleType.MASTER);
+        var role = serviceRole(name, hostname, ServiceRoleType.MASTER);
         role.setSortNum(sortNum);
         role.setClusterId(CLUSTER_ID);
         return role;
@@ -2955,21 +2833,14 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
 
         private StatelessFixture(Fixture fixture) {
             ClusterInfoService clusters = mock(ClusterInfoService.class);
-            var cluster = new ClusterInfoEntity();
-            cluster.setId(CLUSTER_ID);
-            cluster.setArchType(ClusterArchType.physical);
+            var cluster = physicalCluster(CLUSTER_ID);
             cluster.setClusterCode("stateless-v11-fixture");
             cluster.setClusterFrame("DDH");
             when(clusters.getById(CLUSTER_ID)).thenReturn(cluster);
 
             ClusterServiceRoleInstanceService roles = mock(ClusterServiceRoleInstanceService.class);
-            var installed = new ClusterServiceRoleInstanceEntity();
-            installed.setId(99);
-            installed.setRoleGroupId(88);
+            var installed = installed("fixture-node");
             installed.setClusterId(CLUSTER_ID);
-            installed.setRoleType(RoleType.MASTER);
-            installed.setHostname("fixture-node");
-            installed.setServiceRoleName("FixtureMaster");
             when(roles.getServiceRoleInstanceListByServiceId(INSTANCE_ID)).thenReturn(List.of(installed));
             when(fixture.roleInstanceMapper.selectList(any())).thenReturn(List.of(installed));
 
@@ -2978,25 +2849,15 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
                     .setServiceJson("{\"name\":\"ZOOKEEPER\",\"version\":\"3.6.3\"}")
                     .setArch(arch("3.6.3"));
             FrameServiceEntity target = fixture.frameMapper.selectById(TARGET_FRAME_ID)
-                    .setServiceJson("""
-                            {"name":"ZOOKEEPER","version":"3.8.4","upgradePolicy":{
-                              "mode":"STATELESS_DIRECT","packageSha256":"%s","stableLink":"zookeeper"
-                            }}
-                            """.formatted(SHA256))
+                    .setServiceJson(zookeeperDdl("3.8.4", SHA256))
                     .setArch(arch("3.8.4"))
                     .setMetaPath("3.8.4");
             when(frames.getById(SOURCE_FRAME_ID)).thenReturn(source);
             when(frames.getById(TARGET_FRAME_ID)).thenReturn(target);
-            var role = new FrameServiceRoleEntity().setServiceRoleName("FixtureMaster")
-                    .setServiceRoleType(RoleType.MASTER)
-                    .setServiceRoleJson("{\"name\":\"FixtureMaster\",\"roleType\":\"MASTER\"}");
-            when(definitions.getAllServiceRoleList(SOURCE_FRAME_ID)).thenReturn(new ArrayList<>(List.of(role)));
-            when(definitions.getAllServiceRoleList(TARGET_FRAME_ID)).thenReturn(new ArrayList<>(List.of(role)));
+            stubMasterDefinitions(definitions, SOURCE_FRAME_ID, TARGET_FRAME_ID);
 
             ClusterHostService hosts = mock(ClusterHostService.class);
-            var host = new com.datasophon.dao.entity.ClusterHostDO();
-            host.setCpuArchitecture("x86_64");
-            when(hosts.getClusterHostByHostname("fixture-node")).thenReturn(host);
+            when(hosts.getClusterHostByHostname("fixture-node")).thenReturn(host(null, "x86_64"));
             ClusterServiceInstanceRoleGroupService groups = mock(ClusterServiceInstanceRoleGroupService.class);
             when(groups.getDefaultRoleGroupByServiceInstanceId(INSTANCE_ID)).thenReturn(fixture.roleGroupMapper.selectById(88));
 
@@ -3019,10 +2880,7 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
 
         private String prepare() {
             System.setProperty("commonPropertiesLocation", Path.of("..", "conf", "api.properties").toAbsolutePath().toString());
-            var request = new ServiceUpgradePrepareRequest();
-            request.setServiceInstanceId(INSTANCE_ID);
-            request.setTargetFrameServiceId(TARGET_FRAME_ID);
-            request.setSchedulingDrained(true);
+            var request = prepareRequest(INSTANCE_ID, TARGET_FRAME_ID);
             return admission.prepare(CLUSTER_ID, request, "admin").getUpgradeId();
         }
 
@@ -3039,7 +2897,8 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
     private static class Fixture implements AutoCloseable {
 
         private final SqlSession session;
-        private final JdbcDataSource db = new JdbcDataSource();
+        private final JdbcDataSource db = UpgradeStoreFixtures.database("srv-upgrade-test");
+        private final TransactionTemplate tx = new TransactionTemplate(new DataSourceTransactionManager(db));
         private final DataSource lockSource = mock(DataSource.class);
         private final ClusterServiceRoleInstanceMapper roleInstanceMapper = mock(ClusterServiceRoleInstanceMapper.class);
         private final ServiceUpgradeAttemptMapper mapper;
@@ -3048,7 +2907,7 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
         private final ClusterServiceCommandMapper commandMapper;
         private final ClusterServiceInstanceRoleGroupMapper roleGroupMapper;
         private final ClusterServiceRoleGroupConfigMapper roleGroupConfigMapper;
-        private final ClusterServiceInstanceEntity instance = new ClusterServiceInstanceEntity();
+        private final ClusterServiceInstanceEntity instance = instance(INSTANCE_ID, "ZOOKEEPER");
         private final WorkerCallAdapter workers = mock(WorkerCallAdapter.class);
         private final ServiceUpgradeAttemptStoreImpl store;
         private final ServiceUpgradeAdmissionService admission = mock(ServiceUpgradeAdmissionService.class);
@@ -3059,7 +2918,6 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
         }
 
         private Fixture(boolean springTransactions) throws Exception {
-            db.setURL("jdbc:h2:mem:srv-upgrade-test-" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1");
             try (var conn = db.getConnection(); var st = conn.createStatement()) {
                 st.execute("CREATE TABLE t_ddh_cluster_info (id int PRIMARY KEY, cluster_state int NOT NULL)");
                 st.execute("INSERT INTO t_ddh_cluster_info VALUES (" + CLUSTER_ID + ", " + ClusterState.STOP.getValue() + ")");
@@ -3104,20 +2962,11 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
                           create_time datetime(3), update_time datetime(3), PRIMARY KEY (id)
                         )""");
             }
-            MybatisConfiguration cfg = new MybatisConfiguration();
-            cfg.setEnvironment(new Environment("test",
-                    springTransactions ? new SpringManagedTransactionFactory() : new JdbcTransactionFactory(), db));
-            cfg.addMapper(ServiceUpgradeAttemptMapper.class);
-            cfg.addMapper(ClusterInfoMapper.class);
-            cfg.addMapper(ClusterServiceInstanceMapper.class);
-            cfg.addMapper(FrameServiceMapper.class);
-            cfg.addMapper(ClusterServiceCommandMapper.class);
-            cfg.addMapper(ClusterServiceCommandHostMapper.class);
-            cfg.addMapper(ClusterServiceCommandHostCommandMapper.class);
-            cfg.addMapper(ClusterServiceInstanceRoleGroupMapper.class);
-            cfg.addMapper(ClusterServiceRoleGroupConfigMapper.class);
-            cfg.addMapper(ClusterServiceRoleInstanceMapper.class);
-            var factory = new MybatisSqlSessionFactoryBuilder().build(cfg);
+            var factory = UpgradeStoreFixtures.sessionFactory(db, springTransactions,
+                    ServiceUpgradeAttemptMapper.class, ClusterInfoMapper.class, ClusterServiceInstanceMapper.class,
+                    FrameServiceMapper.class, ClusterServiceCommandMapper.class, ClusterServiceCommandHostMapper.class,
+                    ClusterServiceCommandHostCommandMapper.class, ClusterServiceInstanceRoleGroupMapper.class,
+                    ClusterServiceRoleGroupConfigMapper.class, ClusterServiceRoleInstanceMapper.class);
             session = springTransactions ? new SqlSessionTemplate(factory) : factory.openSession(true);
 
             mapper = session.getMapper(ServiceUpgradeAttemptMapper.class);
@@ -3131,7 +2980,7 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
             seedClusterData();
 
             AtomicBoolean lockHeld = new AtomicBoolean();
-            when(lockSource.getConnection()).thenAnswer(inv -> lockConnection(lockHeld));
+            when(lockSource.getConnection()).thenAnswer(inv -> UpgradeStoreFixtures.lockConnection(lockHeld));
 
             store = new ServiceUpgradeAttemptStoreImpl(
                     instanceMapper, commandMapper, roleInstanceMapper, frameMapper, lockSource);
@@ -3151,26 +3000,14 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
         }
 
         private void seedClusterData() {
-            instance.setId(INSTANCE_ID);
             instance.setClusterId(CLUSTER_ID);
-            instance.setServiceName("ZOOKEEPER");
             instance.setFrameServiceId(SOURCE_FRAME_ID);
             instance.setServiceState(ServiceState.RUNNING);
             instance.setNeedRestart(NeedRestart.NO);
             instanceMapper.insert(instance);
 
-            FrameServiceEntity source = new FrameServiceEntity()
-                    .setId(SOURCE_FRAME_ID)
-                    .setFrameCode("DDH")
-                    .setServiceName("ZOOKEEPER")
-                    .setServiceVersion("3.6.3")
-                    .setServiceJsonMd5("source-ddl");
-            FrameServiceEntity target = new FrameServiceEntity()
-                    .setId(TARGET_FRAME_ID)
-                    .setFrameCode("DDH")
-                    .setServiceName("ZOOKEEPER")
-                    .setServiceVersion("3.8.4")
-                    .setServiceJsonMd5("target-ddl");
+            var source = definition(SOURCE_FRAME_ID, "ZOOKEEPER", "3.6.3", "source-ddl");
+            var target = definition(TARGET_FRAME_ID, "ZOOKEEPER", "3.8.4", "target-ddl");
             Generators gen = new Generators();
             gen.setFilename("zoo.cfg");
             gen.setOutputDirectory("/opt/zk/conf");
@@ -3241,10 +3078,7 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
         private ServiceUpgradeAttemptEntity attempt(String upgradeId, String opKind, ServiceUpgradePhase phase,
                                                     String commandId, String nodePlanJson) {
             Date now = new Date();
-            ServiceUpgradeAttemptEntity entity = new ServiceUpgradeAttemptEntity();
-            entity.setUpgradeId(upgradeId);
-            entity.setClusterId(CLUSTER_ID);
-            entity.setServiceInstanceId(INSTANCE_ID);
+            var entity = baseAttempt(upgradeId, CLUSTER_ID, INSTANCE_ID);
             entity.setActiveServiceInstanceId(INSTANCE_ID);
             entity.setServiceName("ZOOKEEPER");
             entity.setUpgradeMode("STATEFUL_FULL_STOP");
@@ -3288,34 +3122,5 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
                 session.close();
             }
         }
-    }
-
-    private static Connection lockConnection(AtomicBoolean lockHeld) throws Exception {
-        Connection conn = mock(Connection.class);
-        when(conn.prepareStatement("SELECT GET_LOCK(?, 0)")).thenAnswer(inv -> {
-            PreparedStatement st = mock(PreparedStatement.class);
-            ResultSet rs = mock(ResultSet.class);
-            when(rs.next()).thenReturn(true, false);
-            when(rs.getInt(1)).thenAnswer(i -> lockHeld.compareAndSet(false, true) ? 1 : 0);
-            when(st.executeQuery()).thenReturn(rs);
-            return st;
-        });
-        when(conn.prepareStatement("SELECT IS_USED_LOCK(?) = CONNECTION_ID()")).thenAnswer(inv -> {
-            PreparedStatement st = mock(PreparedStatement.class);
-            ResultSet rs = mock(ResultSet.class);
-            when(rs.next()).thenReturn(true, false);
-            when(rs.getInt(1)).thenAnswer(i -> lockHeld.get() ? 1 : 0);
-            when(st.executeQuery()).thenReturn(rs);
-            return st;
-        });
-        when(conn.prepareStatement("SELECT RELEASE_LOCK(?)")).thenAnswer(inv -> {
-            PreparedStatement st = mock(PreparedStatement.class);
-            ResultSet rs = mock(ResultSet.class);
-            when(rs.next()).thenReturn(true, false);
-            when(rs.getInt(1)).thenAnswer(i -> lockHeld.compareAndSet(true, false) ? 1 : 0);
-            when(st.executeQuery()).thenReturn(rs);
-            return st;
-        });
-        return conn;
     }
 }

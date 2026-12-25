@@ -49,13 +49,11 @@ import ClusterContext from '@/context/ClusterContext';
 import { listClusters } from '@/services/cluster';
 import { listAllK8sInstances } from '@/services/k8s';
 import { listClusterServices } from '@/services/service';
-import {
-  refreshRepositoryVersions,
-  upgradeError,
-} from '@/services/serviceUpgrade';
+import { refreshRepositoryVersions } from '@/services/serviceUpgrade';
 import { isSystemAdmin } from '@/utils/clusterPermission';
 import { serviceStatePresentation } from '@/utils/serviceState';
-import { isUpgradePhase, useUpgradeText } from '@/utils/upgradeText';
+import { upgradePhaseText, useUpgradeText } from '@/utils/upgradeText';
+import { useUpgradeAction } from '../_shared/useUpgradeAction';
 import AddServiceModal from '../AddService/AddServiceModal';
 import UploadManifestModal from '../Deploy/UploadManifestModal';
 import UploadPackageModal from '../Deploy/UploadPackageModal';
@@ -137,9 +135,7 @@ const ServiceMenuItem: React.FC<ServiceMenuItemProps> = ({ service }) => {
     restart: service.needRestart ? t('needsRestartSuffix') : '',
     upgrade: summary
       ? t('sidebarUpgradeSuffix', {
-          phase: isUpgradePhase(summary.phase)
-            ? t(summary.phase)
-            : t('unknownPhase', { phase: summary.phase }),
+          phase: upgradePhaseText(t, summary.phase),
           time: summary.updateTime ?? t('unknown'),
         })
       : '',
@@ -192,8 +188,10 @@ const ClusterLayout: React.FC = () => {
   const serviceRefreshFailed = t('serviceRefreshFailed');
   const { initialState } = useModel('@@initialState');
   const { message } = App.useApp();
-  const [syncing, setSyncing] = useState(false);
-  const syncingRef = useRef(false);
+  const { working: syncing, run: sync } = useUpgradeAction(
+    t('syncFailed'),
+    (text) => message.error(text),
+  );
   const location = useLocation();
   const { clusterId } = useParams<{ clusterId: string }>();
   const numericClusterId = Number(clusterId);
@@ -264,11 +262,9 @@ const ClusterLayout: React.FC = () => {
     }
   }, [numericClusterId]);
 
-  const syncRepository = async () => {
-    if (syncingRef.current || !isSystemAdmin(initialState?.currentUser)) return;
-    syncingRef.current = true;
-    setSyncing(true);
-    try {
+  const syncRepository = () => {
+    if (!isSystemAdmin(initialState?.currentUser)) return;
+    return sync(async () => {
       const result = await refreshRepositoryVersions();
       await refreshServices();
       if (!result.metaStorageAvailable || result.errors?.length) {
@@ -278,12 +274,7 @@ const ClusterLayout: React.FC = () => {
       } else {
         message.success(t('synced'));
       }
-    } catch (cause) {
-      message.error(upgradeError(cause, t('syncFailed')));
-    } finally {
-      syncingRef.current = false;
-      setSyncing(false);
-    }
+    });
   };
 
   useEffect(() => {

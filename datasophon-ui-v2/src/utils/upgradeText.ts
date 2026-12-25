@@ -43,3 +43,44 @@ export function useUpgradeText() {
 export function isUpgradePhase(phase: string): phase is UpgradePhase {
   return UPGRADE_PHASE_SET.has(phase);
 }
+
+type Translate = ReturnType<typeof useUpgradeText>;
+
+export const isTerminalPhase = (phase: string) =>
+  ['SUCCEEDED', 'ROLLED_BACK', 'CANCELLED'].includes(phase);
+
+export const isFailedPhase = (phase: string) =>
+  phase === 'FAILED' || phase === 'INDETERMINATE';
+
+export function upgradePhaseText(
+  t: Translate,
+  phase: string,
+  unknown: 'raw' | 'label' = 'label',
+) {
+  if (isUpgradePhase(phase)) return t(phase);
+  return unknown === 'raw' ? phase : t('unknownPhase', { phase });
+}
+
+export function upgradeModeText(t: Translate, mode: string) {
+  if (mode === 'STATEFUL_FULL_STOP') return t('stateful');
+  if (mode === 'STATELESS_DIRECT') return t('stateless');
+  if (mode === 'ROLLING_STATEFUL') return t('rolling');
+  return mode;
+}
+
+export function versionChange(
+  t: Translate,
+  status: Pick<
+    DATASOPHON.ServiceUpgradeSummary,
+    'sourceProgramVersion' | 'targetProgramVersion'
+  >,
+  key:
+    | 'versionChange'
+    | 'installVersionChange'
+    | 'upgradeVersionChange' = 'versionChange',
+) {
+  return t(key, {
+    source: status.sourceProgramVersion ?? '—',
+    target: status.targetProgramVersion ?? '—',
+  });
+}

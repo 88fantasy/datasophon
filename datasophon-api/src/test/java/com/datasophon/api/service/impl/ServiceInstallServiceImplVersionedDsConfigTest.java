@@ -22,6 +22,7 @@
 
 package com.datasophon.api.service.impl;
 
+import static com.datasophon.api.service.upgrade.UpgradeTestFixtures.instance;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assertions.assertAll;
@@ -108,14 +109,6 @@ import com.baomidou.mybatisplus.extension.conditions.query.LambdaQueryChainWrapp
 class ServiceInstallServiceImplVersionedDsConfigTest {
 
     @Test
-    void readsInstalledDsDdlConfigFromItsSourceDefinition() {
-        Fixture fixture = new Fixture("DS");
-
-        assertThat(fixture.service.getServiceConfigFromDdl(1, "DS"))
-                .singleElement().extracting(ServiceConfig::getValue).isEqualTo("source-default");
-    }
-
-    @Test
     void readsLatestDsDdlConfigWhenNoInstanceExists() {
         Fixture fixture = new Fixture("DS");
         when(fixture.instances.getServiceInstanceByClusterIdAndServiceName(1, "DS")).thenReturn(null);
@@ -124,15 +117,15 @@ class ServiceInstallServiceImplVersionedDsConfigTest {
                 .singleElement().extracting(ServiceConfig::getValue).isEqualTo("target-default");
     }
 
-    @Test
-    void readsInstalledBoundDdlConfigForOtherServicesAndLatestWhenUninstalled() {
-        Fixture fixture = new Fixture("KAFKA");
-
-        assertThat(fixture.service.getServiceConfigFromDdl(1, "KAFKA"))
+    @ParameterizedTest
+    @ValueSource(strings = {"DS", "KAFKA"})
+    void readsBoundDdlConfigWhileInstalledAndLatestAfterRemoval(String serviceName) {
+        Fixture fixture = new Fixture(serviceName);
+        assertThat(fixture.service.getServiceConfigFromDdl(1, serviceName))
                 .singleElement().extracting(ServiceConfig::getValue).isEqualTo("source-default");
 
-        when(fixture.instances.getServiceInstanceByClusterIdAndServiceName(1, "KAFKA")).thenReturn(null);
-        assertThat(fixture.service.getServiceConfigFromDdl(1, "KAFKA"))
+        when(fixture.instances.getServiceInstanceByClusterIdAndServiceName(1, serviceName)).thenReturn(null);
+        assertThat(fixture.service.getServiceConfigFromDdl(1, serviceName))
                 .singleElement().extracting(ServiceConfig::getValue).isEqualTo("target-default");
     }
 
@@ -145,18 +138,18 @@ class ServiceInstallServiceImplVersionedDsConfigTest {
                 .hasMessageContaining("DS").hasMessageContaining("定义");
     }
 
-    @Test
-    void savesDsConfigWithSourceGeneratorDespiteLatestVersionInGlobalCache() {
-        Fixture fixture = new Fixture("DS");
+    @ParameterizedTest
+    @ValueSource(strings = {"DS", "KAFKA"})
+    void savesBoundGeneratorDespiteLatestVersionInGlobalCache(String serviceName) {
+        Fixture fixture = new Fixture(serviceName);
         fixture.cacheLatestGenerator();
-
-        fixture.service.saveServiceConfig(1, "DS", List.of(config("live-db")), -1);
+        fixture.service.saveServiceConfig(1, serviceName, List.of(config("live-db")), -1);
 
         ClusterServiceRoleGroupConfig saved = fixture.savedConfig();
         assertAll(
                 () -> assertThat(saved.getConfigFileJson()).contains("source.conf").doesNotContain("target.conf"),
                 () -> assertThat(saved.getConfigFileJson()).contains("live-db").doesNotContain("source-default"),
-                () -> assertThat(fixture.instance.getLabel()).isEqualTo("DS 3.4.1"),
+                () -> assertThat(fixture.instance.getLabel()).isEqualTo(serviceName + " 3.4.1"),
                 () -> assertThat(fixture.instance.getFrameServiceId()).isEqualTo(4));
     }
 
@@ -395,20 +388,6 @@ class ServiceInstallServiceImplVersionedDsConfigTest {
     }
 
     @Test
-    void savesBoundGeneratorDespiteLatestVersionInGlobalCacheForOtherServices() {
-        Fixture fixture = new Fixture("KAFKA");
-        fixture.cacheLatestGenerator();
-
-        fixture.service.saveServiceConfig(1, "KAFKA", List.of(config("live-db")), -1);
-
-        ClusterServiceRoleGroupConfig saved = fixture.savedConfig();
-        assertAll(
-                () -> assertThat(saved.getConfigFileJson()).contains("source.conf").doesNotContain("target.conf"),
-                () -> assertThat(saved.getConfigFileJson()).contains("live-db"),
-                () -> assertThat(fixture.instance.getLabel()).isEqualTo("KAFKA 3.4.1"));
-    }
-
-    @Test
     void versionOptionsKeepLatestFirstAndRespectAnExplicitManifestSelection() {
         FrameServiceEntity old = new FrameServiceEntity().setId(4).setServiceName("KAFKA").setServiceVersion("1.0");
         FrameServiceEntity latest = new FrameServiceEntity().setId(8).setServiceName("KAFKA").setServiceVersion("1.1");
@@ -423,17 +402,16 @@ class ServiceInstallServiceImplVersionedDsConfigTest {
                 .isEqualTo(4);
     }
 
-    @Test
-    void rejectsASelectedVersionFromAnotherFrameOrService() {
+    @ParameterizedTest
+    @ValueSource(ints = {51, 52})
+    void rejectsASelectedVersionFromAnotherFrameOrService(int id) {
         Fixture fixture = new Fixture("KAFKA");
         when(fixture.instances.getServiceInstanceByClusterIdAndServiceName(1, "KAFKA")).thenReturn(null);
         when(fixture.definitions.getById(51)).thenReturn(new FrameServiceEntity().setFrameCode("other").setServiceName("KAFKA"));
         when(fixture.definitions.getById(52)).thenReturn(new FrameServiceEntity().setFrameCode(Fixture.FRAME).setServiceName("DS"));
-        for (int id : List.of(51, 52)) {
-            assertThatThrownBy(() -> fixture.service.getServiceConfigFromDdl(1, "KAFKA", id)).hasMessageContaining("不属于");
-            assertThatThrownBy(() -> fixture.service.saveServiceConfig(1, "KAFKA", List.of(config("edited")), -1, id))
-                    .hasMessageContaining("不属于");
-        }
+        assertThatThrownBy(() -> fixture.service.getServiceConfigFromDdl(1, "KAFKA", id)).hasMessageContaining("不属于");
+        assertThatThrownBy(() -> fixture.service.saveServiceConfig(1, "KAFKA", List.of(config("edited")), -1, id))
+                .hasMessageContaining("不属于");
     }
 
     @Test
@@ -661,7 +639,7 @@ class ServiceInstallServiceImplVersionedDsConfigTest {
         private final ClusterServiceInstanceRoleGroupService roleGroups = mock(ClusterServiceInstanceRoleGroupService.class);
         private final ClusterServiceRoleGroupConfigService configs = mock(ClusterServiceRoleGroupConfigService.class);
         private final ServiceUpgradeMutationGuard mutationGuard = mock(ServiceUpgradeMutationGuard.class);
-        private final ClusterServiceInstanceEntity instance = new ClusterServiceInstanceEntity();
+        private final ClusterServiceInstanceEntity instance;
         private final ClusterServiceInstanceRoleGroup roleGroup = new ClusterServiceInstanceRoleGroup();
         private final String serviceName;
         private final FrameServiceEntity target;
@@ -682,9 +660,8 @@ class ServiceInstallServiceImplVersionedDsConfigTest {
             when(definitions.getById(4)).thenReturn(source);
             when(definitions.getById(8)).thenReturn(target);
             when(definitions.getServiceByFrameCodeAndServiceName(FRAME, serviceName)).thenReturn(target);
-            instance.setId(29);
+            instance = instance(29, serviceName);
             instance.setClusterId(1);
-            instance.setServiceName(serviceName);
             instance.setServiceState(ServiceState.WAIT_INSTALL);
             instance.setFrameServiceId(4);
             instance.setLabel(serviceName + " 3.4.1");

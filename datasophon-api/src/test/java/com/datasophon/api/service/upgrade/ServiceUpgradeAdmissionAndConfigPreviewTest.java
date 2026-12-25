@@ -22,6 +22,12 @@
 
 package com.datasophon.api.service.upgrade;
 
+import static com.datasophon.api.service.upgrade.UpgradeAdmissionFixture.definition;
+import static com.datasophon.api.service.upgrade.UpgradeAdmissionFixture.host;
+import static com.datasophon.api.service.upgrade.UpgradeAdmissionFixture.installed;
+import static com.datasophon.api.service.upgrade.UpgradeAdmissionFixture.prepareStatefulWithoutMigration;
+import static com.datasophon.api.service.upgrade.UpgradeTestFixtures.baseAttempt;
+import static com.datasophon.api.service.upgrade.UpgradeTestFixtures.preparedUpgrade;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -33,56 +39,24 @@ import static org.mockito.Mockito.when;
 
 import com.datasophon.api.controller.v2.ServiceUpgradeV2Controller;
 import com.datasophon.api.dto.upgrade.ServiceUpgradeConfigPreviewRequest;
-import com.datasophon.api.dto.upgrade.ServiceUpgradePrepareRequest;
 import com.datasophon.api.exceptions.BusinessException;
-import com.datasophon.api.master.DAGExecutor;
-import com.datasophon.api.master.transport.WorkerCallAdapter;
 import com.datasophon.api.security.ClusterManagerGuard;
-import com.datasophon.api.service.ClusterInfoService;
-import com.datasophon.api.service.ClusterServiceInstanceRoleGroupService;
-import com.datasophon.api.service.ClusterServiceInstanceService;
-import com.datasophon.api.service.ClusterServiceRoleGroupConfigService;
-import com.datasophon.api.service.ClusterServiceRoleInstanceService;
-import com.datasophon.api.service.FrameServiceRoleService;
-import com.datasophon.api.service.FrameServiceService;
-import com.datasophon.api.service.cmd.ClusterServiceCommandHostCommandService;
-import com.datasophon.api.service.cmd.ClusterServiceCommandHostService;
-import com.datasophon.api.service.cmd.ClusterServiceCommandService;
-import com.datasophon.api.service.dag.DAGService;
-import com.datasophon.api.service.host.ClusterHostService;
-import com.datasophon.api.service.upgrade.impl.ServiceUpgradeAdmissionServiceImpl;
 import com.datasophon.api.service.upgrade.impl.ServiceUpgradeServiceImpl;
 import com.datasophon.common.model.ServiceUpgradePolicy;
-import com.datasophon.dao.entity.ClusterHostDO;
-import com.datasophon.dao.entity.ClusterInfoEntity;
-import com.datasophon.dao.entity.ClusterServiceInstanceEntity;
-import com.datasophon.dao.entity.ClusterServiceInstanceRoleGroup;
-import com.datasophon.dao.entity.ClusterServiceRoleGroupConfig;
-import com.datasophon.dao.entity.ClusterServiceRoleInstanceEntity;
-import com.datasophon.dao.entity.FrameServiceEntity;
-import com.datasophon.dao.entity.FrameServiceRoleEntity;
 import com.datasophon.dao.entity.ServiceUpgradeAttemptEntity;
-import com.datasophon.dao.enums.ClusterArchType;
 import com.datasophon.dao.enums.ClusterState;
-import com.datasophon.dao.enums.RoleType;
-import com.datasophon.dao.enums.ServiceState;
 import com.datasophon.grpc.api.ServiceUpgradeOperation;
 import com.datasophon.grpc.api.ServiceUpgradeReply;
 import com.datasophon.grpc.api.ServiceUpgradeRequest;
 import com.datasophon.grpc.api.ServiceUpgradeResult;
 
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.function.Supplier;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
-import org.junit.jupiter.params.provider.ValueSource;
-import org.springframework.transaction.PlatformTransactionManager;
 
-import com.baomidou.mybatisplus.extension.conditions.query.LambdaQueryChainWrapper;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 class ServiceUpgradeAdmissionAndConfigPreviewTest {
@@ -94,7 +68,7 @@ class ServiceUpgradeAdmissionAndConfigPreviewTest {
 
     @Test
     void missingDeclaredAdapterRejectsPreparationBeforeReservingInstance() {
-        Fixture f = new Fixture();
+        var f = new UpgradeAdmissionFixture();
         f.target.setServiceJson(f.target.getServiceJson().replace("STATELESS_DIRECT", "STATEFUL_FULL_STOP")
                 .replace("\"mode\":", "\"migrationAdapter\":\"NOPE\",\"mode\":"));
         var request = f.request();
@@ -109,17 +83,10 @@ class ServiceUpgradeAdmissionAndConfigPreviewTest {
 
     @Test
     void missingDeclaredAdapterBlocksExecutionBeforeBindingDag() {
-        Fixture f = new Fixture();
+        var f = new UpgradeAdmissionFixture();
         f.target.setServiceJson(f.target.getServiceJson().replace("STATELESS_DIRECT", "STATEFUL_FULL_STOP")
                 .replace("\"mode\":", "\"migrationAdapter\":\"NOPE\",\"mode\":"));
-        var attempt = new ServiceUpgradeAttemptEntity();
-        attempt.setUpgradeId("prepared");
-        attempt.setClusterId(5);
-        attempt.setServiceInstanceId(17);
-        attempt.setOperationKind("UPGRADE");
-        attempt.setPhase("PREPARED");
-        attempt.setTargetFrameServiceId(f.target.getId());
-        attempt.setTargetDdlMd5(f.target.getServiceJsonMd5());
+        var attempt = preparedUpgrade("prepared", 5, 17, f.target);
         when(f.attempts.findByUpgradeId("prepared")).thenReturn(attempt);
 
         assertThatThrownBy(() -> f.service.executeUpgrade(5, "prepared", "operator"))
@@ -130,7 +97,7 @@ class ServiceUpgradeAdmissionAndConfigPreviewTest {
 
     @Test
     void explicitAdapterNeverFallsBackToServiceName() {
-        Fixture f = new Fixture();
+        var f = new UpgradeAdmissionFixture();
         var adapter = mock(ServiceMigrationAdapter.class);
         when(adapter.supports("DS")).thenReturn(true);
         f.adapters.add(adapter);
@@ -152,25 +119,11 @@ class ServiceUpgradeAdmissionAndConfigPreviewTest {
         assertThat(prepared.getObservedSchemaVersion()).isNull();
     }
 
-    static ServiceUpgradeAttemptEntity prepareStatefulWithoutMigration() {
-        Fixture f = new Fixture();
-        f.target.setServiceJson(f.target.getServiceJson().replace("STATELESS_DIRECT", "STATEFUL_FULL_STOP"));
-        var request = f.request();
-        request.setBackupReference("verified-backup");
-        request.setBackupRecoverabilityConfirmed(true);
-        var prepared = org.mockito.ArgumentCaptor.forClass(ServiceUpgradeAttemptEntity.class);
-        when(f.attempts.createAfterAdmission(prepared.capture())).thenAnswer(inv -> inv.getArgument(0));
-
-        f.service.prepare(5, request, "operator");
-
-        return prepared.getValue();
-    }
-
     @Test
     void candidatesRejectMissingArm64PackageBeforePreparation() {
-        Fixture f = new Fixture();
+        var f = new UpgradeAdmissionFixture();
         f.target.setArch("{\"x86_64\":{\"packageName\":\"zk.tar.gz\",\"decompressPackageName\":\"zk-3.8.4\"}}");
-        f.hostsOnCluster(List.of(f.host("arm-node", "arm64")));
+        f.hostsOnCluster(List.of(host("arm-node", "arm64")));
         var candidate = f.service.candidates(5, 17).getCandidates().getFirst();
         assertThat(candidate.isCompatible()).isFalse();
         assertThat(candidate.getIncompatibleReason()).contains("arm64", "arm-node");
@@ -178,7 +131,7 @@ class ServiceUpgradeAdmissionAndConfigPreviewTest {
 
     @Test
     void prepareRejectsForeignInstanceBeforeAcquiringItsExecutionLock() {
-        Fixture f = new Fixture();
+        var f = new UpgradeAdmissionFixture();
         f.instance.setClusterId(9);
         when(f.attempts.withExecutionLock(eq(17), any())).thenThrow(new ServiceUpgradeAttemptStore.ExecutionLockBusyException());
         assertThatThrownBy(() -> f.service.prepare(5, f.request(), "operator"))
@@ -188,10 +141,10 @@ class ServiceUpgradeAdmissionAndConfigPreviewTest {
 
     @Test
     void commonPackageCoversArm64ButMissingArchitectureIsNotAssumed() {
-        Fixture f = new Fixture();
-        f.hostsOnCluster(List.of(f.host("arm-node", "arm64")));
+        var f = new UpgradeAdmissionFixture();
+        f.hostsOnCluster(List.of(host("arm-node", "arm64")));
         assertThat(f.service.candidates(5, 17).getCandidates().getFirst().isCompatible()).isTrue();
-        f.hostsOnCluster(List.of(f.host("unknown-node", null)));
+        f.hostsOnCluster(List.of(host("unknown-node", null)));
         var unknown = f.service.candidates(5, 17).getCandidates().getFirst();
         assertThat(unknown.isCompatible()).isFalse();
         assertThat(unknown.getIncompatibleReason()).contains("unknown-node", "CPU 架构");
@@ -199,7 +152,7 @@ class ServiceUpgradeAdmissionAndConfigPreviewTest {
 
     @Test
     void fullStopWithoutSchemaAdapterExposesTheDeclaredAcceptancePolicy() {
-        Fixture f = new Fixture();
+        var f = new UpgradeAdmissionFixture();
         f.target.setServiceJson(f.target.getServiceJson().replace("STATELESS_DIRECT", "STATEFUL_FULL_STOP")
                 .replace("\"mode\":", "\"requiresAcceptance\":false,\"mode\":"));
         var candidate = f.service.candidates(5, 17).getCandidates().getFirst();
@@ -209,7 +162,7 @@ class ServiceUpgradeAdmissionAndConfigPreviewTest {
 
     @Test
     void prepareRejectsDeletingClusterWithoutCreatingAttempt() {
-        Fixture f = new Fixture();
+        var f = new UpgradeAdmissionFixture();
         f.cluster.setClusterState(ClusterState.DELETING);
         assertThatThrownBy(() -> f.service.prepare(5, f.request(), "operator")).hasMessageContaining("集群正在删除");
         verify(f.attempts, never()).createAfterAdmission(any());
@@ -218,9 +171,9 @@ class ServiceUpgradeAdmissionAndConfigPreviewTest {
 
     @Test
     void prepareCannotBypassMissingPackageArchitecture() {
-        Fixture f = new Fixture();
+        var f = new UpgradeAdmissionFixture();
         var installed = installed("arm-node");
-        f.hostsOnCluster(List.of(f.host("arm-node", "arm64")));
+        f.hostsOnCluster(List.of(host("arm-node", "arm64")));
         when(f.roles.getServiceRoleInstanceListByServiceId(17)).thenReturn(List.of(installed));
         f.target.setArch("{\"x86_64\":{\"packageName\":\"zk.tar.gz\",\"decompressPackageName\":\"zk-3.8.4\"}}");
         assertThatThrownBy(() -> f.service.prepare(5, f.request(), "operator"))
@@ -230,8 +183,8 @@ class ServiceUpgradeAdmissionAndConfigPreviewTest {
 
     @Test
     void prepareRejectsDistinctArchitecturePackagesWithASinglePinnedDigest() {
-        Fixture f = new Fixture();
-        f.hostsOnCluster(List.of(f.host("x86-node", "x86_64"), f.host("arm-node", "arm64")));
+        var f = new UpgradeAdmissionFixture();
+        f.hostsOnCluster(List.of(host("x86-node", "x86_64"), host("arm-node", "arm64")));
         when(f.roles.getServiceRoleInstanceListByServiceId(17)).thenReturn(List.of(installed("x86-node"), installed("arm-node")));
         f.target.setArch("""
                 {"x86_64":{"packageName":"zk-x86.tar.gz","decompressPackageName":"zk-3.8.4"},
@@ -244,70 +197,41 @@ class ServiceUpgradeAdmissionAndConfigPreviewTest {
 
     @Test
     void prepareRejectsAStableLinkThatDiffersFromThePlatformLink() {
-        Fixture f = new Fixture();
+        var f = new UpgradeAdmissionFixture();
         f.target.setServiceJson(f.target.getServiceJson().replace("\"stableLink\":\"zookeeper\"", "\"stableLink\":\"other-link\""));
         assertThatThrownBy(() -> f.service.prepare(5, f.request(), "operator"))
                 .hasMessageContaining("stableLink").hasMessageContaining("不一致");
         verify(f.attempts, never()).createAfterAdmission(any());
     }
 
-    @Test
-    void candidatesAndPrepareEnforceNumericSourceVersionBoundsBeforeCreatingAttempts() {
-        assertVersionRejected("\"minSourceVersion\":\"3.6.4\"", "最低源版本");
-        assertVersionRejected("\"maxSourceVersionExclusive\":\"3.6.3\"", "版本上限");
-        assertVersionRejected("\"blockedSourceRanges\":[{\"minimumInclusive\":\"3.6.3\",\"maximumExclusive\":\"3.7.0\"}]",
-                "受阻升级区间");
-    }
-
     @ParameterizedTest
-    @CsvSource({
-            "v3.6.3, 3.8.4, 3.7.0",
-            "v3.6.3, v3.8.4, 3.7.0",
-            "3.6.3, v3.5.0, 3.0.0",
-            "3.6.3, 3.8.4-SNAPSHOT, 3.0.0",
-            "3.6.3-SNAPSHOT, 3.8.4, 3.0.0",
-            "3.6.3, 3.08.4, 3.0.0",
-            "3.6.3, 3.9, 3.0.0",
-            "3.6.3, 3.9.2147483648, 3.0.0"
-    })
-    void automaticUpgradeRequiresThreeNumericVersionParts(String source, String target, String minimum) {
-        Fixture f = new Fixture();
-        f.source.setServiceVersion(source).setServiceJson(Fixture.definition(1, source).getServiceJson());
-        f.target.setServiceVersion(target).setServiceJson(Fixture.definition(2, target).getServiceJson()
-                .replace("\"mode\":", "\"minSourceVersion\":\"" + minimum + "\",\"mode\":"));
-        assertVersionRejected(f, "三段数字");
-    }
-
-    @ParameterizedTest
-    @ValueSource(strings = {
-            "\"minSourceVersion\":\"v3.1.0\"",
-            "\"minimumSourceVersion\":\"3.1.0-rc1\"",
-            "\"minSourceVersion\":\"\"",
-            "\"maxSourceVersionExclusive\":\"v3.6.3\"",
-            "\"blockedSourceRanges\":[{\"minimumInclusive\":\"v3.6.3\",\"maximumExclusive\":\"3.7.0\"}]",
-            "\"blockedSourceRanges\":[{\"minimumInclusive\":\"3.6.3\",\"maximumExclusive\":\"3.7\"}]"
-    })
-    void malformedPolicyBoundsCannotBeUsedForAutomaticUpgrade(String policy) {
-        assertVersionRejected(policy, "三段数字");
-    }
-
-    @ParameterizedTest
-    @ValueSource(strings = {
-            "\"minSourceVersion\":\"3.7.0\",\"maxSourceVersionExclusive\":\"3.6.0\"",
-            "\"blockedSourceRanges\":[{\"minimumInclusive\":\"3.6.3\",\"maximumExclusive\":\"3.6.3\"}]",
-            "\"blockedSourceRanges\":[{\"minimumInclusive\":\"3.7.0\",\"maximumExclusive\":\"3.6.0\"}]"
-    })
-    void emptyOrReversedSourceRangesAreInvalid(String policy) {
-        assertVersionRejected(policy, "下限必须小于上限");
-    }
-
-    private static void assertVersionRejected(String policy, String reason) {
-        Fixture f = new Fixture();
-        f.target.setServiceJson(f.target.getServiceJson().replace("\"mode\":", policy + ",\"mode\":"));
-        assertVersionRejected(f, reason);
-    }
-
-    private static void assertVersionRejected(Fixture f, String reason) {
+    @CsvSource(delimiter = '|', textBlock = """
+            3.6.3 | 3.8.4 | "minSourceVersion":"3.6.4" | 最低源版本
+            3.6.3 | 3.8.4 | "maxSourceVersionExclusive":"3.6.3" | 版本上限
+            3.6.3 | 3.8.4 | "blockedSourceRanges":[{"minimumInclusive":"3.6.3","maximumExclusive":"3.7.0"}] | 受阻升级区间
+            v3.6.3 | 3.8.4 | "minSourceVersion":"3.7.0" | 三段数字
+            v3.6.3 | v3.8.4 | "minSourceVersion":"3.7.0" | 三段数字
+            3.6.3 | v3.5.0 | "minSourceVersion":"3.0.0" | 三段数字
+            3.6.3 | 3.8.4-SNAPSHOT | "minSourceVersion":"3.0.0" | 三段数字
+            3.6.3-SNAPSHOT | 3.8.4 | "minSourceVersion":"3.0.0" | 三段数字
+            3.6.3 | 3.08.4 | "minSourceVersion":"3.0.0" | 三段数字
+            3.6.3 | 3.9 | "minSourceVersion":"3.0.0" | 三段数字
+            3.6.3 | 3.9.2147483648 | "minSourceVersion":"3.0.0" | 三段数字
+            3.6.3 | 3.8.4 | "minSourceVersion":"v3.1.0" | 三段数字
+            3.6.3 | 3.8.4 | "minimumSourceVersion":"3.1.0-rc1" | 三段数字
+            3.6.3 | 3.8.4 | "minSourceVersion":"" | 三段数字
+            3.6.3 | 3.8.4 | "maxSourceVersionExclusive":"v3.6.3" | 三段数字
+            3.6.3 | 3.8.4 | "blockedSourceRanges":[{"minimumInclusive":"v3.6.3","maximumExclusive":"3.7.0"}] | 三段数字
+            3.6.3 | 3.8.4 | "blockedSourceRanges":[{"minimumInclusive":"3.6.3","maximumExclusive":"3.7"}] | 三段数字
+            3.6.3 | 3.8.4 | "minSourceVersion":"3.7.0","maxSourceVersionExclusive":"3.6.0" | 下限必须小于上限
+            3.6.3 | 3.8.4 | "blockedSourceRanges":[{"minimumInclusive":"3.6.3","maximumExclusive":"3.6.3"}] | 下限必须小于上限
+            3.6.3 | 3.8.4 | "blockedSourceRanges":[{"minimumInclusive":"3.7.0","maximumExclusive":"3.6.0"}] | 下限必须小于上限
+            """)
+    void candidatesAndPrepareRejectInvalidVersionsAndBounds(String source, String target, String policy, String reason) {
+        var f = new UpgradeAdmissionFixture();
+        f.source.setServiceVersion(source).setServiceJson(definition(1, source).getServiceJson());
+        f.target.setServiceVersion(target).setServiceJson(definition(2, target).getServiceJson()
+                .replace("\"mode\":", policy + ",\"mode\":"));
         var candidate = f.service.candidates(5, 17).getCandidates().getFirst();
         assertThat(candidate.isCompatible()).isFalse();
         assertThat(candidate.getIncompatibleReason()).contains(reason);
@@ -318,7 +242,7 @@ class ServiceUpgradeAdmissionAndConfigPreviewTest {
 
     @Test
     void admissionIncludesMinimumAndExcludesEndOfBlockedRange() {
-        Fixture f = new Fixture();
+        var f = new UpgradeAdmissionFixture();
         f.target.setServiceJson(f.target.getServiceJson().replace("\"mode\":",
                 "\"minSourceVersion\":\"3.6.3\",\"maxSourceVersionExclusive\":\"3.7.0\","
                         + "\"blockedSourceRanges\":[{\"minimumInclusive\":\"3.6.0\",\"maximumExclusive\":\"3.6.3\"}],\"mode\":"));
@@ -335,7 +259,7 @@ class ServiceUpgradeAdmissionAndConfigPreviewTest {
 
     @Test
     void prepareRejectsSensitiveOverridesBeforeCreatingAnAttempt() {
-        Fixture f = new Fixture();
+        var f = new UpgradeAdmissionFixture();
         f.target.setServiceConfig("""
                 [{"name":"port","type":"input"},{"name":"connection","type":"password"}]
                 """);
@@ -358,7 +282,7 @@ class ServiceUpgradeAdmissionAndConfigPreviewTest {
 
     @Test
     void previewResponseRedactsAllValueChannels() {
-        Fixture f = new Fixture();
+        var f = new UpgradeAdmissionFixture();
         f.source.setServiceConfig("""
                 [{"name":"connection","type":"password","value":"probe-old"}]
                 """);
@@ -399,7 +323,7 @@ class ServiceUpgradeAdmissionAndConfigPreviewTest {
 
     @Test
     void configPreviewPreservesCustomValuesAndShowsTheNewDefaults() {
-        Fixture f = new Fixture();
+        var f = new UpgradeAdmissionFixture();
         f.target.setServiceConfig("""
                 [{"name":"port","value":"2182"},{"name":"added","value":"new-default"}]
                 """);
@@ -422,11 +346,8 @@ class ServiceUpgradeAdmissionAndConfigPreviewTest {
 
     @Test
     void failedOperatorStopRevokesPartialEnrollmentWithoutTouchingMainCommand() {
-        Fixture f = new Fixture();
-        var attempt = new ServiceUpgradeAttemptEntity();
-        attempt.setUpgradeId("upgrade");
-        attempt.setClusterId(5);
-        attempt.setServiceInstanceId(17);
+        var f = new UpgradeAdmissionFixture();
+        var attempt = baseAttempt("upgrade", 5, 17);
         attempt.setTargetPackageSha256(SHA);
         attempt.setNodePlanJson("{\"lab01\":{},\"lab05\":{}}");
         attempt.setServiceName("OTELCOLLECTOR");
@@ -458,11 +379,8 @@ class ServiceUpgradeAdmissionAndConfigPreviewTest {
 
     @Test
     void unsupportedWorkerFenceIsExplicitlyRejectedWithoutPersistingReady() {
-        Fixture f = new Fixture();
-        var attempt = new com.datasophon.dao.entity.ServiceUpgradeAttemptEntity();
-        attempt.setUpgradeId("fence-unsupported");
-        attempt.setClusterId(5);
-        attempt.setServiceInstanceId(17);
+        var f = new UpgradeAdmissionFixture();
+        var attempt = baseAttempt("fence-unsupported", 5, 17);
         attempt.setTargetPackageSha256(SHA);
         attempt.setNodePlanJson("{\"x86-node\":{}}");
         attempt.setServiceName("ZOOKEEPER");
@@ -474,109 +392,5 @@ class ServiceUpgradeAdmissionAndConfigPreviewTest {
         assertThatThrownBy(() -> f.service.openCommandFence(attempt, "fence-command"))
                 .hasMessageContaining("不支持命令围栏协议").hasMessageContaining("请先升级 Worker");
         verify(f.attempts, never()).pinCommandFenceReady(any(), any(), any(), any());
-    }
-
-    private static ClusterServiceRoleInstanceEntity installed(String hostname) {
-        var role = new ClusterServiceRoleInstanceEntity();
-        role.setId(99);
-        role.setRoleGroupId(88);
-        role.setServiceRoleName("FixtureMaster");
-        role.setHostname(hostname);
-        role.setRoleType(RoleType.MASTER);
-        return role;
-    }
-
-    private static class Fixture {
-        final ServiceUpgradeAttemptStore attempts = mock(ServiceUpgradeAttemptStore.class);
-        final ClusterInfoService clusters = mock(ClusterInfoService.class);
-        final ClusterServiceInstanceService instances = mock(ClusterServiceInstanceService.class);
-        final ClusterServiceRoleInstanceService roles = mock(ClusterServiceRoleInstanceService.class);
-        final ClusterServiceInstanceRoleGroupService groups = mock(ClusterServiceInstanceRoleGroupService.class);
-        final ClusterServiceRoleGroupConfigService configs = mock(ClusterServiceRoleGroupConfigService.class);
-        final FrameServiceService definitions = mock(FrameServiceService.class);
-        final FrameServiceRoleService roleDefinitions = mock(FrameServiceRoleService.class);
-        final ClusterHostService hosts = mock(ClusterHostService.class);
-        final WorkerCallAdapter workerCalls = mock(WorkerCallAdapter.class);
-        final ClusterInfoEntity cluster = new ClusterInfoEntity();
-        final ClusterServiceInstanceEntity instance = new ClusterServiceInstanceEntity();
-        final FrameServiceEntity source = definition(1, "3.6.3");
-        final FrameServiceEntity target = definition(2, "3.8.4");
-        final List<ServiceMigrationAdapter> adapters = new ArrayList<>();
-        final ServiceUpgradeAdmissionServiceImpl service = new ServiceUpgradeAdmissionServiceImpl(
-                attempts, clusters, instances, roles, groups, configs, definitions, roleDefinitions, hosts,
-                mock(ClusterServiceCommandService.class), mock(ClusterServiceCommandHostService.class),
-                mock(ClusterServiceCommandHostCommandService.class), mock(DAGService.class),
-                mock(PlatformTransactionManager.class), mock(DAGExecutor.class), workerCalls, adapters);
-
-        @SuppressWarnings({"rawtypes", "unchecked"})
-        Fixture() {
-            cluster.setId(5);
-            cluster.setArchType(ClusterArchType.physical);
-            cluster.setClusterState(ClusterState.STOP);
-            cluster.setClusterFrame("DDH");
-            when(clusters.getById(5)).thenReturn(cluster);
-            instance.setId(17);
-            instance.setClusterId(5);
-            instance.setServiceName("ZOOKEEPER");
-            instance.setFrameServiceId(1);
-            instance.setServiceState(ServiceState.RUNNING);
-            when(instances.getById(17)).thenReturn(instance);
-            when(attempts.lockServiceInstance(17)).thenReturn(instance);
-            when(attempts.withExecutionLock(eq(17), any())).thenAnswer(inv -> inv.getArgument(1, Supplier.class).get());
-            when(definitions.getById(1)).thenReturn(source);
-            when(definitions.getById(2)).thenReturn(target);
-            LambdaQueryChainWrapper<FrameServiceEntity> query = mock(LambdaQueryChainWrapper.class);
-            when(definitions.lambdaQuery()).thenReturn(query);
-            when(query.eq(any(), any())).thenReturn(query);
-            when(query.list()).thenReturn(List.of(source, target));
-            var roleDef = new FrameServiceRoleEntity().setServiceRoleName("FixtureMaster").setServiceRoleType(RoleType.MASTER)
-                    .setServiceRoleJson("{\"name\":\"FixtureMaster\",\"roleType\":\"MASTER\"}");
-            when(roleDefinitions.getAllServiceRoleList(1)).thenReturn(new ArrayList<>(List.of(roleDef)));
-            when(roleDefinitions.getAllServiceRoleList(2)).thenReturn(new ArrayList<>(List.of(roleDef)));
-            var installed = new ClusterServiceRoleInstanceEntity();
-            installed.setId(99);
-            installed.setRoleGroupId(88);
-            installed.setServiceRoleName("FixtureMaster");
-            installed.setHostname("x86-node");
-            installed.setRoleType(RoleType.MASTER);
-            when(roles.getServiceRoleInstanceListByServiceId(17)).thenReturn(List.of(installed));
-            var defaultGroup = new ClusterServiceInstanceRoleGroup();
-            defaultGroup.setId(88);
-            when(groups.getDefaultRoleGroupByServiceInstanceId(17)).thenReturn(defaultGroup);
-            var saved = new ClusterServiceRoleGroupConfig();
-            saved.setRoleGroupId(88);
-            saved.setServiceName("ZOOKEEPER");
-            saved.setConfigJson("[{\"name\":\"port\",\"value\":\"2183\"}]");
-            when(configs.getConfigByRoleGroupId(88)).thenReturn(saved);
-            hostsOnCluster(List.of(host("x86-node", "x86_64")));
-        }
-
-        void hostsOnCluster(List<ClusterHostDO> values) {
-            when(hosts.getHostListByClusterId(5)).thenReturn(values);
-            for (var host : values) {
-                when(hosts.getClusterHostByHostname(host.getHostname())).thenReturn(host);
-            }
-        }
-        ClusterHostDO host(String name, String arch) {
-            ClusterHostDO host = new ClusterHostDO();
-            host.setHostname(name);
-            host.setCpuArchitecture(arch);
-            return host;
-        }
-        static FrameServiceEntity definition(int id, String version) {
-            return new FrameServiceEntity().setId(id).setFrameCode("DDH").setServiceName("ZOOKEEPER")
-                    .setServiceVersion(version).setServiceJsonMd5("ddl-" + version)
-                    .setServiceJson(
-                            "{\"name\":\"ZOOKEEPER\",\"version\":\"" + version + "\",\"upgradePolicy\":{\"mode\":\"STATELESS_DIRECT\",\"packageSha256\":\"" + SHA + "\",\"stableLink\":\"zookeeper\"}}")
-                    .setArch("{\"common\":{\"packageName\":\"zk-" + version + ".tar.gz\",\"decompressPackageName\":\"zk-" + version + "\"}}")
-                    .setServiceConfig("[{\"name\":\"port\",\"value\":\"2181\"}]");
-        }
-        ServiceUpgradePrepareRequest request() {
-            var request = new ServiceUpgradePrepareRequest();
-            request.setServiceInstanceId(17);
-            request.setTargetFrameServiceId(2);
-            request.setSchedulingDrained(true);
-            return request;
-        }
     }
 }

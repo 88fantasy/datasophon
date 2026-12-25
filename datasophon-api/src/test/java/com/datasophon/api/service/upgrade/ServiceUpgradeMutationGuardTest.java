@@ -22,6 +22,7 @@
 
 package com.datasophon.api.service.upgrade;
 
+import static com.datasophon.api.service.upgrade.UpgradeTestFixtures.instance;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -66,20 +67,17 @@ import com.datasophon.dao.mapper.ClusterServiceInstanceMapper;
 import com.datasophon.dao.mapper.ClusterServiceRoleInstanceMapper;
 import com.datasophon.dao.mapper.ServiceUpgradeAttemptMapper;
 
-import org.apache.ibatis.builder.MapperBuilderAssistant;
-
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.InOrder;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
-
-import com.baomidou.mybatisplus.core.MybatisConfiguration;
-import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 
 /**
  * Verifies full-path mutation guards apply uniformly to non-DS physical services
@@ -94,21 +92,17 @@ class ServiceUpgradeMutationGuardTest {
     private final ClusterServiceInstanceMapper instances = mock(ClusterServiceInstanceMapper.class);
     private final ServiceUpgradeAttemptMapper serviceAttempts = mock(ServiceUpgradeAttemptMapper.class);
     private final ServiceUpgradeMutationGuard guard = new ServiceUpgradeMutationGuardImpl(instances, serviceAttempts);
-    private final ClusterServiceInstanceEntity zookeeper = new ClusterServiceInstanceEntity();
+    private final ClusterServiceInstanceEntity zookeeper = instance(INSTANCE_ID, "ZOOKEEPER");
 
     @BeforeAll
     static void initTableInfo() {
-        var assistant = new MapperBuilderAssistant(new MybatisConfiguration(), "srv-guard");
-        TableInfoHelper.initTableInfo(assistant, ServiceUpgradeAttemptEntity.class);
-        TableInfoHelper.initTableInfo(assistant, ClusterServiceInstanceRoleGroup.class);
-        TableInfoHelper.initTableInfo(assistant, ClusterServiceRoleInstanceEntity.class);
+        UpgradeStoreFixtures.initTableInfo("srv-guard", ServiceUpgradeAttemptEntity.class,
+                ClusterServiceInstanceRoleGroup.class, ClusterServiceRoleInstanceEntity.class);
     }
 
     @BeforeEach
     void setup() {
-        zookeeper.setId(INSTANCE_ID);
         zookeeper.setClusterId(CLUSTER_ID);
-        zookeeper.setServiceName("ZOOKEEPER");
         zookeeper.setServiceState(ServiceState.RUNNING);
         when(instances.selectByIdForUpdate(INSTANCE_ID)).thenReturn(zookeeper);
 
@@ -191,14 +185,9 @@ class ServiceUpgradeMutationGuardTest {
         assertThat(frameServiceImpl.isReferencedByActiveUpgrade(FRAME_SERVICE_ID)).isTrue();
     }
 
-    @Test
-    void deleteClusterRejectsOpenUpgradeAttemptsBeforeMarkingDeleting() {
-        for (String phase : List.of("ROLLBACK_WAIT_BACKUP_RESTORE", "STOPPED_OPERATOR", "INDETERMINATE")) {
-            assertOpenAttemptBlocksClusterDelete(phase);
-        }
-    }
-
-    private static void assertOpenAttemptBlocksClusterDelete(String phase) {
+    @ParameterizedTest
+    @ValueSource(strings = {"ROLLBACK_WAIT_BACKUP_RESTORE", "STOPPED_OPERATOR", "INDETERMINATE"})
+    void deleteClusterRejectsOpenUpgradeAttemptsBeforeMarkingDeleting(String phase) {
         ClusterInfoMapper clusters = mock(ClusterInfoMapper.class);
         ClusterServiceInstanceService serviceInstances = mock(ClusterServiceInstanceService.class);
         ClusterServiceInstanceMapper instanceRows = mock(ClusterServiceInstanceMapper.class);
@@ -218,8 +207,8 @@ class ServiceUpgradeMutationGuardTest {
         cluster.setClusterState(ClusterState.STOP);
         when(clusters.selectByIdForUpdate(1)).thenReturn(cluster);
 
-        ClusterServiceInstanceEntity earlier = instance(7);
-        ClusterServiceInstanceEntity later = instance(20);
+        ClusterServiceInstanceEntity earlier = kafka(7);
+        ClusterServiceInstanceEntity later = kafka(20);
         when(serviceInstances.listAll(1)).thenReturn(List.of(later, earlier));
         when(serviceInstances.hasRunningRoleInstance(any())).thenReturn(false);
         when(instanceRows.selectByIdForUpdate(7)).thenReturn(earlier);
@@ -254,11 +243,9 @@ class ServiceUpgradeMutationGuardTest {
         }
     }
 
-    private static ClusterServiceInstanceEntity instance(int id) {
-        ClusterServiceInstanceEntity instance = new ClusterServiceInstanceEntity();
-        instance.setId(id);
+    private static ClusterServiceInstanceEntity kafka(int id) {
+        var instance = instance(id, "KAFKA");
         instance.setClusterId(1);
-        instance.setServiceName("KAFKA");
         return instance;
     }
 }

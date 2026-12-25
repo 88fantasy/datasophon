@@ -22,6 +22,11 @@
 
 package com.datasophon.worker.strategy;
 
+import static com.datasophon.worker.strategy.WorkerUpgradeTestFixtures.SHA256;
+import static com.datasophon.worker.strategy.WorkerUpgradeTestFixtures.linkedInstall;
+import static com.datasophon.worker.strategy.WorkerUpgradeTestFixtures.procProcess;
+import static com.datasophon.worker.strategy.WorkerUpgradeTestFixtures.readProperties;
+import static com.datasophon.worker.strategy.WorkerUpgradeTestFixtures.upgradeRequest;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.mockStatic;
@@ -34,7 +39,6 @@ import com.datasophon.common.utils.ExecResult;
 import com.datasophon.grpc.api.ServiceNodeKind;
 import com.datasophon.grpc.api.ServiceRecoveryStage;
 import com.datasophon.grpc.api.ServiceUpgradeOperation;
-import com.datasophon.grpc.api.ServiceUpgradeRequest;
 import com.datasophon.grpc.api.ServiceUpgradeResult;
 
 import java.nio.file.AccessDeniedException;
@@ -42,7 +46,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.UserPrincipal;
 import java.util.List;
-import java.util.Properties;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -51,6 +55,7 @@ import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.slf4j.LoggerFactory;
 
@@ -67,11 +72,9 @@ class OtelCollectorRoleStopVerifierTest {
     @BeforeEach
     void prepareReservedTarget() throws Exception {
         root = root.toRealPath();
-        Files.createDirectory(root.resolve("otel-0.156.0"));
-        Files.createSymbolicLink(root.resolve("otelcollector"), Path.of("otel-0.156.0"));
-        var request = ServiceUpgradeRequest.newBuilder().setOperation(ServiceUpgradeOperation.PREPARE_NODE)
-                .setClusterId(5).setServiceInstanceId(17).setUpgradeId("upgrade").setServiceName("OTELCOLLECTOR")
-                .setTargetPackageSha256("a".repeat(64)).setNodeKind(ServiceNodeKind.EXISTING)
+        linkedInstall(root, "otel-0.156.0", "otelcollector");
+        var request = upgradeRequest(ServiceUpgradeOperation.PREPARE_NODE, "upgrade", 5, 17)
+                .setServiceName("OTELCOLLECTOR").setTargetPackageSha256(SHA256).setNodeKind(ServiceNodeKind.EXISTING)
                 .setSourceProgramVersion("0.156.0").setCurrentInstallDir("otel-0.156.0")
                 .setTargetInstallDir("otel-0.157.0").setStableLink("otelcollector")
                 .setOriginalCommandId("original").setNodePlanDigest("b".repeat(64))
@@ -95,7 +98,7 @@ class OtelCollectorRoleStopVerifierTest {
         command.setServiceRoleName("OtelCollector");
         command.setCommandType(CommandType.STOP_SERVICE);
         command.setUpgradeId("upgrade");
-        command.setExpectedPackageSha256("a".repeat(64));
+        command.setExpectedPackageSha256(SHA256);
         command.setDecompressPackageName("otel-0.157.0");
         command.setDsCommandIdentity(grant.identity());
         return command;
@@ -233,11 +236,12 @@ class OtelCollectorRoleStopVerifierTest {
         assertThat(verify().isSuccess()).isFalse();
     }
 
-    @Test
-    void targetDirectoryCannotBeASymlink() throws Exception {
-        Path moved = root.resolve("moved-target");
-        Files.move(target, moved);
-        Files.createSymbolicLink(target, moved);
+    @ParameterizedTest
+    @CsvSource({"directory, moved-target", "marker, owner-copy"})
+    void symlinksCannotAuthenticateTheTarget(String entry, String savedName) throws Exception {
+        Path path = "directory".equals(entry) ? target : target.resolve(ServiceNodeDeployment.OWNER_MARKER);
+        Path saved = Files.move(path, root.resolve(savedName));
+        Files.createSymbolicLink(path, saved);
         assertThat(verify().isSuccess()).isFalse();
     }
 
@@ -269,19 +273,25 @@ class OtelCollectorRoleStopVerifierTest {
         assertThat(verify().isSuccess()).isTrue();
     }
 
-    @ParameterizedTest
-    @ValueSource(strings = {"cmdline", "exe", "cwd"})
-    void unreadableCollectorEvidenceIsUnknown(String entry) throws Exception {
-        Path outside = Files.createDirectory(root.resolve("unrelated"));
-        Path executable = Files.writeString(outside.resolve("otelcol-contrib"), "");
-        Path directory = process(executable, outside, executable + "\0");
+    @ParameterizedTest(name = "unreadable {0}, same basename = {1}")
+    @CsvSource({"cmdline, false", "exe, false", "cwd, false", "cmdline, true", "exe, true", "cwd, true"})
+    void unreadableCollectorEvidenceIsUnknown(String entry, boolean sameBasename) throws Exception {
+        Path other = sameBasename ? otherCollector() : Files.createDirectory(root.resolve("unrelated"));
+        Path executable = other.resolve("otelcol-contrib");
+        if (!sameBasename) {
+            Files.writeString(executable, "");
+        }
+        String config = sameBasename ? "--config=" + other.resolve("config/otelcol.yaml") + "\0" : "";
+        Path directory = process(executable, other, executable + "\0" + config);
         try (var fs = mockStatic(Files.class, CALLS_REAL_METHODS)) {
             if ("cmdline".equals(entry)) {
-                fs.when(() -> Files.readAllBytes(directory.resolve(entry))).thenThrow(new AccessDeniedException(entry));
+                fs.when(() -> Files.readAllBytes(directory.resolve(entry))).thenThrow(new AccessDeniedException(sameBasename ? "hidepid" : entry));
             } else {
                 fs.when(() -> Files.readSymbolicLink(directory.resolve(entry))).thenThrow(new AccessDeniedException(entry));
             }
-            assertThat(verify().isSuccess()).isFalse();
+            var result = verify();
+            assertThat(result.isSuccess()).isFalse();
+            assertThat(result.getExecOut()).contains("Linux process information is unavailable");
         }
     }
 
@@ -369,10 +379,7 @@ class OtelCollectorRoleStopVerifierTest {
     void missingEvidenceForAStillLiveProcessIsUnknown(String entry) throws Exception {
         Process child = new ProcessBuilder("sleep", "30").start();
         try {
-            Path directory = Files.createDirectory(proc.resolve(Long.toString(child.pid())));
-            if (!"cmdline".equals(entry)) {
-                Files.writeString(directory.resolve("cmdline"), "otelcol-contrib\0");
-            }
+            Path directory = procProcess(proc, child.pid(), "cmdline".equals(entry) ? Map.of() : Map.of("cmdline", "otelcol-contrib\0"));
             if ("cwd".equals(entry)) {
                 Files.createSymbolicLink(directory.resolve("exe"), Path.of("/usr/bin/otelcol-contrib"));
             }
@@ -385,10 +392,7 @@ class OtelCollectorRoleStopVerifierTest {
     @ParameterizedTest
     @ValueSource(strings = {"cmdline", "exe"})
     void disappearedProcessMayBeSkippedOnlyAfterExit(String entry) throws Exception {
-        Path directory = Files.createDirectory(proc.resolve("1987654321"));
-        if ("exe".equals(entry)) {
-            Files.writeString(directory.resolve("cmdline"), "otelcol-contrib\0");
-        }
+        procProcess(proc, 1987654321, "exe".equals(entry) ? Map.of("cmdline", "otelcol-contrib\0") : Map.of());
         assertThat(verify().isSuccess()).isTrue();
     }
 
@@ -438,15 +442,6 @@ class OtelCollectorRoleStopVerifierTest {
     void targetReservedRecordIsAnAllowedPreparedPhase() throws Exception {
         replaceProperty(root.resolve(ServiceNodeDeployment.STATE_DIRECTORY).resolve("upgrade.properties"), "phase", "TARGET_RESERVED");
         assertThat(verify().isSuccess()).isTrue();
-    }
-
-    @Test
-    void ownerMarkerSymlinkCannotAuthenticateTheTarget() throws Exception {
-        Path owner = target.resolve(ServiceNodeDeployment.OWNER_MARKER);
-        Path saved = root.resolve("owner-copy");
-        Files.move(owner, saved);
-        Files.createSymbolicLink(owner, saved);
-        assertThat(verify().isSuccess()).isFalse();
     }
 
     // Independent physical Collector instance with the same directory name.
@@ -542,24 +537,6 @@ class OtelCollectorRoleStopVerifierTest {
         }
     }
 
-    @ParameterizedTest(name = "inaccessible {0}")
-    @ValueSource(strings = {"cmdline", "exe", "cwd"})
-    void sameBasenameCannotExemptUnreadableProcessEvidence(String entry) throws Exception {
-        Path other = otherCollector();
-        Path directory = process(other.resolve("otelcol-contrib"), other, other.resolve("otelcol-contrib")
-                + "\0--config=" + other.resolve("config/otelcol.yaml") + "\0");
-        try (var fs = mockStatic(Files.class, CALLS_REAL_METHODS)) {
-            if ("cmdline".equals(entry)) {
-                fs.when(() -> Files.readAllBytes(directory.resolve(entry))).thenThrow(new AccessDeniedException("hidepid"));
-            } else {
-                fs.when(() -> Files.readSymbolicLink(directory.resolve(entry))).thenThrow(new AccessDeniedException(entry));
-            }
-            var result = verify();
-            assertThat(result.isSuccess()).isFalse();
-            assertThat(result.getExecOut()).contains("Linux process information is unavailable");
-        }
-    }
-
     @ParameterizedTest(name = "{0} external directory file identity")
     @ValueSource(strings = {"same", "null"})
     void bindMountAliasOrMissingFileIdentityCannotBeExempted(String kind) throws Exception {
@@ -600,10 +577,8 @@ class OtelCollectorRoleStopVerifierTest {
         Path other = otherCollector();
         Process child = new ProcessBuilder("sleep", "30").start();
         try {
-            Path directory = Files.createDirectory(proc.resolve(Long.toString(child.pid())));
-            Files.writeString(directory.resolve("cmdline"), other.resolve("otelcol-contrib") + "\0");
-            Files.createSymbolicLink(directory.resolve("exe"), other.resolve("otelcol-contrib"));
-            Files.createSymbolicLink(directory.resolve("cwd"), other);
+            Path executable = other.resolve("otelcol-contrib");
+            Path directory = procProcess(proc, child.pid(), executable, other, executable + "\0");
             Files.delete(directory.resolve(entry));
             var result = verify();
             assertThat(result.isSuccess()).isFalse();
@@ -630,18 +605,11 @@ class OtelCollectorRoleStopVerifierTest {
     }
 
     private Path process(Path executable, Path cwd, String arguments) throws Exception {
-        Path directory = Files.createDirectory(proc.resolve("1987654321"));
-        Files.write(directory.resolve("cmdline"), arguments.getBytes(java.nio.charset.StandardCharsets.UTF_8));
-        Files.createSymbolicLink(directory.resolve("exe"), executable);
-        Files.createSymbolicLink(directory.resolve("cwd"), cwd);
-        return directory;
+        return procProcess(proc, 1987654321, executable, cwd, arguments);
     }
 
     private void replaceProperty(Path file, String key, String value) throws Exception {
-        var properties = new Properties();
-        try (var in = Files.newInputStream(file)) {
-            properties.load(in);
-        }
+        var properties = readProperties(file);
         properties.setProperty(key, value);
         try (var out = Files.newOutputStream(file)) {
             properties.store(out, "test fixture");

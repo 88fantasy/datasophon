@@ -105,6 +105,40 @@ async function progress(action: string) {
   return screen.findByRole('button', { name: action });
 }
 
+function mockPhaseChange(status: UpgradeStatus, phase: string) {
+  api.current.mockResolvedValue(status);
+  api.action.mockImplementation(async () => {
+    const next = { ...status, phase };
+    api.current.mockResolvedValue(next);
+    return next;
+  });
+}
+
+function mockInstallCleanup(phase: string) {
+  mockPhaseChange(
+    { ...waiting, operationKind: 'INSTALL', phase, commandId: 'cmd' },
+    'CANCELLED',
+  );
+}
+
+function mockIncompleteReconcile() {
+  const failed = { ...waiting, phase: 'INDETERMINATE' };
+  api.current.mockResolvedValue(failed);
+  api.reconcile.mockResolvedValue({
+    attempt: failed,
+    reconciled: false,
+    commandId: 'cmd',
+    checks: [
+      {
+        operation: 'REVOKE_COMMAND',
+        hostname: 'ddh-01',
+        verified: false,
+        result: 'INDETERMINATE',
+      },
+    ],
+  });
+}
+
 beforeEach(() => {
   vi.resetAllMocks();
   api.current.mockResolvedValue(null);
@@ -227,12 +261,7 @@ describe('service upgrade controls', () => {
   });
 
   it('refreshes service details only after the server confirms acceptance', async () => {
-    api.current.mockResolvedValue(waiting);
-    api.action.mockImplementation(async () => {
-      const accepted = { ...waiting, phase: 'SUCCEEDED' };
-      api.current.mockResolvedValue(accepted);
-      return accepted;
-    });
+    mockPhaseChange(waiting, 'SUCCEEDED');
     const refresh = vi.fn(async () => {});
     render(view([7], service, refresh));
     fireEvent.click(await progress('确认验收'));
@@ -252,6 +281,21 @@ describe('service upgrade controls', () => {
     );
   });
 
+  it('keeps the accepted status when refreshing service details fails', async () => {
+    api.current.mockResolvedValue(waiting);
+    api.action.mockResolvedValue({ ...waiting, phase: 'SUCCEEDED' });
+    const refresh = vi.fn().mockRejectedValue(new Error('offline'));
+    render(view([7], service, refresh));
+    fireEvent.click(await progress('确认验收'));
+    check(/已核验业务/);
+    click('确认');
+    await screen.findByText('操作已完成，但服务列表或详情刷新失败');
+    expect(screen.getByText('阶段：升级验收通过')).toBeInTheDocument();
+    expect(screen.queryByRole('checkbox', { name: /已核验业务/ })).toBeNull();
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(api.action).toHaveBeenCalledTimes(1);
+  });
+
   it.each([
     [pending, '取消未执行的升级', 'cancel', 'CANCELLED'],
     [
@@ -261,12 +305,7 @@ describe('service upgrade controls', () => {
       'ROLLED_BACK',
     ],
   ] as const)('submits only the selected recovery operation %s', async (status, label, action, phase) => {
-    api.current.mockResolvedValue(status);
-    api.action.mockImplementation(async () => {
-      const next = { ...status, phase };
-      api.current.mockResolvedValue(next);
-      return next;
-    });
+    mockPhaseChange(status, phase);
     render(view());
     fireEvent.click(await progress(label));
     expect(button('确认')).toBeDisabled();
@@ -314,6 +353,11 @@ describe('service upgrade controls', () => {
     click('确认');
     await screen.findByText('schema-17');
     expect(screen.getByText('backup-17')).toBeInTheDocument();
+    // The next confirmation can render before the first refresh finishes.
+    await waitFor(() =>
+      expect(button('确认')).not.toHaveClass('ant-btn-loading'),
+    );
+    expect(refresh).toHaveBeenCalledTimes(1);
     expect(button('确认')).toBeDisabled();
     expect(api.action).toHaveBeenCalledExactlyOnceWith(
       'u',
@@ -321,6 +365,7 @@ describe('service upgrade controls', () => {
       undefined,
     );
     check(/我已确认并同意/);
+    expect(button('确认')).toBeEnabled();
     click('确认');
     await screen.findByText('阶段：已回滚');
     expect(api.action).toHaveBeenLastCalledWith(
@@ -356,12 +401,7 @@ describe('service upgrade controls', () => {
 
   it('cancels a prepared upgrade that already has a command id', async () => {
     const prepared = { ...pending, commandId: 'cmd-1' };
-    api.current.mockResolvedValue(prepared);
-    api.action.mockImplementation(async () => {
-      const next = { ...prepared, phase: 'CANCELLED' as const };
-      api.current.mockResolvedValue(next);
-      return next;
-    });
+    mockPhaseChange(prepared, 'CANCELLED');
     render(view());
     fireEvent.click(await progress('取消未执行的升级'));
     check(/我已确认并同意/);
@@ -479,21 +519,7 @@ describe('service upgrade controls', () => {
   });
 
   it('shows incomplete reconciliation evidence for the bound command', async () => {
-    const failed = { ...waiting, phase: 'INDETERMINATE' };
-    api.current.mockResolvedValue(failed);
-    api.reconcile.mockResolvedValue({
-      attempt: failed,
-      reconciled: false,
-      commandId: 'cmd',
-      checks: [
-        {
-          operation: 'REVOKE_COMMAND',
-          hostname: 'ddh-01',
-          verified: false,
-          result: 'INDETERMINATE',
-        },
-      ],
-    });
+    mockIncompleteReconcile();
     render(view());
     fireEvent.click(await progress('核对中断状态'));
     check(/已确认该命令已中断/);
@@ -586,18 +612,7 @@ describe('service upgrade controls', () => {
   });
 
   it('sends cleanup confirmation and a reason when closing a failed install', async () => {
-    const installing = {
-      ...waiting,
-      operationKind: 'INSTALL',
-      phase: 'INSTALLING_TARGET',
-      commandId: 'cmd',
-    };
-    api.current.mockResolvedValue(installing);
-    api.action.mockImplementation(async () => {
-      const next = { ...installing, phase: 'CANCELLED' };
-      api.current.mockResolvedValue(next);
-      return next;
-    });
+    mockInstallCleanup('INSTALLING_TARGET');
     render(view());
     fireEvent.click(await progress('收口失败的新装尝试'));
     check(/我已确认并同意/);
@@ -624,18 +639,7 @@ describe('service upgrade controls', () => {
     'CONFIGURING_TARGET',
     'STARTING_TARGET',
   ])('closes an interrupted install from %s after confirming cleanup', async (phase) => {
-    const installing = {
-      ...waiting,
-      operationKind: 'INSTALL' as const,
-      phase,
-      commandId: 'cmd',
-    };
-    api.current.mockResolvedValue(installing);
-    api.action.mockImplementation(async () => {
-      const next = { ...installing, phase: 'CANCELLED' };
-      api.current.mockResolvedValue(next);
-      return next;
-    });
+    mockInstallCleanup(phase);
     render(view());
     fireEvent.click(await progress('收口失败的新装尝试'));
     check(/我已确认并同意/);
@@ -753,21 +757,7 @@ describe('service upgrade controls', () => {
   });
 
   it('drops reconcile evidence when the progress drawer closes', async () => {
-    const failed = { ...waiting, phase: 'INDETERMINATE' };
-    api.current.mockResolvedValue(failed);
-    api.reconcile.mockResolvedValue({
-      attempt: failed,
-      reconciled: false,
-      commandId: 'cmd',
-      checks: [
-        {
-          operation: 'REVOKE_COMMAND',
-          hostname: 'ddh-01',
-          verified: false,
-          result: 'INDETERMINATE',
-        },
-      ],
-    });
+    mockIncompleteReconcile();
     render(view());
     fireEvent.click(await progress('核对中断状态'));
     check(/已确认该命令已中断/);
