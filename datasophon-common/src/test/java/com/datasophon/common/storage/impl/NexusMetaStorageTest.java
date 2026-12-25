@@ -30,6 +30,7 @@ import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 import com.datasophon.common.model.uni.NexusUri;
@@ -174,6 +175,30 @@ class NexusMetaStorageTest {
         } finally {
             server.stop(0);
         }
+    }
+
+    @Test
+    void removingFlatPathPreservesRemoteVersionDirectory() throws Exception {
+        var versioned = new Component();
+        versioned.setName("/meta/DDP-1.2.1/DS/3.4.4/service_ddl.json");
+        when(commonClient.listMatchedItem("raw", "/meta/*/*/*/service_ddl.json")).thenReturn(List.of(versioned));
+
+        storage.removeMetaByPath("DDP-1.2.1", "DS", "");
+
+        verify(rawRepoClient).removeFileFromRawRepo("/meta/DDP-1.2.1/DS/service_ddl.json");
+        verifyNoMoreInteractions(rawRepoClient);
+    }
+
+    @Test
+    void removingFlatPathRemovesServiceFolderWhenNoRemoteVersionsRemain() throws Exception {
+        var flat = new Component();
+        flat.setName("/meta/DDP-1.2.1/DS/service_ddl.json");
+        when(commonClient.listMatchedItem("raw", "/meta/*/*/service_ddl.json")).thenReturn(List.of(flat));
+
+        storage.removeMetaByPath("DDP-1.2.1", "DS", "");
+
+        verify(rawRepoClient).removeFolderFromRawRepo("/meta/DDP-1.2.1/DS/");
+        verifyNoMoreInteractions(rawRepoClient);
     }
 
     @Test
