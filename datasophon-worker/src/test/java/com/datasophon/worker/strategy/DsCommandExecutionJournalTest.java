@@ -22,11 +22,25 @@
 
 package com.datasophon.worker.strategy;
 
+import static com.datasophon.worker.strategy.WorkerUpgradeTestFixtures.GlobalLockProbe;
+import static com.datasophon.worker.strategy.WorkerUpgradeTestFixtures.SHA256;
+import static com.datasophon.worker.strategy.WorkerUpgradeTestFixtures.failAtomicMove;
+import static com.datasophon.worker.strategy.WorkerUpgradeTestFixtures.readProperties;
+import static com.datasophon.worker.strategy.WorkerUpgradeTestFixtures.sha256;
+import static com.datasophon.worker.strategy.WorkerUpgradeTestFixtures.startProbe;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.datasophon.common.model.DsCommandIdentity;
+import com.datasophon.grpc.api.ServiceNodeKind;
+import com.datasophon.grpc.api.ServiceRecoveryStage;
+import com.datasophon.grpc.api.ServiceUpgradeRequest;
+
+import java.io.IOException;
 import java.nio.channels.FileChannel;
 import java.nio.channels.FileLock;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
@@ -41,25 +55,29 @@ import org.junit.jupiter.api.io.TempDir;
 class DsCommandExecutionJournalTest {
     @TempDir
     Path root;
-    private final com.datasophon.common.model.DsCommandIdentity id = new com.datasophon.common.model.DsCommandIdentity(5, 17, "upgrade", "command");
+    private final DsCommandIdentity id = new DsCommandIdentity(5, 17, "upgrade", "command");
+
+    private final DsCommandIdentity recovery = new DsCommandIdentity(5, 17, "upgrade", "recovery");
+
+    private Path commandDirectory(String command) throws Exception {
+        return root.resolve(sha256(("5\n17\n" + command).getBytes(StandardCharsets.UTF_8)));
+    }
 
     private DsCommandExecutionJournal.RecoveryGrantSpec recoveryScope() {
-        return DsCommandExecutionJournal.RecoveryGrantSpec.from(com.datasophon.grpc.api.ServiceUpgradeRequest.newBuilder()
-                .setOriginalCommandId(id.commandId()).setServiceName("DS").setNodeKind(com.datasophon.grpc.api.ServiceNodeKind.EXISTING)
+        return DsCommandExecutionJournal.RecoveryGrantSpec.from(ServiceUpgradeRequest.newBuilder()
+                .setOriginalCommandId(id.commandId()).setServiceName("DS").setNodeKind(ServiceNodeKind.EXISTING)
                 .setCurrentInstallDir("ds-3.4.1").setTargetInstallDir("ds-3.4.3").setStableLink("ds")
-                .setTargetPackageSha256("a".repeat(64)).setNodePlanDigest("b".repeat(64))
+                .setTargetPackageSha256(SHA256).setNodePlanDigest("b".repeat(64))
                 .addPinnedSourceRoles("AlertServer").addPinnedTargetRoles("AlertServer").build());
     }
 
     private int probeExecution(String command) throws Exception {
-        Path directory = root.resolve(cn.hutool.crypto.SecureUtil.sha256("5\n17\n" + command));
-        return childExit(ServiceNodeDeploymentTest.GlobalLockProbe.class, directory.resolve("execution.lock").toString(), "-");
+        Path directory = commandDirectory(command);
+        return childExit(GlobalLockProbe.class, directory.resolve("execution.lock").toString(), "-");
     }
 
     private static int childExit(Class<?> probe, String path, String argument) throws Exception {
-        Process child = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
-                "-cp", System.getProperty("java.class.path"), probe.getName(), path, argument)
-                .redirectError(ProcessBuilder.Redirect.INHERIT).start();
+        Process child = startProbe(probe, path, argument);
         try {
             assertThat(child.waitFor(10, TimeUnit.SECONDS)).isTrue();
             return child.exitValue();
@@ -87,10 +105,9 @@ class DsCommandExecutionJournalTest {
 
     @Test
     void historicalGrantCanAdvanceWithoutChangingTheStoredScope() throws Exception {
-        var recovery = new com.datasophon.common.model.DsCommandIdentity(5, 17, "upgrade", "recovery");
         var journal = new DsCommandExecutionJournal(root);
         journal.open(id);
-        Path directory = Files.createDirectory(root.resolve(cn.hutool.crypto.SecureUtil.sha256("5\n17\nrecovery")));
+        Path directory = Files.createDirectory(commandDirectory("recovery"));
         Files.writeString(directory.resolve("identity"), "5\n17\nrecovery\nupgrade");
         Path path = directory.resolve("recovery-grant.properties");
         String legacy = """
@@ -114,17 +131,13 @@ class DsCommandExecutionJournalTest {
         Files.writeString(path, legacy);
         var grant = journal.recoveryGrant(recovery);
         assertThat(grant.spec()).isEqualTo(recoveryScope());
-        assertThat(grant.stage()).isEqualTo(com.datasophon.grpc.api.ServiceRecoveryStage.RECOVERY_STOP);
-        var next = com.datasophon.grpc.api.ServiceRecoveryStage.RECOVERY_RESTORE_AND_START;
+        assertThat(grant.stage()).isEqualTo(ServiceRecoveryStage.RECOVERY_STOP);
+        var next = ServiceRecoveryStage.RECOVERY_RESTORE_AND_START;
         journal.advanceRecovery(recovery, grant.spec(), next);
         var expected = new java.util.Properties();
         expected.load(new java.io.StringReader(legacy));
         expected.setProperty("stage", next.name());
-        var actual = new java.util.Properties();
-        try (var input = Files.newInputStream(path)) {
-            actual.load(input);
-        }
-        assertThat(actual).isEqualTo(expected);
+        assertThat(readProperties(path)).isEqualTo(expected);
         assertThat(directory.resolve("enrolled")).doesNotExist();
     }
 
@@ -132,18 +145,17 @@ class DsCommandExecutionJournalTest {
     void recoveryLockSurvivesContentionBeforeActiveThroughClose() throws Exception {
         var journal = new DsCommandExecutionJournal(root);
         journal.open(id);
-        var recovery = new com.datasophon.common.model.DsCommandIdentity(5, 17, "upgrade", "recovery");
-        var next = com.datasophon.grpc.api.ServiceRecoveryStage.RECOVERY_RESTORE_AND_START;
+        var next = ServiceRecoveryStage.RECOVERY_RESTORE_AND_START;
         journal.openRecovery(recovery, recoveryScope());
-        Path control = root.resolve(cn.hutool.crypto.SecureUtil.sha256("5\n17\nrecovery")).resolve("control.lock");
+        Path control = commandDirectory("recovery").resolve("control.lock");
         journal.executeRecovery(recovery, grant -> {
-            assertThat(childExit(ServiceNodeDeploymentTest.GlobalLockProbe.class, control.toString(), "-")).as("grant check").isEqualTo(2);
+            assertThat(childExit(GlobalLockProbe.class, control.toString(), "-")).as("grant check").isEqualTo(2);
             assertThatThrownBy(() -> journal.executeRecovery(recovery, ignored -> {
             }, () -> true, Boolean.TRUE::equals))
                     .hasMessageContaining("busy");
             assertThat(probeExecution(recovery.commandId())).as("before active").isEqualTo(2);
         }, () -> {
-            assertThat(childExit(ServiceNodeDeploymentTest.GlobalLockProbe.class, control.toString(), "-")).as("action").isZero();
+            assertThat(childExit(GlobalLockProbe.class, control.toString(), "-")).as("action").isZero();
             assertThatThrownBy(() -> journal.advanceRecovery(recovery, recoveryScope(), next)).hasMessageContaining("unproven");
             assertThat(probeExecution(recovery.commandId())).as("advance").isEqualTo(2);
             assertThat(journal.closeRecovery(recovery, id.commandId())).isFalse();
@@ -158,9 +170,9 @@ class DsCommandExecutionJournalTest {
     void failedOpenDoesNotStrandTheLocalReservation() throws Exception {
         var journal = new DsCommandExecutionJournal(root);
         journal.open(id);
-        Path path = root.resolve(cn.hutool.crypto.SecureUtil.sha256("5\n17\ncommand")).resolve("execution.lock");
+        Path path = commandDirectory("command").resolve("execution.lock");
         Files.createDirectory(path);
-        assertThatThrownBy(() -> journal.execute(id, () -> true, Boolean.TRUE::equals)).isInstanceOf(java.io.IOException.class);
+        assertThatThrownBy(() -> journal.execute(id, () -> true, Boolean.TRUE::equals)).isInstanceOf(IOException.class);
         Files.delete(path);
         assertThat(journal.execute(id, () -> true, Boolean.TRUE::equals)).isTrue();
     }
@@ -168,7 +180,7 @@ class DsCommandExecutionJournalTest {
     public static class CrashProbe {
         public static void main(String[] args) throws Exception {
             var journal = new DsCommandExecutionJournal(Path.of(args[0]));
-            journal.execute(new com.datasophon.common.model.DsCommandIdentity(5, 17, "upgrade", args[1]), () -> {
+            journal.execute(new DsCommandIdentity(5, 17, "upgrade", args[1]), () -> {
                 Runtime.getRuntime().halt(17);
                 return true;
             }, Boolean.TRUE::equals);
@@ -189,14 +201,11 @@ class DsCommandExecutionJournalTest {
     void closeRecoveryMustNotPublishANonatomicRevocation() throws Exception {
         var journal = new DsCommandExecutionJournal(root);
         journal.open(id);
-        var recovery = new com.datasophon.common.model.DsCommandIdentity(5, 17, "upgrade", "recovery");
         journal.openRecovery(recovery, recoveryScope());
-        Path revoked = root.resolve(cn.hutool.crypto.SecureUtil.sha256("5\n17\nrecovery")).resolve("revoked");
+        Path revoked = commandDirectory("recovery").resolve("revoked");
         try (var files = org.mockito.Mockito.mockStatic(Files.class, org.mockito.Mockito.CALLS_REAL_METHODS)) {
-            files.when(() -> Files.move(org.mockito.ArgumentMatchers.any(Path.class), org.mockito.ArgumentMatchers.eq(revoked),
-                    org.mockito.ArgumentMatchers.eq(java.nio.file.StandardCopyOption.ATOMIC_MOVE), org.mockito.ArgumentMatchers.eq(java.nio.file.StandardCopyOption.REPLACE_EXISTING)))
-                    .thenThrow(new java.nio.file.AtomicMoveNotSupportedException("fixture", "fixture", "unsupported"));
-            assertThatThrownBy(() -> journal.closeRecovery(recovery, id.commandId())).isInstanceOf(java.io.IOException.class);
+            failAtomicMove(files, revoked, new AtomicMoveNotSupportedException("fixture", "fixture", "unsupported"));
+            assertThatThrownBy(() -> journal.closeRecovery(recovery, id.commandId())).isInstanceOf(IOException.class);
             assertThat(revoked).doesNotExist();
         }
         assertThat(journal.closeRecovery(recovery, id.commandId())).isTrue();
@@ -206,9 +215,8 @@ class DsCommandExecutionJournalTest {
     void recoveryCloseWaitsForItsInFlightChainAndLegacyExecuteHasNoEnrollment() throws Exception {
         var journal = new DsCommandExecutionJournal(root);
         journal.open(id);
-        var recovery = new com.datasophon.common.model.DsCommandIdentity(5, 17, "upgrade", "recovery");
         journal.openRecovery(recovery, recoveryScope());
-        Path directory = root.resolve(cn.hutool.crypto.SecureUtil.sha256("5\n17\nrecovery"));
+        Path directory = commandDirectory("recovery");
         AtomicBoolean ran = new AtomicBoolean();
         // Frozen v1 admission rule: only enrolled is recognized; it has no recovery-grant support.
         assertThatThrownBy(() -> {
@@ -222,7 +230,7 @@ class DsCommandExecutionJournalTest {
         CountDownLatch release = new CountDownLatch(1);
         CompletableFuture<Boolean> pending = CompletableFuture.supplyAsync(() -> {
             try {
-                return journal.executeRecovery(recovery, grant -> assertThat(grant.stage()).isEqualTo(com.datasophon.grpc.api.ServiceRecoveryStage.RECOVERY_STOP), () -> {
+                return journal.executeRecovery(recovery, grant -> assertThat(grant.stage()).isEqualTo(ServiceRecoveryStage.RECOVERY_STOP), () -> {
                     entered.countDown();
                     assertThat(release.await(5, TimeUnit.SECONDS)).isTrue();
                     return true;
@@ -318,7 +326,7 @@ class DsCommandExecutionJournalTest {
         assertThat(journal.execute(id, () -> false, Boolean.TRUE::equals)).isFalse();
         assertThat(new DsCommandExecutionJournal(root).revokeAndVerify(id)).isFalse();
         assertThatThrownBy(() -> journal.execute(id, () -> true, Boolean.TRUE::equals)).isInstanceOf(Exception.class);
-        var other = new com.datasophon.common.model.DsCommandIdentity(5, 17, "upgrade", "another-command");
+        var other = new DsCommandIdentity(5, 17, "upgrade", "another-command");
         journal.open(other);
         assertThatThrownBy(() -> journal.execute(other, () -> {
             throw new IllegalStateException("lost response");
@@ -332,10 +340,10 @@ class DsCommandExecutionJournalTest {
         DsCommandExecutionJournal journal = new DsCommandExecutionJournal(root);
         journal.open(id);
         assertThat(journal.execute(id, () -> true, Boolean.TRUE::equals)).isTrue();
-        var wrong = new com.datasophon.common.model.DsCommandIdentity(5, 17, "another-attempt", "command");
+        var wrong = new DsCommandIdentity(5, 17, "another-attempt", "command");
         assertThatThrownBy(() -> journal.revokeAndVerify(wrong)).hasMessageContaining("identity");
         assertThat(journal.revokeAndVerify(id)).isTrue();
-        var other = new com.datasophon.common.model.DsCommandIdentity(5, 17, "upgrade", "another-command");
+        var other = new DsCommandIdentity(5, 17, "upgrade", "another-command");
         journal.open(other);
         assertThat(journal.execute(other, () -> true, Boolean.TRUE::equals)).isTrue();
     }

@@ -22,6 +22,10 @@
 
 package com.datasophon.worker.strategy;
 
+import static com.datasophon.worker.strategy.WorkerUpgradeTestFixtures.SHA256;
+import static com.datasophon.worker.strategy.WorkerUpgradeTestFixtures.deleteTree;
+import static com.datasophon.worker.strategy.WorkerUpgradeTestFixtures.procProcess;
+import static com.datasophon.worker.strategy.WorkerUpgradeTestFixtures.upgradeRequest;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.mockito.Mockito.CALLS_REAL_METHODS;
@@ -30,6 +34,10 @@ import static org.mockito.Mockito.mockStatic;
 import com.datasophon.common.command.ServiceRoleOperateCommand;
 import com.datasophon.common.model.ServiceRoleRunner;
 import com.datasophon.common.utils.ExecResult;
+import com.datasophon.grpc.api.ServiceNodeKind;
+import com.datasophon.grpc.api.ServiceUpgradeOperation;
+import com.datasophon.grpc.api.ServiceUpgradeRequest;
+import com.datasophon.grpc.api.ServiceUpgradeResult;
 
 import java.io.IOException;
 import java.nio.file.AccessDeniedException;
@@ -42,6 +50,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -52,6 +61,8 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.slf4j.LoggerFactory;
 
 class DolphinSchedulerRoleStopVerifierTest {
@@ -63,15 +74,10 @@ class DolphinSchedulerRoleStopVerifierTest {
         fixture = new Fixture(root, "AlertServer");
         deleteTree(fixture.installDir);
         Files.delete(fixture.stableLink);
-        var request = com.datasophon.grpc.api.ServiceUpgradeRequest.newBuilder()
-                .setOperation(com.datasophon.grpc.api.ServiceUpgradeOperation.PREPARE_NODE)
-                .setUpgradeId("reserved-stop").setClusterId(5).setServiceInstanceId(17)
-                .setNodeKind(com.datasophon.grpc.api.ServiceNodeKind.ADDED).setServiceName("DS")
-                .setTargetInstallDir(fixture.installDir.getFileName().toString()).setStableLink("ds").setSourceProgramVersion("3.4.1")
-                .setTargetPackageSha256("a".repeat(64)).build();
-        assertThat(new ServiceNodeDeployment(root).execute(request).getResult()).isEqualTo(com.datasophon.grpc.api.ServiceUpgradeResult.NODE_PREPARED);
+        var request = reservedDsTarget("reserved-stop", fixture.installDir.getFileName().toString());
+        assertThat(new ServiceNodeDeployment(root).execute(request).getResult()).isEqualTo(ServiceUpgradeResult.NODE_PREPARED);
         fixture.command.setUpgradeId("reserved-stop");
-        fixture.command.setExpectedPackageSha256("a".repeat(64));
+        fixture.command.setExpectedPackageSha256(SHA256);
         fixture.command.setClusterId(5);
         fixture.processes.set(List.of());
         ExecResult stopped = fixture.verifier.stopRole(fixture.command, LoggerFactory.getLogger(getClass()));
@@ -140,23 +146,17 @@ class DolphinSchedulerRoleStopVerifierTest {
         assertThat(fixture.actions).containsExactly("status");
     }
 
-    @Test
-    void runningStatusWithPidFromAnotherProcessIsUnknown(@TempDir Path tempDir) throws Exception {
+    @ParameterizedTest(name = "running status with mismatched {0}")
+    @CsvSource({"pid, 4124", "cwd, 4129"})
+    void runningStatusWithMismatchedProcessIsUnknown(String mismatch, long pid, @TempDir Path tempDir) throws Exception {
         fixture = new Fixture(tempDir, "WorkerServer");
-        fixture.running(4124L, 9001L);
-        fixture.writePid(4125L);
-
-        ExecResult result = fixture.verifier.statusRole(fixture.command, LoggerFactory.getLogger(getClass()));
-
-        assertThat(result.getExecResult()).isFalse();
-    }
-
-    @Test
-    void runningStatusWithRoleJvmFromDifferentWorkingDirectoryIsUnknown(@TempDir Path tempDir) throws Exception {
-        fixture = new Fixture(tempDir, "WorkerServer");
-        fixture.running(4129L, 9001L);
-        fixture.processes.set(List.of(new DolphinSchedulerRoleStopVerifier.RoleProcess(
-                new DolphinSchedulerRoleStopVerifier.ProcessIdentity(4129L, 9001L), tempDir)));
+        fixture.running(pid, 9001L);
+        if ("pid".equals(mismatch)) {
+            fixture.writePid(4125L);
+        } else {
+            fixture.processes.set(List.of(new DolphinSchedulerRoleStopVerifier.RoleProcess(
+                    new DolphinSchedulerRoleStopVerifier.ProcessIdentity(pid, 9001L), tempDir)));
+        }
 
         ExecResult result = fixture.verifier.statusRole(fixture.command, LoggerFactory.getLogger(getClass()));
 
@@ -237,27 +237,19 @@ class DolphinSchedulerRoleStopVerifierTest {
         assertThat(result.getExecOut()).contains("worker-server [ RUNNING ]");
     }
 
-    @Test
-    void restartRequiresNewProcessIdentity(@TempDir Path tempDir) throws Exception {
-        fixture = new Fixture(tempDir, "AlertServer");
-        fixture.running(4131L, 9006L);
-        fixture.onRestart = () -> fixture.running(4132L, 9007L);
+    @ParameterizedTest
+    @CsvSource({"AlertServer, 4131, 9006, true", "ApiServer, 4133, 9008, false"})
+    void restartRequiresNewProcessIdentity(String role, long pid, long started, boolean replaced, @TempDir Path tempDir) throws Exception {
+        fixture = new Fixture(tempDir, role);
+        fixture.running(pid, started);
+        if (replaced) {
+            fixture.onRestart = () -> fixture.running(4132L, 9007L);
+        }
 
         ExecResult result = fixture.verifier.restartRole(fixture.command, LoggerFactory.getLogger(getClass()));
 
         assertThat(fixture.actions).contains("restart");
-        assertThat(result.getExecResult()).isTrue();
-    }
-
-    @Test
-    void restartThatLeavesOldJvmRunningFails(@TempDir Path tempDir) throws Exception {
-        fixture = new Fixture(tempDir, "ApiServer");
-        fixture.running(4133L, 9008L);
-
-        ExecResult result = fixture.verifier.restartRole(fixture.command, LoggerFactory.getLogger(getClass()));
-
-        assertThat(fixture.actions).contains("restart");
-        assertThat(result.getExecResult()).isFalse();
+        assertThat(result.getExecResult()).isEqualTo(replaced);
     }
 
     @Test
@@ -275,18 +267,22 @@ class DolphinSchedulerRoleStopVerifierTest {
         assertThat(fixture.actions).isEmpty();
     }
 
-    @Test
-    void removedInstallDoesNotProveAbsentStopWhileARoleJvmIsAlive(@TempDir Path tempDir) throws Exception {
-        fixture = new Fixture(tempDir, "ApiServer");
+    @ParameterizedTest
+    @CsvSource({"ApiServer, true, DolphinScheduler role JVM is still alive after install directory removal",
+            "WorkerServer, false, Linux process information is unavailable"})
+    void removedInstallRequiresProofOfJvmExit(String role, boolean known, String detail, @TempDir Path tempDir) throws Exception {
+        fixture = new Fixture(tempDir, role);
         deleteTree(fixture.installDir);
         Files.deleteIfExists(fixture.stableLink);
-        fixture.processes.set(List.of(new DolphinSchedulerRoleStopVerifier.RoleProcess(
-                new DolphinSchedulerRoleStopVerifier.ProcessIdentity(77L, 88L), tempDir)));
-        fixture.processesKnown.set(true);
+        fixture.processesKnown.set(known);
+        if (known) {
+            fixture.processes.set(List.of(new DolphinSchedulerRoleStopVerifier.RoleProcess(
+                    new DolphinSchedulerRoleStopVerifier.ProcessIdentity(77L, 88L), tempDir)));
+        }
 
         ExecResult result = fixture.verifier.statusRole(fixture.command, LoggerFactory.getLogger(getClass()));
 
-        assertThat(result.getExecOut()).isEqualTo("DolphinScheduler role JVM is still alive after install directory removal");
+        assertThat(result.getExecOut()).isEqualTo(detail);
         assertThat(result.getExecOut()).doesNotContain("DS_ABSENT_STOP_VERIFIED");
     }
 
@@ -302,19 +298,6 @@ class DolphinSchedulerRoleStopVerifierTest {
         assertThat(result.getExecOut()).isNotEqualTo("DS_ABSENT_STOP_VERIFIED");
         assertThat(result.getExecOut()).doesNotContain("still alive after install directory removal");
         assertThat(fixture.actions).isEmpty();
-    }
-
-    @Test
-    void removedInstallWithoutAKnownProcessTableDoesNotProveAbsentStop(@TempDir Path tempDir) throws Exception {
-        fixture = new Fixture(tempDir, "WorkerServer");
-        deleteTree(fixture.installDir);
-        Files.deleteIfExists(fixture.stableLink);
-        fixture.processesKnown.set(false);
-
-        ExecResult result = fixture.verifier.statusRole(fixture.command, LoggerFactory.getLogger(getClass()));
-
-        assertThat(result.getExecOut()).isEqualTo("Linux process information is unavailable");
-        assertThat(result.getExecOut()).doesNotContain("DS_ABSENT_STOP_VERIFIED");
     }
 
     @Test
@@ -371,10 +354,9 @@ class DolphinSchedulerRoleStopVerifierTest {
 
     @Test
     void processWithMatchingRoleMainClassAndUnreadableExecutableKeepsSnapshotUnknown(@TempDir Path procRoot) throws Exception {
-        Path process = Files.createDirectory(procRoot.resolve("1234"));
-        Path executable = process.resolve("exe");
         String mainClass = "org.apache.dolphinscheduler.alert.AlertServer";
-        Files.writeString(process.resolve("cmdline"), "java\0" + mainClass + "\0");
+        Path process = procProcess(procRoot, 1234, Map.of("cmdline", "java\0" + mainClass + "\0"));
+        Path executable = process.resolve("exe");
         try (var files = mockStatic(Files.class, CALLS_REAL_METHODS)) {
             files.when(() -> Files.readSymbolicLink(executable))
                     .thenThrow(new AccessDeniedException(executable.toString()));
@@ -435,10 +417,9 @@ class DolphinSchedulerRoleStopVerifierTest {
 
     @Test
     void unavailableWorkingDirectoryDoesNotProveAMatchingLiveJvmExited(@TempDir Path procRoot) throws Exception {
-        Path process = Files.createDirectory(procRoot.resolve(Long.toString(ProcessHandle.current().pid())));
-        Files.createSymbolicLink(process.resolve("exe"), Path.of(System.getProperty("java.home"), "bin/java"));
         String mainClass = "org.apache.dolphinscheduler.alert.AlertServer";
-        Files.writeString(process.resolve("cmdline"), "java\0" + mainClass + "\0");
+        Path process = procProcess(procRoot, ProcessHandle.current().pid(), Map.of("cmdline", "java\0" + mainClass + "\0"));
+        Files.createSymbolicLink(process.resolve("exe"), Path.of(System.getProperty("java.home"), "bin/java"));
 
         assertThat(DolphinSchedulerRoleStopVerifier.inspectLinuxProcesses(procRoot, mainClass, null).known())
                 .isFalse();
@@ -582,14 +563,11 @@ class DolphinSchedulerRoleStopVerifierTest {
             Files.createDirectories(root.resolve("conf"));
             Files.writeString(root.resolve("conf/worker.properties"), "install.path=" + root + "\n");
             if ("reserved-before-link".equals(args[1])) {
-                var request = com.datasophon.grpc.api.ServiceUpgradeRequest.newBuilder()
-                        .setOperation(com.datasophon.grpc.api.ServiceUpgradeOperation.PREPARE_NODE).setUpgradeId("reserved-linux")
-                        .setServiceName("DS").setClusterId(5).setServiceInstanceId(17).setNodeKind(com.datasophon.grpc.api.ServiceNodeKind.ADDED)
-                        .setTargetInstallDir("ds-reserved").setStableLink("ds").setSourceProgramVersion("3.4.1").setTargetPackageSha256("a".repeat(64)).build();
-                assertThat(new ServiceNodeDeployment(root).execute(request).getResult()).isEqualTo(com.datasophon.grpc.api.ServiceUpgradeResult.NODE_PREPARED);
+                var request = reservedDsTarget("reserved-linux", "ds-reserved");
+                assertThat(new ServiceNodeDeployment(root).execute(request).getResult()).isEqualTo(ServiceUpgradeResult.NODE_PREPARED);
                 var command = command("AlertServer", "ds-reserved", "alert-server");
                 command.setUpgradeId("reserved-linux");
-                command.setExpectedPackageSha256("a".repeat(64));
+                command.setExpectedPackageSha256(SHA256);
                 command.setClusterId(5);
                 ExecResult result = DolphinSchedulerRoleStopVerifier.stop(command, LoggerFactory.getLogger(LinuxProcessFixture.class));
                 assertThat(result.isSuccess()).withFailMessage(result.getExecOut()).isTrue();
@@ -801,22 +779,19 @@ class DolphinSchedulerRoleStopVerifierTest {
         Path stableLink = root.resolve("ds");
         Files.createSymbolicLink(stableLink, root.resolve("apache-dolphinscheduler-3.4.3-bin"));
 
-        Path procProcess = Files.createDirectories(root.resolve("proc/4321"));
-        Files.createSymbolicLink(procProcess.resolve("exe"), Path.of("/usr/bin/bash (deleted)"));
-        Files.createSymbolicLink(procProcess.resolve("cwd"), realRoleDir);
         Path symlinkScriptArg = stableLink.resolve("master-server/bin/start.sh");
-        Files.write(procProcess.resolve("cmdline"),
-                ("bash\0" + symlinkScriptArg + "\0").getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        Path launcher = procProcess(Files.createDirectory(root.resolve("proc")), 4321, Path.of("/usr/bin/bash (deleted)"),
+                realRoleDir, "bash\0" + symlinkScriptArg + "\0");
 
         assertThat(DolphinSchedulerRoleStopVerifier.isVerifiedLauncherProcess(
-                procProcess, realRoleDir, realStartScript)).isTrue();
+                launcher, realRoleDir, realStartScript)).isTrue();
     }
 
     @Test
     void skipsUnrelatedProcAccessDeniedButFailsClosedOnTargetRoleAccessDenied(@TempDir Path root) throws Exception {
         Path procRoot = Files.createDirectories(root.resolve("proc"));
-        Path unrelated = Files.createDirectories(procRoot.resolve("100"));
-        Path unrelatedCmdline = Files.writeString(unrelated.resolve("cmdline"), "root-daemon\0");
+        Path unrelated = procProcess(procRoot, 100, Map.of("cmdline", "root-daemon\0"));
+        Path unrelatedCmdline = unrelated.resolve("cmdline");
         Files.createSymbolicLink(unrelated.resolve("exe"), Path.of("/sbin/init"));
         Files.setPosixFilePermissions(unrelatedCmdline, EnumSet.noneOf(PosixFilePermission.class));
 
@@ -827,8 +802,7 @@ class DolphinSchedulerRoleStopVerifierTest {
             assertThat(snapshot.known()).isTrue();
             assertThat(snapshot.processes()).isEmpty();
 
-            Path daemonDir = Files.createDirectories(procRoot.resolve("999"));
-            Path daemonCmdline = Files.writeString(daemonDir.resolve("cmdline"), "hidden");
+            Path daemonCmdline = procProcess(procRoot, 999, Map.of("cmdline", "hidden")).resolve("cmdline");
             Files.setPosixFilePermissions(daemonCmdline, EnumSet.noneOf(PosixFilePermission.class));
 
             DolphinSchedulerRoleStopVerifier.ProcessSnapshot blockedSnapshot =
@@ -847,17 +821,11 @@ class DolphinSchedulerRoleStopVerifierTest {
 
     private static final class Fixture {
 
-        private final Path root;
-
         private final Path installDir;
 
         private final Path stableLink;
 
         private final Path roleDir;
-
-        private final String processName;
-
-        private final String mainClass;
 
         private final ServiceRoleOperateCommand command;
 
@@ -884,12 +852,15 @@ class DolphinSchedulerRoleStopVerifierTest {
         };
 
         Fixture(Path root, String roleName) throws IOException {
-            this.root = root;
             this.installDir = root.resolve("apache-ds-343-test");
             this.stableLink = root.resolve("ds");
-            RoleInfo roleInfo = roleInfo(roleName);
-            this.processName = roleInfo.processName();
-            this.mainClass = roleInfo.mainClass();
+            String processName = switch (roleName) {
+                case "MasterServer" -> "master-server";
+                case "ApiServer" -> "api-server";
+                case "WorkerServer" -> "worker-server";
+                case "AlertServer" -> "alert-server";
+                default -> throw new IllegalArgumentException("unknown test role " + roleName);
+            };
             Path requestedRoleDir = installDir.resolve(processName);
             Files.createDirectories(requestedRoleDir.resolve("bin"));
             Files.createDirectories(installDir.resolve("bin"));
@@ -902,7 +873,7 @@ class DolphinSchedulerRoleStopVerifierTest {
                 String action = runner.getArgs().get(0);
                 actions.add(action);
                 if ("status".equals(action)) {
-                    return new DolphinSchedulerRoleStopVerifier.CommandOutcome(true, statusExit(),
+                    return new DolphinSchedulerRoleStopVerifier.CommandOutcome(true, 0,
                             processName + " [ " + status + " ]\n", false, true);
                 }
                 if ("start".equals(action)) {
@@ -946,25 +917,16 @@ class DolphinSchedulerRoleStopVerifierTest {
             return roleDir.resolve("pid");
         }
 
-        private int statusExit() {
-            return 0;
-        }
-
         private static DolphinSchedulerRoleStopVerifier.CommandOutcome success() {
             return new DolphinSchedulerRoleStopVerifier.CommandOutcome(true, 0, "", false, true);
         }
     }
 
-    private static void deleteTree(Path root) throws IOException {
-        if (!Files.exists(root)) {
-            return;
-        }
-        try (var walk = Files.walk(root)) {
-            List<Path> paths = walk.sorted((left, right) -> right.getNameCount() - left.getNameCount()).toList();
-            for (Path path : paths) {
-                Files.deleteIfExists(path);
-            }
-        }
+    private static ServiceUpgradeRequest reservedDsTarget(String upgradeId, String directory) {
+        return upgradeRequest(ServiceUpgradeOperation.PREPARE_NODE, upgradeId, 5, 17)
+                .setNodeKind(ServiceNodeKind.ADDED).setServiceName("DS")
+                .setTargetInstallDir(directory).setStableLink("ds").setSourceProgramVersion("3.4.1")
+                .setTargetPackageSha256(SHA256).build();
     }
 
     private static ServiceRoleOperateCommand command(String roleName, String installDir, String processName) {
@@ -989,19 +951,6 @@ class DolphinSchedulerRoleStopVerifierTest {
         runner.setArgs(List.of(action, processName));
         runner.setTimeout("60");
         return runner;
-    }
-
-    private static RoleInfo roleInfo(String roleName) {
-        return switch (roleName) {
-            case "MasterServer" -> new RoleInfo("master-server", "org.apache.dolphinscheduler.server.master.MasterServer");
-            case "ApiServer" -> new RoleInfo("api-server", "org.apache.dolphinscheduler.api.ApiApplicationServer");
-            case "WorkerServer" -> new RoleInfo("worker-server", "org.apache.dolphinscheduler.server.worker.WorkerServer");
-            case "AlertServer" -> new RoleInfo("alert-server", "org.apache.dolphinscheduler.alert.AlertServer");
-            default -> throw new IllegalArgumentException("unknown test role " + roleName);
-        };
-    }
-
-    private record RoleInfo(String processName, String mainClass) {
     }
 
     @FunctionalInterface

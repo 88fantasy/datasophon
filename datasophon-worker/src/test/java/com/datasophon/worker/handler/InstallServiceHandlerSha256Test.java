@@ -22,6 +22,9 @@
 
 package com.datasophon.worker.handler;
 
+import static com.datasophon.worker.strategy.WorkerUpgradeTestFixtures.DS_TARGET;
+import static com.datasophon.worker.strategy.WorkerUpgradeTestFixtures.createTarGz;
+import static com.datasophon.worker.strategy.WorkerUpgradeTestFixtures.sha256;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
@@ -41,8 +44,6 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.security.MessageDigest;
-import java.util.HexFormat;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
@@ -50,6 +51,7 @@ import java.util.zip.ZipOutputStream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.MockedStatic;
 
@@ -85,47 +87,35 @@ class InstallServiceHandlerSha256Test {
         }
     }
 
-    @Test
-    void rejectsPackageShaMismatchBeforeDecompression() throws Exception {
-        Path packageFile = packageFile();
-        PackageStorage storage = storageReturning(packageFile);
+    @ParameterizedTest
+    @CsvSource({"false, SHA-256", "true, 解压安装包"})
+    void checksPinnedPackageShaBeforeDecompression(boolean matches, String detail) throws Exception {
+        PackageStorage storage = storageReturning(packageFile());
         AtomicBoolean decompressed = new AtomicBoolean();
         RecordingInstallHandler handler = new RecordingInstallHandler(decompressed);
-        InstallServiceRoleCommand command = command("0".repeat(64));
+        InstallServiceRoleCommand command = command(matches ? sha256(PACKAGE_BYTES) : "0".repeat(64));
         handler.init(command);
 
         ExecResult result = install(handler, command, storage);
 
         assertThat(result.isSuccess()).isFalse();
-        assertThat(result.getExecOut()).contains("SHA-256");
-        assertThat(decompressed).isFalse();
+        assertThat(result.getExecOut()).contains(detail);
+        assertThat(decompressed.get()).isEqualTo(matches);
         verify(storage).downloadPackageToLocal("dolphinscheduler-3.4.3.tar.gz");
     }
 
-    @Test
-    void acceptsPinnedPackageShaBeforeDecompression() throws Exception {
-        Path packageFile = packageFile();
-        PackageStorage storage = storageReturning(packageFile);
-        AtomicBoolean decompressed = new AtomicBoolean();
-        RecordingInstallHandler handler = new RecordingInstallHandler(decompressed);
-        InstallServiceRoleCommand command = command(sha256(PACKAGE_BYTES));
-        handler.init(command);
-
-        ExecResult result = install(handler, command, storage);
-
-        assertThat(result.isSuccess()).isFalse();
-        assertThat(result.getExecOut()).contains("解压安装包");
-        assertThat(decompressed).isTrue();
-    }
-
-    @Test
-    void rejectsOrdinaryInstallIntoReservedDirectoryBeforeDownload() throws Exception {
+    @ParameterizedTest
+    @CsvSource({"DS, ApiServer, reserved-install-", "SPARK, SparkThriftServer, reserved-spark-install-"})
+    void rejectsOrdinaryInstallIntoReservedDirectoryBeforeDownload(String service, String role, String prefix) throws Exception {
         Path installRoot = Files.createDirectories(Path.of(Constants.INSTALL_PATH));
-        Path target = Files.createTempDirectory(installRoot, "reserved-install-");
+        Path target = Files.createTempDirectory(installRoot, prefix);
         Path marker = target.resolve(ServiceNodeDeployment.OWNER_MARKER);
+        String original = ("DS".equals(service) ? "" : "serviceName=" + service + "\n") + "state=RESERVED\n";
         try {
-            Files.writeString(marker, "state=RESERVED\n");
+            Files.writeString(marker, original);
             InstallServiceRoleCommand command = command(null);
+            command.setServiceName(service);
+            command.setServiceRoleName(role);
             command.setNormalPkgDir(target.getFileName().toString());
             command.setDecompressPackageName(command.getNormalPkgDir());
             PackageStorage storage = storageReturning(packageFile());
@@ -139,7 +129,7 @@ class InstallServiceHandlerSha256Test {
             assertThat(result.getExecOut()).contains("缺少 upgradeId");
             assertThat(decompressed).isFalse();
             verifyNoInteractions(storage);
-            assertThat(Files.readString(marker)).isEqualTo("state=RESERVED\n");
+            assertThat(Files.readString(marker)).isEqualTo(original);
         } finally {
             Files.deleteIfExists(marker);
             Files.deleteIfExists(target);
@@ -167,7 +157,7 @@ class InstallServiceHandlerSha256Test {
             } else {
                 Files.write(root.resolve(reserved), PACKAGE_BYTES);
             }
-            assertThat(new ProcessBuilder("tar", "-czf", archive.toString(), "-C", tempDir.toString(), "service").start().waitFor()).isZero();
+            assertThat(createTarGz(archive, root)).isZero();
         }
 
         Path target = Files.createTempDirectory(Files.createDirectories(Path.of(Constants.INSTALL_PATH)), "reserved-archive-");
@@ -202,36 +192,6 @@ class InstallServiceHandlerSha256Test {
         }
     }
 
-    @Test
-    void rejectsNonDsOrdinaryInstallIntoReservedDirectoryBeforeDownload() throws Exception {
-        Path installRoot = Files.createDirectories(Path.of(Constants.INSTALL_PATH));
-        Path target = Files.createTempDirectory(installRoot, "reserved-spark-install-");
-        Path marker = target.resolve(ServiceNodeDeployment.OWNER_MARKER);
-        try {
-            Files.writeString(marker, "serviceName=SPARK\nstate=RESERVED\n");
-            InstallServiceRoleCommand command = command(null);
-            command.setServiceName("SPARK");
-            command.setServiceRoleName("SparkThriftServer");
-            command.setNormalPkgDir(target.getFileName().toString());
-            command.setDecompressPackageName(command.getNormalPkgDir());
-            PackageStorage storage = storageReturning(packageFile());
-            AtomicBoolean decompressed = new AtomicBoolean();
-            RecordingInstallHandler handler = new RecordingInstallHandler(decompressed);
-            handler.init(command);
-
-            ExecResult result = install(handler, command, storage);
-
-            assertThat(result.isSuccess()).isFalse();
-            assertThat(result.getExecOut()).contains("缺少 upgradeId");
-            assertThat(decompressed).isFalse();
-            verifyNoInteractions(storage);
-            assertThat(Files.readString(marker)).contains("state=RESERVED");
-        } finally {
-            Files.deleteIfExists(marker);
-            Files.deleteIfExists(target);
-        }
-    }
-
     private ExecResult install(InstallServiceHandler handler, InstallServiceRoleCommand command, PackageStorage storage) {
         try (MockedStatic<StorageUtils> storageUtils = mockStatic(StorageUtils.class)) {
             storageUtils.when(StorageUtils::getPackageStorage).thenReturn(storage);
@@ -260,14 +220,10 @@ class InstallServiceHandlerSha256Test {
         command.setServiceName("DS");
         command.setServiceRoleName("ApiServer");
         command.setPackageName("dolphinscheduler-3.4.3.tar.gz");
-        command.setDecompressPackageName("apache-dolphinscheduler-3.4.3-bin");
-        command.setNormalPkgDir("apache-dolphinscheduler-3.4.3-bin");
+        command.setDecompressPackageName(DS_TARGET);
+        command.setNormalPkgDir(DS_TARGET);
         command.setExpectedPackageSha256(expectedSha256);
         return command;
-    }
-
-    private String sha256(byte[] content) throws Exception {
-        return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(content));
     }
 
     private static final class RecordingInstallHandler extends InstallServiceHandler {

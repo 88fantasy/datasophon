@@ -45,6 +45,8 @@ import java.util.Properties;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 class DsMySqlLockSessionTest {
 
@@ -79,22 +81,13 @@ class DsMySqlLockSessionTest {
         }
     }
 
-    @Test
-    void caseSensitiveCatalogIgnoresADifferentlyCasedSession() throws Exception {
-        Connection connection = processList("DolphinScheduler", 0, "dolphinscheduler");
+    @ParameterizedTest
+    @CsvSource({"0, true", "1, false", "2, false"})
+    void differentlyCasedSessionOnlyCountsInCaseInsensitiveCatalog(int mode, boolean closed) throws Exception {
+        Connection connection = processList("DolphinScheduler", mode, "dolphinscheduler");
 
-        assertThat(DsMySqlLockSession.migrationConnectionsClosed(connection, "ds_user")).isTrue();
-    }
-
-    @Test
-    void caseInsensitiveCatalogTreatsTheLowercasedSessionAsStillOpen() throws Exception {
-        for (int mode : List.of(1, 2)) {
-            Connection connection = processList("DolphinScheduler", mode, "dolphinscheduler");
-
-            assertThat(DsMySqlLockSession.migrationConnectionsClosed(connection, "ds_user"))
-                    .as("lower_case_table_names=%s", mode)
-                    .isFalse();
-        }
+        assertThat(DsMySqlLockSession.migrationConnectionsClosed(connection, "ds_user"))
+                .as("lower_case_table_names=%s", mode).isEqualTo(closed);
     }
 
     @Test
