@@ -144,6 +144,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mybatis.spring.SqlSessionTemplate;
 import org.mybatis.spring.transaction.SpringManagedTransactionFactory;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -230,6 +231,41 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
                 assertThat(f.instanceMapper.selectById(INSTANCE_ID).getFrameServiceId()).isEqualTo(TARGET_FRAME_ID);
                 assertThat(f.store.findByUpgradeId("no-schema").getPhase()).isEqualTo("SUCCEEDED");
             }
+        }
+    }
+
+    @Test
+    void autoAcceptanceRequiresAnOperatorButAllowsTheRunningDeploymentCommand() throws Exception {
+        try (Fixture f = new Fixture(true)) {
+            var attempt = f.attempt("auto", "UPGRADE", ServiceUpgradePhase.STARTING_TARGET, "cmd", "{}");
+            attempt.setMergedConfigJson(UpgradeJson.toJson(Map.of("newFlag", "auto-enabled")));
+            f.mapper.insert(attempt);
+            f.insertCommand("cmd", CommandType.UPGRADE_SERVICE, CommandState.RUNNING);
+            var tx = new TransactionTemplate(new DataSourceTransactionManager(f.db));
+            Date acceptedAt = new Date(1700000000123L);
+            f.store.withExecutionLock(INSTANCE_ID, () -> {
+                assertThatThrownBy(() -> f.store.finalizeAutoAcceptance("auto", " ", acceptedAt))
+                        .isInstanceOf(BusinessException.class).hasMessageContaining("可自动验收");
+                assertThatThrownBy(() -> f.store.finalizeAcceptance("auto", "operator", acceptedAt, false))
+                        .isInstanceOf(BusinessException.class).hasMessageContaining("待验收状态");
+                tx.executeWithoutResult(status -> f.store.finalizeAutoAcceptance("auto", "operator", acceptedAt));
+                return null;
+            });
+
+            var accepted = f.store.findByUpgradeId("auto");
+            assertThat(accepted.getPhase()).isEqualTo("SUCCEEDED");
+            assertThat(accepted.getActiveServiceInstanceId()).isNull();
+            assertThat(accepted.getAcceptedBy()).isEqualTo("operator");
+            assertThat(accepted.getAcceptedTime()).isEqualTo(acceptedAt);
+            assertThat(accepted.getUpdateTime()).isEqualTo(acceptedAt);
+            assertThat(accepted.getLockVersion()).isEqualTo(1);
+            assertThat(accepted.getLastOperation()).isEqualTo("AUTO_ACCEPTANCE");
+            assertThat(accepted.getLastResult()).isEqualTo("SUCCEEDED");
+            assertThat(accepted.getOperationHistoryJson()).isEqualTo(attempt.getOperationHistoryJson());
+            assertThat(f.instanceMapper.selectById(INSTANCE_ID).getFrameServiceId()).isEqualTo(TARGET_FRAME_ID);
+            assertThat(f.commandMapper.selectById("cmd").getCommandState()).isEqualTo(CommandState.RUNNING);
+            assertThat(f.roleGroupConfigMapper.selectList(null)).filteredOn(c -> c.getConfigVersion() == 2)
+                    .singleElement().satisfies(c -> assertThat(c.getConfigJson()).contains("live-tick", "auto-enabled"));
         }
     }
 
@@ -1856,9 +1892,11 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
                 return null;
             });
 
+            f.seedCommandChildren(commandId);
             var closed = f.recovery.closeFailedInstall(CLUSTER_ID, upgradeId, true, true,
                     "fence never became ready", "admin");
 
+            f.assertCommandChildrenFailed("派发前失败的新装命令已收口");
             assertThat(closed.getPhase()).isEqualTo("CANCELLED");
             assertThat(f.store.findActive(INSTANCE_ID)).isNull();
             assertThat(f.commandMapper.selectById(commandId).getCommandState()).isEqualTo(CommandState.FAILED);
@@ -2164,10 +2202,12 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
             f.mapper.insert(attempt);
             f.insertCommand("cmd-upg", CommandType.UPGRADE_SERVICE, CommandState.RUNNING);
 
+            f.seedCommandChildren("cmd-upg");
             ServiceUpgradeReconcileResponse response = f.recovery.reconcileInterrupted(
                     CLUSTER_ID, "upg-int", "cmd-upg", true, "reconciler-1");
 
             assertThat(response.reconciled()).isTrue();
+            f.assertCommandChildrenFailed("中断命令已核对收口，升级尝试仍保留");
             assertThat(response.attempt().getReconciledBy()).isEqualTo("reconciler-1");
             assertThat(response.attempt().getReconciledTime()).isNotNull();
             assertThat(f.store.findActive(INSTANCE_ID)).isNotNull();
@@ -2394,6 +2434,8 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
             assertThat(succeeded.getPhase()).isEqualTo("SUCCEEDED");
             assertThat(succeeded.getActiveServiceInstanceId()).isNull();
             assertThat(succeeded.getAcceptedBy()).isEqualTo("accepter-1");
+            assertThat(succeeded.getLastResult()).isEqualTo("ACCEPTED");
+            assertThat(succeeded.getOperationHistoryJson()).isEqualTo(awaiting.getOperationHistoryJson());
             assertThat(succeeded.getLastOperation()).isEqualTo("MANUAL_ACCEPTANCE");
             assertThat(f.instanceMapper.selectById(INSTANCE_ID).getFrameServiceId()).isEqualTo(TARGET_FRAME_ID);
 
@@ -3157,6 +3199,28 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
             saved.setConfigJson(UpgradeJson.toJson(List.of(config("tickTime", "live-tick"))));
             saved.setConfigJsonMd5("md5");
             roleGroupConfigMapper.insert(saved);
+        }
+
+        private void seedCommandChildren(String commandId) {
+            JdbcTemplate jdbc = new JdbcTemplate(db);
+            jdbc.execute("CREATE TABLE t_ddh_cluster_service_command_host (command_id varchar(64), command_state int)");
+            jdbc.execute("CREATE TABLE t_ddh_cluster_service_command_host_command (command_id varchar(64), command_state int, result_msg varchar(255))");
+            for (CommandState state : List.of(CommandState.WAIT, CommandState.RUNNING, CommandState.SUCCESS)) {
+                jdbc.update("INSERT INTO t_ddh_cluster_service_command_host VALUES (?, ?)", commandId, state.getValue());
+                jdbc.update("INSERT INTO t_ddh_cluster_service_command_host_command VALUES (?, ?, 'original')", commandId, state.getValue());
+            }
+            ReflectionTestUtils.setField(store, "commandHostMapper", session.getMapper(ClusterServiceCommandHostMapper.class));
+            ReflectionTestUtils.setField(store, "hostCommandMapper", session.getMapper(ClusterServiceCommandHostCommandMapper.class));
+        }
+
+        private void assertCommandChildrenFailed(String message) {
+            JdbcTemplate jdbc = new JdbcTemplate(db);
+            assertThat(jdbc.queryForList("SELECT command_state FROM t_ddh_cluster_service_command_host", Integer.class))
+                    .containsExactlyInAnyOrder(CommandState.FAILED.getValue(), CommandState.FAILED.getValue(), CommandState.SUCCESS.getValue());
+            assertThat(jdbc.queryForList("SELECT result_msg FROM t_ddh_cluster_service_command_host_command WHERE command_state = ?",
+                    String.class, CommandState.FAILED.getValue())).containsExactly(message, message);
+            assertThat(jdbc.queryForList("SELECT result_msg FROM t_ddh_cluster_service_command_host_command WHERE command_state = ?",
+                    String.class, CommandState.SUCCESS.getValue())).containsExactly("original");
         }
 
         private void insertCommand(String id, CommandType type, CommandState state) {
