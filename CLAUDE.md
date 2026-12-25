@@ -18,7 +18,7 @@ Datasophon 是大数据 / 云原生平台自动化部署与运维管理系统,�
 |---|---|---|---|---|
 | `datasophon-api` | `datasophon-api/` | Master 主服务,集群编排核心 | Spring Boot 进程;`target/datasophon-manager-<version>.tar.gz`(assembly 内嵌前端 `dist/`) | HTTP `8080`(`/ddh`,`application.yml` 默认)、gRPC `18081` |
 | `datasophon-worker` | `datasophon-worker/` | Worker 节点进程,本地执行安装/启动/停止等命令 | 每节点 1 个 `main()` 进程(`WorkerApplicationServer`),非 Spring Boot;`target/datasophon-worker.tar.gz` | gRPC `18082`、JMX exporter `8585` |
-| `datasophon-grpc-api` | `datasophon-grpc-api/` | gRPC proto 契约 + 共享 stub | 纯库,无进程;stub 已 checked-in | — |
+| `datasophon-grpc-api` | `datasophon-grpc-api/` | gRPC proto 契约 + 共享 stub | 纯库，构建时自动生成 stub | — |
 | `datasophon-common` | `datasophon-common/` | 公共库(K8s 客户端、命令模型、Nexus 客户端、序列化) | 纯库,无进程;不引入 Spring Web | — |
 | `datasophon-cli-go` | `datasophon-cli-go/` | 节点初始化 CLI(Go 重写,替代旧 Java CLI) | Go 单二进制 `datasophon-cli`;`dist/datasophon-cli-{linux,darwin}-{amd64,arm64}` | — |
 | `datasophon-k8s-agent` | `datasophon-k8s-agent/` | K8s 内 Agent,RSA 签名鉴权远端执行 | Spring Boot Web Pod;Helm Chart + Docker 镜像 | HTTP `12552`(可由 Helm 配 NodePort `32552`) |
@@ -67,11 +67,11 @@ sha=$(cat "$ui.sha256")
 # 独立 Manager，使用 3.1 的制品和摘要
 ./mvnw -pl datasophon-api -am clean package -DskipTests -Dui.archive="$ui" -Dui.sha256="$sha"
 
-# 仅 grpc stub(无 protoc,直接 compile 即可)
+# 编译 gRPC 模块，自动生成消息类和 stub
 ./mvnw -pl datasophon-grpc-api -am compile
 
-# proto 改动后重新生成 stub
-./mvnw -pl datasophon-grpc-api -am generate-sources -Pgenerate-proto
+# 仅生成源码
+./mvnw -pl datasophon-grpc-api -am generate-sources
 ```
 
 **只跑单个测试类**。API 不依赖 UI，使用 `-am` 加入后端依赖。检查目标类的 Surefire 报告，避免误把未匹配到测试当作成功。
@@ -167,7 +167,7 @@ Datasophon 是典型的「控制面 + 工作面」结构:
 - **CLI 工具** = `datasophon-cli-go`(Go 1.21 + Cobra),通过 SSH/sftp 初始化裸机节点,采用 plan/apply 两阶段与持久化 `state/initALL.plan.json`,36 个 Step 声明式定义,`clusterHash` 校验配置一致性。
 - **K8s Agent** = `datasophon-k8s-agent`(Spring Boot Web Pod),Master 持 RSA 私钥,Agent 持公钥;`timestamp + nonce` + `RSA-SHA256` 签名,`replay window` 防重放;`/api/v1/health`、`/api/v1/ready` 不走签名。
 - **元数据驱动**:每种服务 = 一份 `meta/datacluster/<SERVICE>/service_ddl.json`(参数、模板、角色拓扑、告警) + 一个 Worker 端 `*HandlerStrategy` 类;DDL 决定 UI 表单与 DAG 依赖,策略类承担运行期动作。
-- **跨进程通信契约** 在 `datasophon-grpc-api`(4 个 `.proto`:`common` / `registry` / `worker` / `master`),stub 已 checked-in,日常 `./mvnw compile` 不必重跑 protoc。
+- **跨进程通信契约** 由 `datasophon-grpc-api` 的 `common.proto`、`registry.proto`、`worker.proto` 和 `master.proto` 定义。Maven 在 `generate-sources` 阶段自动生成消息类和 gRPC stub，生成文件不入库。
 
 详细架构图、时序图与关键文件速查见 [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) 第 2-9 章。
 

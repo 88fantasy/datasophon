@@ -18,7 +18,7 @@ Datasophon 的 Master 主服务进程，Spring Boot 3.4.5。本模块既是 HTTP
 | 运行指定测试类 | `./mvnw -pl datasophon-api -Dtest=WorkerRegistryTest test` |
 | 跳过测试 | `./mvnw -pl datasophon-api -DskipTests=true <phase>` |
 | 启动本地进程（直连 MySQL） | `./mvnw -pl datasophon-api spring-boot:run` |
-| 生成 gRPC stub（依赖 proto 改动时） | `./mvnw -pl datasophon-api -Pgenerate-proto generate-sources` |
+| 仅生成 gRPC 消息类和 stub | `./mvnw -pl datasophon-grpc-api -am generate-sources` |
 
 `application.yml` 默认 HTTP 端口 8080、上下文 `/ddh`；gRPC 端口 18081；MySQL 走 `${mysql.ip:localhost}:${mysql.port:3306}` 占位符，本地启动前请准备 datasophon 库。
 
@@ -93,7 +93,7 @@ JSON 字段决定：
 ### 关键约定 / 陷阱
 
 - **Pekko 已完全移除**（2026-05-23 commit `d0b93b09`）。不要新增 `ActorRef` / `ActorSystem` 概念，所有跨节点通信走 gRPC（`grpc/`），所有本地并发/周期任务走 Spring `@Async` / `@Scheduled`。
-- **gRPC stub 来自 `datasophon-grpc-api`**（已 checked-in），不要在本模块 `protoc` 生成。proto 改动只在 `datasophon-grpc-api`，本模块 `compile` 不必 `-Pgenerate-proto`。
+- **gRPC stub 来自 `datasophon-grpc-api`**。协议在该模块的 `src/main/proto` 下维护，使用 `./mvnw -pl datasophon-api -am compile` 时由依赖模块自动生成和编译。
 - **REST 入口分层**：`controller/<topic>/<Entity>Controller.java` 暴露 REST，**接口**在 `service/<Entity>Service.java`，**实现**统一放 `service/impl/<Entity>ServiceImpl.java`（不要在 `service/` 直接放实现类）。子包按业务域切分（`cluster/`、`cmd/`、`extrepo/`、`frame/`、`instance/`、`log/`）。
 - **DAG 步骤实现**：新加编排步骤时优先在 `master/handler/{host,service,k8s}/` 加 Handler 链节点；不要绕过 `DispatcherWorkerHandlerChain` 直接发命令。
 - **`Application.getBean`**（`load/Application`）是历史 Pekko 时代静态取 Bean 的等价物，新代码优先用构造器注入；只在框架尚未启动完、Bean 不可见时才用。

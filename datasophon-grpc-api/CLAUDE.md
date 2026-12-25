@@ -13,22 +13,20 @@ gRPC proto 定义 + 共享 stub 库。Master 端（`datasophon-api`）和 Worker
 所有命令都从仓库根目录执行（使用根目录的 `./mvnw`）。
 
 ```bash
-# 日常编译（stub 已 checked-in，不需要 protoc）
+# 日常编译（自动生成消息类和 gRPC stub）
 ./mvnw -pl datasophon-grpc-api -am compile
 
 # 仅本模块 install
 ./mvnw -pl datasophon-grpc-api install -DskipTests
 
-# 修改 .proto 后重新生成 Java stub（需要 protoc 工具链）
-./mvnw -pl datasophon-grpc-api -am generate-sources -Pgenerate-proto
+# 只生成源码
+./mvnw -pl datasophon-grpc-api -am generate-sources
 
 # 清理 + 重新编译
 ./mvnw -pl datasophon-grpc-api -am clean compile
 ```
 
-`generate-sources -Pgenerate-proto` 前置条件：
-- `protoc` 可执行文件（macOS：`brew install protobuf`）
-- `~/.m2/setting.xml` 中已配置 grpc-java 插件的 Maven 镜像（参考父 `pom.xml` 中的 `${grpc.version}`）
+`os-maven-plugin` 识别当前平台，Maven 按父 POM 指定的版本解析 `protoc` 和 `protoc-gen-grpc-java`。首次构建需要能访问提供对应平台二进制的 Maven 仓库，离线构建需提前缓存这两个制品。
 
 ---
 
@@ -37,8 +35,10 @@ gRPC proto 定义 + 共享 stub 库。Master 端（`datasophon-api`）和 Worker
 ```
 src/main/proto/                                  # 4 个 .proto 源文件
 src/main/java/com/datasophon/grpc/api/
-├── GrpcConstants.java                           # 端口/心跳 SSOT
-└── *.java / *Proto.java                         # protoc 生成的 stub（已 checked-in）
+└── GrpcConstants.java                           # 手写的端口和心跳常量
+target/generated-sources/protobuf/
+├── java/                                        # protoc 生成的消息类和描述符
+└── grpc-java/                                   # protoc-gen-grpc-java 生成的服务 stub
 ```
 
 本模块**没有** `src/test` 目录——stub 是纯生成代码，行为正确性由消费方（`datasophon-api`、`datasophon-worker`）的端到端测试覆盖。
@@ -86,13 +86,10 @@ public static final int HEARTBEAT_TIMEOUT_SECONDS  = HEARTBEAT_INTERVAL_SECONDS 
 
 ### 关键约定
 
-1. **stub 已是 checked-in**——日常 `./mvnw compile` / `install` / `test` **不需要** `-Pgenerate-proto`，也不会运行 protoc。只有修改 `src/main/proto/*.proto` 后才需要重新生成。
-2. **proto 改动流程**：
-   - 修改 `src/main/proto/*.proto`
-   - 本地执行 `generate-sources -Pgenerate-proto` 重新生成 Java stub
-   - **必须把生成的 `.java` 文件和 `.proto` 改动一起 commit**——下游模块只依赖 stub 编译
+1. **构建期生成**。本模块在 Maven 的 `generate-sources` 阶段执行 `protobuf-maven-plugin` 的 `compile` 和 `compile-custom`。日常 `compile`、`test`、`install` 都包含此阶段。
+2. **修改协议**。编辑 `src/main/proto/*.proto` 后，执行 `./mvnw -pl datasophon-api,datasophon-worker -am clean test-compile` 验证两端。提交协议和消费方改动，生成的 Java 文件不入库。
 3. **端口/心跳常量只在 `GrpcConstants` 改**——`datasophon-api` 和 `datasophon-worker` 都引用此处的常量，禁止两端各自硬编码。
-4. **生成目录固定为 `src/main/java`**（见 `pom.xml` 中 `outputDirectory` + `clearOutputDirectory=false`）——不要改成 `target/`，否则 stub 不会进入版本控制。
+4. **生成目录**。插件自动将 `target/generated-sources/protobuf/java` 和 `target/generated-sources/protobuf/grpc-java` 注册为编译源码目录。生成文件由 `clean` 清理，Spotless 仅检查 `GrpcConstants.java` 和测试源码。
 5. **依赖**：`io.grpc:grpc-stub`、`io.grpc:grpc-protobuf`、`jakarta.annotation:jakarta.annotation-api`（Spring Boot 3 用的 `@Generated`）、`javax.annotation:javax.annotation-api:1.3.2`（grpc-java 生成代码用 `javax.annotation.Generated`）——同时引入两个 annotation 包以兼容两套生成器。
 
 ---
