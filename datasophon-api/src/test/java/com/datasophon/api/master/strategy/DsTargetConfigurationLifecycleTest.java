@@ -22,6 +22,10 @@
 
 package com.datasophon.api.master.strategy;
 
+import static com.datasophon.api.service.upgrade.UpgradeTestFixtures.dsAttempt;
+import static com.datasophon.api.service.upgrade.UpgradeTestFixtures.dsSchemaReply;
+import static com.datasophon.api.service.upgrade.UpgradeTestFixtures.masterNode;
+import static com.datasophon.api.service.upgrade.UpgradeTestFixtures.serviceRole;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -79,7 +83,6 @@ import com.datasophon.dao.entity.FrameServiceEntity;
 import com.datasophon.dao.entity.ServiceUpgradeAttemptEntity;
 import com.datasophon.dao.enums.NeedRestart;
 import com.datasophon.grpc.api.ServiceUpgradeOperation;
-import com.datasophon.grpc.api.ServiceUpgradeReply;
 import com.datasophon.grpc.api.ServiceUpgradeRequest;
 import com.datasophon.grpc.api.ServiceUpgradeResult;
 
@@ -199,17 +202,13 @@ class DsTargetConfigurationLifecycleTest {
                 upgrades, admission, attemptStore, worker, executor, configs);
         private final ClusterServiceRoleGroupConfig saved = new ClusterServiceRoleGroupConfig();
         private final FrameServiceEntity target = new FrameServiceEntity();
-        private final ServiceUpgradeAttemptEntity attempt = new ServiceUpgradeAttemptEntity();
-        private final ServiceRoleInfo role = new ServiceRoleInfo();
-        private final ServiceNode node = new ServiceNode();
+        private final ServiceUpgradeAttemptEntity attempt;
+        private final ServiceRoleInfo role = serviceRole("MasterServer", HOST, ServiceRoleType.MASTER);
+        private final ServiceNode node;
 
         private Fixture(String operation) {
-            attempt.setUpgradeId(UPGRADE_ID);
+            attempt = dsAttempt(UPGRADE_ID, INSTANCE_ID, operation);
             attempt.setClusterId(CLUSTER_ID);
-            attempt.setServiceInstanceId(INSTANCE_ID);
-            attempt.setServiceName("DS");
-            attempt.setUpgradeMode("STATEFUL_FULL_STOP");
-            attempt.setOperationKind(operation);
             attempt.setTargetFrameServiceId(8);
             attempt.setTargetProgramVersion("3.4.3");
             attempt.setTargetDdlMd5("target-ddl");
@@ -241,25 +240,21 @@ class DsTargetConfigurationLifecycleTest {
             installed.setNeedRestart(NeedRestart.NO);
             installed.setRoleGroupId(ROLE_GROUP_ID);
             when(roles.getOneServiceRole("MasterServer", HOST, CLUSTER_ID)).thenReturn(installed);
-            role.setName("MasterServer");
             role.setParentName("DS");
-            role.setHostname(HOST);
             role.setClusterId(CLUSTER_ID);
             role.setServiceInstanceId(INSTANCE_ID);
-            role.setRoleType(ServiceRoleType.MASTER);
             ArchInfo arch = new ArchInfo();
             arch.setPackageName("ds-3.4.3.tar.gz");
             arch.setDecompressPackageName("ds-3.4.3");
             role.setArchInfoMap(Map.of("amd64", arch));
-            node.setServiceName("DS");
-            node.setCommandId("target-config-command");
-            node.setCommandType("UPGRADE".equals(operation) ? CommandType.UPGRADE_SERVICE : CommandType.INSTALL_SERVICE);
-            node.setMasterRoles(List.of(role));
+            var type = "UPGRADE".equals(operation) ? CommandType.UPGRADE_SERVICE : CommandType.INSTALL_SERVICE;
+            node = masterNode("DS", type, "target-config-command", role);
             ClusterHostDO host = new ClusterHostDO();
             host.setCpuArchitecture("amd64");
             when(hosts.getClusterHostByHostname(HOST)).thenReturn(host);
             doReturn(attempt).when(upgrades).beginDeployment(node.getCommandId());
-            DsServiceLifecycleStrategyTest.runInMockedInstanceLock(upgrades, admission);
+            UpgradeStrategyFixture.stubDeploymentChecks(upgrades, admission);
+            UpgradeStrategyFixture.runInMockedInstanceLock(upgrades);
             doNothing().when(upgrades).assertBackupConfirmation(attempt);
             doNothing().when(admission).assertTargetRolesMatch(eq(attempt), any());
             doNothing().when(admission).pinNodePlan(attempt);
@@ -282,8 +277,7 @@ class DsTargetConfigurationLifecycleTest {
                     case INITIALIZE_SCHEMA -> ServiceUpgradeResult.SCHEMA_INITIALIZED;
                     default -> ServiceUpgradeResult.SCHEMA_VERIFIED;
                 };
-                return ServiceUpgradeReply.newBuilder().setUpgradeId(UPGRADE_ID).setResult(result)
-                        .setSchemaVersion("3.4.3").setSchemaFingerprint(FINGERPRINT).setTargetPackageSha256(PACKAGE_SHA).build();
+                return dsSchemaReply(UPGRADE_ID, result, FINGERPRINT, PACKAGE_SHA);
             });
             when(worker.installServiceRole(eq(HOST), any())).thenReturn(ExecResult.success());
             when(worker.configureServiceRole(eq(HOST), any())).thenReturn(ExecResult.success());

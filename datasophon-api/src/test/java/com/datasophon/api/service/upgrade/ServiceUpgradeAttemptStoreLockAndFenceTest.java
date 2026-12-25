@@ -22,6 +22,10 @@
 
 package com.datasophon.api.service.upgrade;
 
+import static com.datasophon.api.service.upgrade.UpgradeStoreFixtures.ACQUIRE;
+import static com.datasophon.api.service.upgrade.UpgradeStoreFixtures.PROBE;
+import static com.datasophon.api.service.upgrade.UpgradeStoreFixtures.RELEASE;
+import static com.datasophon.api.service.upgrade.UpgradeStoreFixtures.lockResult;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assertions.assertAll;
@@ -41,8 +45,6 @@ import com.datasophon.dao.mapper.FrameServiceMapper;
 import com.datasophon.dao.mapper.cmd.ClusterServiceCommandMapper;
 
 import java.sql.Connection;
-import java.sql.PreparedStatement;
-import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.concurrent.CountDownLatch;
@@ -62,10 +64,6 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.interceptor.TransactionInterceptor;
 
 class ServiceUpgradeAttemptStoreLockAndFenceTest {
-
-    private static final String ACQUIRE = "SELECT GET_LOCK(?, 0)";
-    private static final String PROBE = "SELECT IS_USED_LOCK(?) = CONNECTION_ID()";
-    private static final String RELEASE = "SELECT RELEASE_LOCK(?)";
 
     private final DataSource source = mock(DataSource.class);
     private final ServiceUpgradeAttemptStoreImpl store = new ServiceUpgradeAttemptStoreImpl(
@@ -223,11 +221,7 @@ class ServiceUpgradeAttemptStoreLockAndFenceTest {
     }
 
     private static void respond(Connection connection, String sql, int value) throws SQLException {
-        PreparedStatement statement = mock(PreparedStatement.class);
-        ResultSet rows = mock(ResultSet.class);
+        var statement = lockResult(() -> value);
         when(connection.prepareStatement(sql)).thenReturn(statement);
-        when(statement.executeQuery()).thenReturn(rows);
-        when(rows.next()).thenReturn(true);
-        when(rows.getInt(1)).thenReturn(value);
     }
 }

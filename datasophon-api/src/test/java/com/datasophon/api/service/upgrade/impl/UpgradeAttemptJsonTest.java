@@ -39,12 +39,15 @@ import java.util.List;
 import java.util.Map;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 class UpgradeAttemptJsonTest {
 
+    private final ServiceUpgradeAttemptEntity attempt = new ServiceUpgradeAttemptEntity();
+
     @Test
     void appendingPreservesLegacyNamesNullsUnknownFieldsAndOriginalScalarTypes() {
-        var attempt = new ServiceUpgradeAttemptEntity();
         String legacy = """
                 [{"op":"OLD","date":"2025-03-08","result":null,"extension":[true,{"future":42}]},
                  {"operation":"PREPARE_NODE","recordedAt":123,"roleName":null},null,{}]
@@ -62,9 +65,13 @@ class UpgradeAttemptJsonTest {
         assertThat(StoredEvent.readLenient(attempt)).isEmpty();
     }
 
-    @Test
-    void fenceProofRejectsCoercedIdsFlagsAndNonStringHosts() {
-        var attempt = new ServiceUpgradeAttemptEntity();
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', textBlock = """
+            "protocolVersion":1 | "protocolVersion":"1"
+            "clusterId":2 | "clusterId":2.0
+            "n1" | 1
+            """)
+    void fenceProofRejectsCoercedIdsFlagsAndNonStringHosts(String original, String coerced) {
         attempt.setUpgradeId("up");
         attempt.setClusterId(2);
         attempt.setServiceInstanceId(3);
@@ -75,12 +82,9 @@ class UpgradeAttemptJsonTest {
                 "clusterId", "serviceInstanceId", "protocolVersion", "recordedAt", "hosts");
         attempt.setOperationHistoryJson(json);
         assertThat(ServiceUpgradeAttemptStoreImpl.commandFenceHosts(attempt, "cmd", StoredEvent.read(attempt))).containsExactly("n1");
-        for (String invalid : List.of(json.replace("\"protocolVersion\":1", "\"protocolVersion\":\"1\""),
-                json.replace("\"clusterId\":2", "\"clusterId\":2.0"), json.replace("\"n1\"", "1"))) {
-            attempt.setOperationHistoryJson(invalid);
-            assertThatThrownBy(() -> ServiceUpgradeAttemptStoreImpl.commandFenceHosts(attempt, "cmd", StoredEvent.read(attempt)))
-                    .isInstanceOf(BusinessException.class).hasMessageContaining("缺少派发前全部主机协议证明");
-        }
+        attempt.setOperationHistoryJson(json.replace(original, coerced));
+        assertThatThrownBy(() -> ServiceUpgradeAttemptStoreImpl.commandFenceHosts(attempt, "cmd", StoredEvent.read(attempt)))
+                .isInstanceOf(BusinessException.class).hasMessageContaining("缺少派发前全部主机协议证明");
         assertThat(UpgradeJson.fromJson("{\"beforeDispatch\":\"true\"}", StoredEvent.class).beforeDispatch()).isNull();
     }
 
@@ -90,17 +94,17 @@ class UpgradeAttemptJsonTest {
                 .setTargetPackageSha256("digest").setResult(ServiceUpgradeResult.NODE_PREPARED)
                 .setNodeStateJson("{}").setDetail("ok").build();
         var operation = UpgradeOperationEvent.operation("INSPECT_NODE", "n1", "master", "CHECKED", reply);
-        var event = UpgradeJson.parseObjectOrEmpty(UpgradeJson.toJson(operation));
+        var event = fields(operation);
         assertThat(event).containsOnlyKeys("operation", "hostname", "roleName", "result", "recordedAt", "commandId",
                 "originalCommandId", "recoveryStage", "schemaVersion", "schemaFingerprint", "packageSha256", "nodeStateJson")
                 .containsEntry("packageSha256", "digest").containsEntry("result", "CHECKED").containsEntry("schemaVersion", "");
-        var receipt = UpgradeJson.parseObjectOrEmpty(UpgradeJson.toJson(UpgradeOperationEvent.receipt(reply)));
+        var receipt = fields(UpgradeOperationEvent.receipt(reply));
         assertThat(receipt).containsOnlyKeys("upgradeId", "commandId", "originalCommandId", "recoveryStage", "result",
                 "schemaVersion", "schemaFingerprint", "targetPackageSha256", "nodeStateJson", "message")
                 .containsEntry("targetPackageSha256", "digest").containsEntry("result", "NODE_PREPARED").containsEntry("message", "ok");
         var closure = new UpgradeOperationEvent.Closure("CANCEL_PREPARED", "CANCELLED", "operator",
                 new Date(123), "PREPARED", null, null, null, null);
-        assertThat(UpgradeJson.parseObjectOrEmpty(UpgradeJson.toJson(closure))).containsEntry("previousOperation", null)
+        assertThat(fields(closure)).containsEntry("previousOperation", null)
                 .containsEntry("previousResult", null).containsEntry("previousError", null).doesNotContainKey("error");
     }
 
@@ -109,22 +113,21 @@ class UpgradeAttemptJsonTest {
         var at = new Date(123);
         var preparation = new UpgradeOperationEvent.Preparation("PREPARE_ADMISSION", "PREPARED", null, null, "OFFLINE", at);
         var receipt = new UpgradeOperationEvent.PreparationReceipt("PREPARE_ADMISSION", "PREPARED", at, null, null, null);
-        assertThat(UpgradeJson.parseObjectOrEmpty(UpgradeJson.toJson(preparation))).containsOnlyKeys(
+        assertThat(fields(preparation)).containsOnlyKeys(
                 "operation", "result", "upgradeMode", "recordedAt").containsEntry("upgradeMode", "OFFLINE");
-        assertThat(UpgradeJson.parseObjectOrEmpty(UpgradeJson.toJson(receipt))).containsOnlyKeys(
+        assertThat(fields(receipt)).containsOnlyKeys(
                 "operation", "result", "recordedAt").containsEntry("recordedAt", 123);
         var inspected = new UpgradeOperationEvent.Preparation("INSPECT_SCHEMA", "OK", "3.4.3", "", null, at);
         var inspection = new UpgradeOperationEvent.PreparationReceipt("INSPECT_SCHEMA", "OK", at, "3.4.3", "", "digest");
-        assertThat(UpgradeJson.parseObjectOrEmpty(UpgradeJson.toJson(inspected))).containsOnlyKeys(
+        assertThat(fields(inspected)).containsOnlyKeys(
                 "operation", "result", "schemaVersion", "schemaFingerprint", "recordedAt").containsEntry("schemaFingerprint", "");
-        assertThat(UpgradeJson.parseObjectOrEmpty(UpgradeJson.toJson(inspection))).containsOnlyKeys(
+        assertThat(fields(inspection)).containsOnlyKeys(
                 "operation", "result", "schemaVersion", "schemaFingerprint", "recordedAt", "targetPackageSha256")
                 .containsEntry("targetPackageSha256", "digest");
     }
 
     @Test
     void recoveryOfMissingEvidenceKeepsUnrelatedLegacyEntries() {
-        var attempt = new ServiceUpgradeAttemptEntity();
         attempt.setOperationHistoryJson("""
                 [{"operation":"PREPARE_NODE","hostname":"n1","result":"NODE_PREPARED",
                   "nodeStateJson":"{\\"sourceExisted\\":true}"},null,{"op":"legacy"}]
@@ -139,28 +142,32 @@ class UpgradeAttemptJsonTest {
                 .isEqualTo(UpgradeJson.parseObjectList(attempt.getOperationHistoryJson()));
     }
 
-    @Test
-    void updatingOneRoleKeepsExplicitNullEvidenceAndStatusResponseOrdering() {
-        var attempt = new ServiceUpgradeAttemptEntity();
+    @ParameterizedTest
+    @CsvSource({"n1, worker", "ddh-01.example, WorkerServer-1"})
+    void updatingOneRoleKeepsExplicitNullEvidenceAndStatusResponseOrdering(String host, String role) {
         attempt.setNodeStateJson("""
-                {"n1":{"_service":{"nodeOriginalState":null,"RESTORE_NODE":null,"future":42},
-                       "worker":{"CONFIGURE":"CONFIGURED","old":{"value":null}}},"n2":null}
-                """);
+                {"%s":{"_service":{"nodeOriginalState":null,"RESTORE_NODE":null,"future":42},
+                       "%s":{"CONFIGURE":"CONFIGURED","old":{"value":null}}},"n2":null}
+                """.formatted(host, role));
         var state = UpgradeNodeState.read(attempt);
-        assertThat(state.service("n1").hasPrepareEvidence()).isTrue();
-        assertThat(state.service("n1").restoreTouched()).isTrue();
-        assertThat(state.service("n1").restored()).isFalse();
+        assertThat(state.service(host).hasPrepareEvidence()).isTrue();
+        assertThat(state.service(host).restoreTouched()).isTrue();
+        assertThat(state.service(host).restored()).isFalse();
         assertThat(state.service("n2").hasPrepareEvidence()).isFalse();
-        var event = UpgradeOperationEvent.operation("PREPARE_NODE", "n1", null, "NODE_PREPARED", null);
-        var prior = new StoredEvent(Map.of("operation", "PREPARE_NODE", "hostname", "n1", "result", "NODE_PREPARED",
+        var event = UpgradeOperationEvent.operation("PREPARE_NODE", host, null, "NODE_PREPARED", null);
+        var prior = new StoredEvent(Map.of("operation", "PREPARE_NODE", "hostname", host, "result", "NODE_PREPARED",
                 "nodeStateJson", "{\"sourceExisted\":true}"));
         state.record(event, null, List.of(prior));
         attempt.setNodeStateJson(UpgradeJson.toJson(state));
         assertThat(attempt.getNodeStateJson()).isEqualTo("""
-                {"n1":{"_service":{"nodeOriginalState":null,"RESTORE_NODE":null,"future":42,"PREPARE_NODE":"NODE_PREPARED"},\
-                "worker":{"CONFIGURE":"CONFIGURED","old":{"value":null}}},"n2":null}""");
+                {"%s":{"_service":{"nodeOriginalState":null,"RESTORE_NODE":null,"future":42,"PREPARE_NODE":"NODE_PREPARED"},\
+                "%s":{"CONFIGURE":"CONFIGURED","old":{"value":null}}},"n2":null}""".formatted(host, role));
         assertThat(ServiceUpgradeStatusResponse.from(attempt).getNodeProgress()).containsExactly(
-                new NodeProgress("n1", null, "PREPARE_NODE", "NODE_PREPARED"),
-                new NodeProgress("n1", "worker", "CONFIGURE", "CONFIGURED"));
+                new NodeProgress(host, null, "PREPARE_NODE", "NODE_PREPARED"),
+                new NodeProgress(host, role, "CONFIGURE", "CONFIGURED"));
+    }
+
+    private static Map<String, Object> fields(Object value) {
+        return UpgradeJson.parseObjectOrEmpty(UpgradeJson.toJson(value));
     }
 }

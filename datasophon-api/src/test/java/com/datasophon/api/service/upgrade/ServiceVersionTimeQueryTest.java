@@ -35,26 +35,19 @@ import com.datasophon.dao.entity.cmd.ClusterServiceCommandEntity;
 import com.datasophon.dao.mapper.ServiceUpgradeAttemptMapper;
 import com.datasophon.dao.mapper.cmd.ClusterServiceCommandMapper;
 
-import org.apache.ibatis.mapping.Environment;
-import org.apache.ibatis.transaction.jdbc.JdbcTransactionFactory;
-
 import java.sql.Timestamp;
 import java.util.Date;
 import java.util.List;
 import java.util.Map;
-import java.util.UUID;
 
 import org.h2.jdbcx.JdbcDataSource;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
 
-import com.baomidou.mybatisplus.core.MybatisConfiguration;
-import com.baomidou.mybatisplus.core.MybatisSqlSessionFactoryBuilder;
-
 class ServiceVersionTimeQueryTest {
     @Test
     void commandTimesExcludeFailuresUnfinishedOtherCommandsClustersAndInstances() throws Exception {
-        var db = database();
+        var db = UpgradeStoreFixtures.database("version-time");
         try (var connection = db.getConnection(); var sql = connection.createStatement()) {
             sql.execute("CREATE TABLE t_ddh_cluster_service_command (service_instance_id INT, cluster_id INT, command_type INT, command_state INT, end_time TIMESTAMP)");
             sql.execute("INSERT INTO t_ddh_cluster_service_command VALUES "
@@ -78,7 +71,7 @@ class ServiceVersionTimeQueryTest {
 
     @Test
     void timeComesFromAcceptedCurrentTargetRegardlessOfLaterAttempt() throws Exception {
-        var db = database();
+        var db = UpgradeStoreFixtures.database("version-time");
         try (var connection = db.getConnection(); var sql = connection.createStatement()) {
             sql.execute("CREATE TABLE t_ddh_cluster_service_instance (id INT, cluster_id INT, frame_service_id INT)");
             sql.execute(
@@ -172,17 +165,7 @@ class ServiceVersionTimeQueryTest {
         return command;
     }
 
-    private static JdbcDataSource database() {
-        var db = new JdbcDataSource();
-        db.setURL("jdbc:h2:mem:version-time-" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1");
-        return db;
-    }
-
     private static org.apache.ibatis.session.SqlSessionFactory factory(JdbcDataSource db) {
-        var config = new MybatisConfiguration();
-        config.setEnvironment(new Environment("test", new JdbcTransactionFactory(), db));
-        config.addMapper(ServiceUpgradeAttemptMapper.class);
-        config.addMapper(ClusterServiceCommandMapper.class);
-        return new MybatisSqlSessionFactoryBuilder().build(config);
+        return UpgradeStoreFixtures.sessionFactory(db, false, ServiceUpgradeAttemptMapper.class, ClusterServiceCommandMapper.class);
     }
 }

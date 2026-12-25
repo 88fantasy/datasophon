@@ -22,6 +22,9 @@
 
 package com.datasophon.api.master.strategy;
 
+import static com.datasophon.api.service.upgrade.UpgradeTestFixtures.masterNode;
+import static com.datasophon.api.service.upgrade.UpgradeTestFixtures.recoveryProtocolReply;
+import static com.datasophon.api.service.upgrade.UpgradeTestFixtures.serviceRole;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -44,14 +47,10 @@ import com.datasophon.api.master.handler.service.ServiceStartHandler;
 import com.datasophon.api.master.handler.service.ServiceStatusHandler;
 import com.datasophon.api.master.handler.service.ServiceUpgradeHandler;
 import com.datasophon.api.master.transport.WorkerCallAdapter;
-import com.datasophon.api.service.ClusterServiceRoleGroupConfigService;
 import com.datasophon.api.service.ClusterServiceRoleInstanceService;
 import com.datasophon.api.service.ClusterServiceRoleInstanceWebuisService;
 import com.datasophon.api.service.upgrade.ServiceRoleStopHelper;
-import com.datasophon.api.service.upgrade.ServiceUpgradeAdmissionService;
-import com.datasophon.api.service.upgrade.ServiceUpgradeAttemptStore;
 import com.datasophon.api.service.upgrade.ServiceUpgradePhase;
-import com.datasophon.api.service.upgrade.ServiceUpgradeService;
 import com.datasophon.api.service.upgrade.UpgradeJson;
 import com.datasophon.api.service.upgrade.impl.ServiceUpgradeRecoveryServiceImpl;
 import com.datasophon.api.utils.ServiceCommandUtils;
@@ -59,7 +58,6 @@ import com.datasophon.api.utils.ServiceConfigUtils;
 import com.datasophon.api.utils.ServiceLifecycleUtils;
 import com.datasophon.common.enums.CommandType;
 import com.datasophon.common.enums.ServiceRoleType;
-import com.datasophon.common.model.ServiceNode;
 import com.datasophon.common.model.ServiceRoleInfo;
 import com.datasophon.common.model.ServiceUpgradePolicy;
 import com.datasophon.common.utils.ExecResult;
@@ -78,6 +76,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.MockedConstruction;
 import org.mockito.MockedStatic;
@@ -86,7 +86,7 @@ import org.mockito.MockedStatic;
  * Verifies {@link StatelessDirectUpgradeStrategy} full lifecycle (manual acceptance vs auto-acceptance)
  * and 1-step stateless rollback sorting old roles ascending by {@code sortNum}.
  */
-class StatelessDirectUpgradeStrategyTest {
+class StatelessDirectUpgradeStrategyTest extends UpgradeStrategyFixture {
 
     static {
         System.setProperty("commonPropertiesLocation", Path.of("..", "conf", "api.properties").toAbsolutePath().toString());
@@ -97,13 +97,10 @@ class StatelessDirectUpgradeStrategyTest {
     private static final String SHA256 = "e".repeat(64);
     private static final String HOST = "zk-node-1";
 
+    private final StatelessDirectUpgradeStrategy strategy = new StatelessDirectUpgradeStrategy(upgrades, admission, attempts, workers, executor, configs);
+
     @Test
     void targetStartupRejectsTransientSuccessBeforeTheUpgradeCanAdvance() throws Exception {
-        ServiceUpgradeAdmissionService admission = mock(ServiceUpgradeAdmissionService.class);
-        ServiceUpgradeAttemptStore attempts = mock(ServiceUpgradeAttemptStore.class);
-        WorkerCallAdapter workers = mock(WorkerCallAdapter.class);
-        ServiceRoleExecutor executor = mock(ServiceRoleExecutor.class);
-        ClusterServiceRoleGroupConfigService configs = mock(ClusterServiceRoleGroupConfigService.class);
         var attempt = attempt();
         var target = role("ZkServer", ServiceRoleType.MASTER, 1);
         target.setParentName("ZOOKEEPER");
@@ -134,21 +131,10 @@ class StatelessDirectUpgradeStrategyTest {
 
     @Test
     void executesStatelessUpgradeThroughNodePrepareInstallConfigureStartAndAutoAccept() throws Exception {
-        ServiceUpgradeService upgrades = mock(ServiceUpgradeService.class);
-        ServiceUpgradeAdmissionService admission = mock(ServiceUpgradeAdmissionService.class);
-        ServiceUpgradeAttemptStore attempts = mock(ServiceUpgradeAttemptStore.class);
-        WorkerCallAdapter workers = mock(WorkerCallAdapter.class);
-        ServiceRoleExecutor executor = mock(ServiceRoleExecutor.class);
-        ClusterServiceRoleGroupConfigService configs = mock(ClusterServiceRoleGroupConfigService.class);
-        StatelessDirectUpgradeStrategy strategy = new StatelessDirectUpgradeStrategy(upgrades, admission, attempts, workers, executor, configs);
 
         ServiceUpgradeAttemptEntity attempt = attempt();
-        when(admission.findByCommandId(COMMAND_ID)).thenReturn(attempt);
-        when(upgrades.beginDeployment(COMMAND_ID)).thenReturn(attempt);
-        doAnswer(inv -> {
-            inv.getArgument(3, Runnable.class).run();
-            return null;
-        }).when(upgrades).executeWithInstanceLock(anyInt(), anyString(), any(), any(Runnable.class));
+        stubDeployment(attempt);
+        runInMockedInstanceLock();
 
         ServiceRoleInfo oldRole = role("ZkServer", ServiceRoleType.MASTER, 1);
         ServiceRoleInfo targetRole = role("ZkServer", ServiceRoleType.MASTER, 1);
@@ -180,11 +166,7 @@ class StatelessDirectUpgradeStrategyTest {
         when(attempts.nodeReceiptMatches(eq(UPGRADE_ID), eq(HOST), eq(ServiceUpgradeOperation.PREPARE_NODE), any()))
                 .thenReturn(true);
 
-        ServiceNode node = new ServiceNode();
-        node.setServiceName("ZOOKEEPER");
-        node.setCommandType(CommandType.UPGRADE_SERVICE);
-        node.setCommandId(COMMAND_ID);
-        node.setMasterRoles(List.of(targetRole));
+        var node = masterNode("ZOOKEEPER", CommandType.UPGRADE_SERVICE, COMMAND_ID, targetRole);
 
         assertThat(strategy.supports(node)).isTrue();
 
@@ -223,14 +205,10 @@ class StatelessDirectUpgradeStrategyTest {
 
     @Test
     void statelessOneStepRollbackRestoresNodesAndStartsOldRolesAscendingBySortNum() throws Exception {
-        ServiceUpgradeAttemptStore store = mock(ServiceUpgradeAttemptStore.class);
-        ServiceUpgradeAdmissionService admission = mock(ServiceUpgradeAdmissionService.class);
-        WorkerCallAdapter workers = mock(WorkerCallAdapter.class);
         ClusterServiceRoleInstanceService roleInstances = mock(ClusterServiceRoleInstanceService.class);
         ClusterServiceRoleInstanceWebuisService roleWebuis = mock(ClusterServiceRoleInstanceWebuisService.class);
-        ServiceRoleExecutor roleExecutor = mock(ServiceRoleExecutor.class);
         ServiceUpgradeRecoveryServiceImpl recovery = new ServiceUpgradeRecoveryServiceImpl(
-                store, admission, workers, roleInstances, roleWebuis, roleExecutor);
+                attempts, admission, workers, roleInstances, roleWebuis, executor);
 
         ServiceUpgradeAttemptEntity attempt = attempt();
         attempt.setPhase(ServiceUpgradePhase.FAILED.name());
@@ -245,18 +223,18 @@ class StatelessDirectUpgradeStrategyTest {
                 "protocolVersion", 1, "upgradeId", UPGRADE_ID, "commandId", COMMAND_ID,
                 "clusterId", 1, "serviceInstanceId", 33, "hosts", List.of(HOST)),
                 Map.of("operation", "INSTALL_TARGET_ROLE", "hostname", HOST))));
-        when(store.ensureRecoveryCommandId(UPGRADE_ID)).thenReturn("recovery-command");
+        when(attempts.ensureRecoveryCommandId(UPGRADE_ID)).thenReturn("recovery-command");
         when(admission.requireAttempt(UPGRADE_ID)).thenReturn(attempt);
-        when(store.withExecutionLock(eq(33), any())).thenAnswer(inv -> inv.getArgument(1, Supplier.class).get());
+        when(attempts.withExecutionLock(eq(33), any())).thenAnswer(inv -> inv.getArgument(1, Supplier.class).get());
         doAnswer(inv -> {
             attempt.setPhase(ServiceUpgradePhase.ROLLBACK_STOPPING_TARGET.name());
             return null;
-        }).when(store).beginRollbackAfterAdmission(eq(UPGRADE_ID), any());
+        }).when(attempts).beginRollbackAfterAdmission(eq(UPGRADE_ID), any());
         doAnswer(inv -> {
             assertThat(attempt.getPhase()).isEqualTo(inv.getArgument(1, ServiceUpgradePhase.class).name());
             attempt.setPhase(inv.getArgument(2, ServiceUpgradePhase.class).name());
             return null;
-        }).when(store).transition(eq(UPGRADE_ID), any(), any(), anyString(), anyString(), anyString());
+        }).when(attempts).transition(eq(UPGRADE_ID), any(), any(), anyString(), anyString(), anyString());
 
         ServiceRoleInfo slowWorker = role("WorkerB", ServiceRoleType.WORKER, 20);
         ServiceRoleInfo fastMaster = role("MasterA", ServiceRoleType.MASTER, 10);
@@ -275,20 +253,12 @@ class StatelessDirectUpgradeStrategyTest {
                         .setUpgradeId(UPGRADE_ID)
                         .setResult(ServiceUpgradeResult.NODE_RESTORED)
                         .build());
-        when(store.nodeReceiptMatches(eq(UPGRADE_ID), eq(HOST), eq(ServiceUpgradeOperation.RESTORE_NODE), any()))
+        when(attempts.nodeReceiptMatches(eq(UPGRADE_ID), eq(HOST), eq(ServiceUpgradeOperation.RESTORE_NODE), any()))
                 .thenReturn(true);
 
         when(workers.executeServiceUpgrade(eq(HOST), org.mockito.ArgumentMatchers.argThat(r -> r != null
-                && r.getOperation() != ServiceUpgradeOperation.RESTORE_NODE), anyLong())).thenAnswer(inv -> {
-                    ServiceUpgradeRequest r = inv.getArgument(1);
-                    return ServiceUpgradeReply.newBuilder().setUpgradeId(r.getUpgradeId()).setCommandId(r.getCommandId())
-                            .setOriginalCommandId(r.getOriginalCommandId()).setTargetPackageSha256(r.getTargetPackageSha256())
-                            .setRecoveryStage(r.getRecoveryStage()).setResult(switch (r.getOperation()) {
-                                case REVOKE_COMMAND -> ServiceUpgradeResult.COMMAND_REVOKED_QUIESCENT;
-                                case CLOSE_RECOVERY -> ServiceUpgradeResult.RECOVERY_CLOSED;
-                                default -> ServiceUpgradeResult.RECOVERY_FENCE_READY;
-                            }).build();
-                });
+                && r.getOperation() != ServiceUpgradeOperation.RESTORE_NODE), anyLong()))
+                .thenAnswer(inv -> recoveryProtocolReply(inv.getArgument(1)));
         List<String> startedOrder = new ArrayList<>();
         AtomicInteger statusCalls = new AtomicInteger();
         try (
@@ -315,37 +285,23 @@ class StatelessDirectUpgradeStrategyTest {
 
         // Verify reverse-sorted stop happened, then ascending-sorted start (MasterA (10) -> WorkerB (20)).
         assertThat(startedOrder).containsExactly("MasterA", "WorkerB");
-        verify(store).finishRollback(UPGRADE_ID);
+        verify(attempts).finishRollback(UPGRADE_ID);
         ArgumentCaptor<String> ops = ArgumentCaptor.forClass(String.class);
-        verify(store, org.mockito.Mockito.atLeastOnce()).recordOperation(
+        verify(attempts, org.mockito.Mockito.atLeastOnce()).recordOperation(
                 eq(UPGRADE_ID), ops.capture(), eq(HOST), isNull(), anyString(), any());
         assertThat(ops.getAllValues()).contains("RESTORE_NODE");
     }
 
     @Test
     void targetConfigFailureIsRecordedBeforeOldRolesAreStopped() {
-        ServiceUpgradeService upgrades = mock(ServiceUpgradeService.class);
-        ServiceUpgradeAdmissionService admission = mock(ServiceUpgradeAdmissionService.class);
-        ServiceUpgradeAttemptStore attempts = mock(ServiceUpgradeAttemptStore.class);
-        ServiceRoleExecutor executor = mock(ServiceRoleExecutor.class);
-        StatelessDirectUpgradeStrategy strategy = new StatelessDirectUpgradeStrategy(
-                upgrades, admission, attempts, mock(WorkerCallAdapter.class), executor, mock(ClusterServiceRoleGroupConfigService.class));
 
         ServiceUpgradeAttemptEntity attempt = attempt();
-        when(admission.findByCommandId(COMMAND_ID)).thenReturn(attempt);
-        when(upgrades.beginDeployment(COMMAND_ID)).thenReturn(attempt);
-        doAnswer(inv -> {
-            inv.getArgument(3, Runnable.class).run();
-            return null;
-        }).when(upgrades).executeWithInstanceLock(anyInt(), anyString(), any(), any(Runnable.class));
+        stubDeployment(attempt);
+        runInMockedInstanceLock();
         when(admission.targetConfigFileMap(eq(attempt), any()))
                 .thenThrow(new BusinessException("目标配置缺少同集群已保存的服务配置"));
 
-        ServiceNode node = new ServiceNode();
-        node.setServiceName("ZOOKEEPER");
-        node.setCommandType(CommandType.UPGRADE_SERVICE);
-        node.setCommandId(COMMAND_ID);
-        node.setMasterRoles(List.of(role("ZkServer", ServiceRoleType.MASTER, 1)));
+        var node = masterNode("ZOOKEEPER", CommandType.UPGRADE_SERVICE, COMMAND_ID, role("ZkServer", ServiceRoleType.MASTER, 1));
 
         try (MockedStatic<ServiceLifecycleUtils> lifecycle = mockStatic(ServiceLifecycleUtils.class)) {
             assertThatThrownBy(() -> strategy.execute(node)).isInstanceOf(BusinessException.class);
@@ -361,66 +317,51 @@ class StatelessDirectUpgradeStrategyTest {
         verify(admission, never()).sourceRoles(any());
     }
 
-    @Test
-    void unsupportedWorkerProtocolIsRejectedAndUnexpectedFailureAfterStopIsIndeterminate() throws Exception {
-        for (boolean unsupported : List.of(true, false)) {
-            ServiceUpgradeService upgrades = mock(ServiceUpgradeService.class);
-            ServiceUpgradeAdmissionService admission = mock(ServiceUpgradeAdmissionService.class);
-            ServiceUpgradeAttemptStore attempts = mock(ServiceUpgradeAttemptStore.class);
-            DsServiceLifecycleStrategyTest.runInMockedInstanceLock(upgrades, admission);
-            WorkerCallAdapter workers = mock(WorkerCallAdapter.class);
-            ServiceUpgradeAttemptEntity attempt = attempt();
-            when(upgrades.beginDeployment(COMMAND_ID)).thenReturn(attempt);
-            when(admission.findByCommandId(COMMAND_ID)).thenReturn(attempt);
-            ServiceRoleInfo oldRole = role("ZkServer", ServiceRoleType.MASTER, 1);
-            ServiceRoleInfo targetRole = role("ZkServer", ServiceRoleType.MASTER, 1);
-            when(admission.sourceRoles(attempt)).thenReturn(new ArrayList<>(List.of(oldRole)));
-            if (unsupported) {
-                when(admission.nodeRequest(attempt, ServiceUpgradeOperation.PREPARE_NODE, targetRole))
-                        .thenReturn(ServiceUpgradeRequest.getDefaultInstance());
-                when(workers.executeServiceUpgrade(eq(HOST), any(), anyLong()))
-                        .thenThrow(io.grpc.Status.UNIMPLEMENTED.asRuntimeException());
-                doAnswer(inv -> {
-                    attempt.setPhase(ServiceUpgradePhase.FAILED.name());
-                    return null;
-                })
-                        .when(attempts).stopWithFailure(UPGRADE_ID, false, "PREPARE_NODE", "UNIMPLEMENTED");
-            } else {
-                org.mockito.Mockito.doThrow(new IllegalStateException("transition write failed")).when(upgrades)
-                        .advance(UPGRADE_ID, ServiceUpgradePhase.STOPPING_OLD_ROLES, ServiceUpgradePhase.PREPARING_NODES, "PREPARE_NODES");
-            }
-            ServiceNode node = new ServiceNode();
-            node.setServiceName("ZOOKEEPER");
-            node.setCommandType(CommandType.UPGRADE_SERVICE);
-            node.setCommandId(COMMAND_ID);
-            node.setMasterRoles(List.of(targetRole));
-            StatelessDirectUpgradeStrategy strategy = new StatelessDirectUpgradeStrategy(upgrades, admission, attempts, workers,
-                    mock(ServiceRoleExecutor.class), mock(ClusterServiceRoleGroupConfigService.class));
-            try (
-                    var lifecycle = mockStatic(ServiceLifecycleUtils.class);
-                    var commands = mockStatic(ServiceCommandUtils.class)) {
-                lifecycle.when(() -> ServiceLifecycleUtils.stopService(oldRole)).thenReturn(ExecResult.success(ServiceRoleStopHelper.STOP_VERIFIED));
-                assertThatThrownBy(() -> strategy.execute(node)).hasMessageContaining(unsupported ? "请先升级 Worker" : "transition write failed");
-                commands.verify(() -> ServiceCommandUtils.handleCommandResult(any(), eq(true), anyString()), never());
-            }
-            verify(attempts).stopWithFailure(UPGRADE_ID, !unsupported,
-                    unsupported ? "PREPARE_NODE" : "DEPLOYMENT", unsupported ? "UNIMPLEMENTED" : "transition write failed");
-            if (unsupported) {
-                verify(attempts, never()).stopWithFailure(eq(UPGRADE_ID), eq(true), anyString(), anyString());
-            }
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void unsupportedWorkerProtocolIsRejectedAndUnexpectedFailureAfterStopIsIndeterminate(boolean unsupported) throws Exception {
+        ServiceUpgradeAttemptEntity attempt = attempt();
+        stubDeployment(attempt);
+        stubDeploymentChecks(upgrades, admission);
+        runInMockedInstanceLock(upgrades);
+        ServiceRoleInfo oldRole = role("ZkServer", ServiceRoleType.MASTER, 1);
+        ServiceRoleInfo targetRole = role("ZkServer", ServiceRoleType.MASTER, 1);
+        when(admission.sourceRoles(attempt)).thenReturn(new ArrayList<>(List.of(oldRole)));
+        if (unsupported) {
+            when(admission.nodeRequest(attempt, ServiceUpgradeOperation.PREPARE_NODE, targetRole))
+                    .thenReturn(ServiceUpgradeRequest.getDefaultInstance());
+            when(workers.executeServiceUpgrade(eq(HOST), any(), anyLong()))
+                    .thenThrow(io.grpc.Status.UNIMPLEMENTED.asRuntimeException());
+            doAnswer(inv -> {
+                attempt.setPhase(ServiceUpgradePhase.FAILED.name());
+                return null;
+            })
+                    .when(attempts).stopWithFailure(UPGRADE_ID, false, "PREPARE_NODE", "UNIMPLEMENTED");
+        } else {
+            org.mockito.Mockito.doThrow(new IllegalStateException("transition write failed")).when(upgrades)
+                    .advance(UPGRADE_ID, ServiceUpgradePhase.STOPPING_OLD_ROLES, ServiceUpgradePhase.PREPARING_NODES, "PREPARE_NODES");
+        }
+        var node = masterNode("ZOOKEEPER", CommandType.UPGRADE_SERVICE, COMMAND_ID, targetRole);
+        try (
+                var lifecycle = mockStatic(ServiceLifecycleUtils.class);
+                var commands = mockStatic(ServiceCommandUtils.class)) {
+            lifecycle.when(() -> ServiceLifecycleUtils.stopService(oldRole)).thenReturn(ExecResult.success(ServiceRoleStopHelper.STOP_VERIFIED));
+            assertThatThrownBy(() -> strategy.execute(node)).hasMessageContaining(unsupported ? "请先升级 Worker" : "transition write failed");
+            commands.verify(() -> ServiceCommandUtils.handleCommandResult(any(), eq(true), anyString()), never());
+        }
+        verify(attempts).stopWithFailure(UPGRADE_ID, !unsupported,
+                unsupported ? "PREPARE_NODE" : "DEPLOYMENT", unsupported ? "UNIMPLEMENTED" : "transition write failed");
+        if (unsupported) {
+            verify(attempts, never()).stopWithFailure(eq(UPGRADE_ID), eq(true), anyString(), anyString());
         }
     }
 
     @Test
     void configRenderFailureAfterStoppingOldRolesKeepsTheAttemptIndeterminate() throws Exception {
-        ServiceUpgradeService upgrades = mock(ServiceUpgradeService.class);
-        ServiceUpgradeAdmissionService admission = mock(ServiceUpgradeAdmissionService.class);
-        ServiceUpgradeAttemptStore attempts = mock(ServiceUpgradeAttemptStore.class);
-        DsServiceLifecycleStrategyTest.runInMockedInstanceLock(upgrades, admission);
-        WorkerCallAdapter workers = mock(WorkerCallAdapter.class);
         ServiceUpgradeAttemptEntity attempt = attempt();
-        when(upgrades.beginDeployment(COMMAND_ID)).thenReturn(attempt);
-        when(admission.findByCommandId(COMMAND_ID)).thenReturn(attempt);
+        stubDeployment(attempt);
+        stubDeploymentChecks(upgrades, admission);
+        runInMockedInstanceLock(upgrades);
         when(admission.targetConfigFileMap(eq(attempt), any())).thenReturn(Map.of())
                 .thenThrow(new BusinessException("target render failed"));
         doAnswer(inv -> {
@@ -435,13 +376,7 @@ class StatelessDirectUpgradeStrategyTest {
         when(workers.executeServiceUpgrade(eq(HOST), any(), anyLong())).thenReturn(ServiceUpgradeReply.newBuilder()
                 .setUpgradeId(UPGRADE_ID).setTargetPackageSha256(SHA256).setResult(ServiceUpgradeResult.NODE_PREPARED).build());
         when(attempts.nodeReceiptMatches(eq(UPGRADE_ID), eq(HOST), eq(ServiceUpgradeOperation.PREPARE_NODE), any())).thenReturn(true);
-        ServiceNode node = new ServiceNode();
-        node.setServiceName("ZOOKEEPER");
-        node.setCommandId(COMMAND_ID);
-        node.setCommandType(CommandType.UPGRADE_SERVICE);
-        node.setMasterRoles(List.of(targetRole));
-        StatelessDirectUpgradeStrategy strategy = new StatelessDirectUpgradeStrategy(upgrades, admission, attempts, workers,
-                mock(ServiceRoleExecutor.class), mock(ClusterServiceRoleGroupConfigService.class));
+        var node = masterNode("ZOOKEEPER", CommandType.UPGRADE_SERVICE, COMMAND_ID, targetRole);
         try (
                 var lifecycle = mockStatic(ServiceLifecycleUtils.class);
                 var commands = mockStatic(ServiceCommandUtils.class)) {
@@ -452,6 +387,18 @@ class StatelessDirectUpgradeStrategyTest {
         }
         verify(attempts).stopWithFailure(UPGRADE_ID, true, "INSTALL_TARGET_ROLE", "target render failed");
         assertThat(attempt.getPhase()).isEqualTo(ServiceUpgradePhase.INDETERMINATE.name());
+    }
+
+    private void runInMockedInstanceLock() {
+        doAnswer(inv -> {
+            inv.getArgument(3, Runnable.class).run();
+            return null;
+        }).when(upgrades).executeWithInstanceLock(anyInt(), anyString(), any(), any(Runnable.class));
+    }
+
+    private void stubDeployment(ServiceUpgradeAttemptEntity attempt) {
+        when(upgrades.beginDeployment(COMMAND_ID)).thenReturn(attempt);
+        when(admission.findByCommandId(COMMAND_ID)).thenReturn(attempt);
     }
 
     private static ServiceUpgradeAttemptEntity attempt() {
@@ -471,13 +418,10 @@ class StatelessDirectUpgradeStrategyTest {
     }
 
     private static ServiceRoleInfo role(String name, ServiceRoleType type, int sortNum) {
-        ServiceRoleInfo role = new ServiceRoleInfo();
-        role.setName(name);
+        var role = serviceRole(name, HOST, type);
         role.setParentName("ZOOKEEPER");
         role.setClusterId(1);
         role.setServiceInstanceId(33);
-        role.setHostname(HOST);
-        role.setRoleType(type);
         role.setSortNum(sortNum);
         return role;
     }

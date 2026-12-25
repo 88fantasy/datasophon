@@ -22,6 +22,9 @@
 
 package com.datasophon.api.master.strategy;
 
+import static com.datasophon.api.service.upgrade.UpgradeTestFixtures.dsAttempt;
+import static com.datasophon.api.service.upgrade.UpgradeTestFixtures.masterNode;
+import static com.datasophon.api.service.upgrade.UpgradeTestFixtures.serviceRole;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -74,6 +77,8 @@ import java.util.List;
 import java.util.Map;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.MockedConstruction;
 import org.mockito.MockedStatic;
@@ -387,13 +392,8 @@ class DsUpgradeLifecycleBarrierTest {
     }
 
     private static ServiceUpgradeAttemptEntity upgradeAttempt() {
-        ServiceUpgradeAttemptEntity attempt = new ServiceUpgradeAttemptEntity();
-        attempt.setUpgradeId(UPGRADE_ID);
+        var attempt = dsAttempt(UPGRADE_ID, SERVICE_INSTANCE_ID, "UPGRADE");
         attempt.setClusterId(CLUSTER_ID);
-        attempt.setServiceInstanceId(SERVICE_INSTANCE_ID);
-        attempt.setServiceName("DS");
-        attempt.setUpgradeMode("STATEFUL_FULL_STOP");
-        attempt.setOperationKind("UPGRADE");
         attempt.setPhase(ServiceUpgradePhase.PREPARED.name());
         attempt.setCommandId(COMMAND_ID);
         attempt.setSourceFrameServiceId(21);
@@ -434,12 +434,9 @@ class DsUpgradeLifecycleBarrierTest {
 
     private static ServiceRoleInfo role(String hostname, String name, ServiceRoleType type,
                                         int sortNum, CommandType commandType) {
-        ServiceRoleInfo role = new ServiceRoleInfo();
-        role.setName(name);
+        var role = serviceRole(name, hostname, type);
         role.setParentName("DS");
-        role.setRoleType(type);
         role.setSortNum(sortNum);
-        role.setHostname(hostname);
         role.setClusterId(CLUSTER_ID);
         role.setServiceInstanceId(SERVICE_INSTANCE_ID);
         role.setCommandType(commandType);
@@ -449,11 +446,7 @@ class DsUpgradeLifecycleBarrierTest {
 
     private static ServiceNode upgradeNode(ServiceRoleInfo targetMaster, ServiceRoleInfo targetWorker,
                                            ServiceRoleInfo addedWorker) {
-        ServiceNode node = new ServiceNode();
-        node.setServiceName("DS");
-        node.setCommandType(CommandType.UPGRADE_SERVICE);
-        node.setCommandId(COMMAND_ID);
-        node.setMasterRoles(List.of(targetMaster));
+        var node = masterNode("DS", CommandType.UPGRADE_SERVICE, COMMAND_ID, targetMaster);
         node.setWorkerRoles(List.of(targetWorker, addedWorker));
         return node;
     }
@@ -568,31 +561,30 @@ class DsUpgradeLifecycleBarrierTest {
         verify(fixture.upgrades).finalizeAutoAcceptance(UPGRADE_ID, "SYSTEM");
     }
 
-    @Test
-    void unexpectedFailureAfterInstallClosesTheAttemptButLostLockNeverWritesFailure() throws Exception {
-        for (boolean lostLock : List.of(false, true)) {
-            Fixture fixture = new Fixture(false);
-            fixture.attempt.setCommandId(COMMAND_ID);
-            when(fixture.admission.findByCommandId(COMMAND_ID)).thenReturn(fixture.attempt);
-            RuntimeException failure = lostLock
-                    ? new ServiceUpgradeAttemptStore.ExecutionLockLostException("session lost")
-                    : new IllegalStateException("metadata write failed");
-            doThrow(failure).when(fixture.upgrades).finish(UPGRADE_ID, ServiceUpgradePhase.INSTALLING_TARGET,
-                    ServiceUpgradePhase.CONFIGURING_TARGET, "INSTALL_TARGET", "SUCCEEDED");
-            try (
-                    var lifecycle = mockStatic(ServiceLifecycleUtils.class);
-                    var commands = mockStatic(ServiceCommandUtils.class);
-                    var installs = mockConstruction(ServiceUpgradeHandler.class,
-                            (h, c) -> when(h.handlerRequest(any())).thenReturn(ExecResult.success("installed")))) {
-                stubVerifiedStops(lifecycle, fixture.trace);
-                assertThatThrownBy(() -> fixture.strategy.execute(fixture.node)).isSameAs(failure);
-                commands.verify(() -> ServiceCommandUtils.handleCommandResult(anyString(), eq(true), anyString()), never());
-            }
-            if (lostLock) {
-                verify(fixture.attempts, never()).stopWithFailure(anyString(), anyBoolean(), anyString(), anyString());
-            } else {
-                verify(fixture.attempts).stopWithFailure(UPGRADE_ID, true, "DEPLOYMENT", "metadata write failed");
-            }
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void unexpectedFailureAfterInstallClosesTheAttemptButLostLockNeverWritesFailure(boolean lostLock) throws Exception {
+        Fixture fixture = new Fixture(false);
+        fixture.attempt.setCommandId(COMMAND_ID);
+        when(fixture.admission.findByCommandId(COMMAND_ID)).thenReturn(fixture.attempt);
+        RuntimeException failure = lostLock
+                ? new ServiceUpgradeAttemptStore.ExecutionLockLostException("session lost")
+                : new IllegalStateException("metadata write failed");
+        doThrow(failure).when(fixture.upgrades).finish(UPGRADE_ID, ServiceUpgradePhase.INSTALLING_TARGET,
+                ServiceUpgradePhase.CONFIGURING_TARGET, "INSTALL_TARGET", "SUCCEEDED");
+        try (
+                var lifecycle = mockStatic(ServiceLifecycleUtils.class);
+                var commands = mockStatic(ServiceCommandUtils.class);
+                var installs = mockConstruction(ServiceUpgradeHandler.class,
+                        (h, c) -> when(h.handlerRequest(any())).thenReturn(ExecResult.success("installed")))) {
+            stubVerifiedStops(lifecycle, fixture.trace);
+            assertThatThrownBy(() -> fixture.strategy.execute(fixture.node)).isSameAs(failure);
+            commands.verify(() -> ServiceCommandUtils.handleCommandResult(anyString(), eq(true), anyString()), never());
+        }
+        if (lostLock) {
+            verify(fixture.attempts, never()).stopWithFailure(anyString(), anyBoolean(), anyString(), anyString());
+        } else {
+            verify(fixture.attempts).stopWithFailure(UPGRADE_ID, true, "DEPLOYMENT", "metadata write failed");
         }
     }
 
@@ -621,7 +613,8 @@ class DsUpgradeLifecycleBarrierTest {
         private final Map<String, ServiceUpgradeReply> replyByOperationAndHost = new HashMap<>();
 
         private Fixture(boolean wrongPrepareSha) {
-            DsServiceLifecycleStrategyTest.runInMockedInstanceLock(upgrades, admission);
+            UpgradeStrategyFixture.stubDeploymentChecks(upgrades, admission);
+            UpgradeStrategyFixture.runInMockedInstanceLock(upgrades);
             when(upgrades.beginDeployment(COMMAND_ID)).thenReturn(attempt);
             when(admission.sourceMaster(attempt)).thenReturn(oldMaster);
             when(admission.sourceRoles(attempt)).thenReturn(new ArrayList<>(List.of(oldMaster, oldWorker)));
