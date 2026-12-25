@@ -3,7 +3,7 @@ import ServiceUpgradePhaseTag, {
   isAcceptedUpgrade,
 } from '@/components/ServiceUpgradePhaseTag';
 import { serviceStatePresentation } from '@/utils/serviceState';
-import { useUpgradeText } from '@/utils/upgradeText';
+import { useUpgradeText, versionChange } from '@/utils/upgradeText';
 
 export default function ServiceInfoHeader({
   service,
@@ -52,14 +52,12 @@ export default function ServiceInfoHeader({
         {summary && !isAcceptedUpgrade(summary) && (
           <>
             <span>
-              {t(
+              {versionChange(
+                t,
+                summary,
                 summary.operationKind === 'INSTALL'
                   ? 'installVersionChange'
                   : 'upgradeVersionChange',
-                {
-                  source: summary.sourceProgramVersion ?? '—',
-                  target: summary.targetProgramVersion ?? '—',
-                },
               )}
             </span>
             {(service.serviceName === 'DS' ||
