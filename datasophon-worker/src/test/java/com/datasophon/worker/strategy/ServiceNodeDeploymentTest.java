@@ -792,6 +792,7 @@ class ServiceNodeDeploymentTest {
         try (InputStream input = Files.newInputStream(stateFile)) {
             persisted.load(input);
         }
+        persisted.remove("serviceName");
         persisted.remove("nodeKind");
         persisted.remove("sourceExisted");
         persisted.remove("stableLinkExisted");

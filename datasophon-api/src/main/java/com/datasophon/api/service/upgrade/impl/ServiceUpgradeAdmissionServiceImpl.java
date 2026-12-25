@@ -347,12 +347,7 @@ public class ServiceUpgradeAdmissionServiceImpl implements ServiceUpgradeAdmissi
         String schemaFingerprint = null;
         String lastOperation = "PREPARE_ADMISSION";
         String lastResult = "PREPARED";
-        Map<String, Object> receiptMap = new LinkedHashMap<>();
-        receiptMap.put("operation", lastOperation);
-        receiptMap.put("result", lastResult);
-        receiptMap.put("recordedAt", preparedAt);
-
-        List<Map<String, Object>> history = new ArrayList<>();
+        String inspectedPackageSha256 = null;
         ServiceMigrationAdapter adapter = resolveMigrationAdapter(instance.getServiceName(), policy);
         if (adapter != null) {
             RoleSnapshotItem masterItem = sourceSnapshot.stream()
@@ -375,27 +370,12 @@ public class ServiceUpgradeAdmissionServiceImpl implements ServiceUpgradeAdmissi
             schemaFingerprint = reply.getSchemaFingerprint();
             lastOperation = "INSPECT_SCHEMA";
             lastResult = reply.getResult().name();
-            receiptMap.put("operation", lastOperation);
-            receiptMap.put("result", lastResult);
-            receiptMap.put("schemaVersion", observedSchemaVersion);
-            receiptMap.put("schemaFingerprint", schemaFingerprint);
-            receiptMap.put("targetPackageSha256", reply.getTargetPackageSha256());
-
-            Map<String, Object> event = new LinkedHashMap<>();
-            event.put("operation", lastOperation);
-            event.put("result", lastResult);
-            event.put("schemaVersion", observedSchemaVersion);
-            event.put("schemaFingerprint", schemaFingerprint);
-            event.put("recordedAt", preparedAt);
-            history.add(event);
-        } else {
-            Map<String, Object> event = new LinkedHashMap<>();
-            event.put("operation", lastOperation);
-            event.put("result", lastResult);
-            event.put("upgradeMode", mode.name());
-            event.put("recordedAt", preparedAt);
-            history.add(event);
+            inspectedPackageSha256 = reply.getTargetPackageSha256();
         }
+        var receipt = new UpgradeOperationEvent.PreparationReceipt(lastOperation, lastResult, preparedAt,
+                observedSchemaVersion, schemaFingerprint, inspectedPackageSha256);
+        var event = new UpgradeOperationEvent.Preparation(lastOperation, lastResult, observedSchemaVersion,
+                schemaFingerprint, adapter == null ? mode.name() : null, preparedAt);
 
         String mergedOverridesJson = request.getConfigOverrides() == null || request.getConfigOverrides().isEmpty()
                 ? null
@@ -430,11 +410,11 @@ public class ServiceUpgradeAdmissionServiceImpl implements ServiceUpgradeAdmissi
         attempt.setPreparedTime(preparedAt);
         attempt.setLastOperation(lastOperation);
         attempt.setLastResult(lastResult);
-        attempt.setLastReceiptJson(UpgradeJson.toJson(receiptMap));
+        attempt.setLastReceiptJson(UpgradeJson.toJson(receipt));
         attempt.setRoleSnapshotJson(UpgradeJson.toJson(new RoleSnapshotPayload(sourceSnapshot, List.of())));
         attempt.setMergedConfigJson(mergedOverridesJson);
         attempt.setNodeStateJson("{}");
-        attempt.setOperationHistoryJson(UpgradeJson.toJson(history));
+        attempt.setOperationHistoryJson(UpgradeJson.toJson(List.of(event)));
         return ServiceUpgradeStatusResponse.from(attempts.createAfterAdmission(attempt));
     }
 
@@ -1060,11 +1040,11 @@ public class ServiceUpgradeAdmissionServiceImpl implements ServiceUpgradeAdmissi
         if (!deployment && !operatorStop) {
             throw new BusinessException("协议确认只能在绑定命令首次派发前执行");
         }
-        Map<String, Object> plan = UpgradeJson.parseObjectOrEmpty(attempt.getNodePlanJson());
-        if (plan.isEmpty() || plan.keySet().stream().anyMatch(StringUtils::isBlank)) {
+        Set<String> plan = UpgradeJson.planHosts(attempt.getNodePlanJson());
+        if (plan.isEmpty() || plan.stream().anyMatch(StringUtils::isBlank)) {
             throw new BusinessException("派发前缺少固定节点计划，拒绝服务变更");
         }
-        List<String> hosts = plan.keySet().stream().sorted().toList();
+        List<String> hosts = plan.stream().sorted().toList();
         ServiceUpgradeRequest request = ServiceUpgradeRequest.newBuilder()
                 .setOperation(ServiceUpgradeOperation.OPEN_COMMAND)
                 .setServiceName(attempt.getServiceName())
@@ -1172,8 +1152,7 @@ public class ServiceUpgradeAdmissionServiceImpl implements ServiceUpgradeAdmissi
     @Override
     public ServiceUpgradeRequest nodeRequest(ServiceUpgradeAttemptEntity attempt, ServiceUpgradeOperation operation,
                                              ServiceRoleInfo role) {
-        Map<String, NodePlanEntry> plan = UpgradeJson.fromJson(attempt.getNodePlanJson(), new TypeReference<>() {
-        });
+        Map<String, NodePlanEntry> plan = UpgradeJson.nodePlan(attempt.getNodePlanJson());
         NodePlanEntry entry = plan == null || role == null ? null : plan.get(role.getHostname());
         if (entry == null || StringUtils.isBlank(entry.nodeKind())) {
             throw new BusinessException("服务节点缺少固定节点计划：" + (role == null ? null : role.getHostname()));

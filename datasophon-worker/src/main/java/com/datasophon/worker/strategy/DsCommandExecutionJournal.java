@@ -22,6 +22,9 @@
 
 package com.datasophon.worker.strategy;
 
+import static com.datasophon.worker.strategy.UpgradeStateFiles.JOURNAL;
+import static com.datasophon.worker.strategy.UpgradeStateFiles.integer;
+
 import com.datasophon.common.model.DsCommandIdentity;
 import com.datasophon.grpc.api.ServiceNodeKind;
 import com.datasophon.grpc.api.ServiceRecoveryStage;
@@ -29,16 +32,10 @@ import com.datasophon.grpc.api.ServiceUpgradeRequest;
 
 import java.io.Closeable;
 import java.io.IOException;
-import java.io.StringWriter;
-import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
-import java.nio.channels.FileLock;
-import java.nio.channels.OverlappingFileLockException;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.util.List;
 import java.util.Properties;
@@ -83,7 +80,7 @@ public final class DsCommandExecutionJournal {
             }
             Path enrolled = directory.resolve("enrolled");
             if (!Files.exists(enrolled, LinkOption.NOFOLLOW_LINKS)) {
-                writeNew(enrolled, binding(identity));
+                JOURNAL.writeNew(enrolled, binding(identity));
             }
             if (!enrolled(directory, identity)) {
                 throw new RejectedException("Invalid DS command enrollment");
@@ -107,21 +104,25 @@ public final class DsCommandExecutionJournal {
                 if (Files.exists(directory.resolve("active"), LinkOption.NOFOLLOW_LINKS)) {
                     throw new IOException("DS command has uncertain prior execution evidence");
                 }
-                writeNew(directory.resolve("active"), binding(identity));
+                JOURNAL.writeNew(directory.resolve("active"), binding(identity));
                 return null;
             });
-            T result = action.call();
-            // Retain evidence when an external child may still be alive.
-            if (exitConfirmed.test(result)) {
-                withControlLock(directory, () -> {
-                    bind(directory, identity);
-                    Files.deleteIfExists(directory.resolve("active"));
-                    forceDirectory(directory);
-                    return null;
-                });
-            }
-            return result;
+            return runActive(directory, identity, action, exitConfirmed);
         }
+    }
+
+    private static <T> T runActive(Path directory, DsCommandIdentity identity, Callable<T> action, Predicate<T> exitConfirmed) throws Exception {
+        T result = action.call();
+        // Retain evidence when an external child may still be alive.
+        if (exitConfirmed.test(result)) {
+            withControlLock(directory, () -> {
+                bind(directory, identity);
+                Files.deleteIfExists(directory.resolve("active"));
+                JOURNAL.forceDirectory(directory);
+                return null;
+            });
+        }
+        return result;
     }
 
     /** Revoke first, then test whether every admitted chain has a confirmed exit. */
@@ -131,7 +132,7 @@ public final class DsCommandExecutionJournal {
             bind(directory, identity);
             Path revoked = directory.resolve("revoked");
             if (!Files.exists(revoked, LinkOption.NOFOLLOW_LINKS)) {
-                writeNew(revoked, binding(identity));
+                JOURNAL.writeNew(revoked, binding(identity));
             }
             if (Files.isSymbolicLink(revoked) || !Files.readString(revoked).equals(binding(identity))) {
                 throw new IOException("Invalid DS command revocation identity");
@@ -283,7 +284,7 @@ public final class DsCommandExecutionJournal {
             }
             Path revoked = directory.resolve("revoked");
             if (!Files.exists(revoked, LinkOption.NOFOLLOW_LINKS)) {
-                writeAtomically(revoked, binding(identity));
+                JOURNAL.replace(revoked, binding(identity));
             }
             if (!Files.isRegularFile(revoked, LinkOption.NOFOLLOW_LINKS) || !Files.readString(revoked).equals(binding(identity))) {
                 throw new RejectedException("Invalid recovery revocation");
@@ -308,19 +309,10 @@ public final class DsCommandExecutionJournal {
                 if (Files.exists(directory.resolve("active"), LinkOption.NOFOLLOW_LINKS)) {
                     throw new RejectedException("Recovery RPC-chain exit is unproven");
                 }
-                writeNew(directory.resolve("active"), binding(identity));
+                JOURNAL.writeNew(directory.resolve("active"), binding(identity));
                 return null;
             });
-            T result = action.call();
-            if (exitConfirmed.test(result)) {
-                withControlLock(directory, () -> {
-                    bind(directory, identity);
-                    Files.deleteIfExists(directory.resolve("active"));
-                    forceDirectory(directory);
-                    return null;
-                });
-            }
-            return result;
+            return runActive(directory, identity, action, exitConfirmed);
         }
     }
 
@@ -348,13 +340,10 @@ public final class DsCommandExecutionJournal {
         if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) || Files.exists(directory.resolve("enrolled"), LinkOption.NOFOLLOW_LINKS)) {
             throw new RejectedException("Missing or invalid recovery grant");
         }
-        Properties properties = new Properties();
-        try (var input = Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS)) {
-            properties.load(input);
-        }
+        Properties properties = UpgradeStateFiles.load(path, LinkOption.NOFOLLOW_LINKS);
         try {
-            DsCommandIdentity stored = new DsCommandIdentity(Integer.parseInt(properties.getProperty("clusterId")),
-                    Integer.parseInt(properties.getProperty("serviceInstanceId")), properties.getProperty("upgradeId"), properties.getProperty("commandId"));
+            DsCommandIdentity stored = new DsCommandIdentity(integer(properties, "clusterId"),
+                    integer(properties, "serviceInstanceId"), properties.getProperty("upgradeId"), properties.getProperty("commandId"));
             if (!identity.equals(stored)) {
                 throw new IllegalArgumentException("identity mismatch");
             }
@@ -377,11 +366,9 @@ public final class DsCommandExecutionJournal {
     }
 
     private static void writeGrant(Path directory, RecoveryGrant grant) throws IOException {
-        Properties p = new Properties();
-        p.setProperty("clusterId", Integer.toString(grant.identity().clusterId()));
-        p.setProperty("serviceInstanceId", Integer.toString(grant.identity().serviceInstanceId()));
-        p.setProperty("upgradeId", grant.identity().upgradeId());
-        p.setProperty("commandId", grant.identity().commandId());
+        var identity = grant.identity();
+        Properties p = UpgradeStateFiles.identity(identity.upgradeId(), identity.clusterId(), identity.serviceInstanceId());
+        p.setProperty("commandId", identity.commandId());
         RecoveryGrantSpec s = grant.spec();
         p.setProperty("originalCommandId", s.originalCommandId());
         p.setProperty("operatorStopCommandId", s.operatorStopCommandId());
@@ -395,21 +382,7 @@ public final class DsCommandExecutionJournal {
         p.setProperty("pinnedTargetRoles", String.join(",", s.pinnedTargetRoles()));
         p.setProperty("nodePlanDigest", s.nodePlanDigest());
         p.setProperty("stage", grant.stage().name());
-        StringWriter writer = new StringWriter();
-        p.store(writer, "Recovery command scope");
-        writeAtomically(directory.resolve("recovery-grant.properties"), writer.toString());
-    }
-
-    private static void writeAtomically(Path target, String value) throws IOException {
-        Path directory = target.getParent();
-        Path temporary = directory.resolve("recovery-" + java.util.UUID.randomUUID() + ".tmp");
-        try {
-            writeNew(temporary, value);
-            Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-            forceDirectory(directory);
-        } finally {
-            Files.deleteIfExists(temporary);
-        }
+        JOURNAL.store(directory.resolve("recovery-grant.properties"), p);
     }
 
     private static void rejectRevoked(Path directory) throws RejectedException {
@@ -433,24 +406,16 @@ public final class DsCommandExecutionJournal {
     }
 
     private Path directory(DsCommandIdentity identity) throws IOException {
-        Files.createDirectories(root);
-        forceDirectory(root.getParent());
-        if (Files.isSymbolicLink(root)) {
-            throw new IOException("DS command journal cannot be a symlink");
-        }
+        JOURNAL.createDirectories(root);
         Path directory = root.resolve(SecureUtil.sha256(scope(identity)));
-        Files.createDirectories(directory);
-        forceDirectory(root);
-        if (Files.isSymbolicLink(directory)) {
-            throw new IOException("DS command journal cannot be a symlink");
-        }
+        JOURNAL.createDirectories(directory);
         return directory;
     }
 
     private static void bind(Path directory, DsCommandIdentity identity) throws IOException {
         Path binding = directory.resolve("identity");
         if (!Files.exists(binding, LinkOption.NOFOLLOW_LINKS)) {
-            writeNew(binding, binding(identity));
+            JOURNAL.writeNew(binding, binding(identity));
         }
         if (Files.isSymbolicLink(binding) || !Files.readString(binding).equals(binding(identity))) {
             throw new IOException("DS command identity mismatch or incomplete journal");
@@ -473,8 +438,8 @@ public final class DsCommandExecutionJournal {
         try {
             long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
             while (true) {
-                try (FileChannel channel = lockChannel(directory.resolve("control.lock")); FileLock lock = tryLock(channel)) {
-                    if (lock != null) {
+                try (var lock = tryLock(directory.resolve("control.lock"))) {
+                    if (lock.acquired()) {
                         return action.call();
                     }
                 }
@@ -502,26 +467,20 @@ public final class DsCommandExecutionJournal {
         }
         boolean acquired = false;
         try {
-            FileChannel channel = lockChannel(path);
-            try {
-                FileLock lock = tryLock(channel);
-                if (lock == null) {
-                    return null;
-                }
-                Closeable lease = () -> {
-                    try (channel; lock) {
-                        // Close before allowing another local open.
-                    } finally {
-                        HELD_EXECUTIONS.remove(path);
-                    }
-                };
-                acquired = true;
-                return lease;
-            } finally {
-                if (!acquired) {
-                    channel.close();
-                }
+            var lock = tryLock(path);
+            if (!lock.acquired()) {
+                lock.close();
+                return null;
             }
+            Closeable lease = () -> {
+                try {
+                    lock.close();
+                } finally {
+                    HELD_EXECUTIONS.remove(path);
+                }
+            };
+            acquired = true;
+            return lease;
         } finally {
             if (!acquired) {
                 HELD_EXECUTIONS.remove(path);
@@ -529,32 +488,7 @@ public final class DsCommandExecutionJournal {
         }
     }
 
-    private static FileChannel lockChannel(Path path) throws IOException {
-        return FileChannel.open(path, StandardOpenOption.CREATE, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
-    }
-
-    private static FileLock tryLock(FileChannel channel) throws IOException {
-        try {
-            return channel.tryLock();
-        } catch (OverlappingFileLockException e) {
-            return null;
-        }
-    }
-
-    private static void writeNew(Path path, String value) throws IOException {
-        try (FileChannel channel = FileChannel.open(path, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)) {
-            ByteBuffer bytes = StandardCharsets.UTF_8.encode(value);
-            while (bytes.hasRemaining()) {
-                channel.write(bytes);
-            }
-            channel.force(true);
-        }
-        forceDirectory(path.getParent());
-    }
-
-    static void forceDirectory(Path path) throws IOException {
-        try (FileChannel directory = FileChannel.open(path, StandardOpenOption.READ)) {
-            directory.force(true);
-        }
+    private static UpgradeStateFiles.LockAttempt tryLock(Path path) throws IOException {
+        return UpgradeStateFiles.tryLock(FileChannel.open(path, StandardOpenOption.CREATE, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS), false);
     }
 }

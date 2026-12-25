@@ -22,6 +22,9 @@
 
 package com.datasophon.worker.strategy;
 
+import static com.datasophon.worker.strategy.UpgradeStateFiles.NODE;
+import static com.datasophon.worker.strategy.UpgradeStateFiles.orEmpty;
+
 import com.datasophon.common.Constants;
 import com.datasophon.common.command.BaseCommand;
 import com.datasophon.common.command.GenerateServiceConfigCommand;
@@ -36,10 +39,7 @@ import com.datasophon.grpc.api.ServiceUpgradeResult;
 
 import java.io.Closeable;
 import java.io.IOException;
-import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
-import java.nio.channels.FileLock;
-import java.nio.channels.OverlappingFileLockException;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
@@ -474,11 +474,11 @@ public class ServiceNodeDeployment {
         }
         Path target = root.resolve(command.getDecompressPackageName());
         Properties owner = new ServiceNodeDeployment(root).readOwner(target);
-        if ((!owner.getProperty("serviceName", "").isBlank()
+        if ((!orEmpty(owner, "serviceName").isBlank()
                 && !normalizeServiceName(command.getServiceName()).equalsIgnoreCase(owner.getProperty("serviceName")))
-                || (command.getClusterId() != null && !owner.getProperty("clusterId", "").isBlank()
+                || (command.getClusterId() != null && !orEmpty(owner, "clusterId").isBlank()
                         && !command.getClusterId().toString().equals(owner.getProperty("clusterId")))
-                || (command.getDsCommandIdentity() != null && !owner.getProperty("serviceInstanceId", "").isBlank()
+                || (command.getDsCommandIdentity() != null && !orEmpty(owner, "serviceInstanceId").isBlank()
                         && !Integer.toString(command.getDsCommandIdentity().serviceInstanceId()).equals(owner.getProperty("serviceInstanceId")))) {
             throw new IllegalStateException("目标目录归属与角色命令身份不一致");
         }
@@ -565,22 +565,23 @@ public class ServiceNodeDeployment {
             if (Files.isSymbolicLink(stateDirectory)) {
                 throw new RejectedException("Worker 节点部署日志目录不能是软链");
             }
-            Files.createDirectories(stateDirectory);
+            NODE.createDirectories(stateDirectory);
             if (!Files.isDirectory(stateDirectory, LinkOption.NOFOLLOW_LINKS)) {
                 throw new RejectedException("Worker 节点部署日志目录必须是真实目录");
             }
 
             Path globalPath = stateDirectory.resolve("operation-GLOBAL.lock");
             if (serviceKey == null) {
-                try (var globalFile = LockedFile.acquire(globalPath, false)) {
+                try (var globalFile = acquireFile(globalPath, false)) {
                     return action.call();
                 }
             }
             // A service named GLOBAL must not open a second descriptor for the global lock inode.
             String lockName = "GLOBAL".equals(serviceKey) ? "operation-.GLOBAL.lock" : "operation-" + serviceKey + ".lock";
             Path servicePath = stateDirectory.resolve(lockName);
-            try (var globalFile = acquireShared(globalPath);
-                    var serviceFile = exclusive ? LockedFile.acquire(servicePath, false) : acquireShared(servicePath)) {
+            try (
+                    var globalFile = acquireShared(globalPath);
+                    var serviceFile = exclusive ? acquireFile(servicePath, false) : acquireShared(servicePath)) {
                 return action.call();
             }
         } finally {
@@ -618,12 +619,12 @@ public class ServiceNodeDeployment {
     private static final class SharedFileLockCoordinator {
 
         private int sharedHolders;
-        private LockedFile sharedFile;
+        private Closeable sharedFile;
 
         synchronized Closeable acquire(Path path) throws IOException, RejectedException {
             // Closing any descriptor for this inode can drop all of this process's fcntl locks.
             if (sharedHolders == 0) {
-                sharedFile = LockedFile.acquire(path, true);
+                sharedFile = acquireFile(path, true);
             }
             sharedHolders++;
             return this::release;
@@ -631,44 +632,21 @@ public class ServiceNodeDeployment {
 
         private synchronized void release() throws IOException {
             if (--sharedHolders == 0) {
-                LockedFile file = sharedFile;
+                Closeable file = sharedFile;
                 sharedFile = null;
                 file.close();
             }
         }
     }
 
-    private record LockedFile(FileChannel channel, FileLock lock) implements Closeable {
-
-        static LockedFile acquire(Path path, boolean shared) throws IOException, RejectedException {
-            FileChannel channel = FileChannel.open(path, StandardOpenOption.CREATE, StandardOpenOption.READ,
-                    StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
-            try {
-                FileLock lock;
-                try {
-                    lock = channel.tryLock(0, Long.MAX_VALUE, shared);
-                } catch (OverlappingFileLockException e) {
-                    throw new RejectedException("节点有操作正在执行，请稍后重试");
-                }
-                if (lock == null) {
-                    throw new RejectedException("节点有操作正在执行，请稍后重试");
-                }
-                return new LockedFile(channel, lock);
-            } catch (IOException | RejectedException | RuntimeException | Error e) {
-                try {
-                    channel.close();
-                } catch (IOException closeFailure) {
-                    e.addSuppressed(closeFailure);
-                }
-                throw e;
-            }
+    private static Closeable acquireFile(Path path, boolean shared) throws IOException, RejectedException {
+        var lock = UpgradeStateFiles.tryLock(FileChannel.open(path, StandardOpenOption.CREATE, StandardOpenOption.READ,
+                StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS), shared);
+        if (lock.acquired()) {
+            return lock;
         }
-
-        @Override
-        public void close() throws IOException {
-            try (channel; lock) {
-                // Resources close in reverse order, preserving any primary exception.
-            }
+        try (lock) {
+            throw new RejectedException("节点有操作正在执行，请稍后重试");
         }
     }
 
@@ -710,7 +688,7 @@ public class ServiceNodeDeployment {
                 throw new IllegalStateException("目标目录不属于当前升级尝试，拒绝迟到的角色操作");
             }
             Properties owner = deployment.readOwner(target);
-            if (!owner.getProperty("serviceName", "").isBlank()
+            if (!orEmpty(owner, "serviceName").isBlank()
                     && !normalizeServiceName(serviceName).equalsIgnoreCase(owner.getProperty("serviceName"))) {
                 throw new IllegalStateException("目标目录不属于当前服务，拒绝角色操作");
             }
@@ -748,11 +726,11 @@ public class ServiceNodeDeployment {
             throw new IllegalStateException("目标目录带有升级尝试归属，当前命令缺少 upgradeId");
         }
         Properties ownerProps = new ServiceNodeDeployment(normalizedRoot).readOwner(actualTarget);
-        String state = ownerProps.getProperty(STATE_KEY, "");
+        String state = orEmpty(ownerProps, STATE_KEY);
         if (!INSTALLED.equals(state)) {
             throw new IllegalStateException("目标目录带有升级尝试归属，当前命令缺少 upgradeId");
         }
-        String recordedService = ownerProps.getProperty("serviceName", "");
+        String recordedService = orEmpty(ownerProps, "serviceName");
         if (!recordedService.isBlank() && serviceName != null && !serviceName.isBlank()
                 && !recordedService.equalsIgnoreCase(serviceName.trim())) {
             throw new IllegalStateException("目标目录所属服务与当前命令不一致");
@@ -1303,13 +1281,10 @@ public class ServiceNodeDeployment {
         if (marker == null) {
             return false;
         }
-        Properties properties = new Properties();
-        try (java.io.InputStream input = Files.newInputStream(marker)) {
-            properties.load(input);
-        }
+        Properties properties = UpgradeStateFiles.load(marker);
         if (!upgradeId.equals(properties.getProperty("upgradeId"))
-                || !sha256.equalsIgnoreCase(properties.getProperty("targetPackageSha256", ""))
-                || (!properties.getProperty("targetInstallDir", "").isBlank()
+                || !sha256.equalsIgnoreCase(orEmpty(properties, "targetPackageSha256"))
+                || (!orEmpty(properties, "targetInstallDir").isBlank()
                         && !directory.getFileName().toString().equals(properties.getProperty("targetInstallDir")))) {
             return false;
         }
@@ -1318,17 +1293,16 @@ public class ServiceNodeDeployment {
             Record record = readRecord(state);
             return record.upgradeId.equals(upgradeId) && record.sha256.equalsIgnoreCase(sha256)
                     && record.targetInstallDir.equals(directory.getFileName().toString())
-                    && (properties.getProperty("serviceName", "").isBlank() || record.serviceName.equalsIgnoreCase(properties.getProperty("serviceName")))
-                    && (properties.getProperty("clusterId", "").isBlank() || Integer.toString(record.clusterId).equals(properties.getProperty("clusterId")))
-                    && (properties.getProperty("serviceInstanceId", "").isBlank() || Integer.toString(record.serviceInstanceId).equals(properties.getProperty("serviceInstanceId")))
+                    && (orEmpty(properties, "serviceName").isBlank() || record.serviceName.equalsIgnoreCase(properties.getProperty("serviceName")))
+                    && (orEmpty(properties, "clusterId").isBlank() || Integer.toString(record.clusterId).equals(properties.getProperty("clusterId")))
+                    && (orEmpty(properties, "serviceInstanceId").isBlank() || Integer.toString(record.serviceInstanceId).equals(properties.getProperty("serviceInstanceId")))
                     && !record.targetFileKey.isEmpty() && record.targetFileKey.equals(fileKey(directory));
         }
         return true;
     }
 
     private String ownerState(Path directory) throws IOException {
-        Properties properties = readOwner(directory);
-        return properties.getProperty(STATE_KEY, "");
+        return orEmpty(readOwner(directory), STATE_KEY);
     }
 
     private Properties readOwner(Path directory) throws IOException {
@@ -1339,11 +1313,7 @@ public class ServiceNodeDeployment {
         if (marker == null) {
             throw new IOException("目标目录所有权标记不存在或不是普通文件");
         }
-        Properties properties = new Properties();
-        try (java.io.InputStream input = Files.newInputStream(marker)) {
-            properties.load(input);
-        }
-        return properties;
+        return UpgradeStateFiles.load(marker);
     }
 
     private static Path resolveExistingOwnerMarker(Path directory) {
@@ -1352,15 +1322,9 @@ public class ServiceNodeDeployment {
     }
 
     private void writeOwner(Path directory, Record record, String state) throws IOException {
-        Properties properties = new Properties();
-        properties.setProperty("serviceName", record.serviceName);
-        properties.setProperty("upgradeId", record.upgradeId);
-        properties.setProperty("clusterId", Integer.toString(record.clusterId));
-        properties.setProperty("serviceInstanceId", Integer.toString(record.serviceInstanceId));
-        properties.setProperty("targetInstallDir", record.targetInstallDir);
-        properties.setProperty("targetPackageSha256", record.sha256);
+        Properties properties = record.ownerProperties();
         properties.setProperty(STATE_KEY, state);
-        writePropertiesAtomically(directory.resolve(OWNER_MARKER), properties);
+        NODE.store(directory.resolve(OWNER_MARKER), properties);
     }
 
     public static boolean isOwnedTarget(Path directory, String upgradeId, String sha256) throws IOException {
@@ -1379,22 +1343,16 @@ public class ServiceNodeDeployment {
         Path marker = resolveExistingOwnerMarker(directory);
         Properties properties = deployment.readOwner(directory);
         properties.setProperty(STATE_KEY, INSTALLED);
-        writePropertiesAtomically(marker != null ? marker : directory.resolve(OWNER_MARKER), properties);
+        NODE.store(marker != null ? marker : directory.resolve(OWNER_MARKER), properties);
     }
 
     private void writeRecord(Path path, Record record) throws IOException {
-        Files.createDirectories(path.getParent());
-        Properties properties = new Properties();
-        properties.setProperty("serviceName", record.serviceName);
-        properties.setProperty("upgradeId", record.upgradeId);
-        properties.setProperty("clusterId", Integer.toString(record.clusterId));
-        properties.setProperty("serviceInstanceId", Integer.toString(record.serviceInstanceId));
+        NODE.createDirectories(path.getParent());
+        Properties properties = record.ownerProperties();
         properties.setProperty("currentInstallDir", record.currentInstallDir);
-        properties.setProperty("targetInstallDir", record.targetInstallDir);
         properties.setProperty("stableLink", record.stableLink);
         properties.setProperty("nodeKind", record.nodeKind.name());
         properties.setProperty("sourceProgramVersion", record.sourceProgramVersion);
-        properties.setProperty("targetPackageSha256", record.sha256);
         properties.setProperty("originalLinkTarget", record.originalLinkTarget);
         properties.setProperty("previousInstallDir", record.previousInstallDir);
         properties.setProperty("sourceFileKey", record.sourceFileKey);
@@ -1402,25 +1360,19 @@ public class ServiceNodeDeployment {
         properties.setProperty("sourceExisted", Boolean.toString(record.sourceExisted));
         properties.setProperty("stableLinkExisted", Boolean.toString(record.stableLinkExisted));
         properties.setProperty("targetWasAbsent", Boolean.toString(record.targetWasAbsent));
-        properties.setProperty("targetFileKey", record.targetFileKey == null ? "" : record.targetFileKey);
+        properties.setProperty("targetFileKey", Objects.toString(record.targetFileKey, ""));
         properties.setProperty("phase", record.phase);
         properties.setProperty("nodeStateJson", record.nodeStateJson);
-        writePropertiesAtomically(path, properties);
+        NODE.store(path, properties);
     }
 
     private Record readRecord(Path path) throws IOException {
         if (Files.isSymbolicLink(path)) {
             throw new IOException("升级日志不能是符号链接");
         }
-        Properties properties = new Properties();
-        try (java.io.InputStream input = Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS)) {
-            properties.load(input);
-        }
+        Properties properties = UpgradeStateFiles.load(path, LinkOption.NOFOLLOW_LINKS);
         Record record = new Record();
-        String storedServiceName = properties.getProperty("serviceName");
-        record.serviceName = storedServiceName == null || storedServiceName.isBlank()
-                ? DEFAULT_SERVICE_NAME
-                : storedServiceName.trim();
+        record.serviceName = normalizeServiceName(properties.getProperty("serviceName"));
         record.upgradeId = requiredProperty(properties, "upgradeId");
         try {
             record.clusterId = Integer.parseInt(requiredProperty(properties, "clusterId"));
@@ -1431,13 +1383,11 @@ public class ServiceNodeDeployment {
         record.currentInstallDir = requiredProperty(properties, "currentInstallDir");
         record.targetInstallDir = requiredProperty(properties, "targetInstallDir");
         record.stableLink = requiredProperty(properties, "stableLink");
-        String storedNodeKind = properties.getProperty("nodeKind");
-        if (storedNodeKind == null || storedNodeKind.isBlank()) {
-            if (record.currentInstallDir.isBlank()) {
-                throw new IOException("旧升级日志缺少 node kind 且没有旧程序目录，拒绝推断为新增节点");
-            }
-            record.nodeKind = ServiceNodeKind.EXISTING;
-        } else if ("EXISTING".equals(storedNodeKind)) {
+        String storedNodeKind = orEmpty(properties, "nodeKind");
+        if (storedNodeKind.isBlank() && record.currentInstallDir.isBlank()) {
+            throw new IOException("旧升级日志缺少 node kind 且没有旧程序目录，拒绝推断为新增节点");
+        }
+        if (storedNodeKind.isBlank() || "EXISTING".equals(storedNodeKind)) {
             record.nodeKind = ServiceNodeKind.EXISTING;
         } else if ("ADDED".equals(storedNodeKind)) {
             record.nodeKind = ServiceNodeKind.ADDED;
@@ -1453,7 +1403,7 @@ public class ServiceNodeDeployment {
         record.sourceExisted = parseBoolean(properties, "sourceExisted", record.nodeKind == ServiceNodeKind.EXISTING);
         record.stableLinkExisted = parseBoolean(properties, "stableLinkExisted", record.nodeKind == ServiceNodeKind.EXISTING);
         record.targetWasAbsent = Boolean.parseBoolean(requiredProperty(properties, "targetWasAbsent"));
-        record.targetFileKey = properties.getProperty("targetFileKey", "");
+        record.targetFileKey = orEmpty(properties, "targetFileKey");
         record.phase = requiredProperty(properties, "phase");
         if (!COMPONENT.matcher(record.serviceName).matches()
                 || !COMPONENT.matcher(record.upgradeId).matches()
@@ -1483,14 +1433,10 @@ public class ServiceNodeDeployment {
                 || record.sourceExisted || record.stableLinkExisted || record.sourceWasRenamed) {
             throw new IOException("ADDED 节点升级日志必须记录原始空状态");
         }
-        String persistedNodeState = properties.getProperty("nodeStateJson");
-        String expectedNodeState = nodeStateJson(record);
-        if (persistedNodeState == null || persistedNodeState.isBlank()) {
-            record.nodeStateJson = expectedNodeState;
-        } else if (!persistedNodeState.equals(expectedNodeState)) {
+        String persistedNodeState = orEmpty(properties, "nodeStateJson");
+        record.nodeStateJson = nodeStateJson(record);
+        if (!persistedNodeState.isBlank() && !persistedNodeState.equals(record.nodeStateJson)) {
             throw new IOException("节点原状 JSON 与本地持久字段不一致");
-        } else {
-            record.nodeStateJson = persistedNodeState;
         }
         return record;
     }
@@ -1519,30 +1465,6 @@ public class ServiceNodeDeployment {
             throw new IOException("升级日志字段缺失：" + key);
         }
         return value;
-    }
-
-    private static void writePropertiesAtomically(Path target, Properties properties) throws IOException {
-        Path parent = target.getParent();
-        Path temporary = Files.createTempFile(parent, target.getFileName().toString(), ".tmp");
-        try {
-            try (FileChannel channel = FileChannel.open(temporary, StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING)) {
-                java.io.ByteArrayOutputStream output = new java.io.ByteArrayOutputStream();
-                properties.store(output, "Datasophon service node deployment state");
-                ByteBuffer buffer = ByteBuffer.wrap(output.toByteArray());
-                while (buffer.hasRemaining()) {
-                    channel.write(buffer);
-                }
-                channel.force(true);
-            }
-            Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-            try {
-                DsCommandExecutionJournal.forceDirectory(parent);
-            } catch (UnsupportedOperationException ignored) {
-                // 非 POSIX 文件系统无法对目录做 fsync。
-            }
-        } finally {
-            Files.deleteIfExists(temporary);
-        }
     }
 
     private void deleteContentsKeepingOwnerMarker(Path directory) throws IOException {
@@ -1683,6 +1605,14 @@ public class ServiceNodeDeployment {
         private String targetFileKey = "";
         private String nodeStateJson;
         private String phase;
+
+        private Properties ownerProperties() {
+            Properties properties = UpgradeStateFiles.identity(upgradeId, clusterId, serviceInstanceId);
+            properties.setProperty("serviceName", serviceName);
+            properties.setProperty("targetInstallDir", targetInstallDir);
+            properties.setProperty("targetPackageSha256", sha256);
+            return properties;
+        }
     }
 
     public static final class RejectedException extends Exception {
