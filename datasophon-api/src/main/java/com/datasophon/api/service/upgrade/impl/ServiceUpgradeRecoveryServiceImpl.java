@@ -42,6 +42,7 @@ import com.datasophon.api.service.upgrade.ServiceUpgradeAttemptStore.Reconciliat
 import com.datasophon.api.service.upgrade.ServiceUpgradePhase;
 import com.datasophon.api.service.upgrade.ServiceUpgradeRecoveryService;
 import com.datasophon.api.service.upgrade.UpgradeJson;
+import com.datasophon.api.service.upgrade.impl.UpgradeOperationEvent.StoredEvent;
 import com.datasophon.api.utils.ServiceCommandUtils;
 import com.datasophon.api.utils.ServiceConfigUtils;
 import com.datasophon.common.Constants;
@@ -79,8 +80,6 @@ import java.util.Set;
 
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
-
-import com.fasterxml.jackson.core.type.TypeReference;
 
 import lombok.RequiredArgsConstructor;
 
@@ -160,7 +159,7 @@ public class ServiceUpgradeRecoveryServiceImpl implements ServiceUpgradeRecovery
                 throw new BusinessException("未核实全部固定主机的命令均已撤销，保留实例占位");
             }
             List<ServiceRoleInfo> roles = admission.targetRoles(attempt);
-            Set<String> plannedHosts = UpgradeJson.parseObjectOrEmpty(attempt.getNodePlanJson()).keySet();
+            Set<String> plannedHosts = UpgradeJson.planHosts(attempt.getNodePlanJson());
             Set<String> roleHosts = roles.stream().map(ServiceRoleInfo::getHostname).collect(java.util.stream.Collectors.toSet());
             if (roles.isEmpty() || !roleHosts.equals(plannedHosts)) {
                 throw new BusinessException("失败新装目标角色快照或主机范围不完整，保留实例占位");
@@ -444,7 +443,7 @@ public class ServiceUpgradeRecoveryServiceImpl implements ServiceUpgradeRecovery
     private String prepareRecoveryGrant(ServiceUpgradeAttemptEntity attempt, ServiceRecoveryStage targetStage) {
         attempts.assertExecutionLockHeld(attempt.getServiceInstanceId());
         List<String> hosts = ServiceUpgradeAttemptStoreImpl.commandFenceHosts(attempt, attempt.getCommandId(),
-                UpgradeJson.parseObjectList(attempt.getOperationHistoryJson()));
+                StoredEvent.readLenient(attempt));
         if (attempts.hasPendingCommand(attempt.getServiceInstanceId())) {
             throw new BusinessException("仍有等待或执行中的命令，暂不能授权恢复");
         }
@@ -462,8 +461,7 @@ public class ServiceUpgradeRecoveryServiceImpl implements ServiceUpgradeRecovery
         }
         String recoveryId = attempts.ensureRecoveryCommandId(attempt.getUpgradeId());
         attempt.setRecoveryCommandId(recoveryId);
-        Map<String, NodePlanEntry> plan = UpgradeJson.fromJson(attempt.getNodePlanJson(), new TypeReference<>() {
-        });
+        Map<String, NodePlanEntry> plan = UpgradeJson.nodePlan(attempt.getNodePlanJson());
         Map<String, NodePlanEntry> canonical = new java.util.TreeMap<>();
         plan.forEach((host, entry) -> canonical.put(host, new NodePlanEntry(entry.nodeKind(), entry.currentInstallDir(),
                 entry.targetInstallDir(), entry.stableLink(), sortedRoles(entry.sourceRoleNames()), sortedRoles(entry.targetRoleNames()))));
@@ -561,7 +559,7 @@ public class ServiceUpgradeRecoveryServiceImpl implements ServiceUpgradeRecovery
 
     private void closeRecoveryAndFinish(ServiceUpgradeAttemptEntity attempt) {
         List<String> hosts = ServiceUpgradeAttemptStoreImpl.commandFenceHosts(attempt, attempt.getCommandId(),
-                UpgradeJson.parseObjectList(attempt.getOperationHistoryJson()));
+                StoredEvent.readLenient(attempt));
         for (String host : hosts) {
             recoveryControl(host, ServiceUpgradeRequest.newBuilder().setOperation(ServiceUpgradeOperation.CLOSE_RECOVERY)
                     .setClusterId(attempt.getClusterId()).setServiceInstanceId(attempt.getServiceInstanceId())
@@ -612,20 +610,18 @@ public class ServiceUpgradeRecoveryServiceImpl implements ServiceUpgradeRecovery
     private void restoreNodesAndMetadata(ServiceUpgradeAttemptEntity attempt, List<ServiceRoleInfo> sourceRoles) {
         String upgradeId = attempt.getUpgradeId();
         List<ServiceRoleInfo> targetRoles = admission.targetRoles(attempt);
-        Map<String, NodePlanEntry> plan = UpgradeJson.fromJson(attempt.getNodePlanJson(), new TypeReference<>() {
-        });
-        Map<String, Object> nodeStates = UpgradeJson.parseObjectOrEmpty(attempt.getNodeStateJson());
+        Map<String, NodePlanEntry> plan = UpgradeJson.nodePlan(attempt.getNodePlanJson());
+        UpgradeNodeState nodeStates = UpgradeNodeState.read(attempt);
         for (String hostname : plan.keySet().stream().sorted().toList()) {
-            if (nodeStates.get(hostname) instanceof Map<?, ?> hostState
-                    && hostState.get("_service") instanceof Map<?, ?> serviceState
-                    && "NODE_RESTORED".equals(serviceState.get("RESTORE_NODE"))) {
+            var state = nodeStates.service(hostname);
+            if (state.restored()) {
                 continue;
             }
             ServiceRoleInfo anyRole = targetRoles.stream()
                     .filter(r -> hostname.equals(r.getHostname())).findFirst()
                     .orElseGet(() -> sourceRoles.stream().filter(r -> hostname.equals(r.getHostname()))
                             .findFirst().orElseThrow());
-            boolean prepareTouched = hasNodePrepareEvidence(nodeStates, hostname);
+            boolean prepareTouched = state.hasPrepareEvidence();
             ServiceUpgradeOperation op = prepareTouched ? ServiceUpgradeOperation.RESTORE_NODE : ServiceUpgradeOperation.INSPECT_NODE;
             ServiceUpgradeRequest request = recoveryNodeRequest(attempt, op, anyRole);
             attempts.recordOperation(upgradeId, op.name(), hostname, null, "IN_PROGRESS", null);
@@ -747,8 +743,7 @@ public class ServiceUpgradeRecoveryServiceImpl implements ServiceUpgradeRecovery
     }
 
     private void restoreSourceMetadata(ServiceUpgradeAttemptEntity attempt, List<ServiceRoleInfo> sourceRoles) {
-        Map<String, NodePlanEntry> plan = UpgradeJson.fromJson(attempt.getNodePlanJson(), new TypeReference<>() {
-        });
+        Map<String, NodePlanEntry> plan = UpgradeJson.nodePlan(attempt.getNodePlanJson());
         for (ServiceRoleInfo role : sourceRoles) {
             NodePlanEntry node = plan.get(role.getHostname());
             String installDir = node == null ? null : node.currentInstallDir();
@@ -1026,9 +1021,8 @@ public class ServiceUpgradeRecoveryServiceImpl implements ServiceUpgradeRecovery
 
     private RollbackTargetPlan resolveRollbackTargetPlan(ServiceUpgradeAttemptEntity attempt, String operation) {
         String upgradeId = attempt.getUpgradeId();
-        Map<String, NodePlanEntry> plan = UpgradeJson.fromJson(attempt.getNodePlanJson(), new TypeReference<>() {
-        });
-        Map<String, Object> nodeStates = UpgradeJson.parseObjectOrEmpty(attempt.getNodeStateJson());
+        Map<String, NodePlanEntry> plan = UpgradeJson.nodePlan(attempt.getNodePlanJson());
+        UpgradeNodeState nodeStates = UpgradeNodeState.read(attempt);
         List<ServiceRoleInfo> targetRoles = admission.targetRoles(attempt);
         List<ServiceRoleInfo> sourceRoles = admission.sourceRoles(attempt);
         for (ServiceRoleInfo target : targetRoles) {
@@ -1037,17 +1031,16 @@ public class ServiceUpgradeRecoveryServiceImpl implements ServiceUpgradeRecovery
                 throw new BusinessException("目标角色主机不在固定节点计划中：" + target.getHostname());
             }
         }
-        List<Map<String, Object>> history = UpgradeJson.parseObjectList(attempt.getOperationHistoryJson());
+        List<StoredEvent> history = StoredEvent.readLenient(attempt);
         Set<String> preparedHosts = new HashSet<>();
         Set<String> reservedHosts = new HashSet<>();
         Set<String> restoredHosts = new HashSet<>();
         for (String hostname : plan.keySet().stream().sorted().toList()) {
-            boolean prepared = hasNodePrepareEvidence(nodeStates, hostname);
+            var state = nodeStates.service(hostname);
+            boolean prepared = state.hasPrepareEvidence();
             boolean noTargetDispatch = targetRoles.stream().anyMatch(role -> hostname.equals(role.getHostname()))
                     && noTargetRoleDispatch(attempt, history, hostname);
-            boolean restoreTouched = nodeStates.get(hostname) instanceof Map<?, ?> hostState
-                    && hostState.get("_service") instanceof Map<?, ?> serviceState && serviceState.containsKey("RESTORE_NODE");
-            if (prepared && !noTargetDispatch && !restoreTouched) {
+            if (prepared && !noTargetDispatch && !state.restoreTouched()) {
                 preparedHosts.add(hostname);
                 continue;
             }
@@ -1112,46 +1105,20 @@ public class ServiceUpgradeRecoveryServiceImpl implements ServiceUpgradeRecovery
         return new RollbackTargetPlan(targetsToStop, Set.copyOf(preparedHosts));
     }
 
-    private static boolean noTargetRoleDispatch(ServiceUpgradeAttemptEntity attempt, List<Map<String, Object>> history,
+    private static boolean noTargetRoleDispatch(ServiceUpgradeAttemptEntity attempt, List<StoredEvent> history,
                                                 String hostname) {
         String commandId = attempt.getCommandId();
-        if (StringUtils.isBlank(commandId) || history.stream().anyMatch(event -> event == null
-                || !(event.get("operation") instanceof String))) {
+        if (StringUtils.isBlank(commandId) || attempt.getUpgradeId() == null || attempt.getClusterId() == null
+                || attempt.getServiceInstanceId() == null || history.stream().anyMatch(event -> event == null || event.operation() == null)) {
             return false;
         }
         // The execution lock prevents new dispatch; the persisted IN_PROGRESS record precedes each target role RPC.
-        long fences = history.stream().filter(event -> "COMMAND_FENCE_V1_READY".equals(event.get("operation"))
-                && Integer.valueOf(1).equals(event.get("protocolVersion"))
-                && commandId.equals(event.get("commandId"))
-                && attempt.getUpgradeId().equals(event.get("upgradeId"))
-                && attempt.getClusterId().equals(event.get("clusterId"))
-                && attempt.getServiceInstanceId().equals(event.get("serviceInstanceId"))
-                && event.get("hosts") instanceof List<?> hosts && hosts.contains(hostname)).count();
-        return fences == 1 && history.stream().noneMatch(event -> {
-            Object operation = event.get("operation");
-            return ("INSTALL_TARGET_ROLE".equals(operation) || "CONFIGURE_TARGET_ROLE".equals(operation)
-                    || "START_TARGET_ROLE".equals(operation))
-                    && (event.get("hostname") == null || hostname.equals(event.get("hostname")));
-        });
+        long fences = history.stream().filter(event -> event.matchesFence(attempt, commandId, "COMMAND_FENCE_V1_READY")
+                && event.hosts() != null && event.hosts().contains(hostname)).count();
+        return fences == 1 && history.stream().noneMatch(event -> event.targetDispatch(hostname));
     }
 
     private record RollbackTargetPlan(List<ServiceRoleInfo> targetsToStop, Set<String> preparedHosts) {
-    }
-
-    @SuppressWarnings("unchecked")
-    private static boolean hasNodePrepareEvidence(Map<String, Object> nodeStates, String hostname) {
-        if (nodeStates == null || !(nodeStates.get(hostname) instanceof Map<?, ?> hostMap)) {
-            return false;
-        }
-        if (!(hostMap.get("_service") instanceof Map<?, ?> serviceMap)) {
-            return false;
-        }
-        if (serviceMap.containsKey("nodeOriginalState")) {
-            return true;
-        }
-        Object prepareState = serviceMap.get("PREPARE_NODE");
-        return prepareState != null && !"NODE_UNTOUCHED".equals(prepareState)
-                && !"REJECTED_UNTOUCHED".equals(prepareState);
     }
 
     /** Block rollback if PREPARED or nodePlanJson is missing/empty before any side-effect RPC. */
@@ -1160,8 +1127,7 @@ public class ServiceUpgradeRecoveryServiceImpl implements ServiceUpgradeRecovery
         if (phase == ServiceUpgradePhase.PREPARED || phase.isTerminal()) {
             throw new BusinessException("未进入执行阶段或已收口的升级尝试禁止发起回滚（可执行取消）");
         }
-        Map<String, Object> plan = UpgradeJson.parseObjectOrEmpty(attempt.getNodePlanJson());
-        if (plan.isEmpty()) {
+        if (UpgradeJson.planHosts(attempt.getNodePlanJson()).isEmpty()) {
             throw new BusinessException("升级节点计划缺失或为空，拒绝发起回滚");
         }
     }

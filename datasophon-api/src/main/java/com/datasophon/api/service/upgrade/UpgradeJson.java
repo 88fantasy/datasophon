@@ -25,6 +25,7 @@ package com.datasophon.api.service.upgrade;
 import com.datasophon.api.exceptions.BusinessException;
 import com.datasophon.common.model.Generators;
 import com.datasophon.common.model.ServiceConfig;
+import com.datasophon.common.model.upgrade.NodePlanEntry;
 
 import org.apache.commons.lang3.StringUtils;
 
@@ -33,6 +34,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import com.fasterxml.jackson.core.JsonGenerator;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -133,6 +135,16 @@ public final class UpgradeJson {
         } catch (JsonProcessingException e) {
             return new ArrayList<>();
         }
+    }
+
+    public static Map<String, NodePlanEntry> nodePlan(String json) {
+        return fromJson(json, new TypeReference<>() {
+        });
+    }
+
+    /** Fence membership depends on the persisted keys, even for older plan entry formats. */
+    public static Set<String> planHosts(String json) {
+        return parseObjectOrEmpty(json).keySet();
     }
 
     public static Map<Generators, List<ServiceConfig>> parseConfigFileMap(String configFileJson) {
