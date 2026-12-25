@@ -86,18 +86,64 @@ class DsCommandExecutionJournalTest {
     }
 
     @Test
+    void historicalGrantCanAdvanceWithoutChangingTheStoredScope() throws Exception {
+        var recovery = new com.datasophon.common.model.DsCommandIdentity(5, 17, "upgrade", "recovery");
+        var journal = new DsCommandExecutionJournal(root);
+        journal.open(id);
+        Path directory = Files.createDirectory(root.resolve(cn.hutool.crypto.SecureUtil.sha256("5\n17\nrecovery")));
+        Files.writeString(directory.resolve("identity"), "5\n17\nrecovery\nupgrade");
+        Path path = directory.resolve("recovery-grant.properties");
+        String legacy = """
+                clusterId=5
+                serviceInstanceId=17
+                upgradeId=upgrade
+                commandId=recovery
+                originalCommandId=command
+                operatorStopCommandId=
+                serviceName=DS
+                targetPackageSha256=%s
+                nodeKind=EXISTING
+                currentInstallDir=ds-3.4.1
+                targetInstallDir=ds-3.4.3
+                stableLink=ds
+                pinnedSourceRoles=AlertServer
+                pinnedTargetRoles=AlertServer
+                nodePlanDigest=%s
+                stage=RECOVERY_STOP
+                """.formatted("a".repeat(64), "b".repeat(64));
+        Files.writeString(path, legacy);
+        var grant = journal.recoveryGrant(recovery);
+        assertThat(grant.spec()).isEqualTo(recoveryScope());
+        assertThat(grant.stage()).isEqualTo(com.datasophon.grpc.api.ServiceRecoveryStage.RECOVERY_STOP);
+        var next = com.datasophon.grpc.api.ServiceRecoveryStage.RECOVERY_RESTORE_AND_START;
+        journal.advanceRecovery(recovery, grant.spec(), next);
+        var expected = new java.util.Properties();
+        expected.load(new java.io.StringReader(legacy));
+        expected.setProperty("stage", next.name());
+        var actual = new java.util.Properties();
+        try (var input = Files.newInputStream(path)) {
+            actual.load(input);
+        }
+        assertThat(actual).isEqualTo(expected);
+        assertThat(directory.resolve("enrolled")).doesNotExist();
+    }
+
+    @Test
     void recoveryLockSurvivesContentionBeforeActiveThroughClose() throws Exception {
         var journal = new DsCommandExecutionJournal(root);
         journal.open(id);
         var recovery = new com.datasophon.common.model.DsCommandIdentity(5, 17, "upgrade", "recovery");
         var next = com.datasophon.grpc.api.ServiceRecoveryStage.RECOVERY_RESTORE_AND_START;
         journal.openRecovery(recovery, recoveryScope());
+        Path control = root.resolve(cn.hutool.crypto.SecureUtil.sha256("5\n17\nrecovery")).resolve("control.lock");
         journal.executeRecovery(recovery, grant -> {
+            assertThat(childExit(ServiceNodeDeploymentTest.GlobalLockProbe.class, control.toString(), "-")).as("grant check").isEqualTo(2);
             assertThatThrownBy(() -> journal.executeRecovery(recovery, ignored -> {
             }, () -> true, Boolean.TRUE::equals))
                     .hasMessageContaining("busy");
             assertThat(probeExecution(recovery.commandId())).as("before active").isEqualTo(2);
         }, () -> {
+            assertThat(childExit(ServiceNodeDeploymentTest.GlobalLockProbe.class, control.toString(), "-")).as("action").isZero();
             assertThatThrownBy(() -> journal.advanceRecovery(recovery, recoveryScope(), next)).hasMessageContaining("unproven");
             assertThat(probeExecution(recovery.commandId())).as("advance").isEqualTo(2);
             assertThat(journal.closeRecovery(recovery, id.commandId())).isFalse();

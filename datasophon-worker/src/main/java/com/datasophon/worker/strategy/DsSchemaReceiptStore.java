@@ -22,23 +22,19 @@
 
 package com.datasophon.worker.strategy;
 
+import static com.datasophon.worker.strategy.UpgradeStateFiles.RECEIPT;
+import static com.datasophon.worker.strategy.UpgradeStateFiles.integer;
+import static com.datasophon.worker.strategy.UpgradeStateFiles.orEmpty;
+
 import com.datasophon.common.utils.Sha256Utils;
 import com.datasophon.grpc.api.ServiceUpgradeOperation;
 
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.io.InputStream;
-import java.nio.ByteBuffer;
-import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
-import java.nio.file.attribute.PosixFilePermission;
-import java.util.EnumSet;
 import java.util.HashSet;
 import java.util.Locale;
 import java.util.Properties;
@@ -56,10 +52,10 @@ class DsSchemaReceiptStore {
     }
 
     void reserve(String fingerprint, String identity) throws IOException {
-        ensureReceiptDirectory();
+        RECEIPT.createDirectories(receiptRoot);
         Files.writeString(pendingPath(fingerprint), identity, StandardOpenOption.CREATE_NEW,
                 StandardOpenOption.WRITE, StandardOpenOption.SYNC);
-        forceReceiptDirectory();
+        RECEIPT.forceDirectory(receiptRoot);
     }
 
     String pendingMigration(String fingerprint) throws IOException {
@@ -72,7 +68,7 @@ class DsSchemaReceiptStore {
 
     void clearPending(String fingerprint) throws IOException {
         Files.deleteIfExists(pendingPath(fingerprint));
-        forceReceiptDirectory();
+        RECEIPT.forceDirectory(receiptRoot);
     }
 
     private Path pendingPath(String fingerprint) throws IOException {
@@ -84,64 +80,12 @@ class DsSchemaReceiptStore {
 
     synchronized Receipt read(String upgradeId) throws IOException {
         Path path = receiptPath(upgradeId);
-        if (!Files.isRegularFile(path)) {
-            return null;
-        }
-        Properties properties = new Properties();
-        try (InputStream input = Files.newInputStream(path)) {
-            properties.load(input);
-        }
-        return Receipt.from(properties);
+        return Files.isRegularFile(path) ? Receipt.from(UpgradeStateFiles.load(path)) : null;
     }
 
     synchronized void write(Receipt receipt) throws IOException {
-        ensureReceiptDirectory();
-        Path temp = Files.createTempFile(receiptRoot, ".receipt-", ".tmp");
-        try {
-            Files.setPosixFilePermissions(temp, EnumSet.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE));
-            Properties properties = receipt.toProperties();
-            ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-            properties.store(bytes, "DolphinScheduler schema operation receipt; contains no credentials");
-            try (FileChannel channel = FileChannel.open(temp, StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING)) {
-                ByteBuffer buffer = ByteBuffer.wrap(bytes.toByteArray());
-                while (buffer.hasRemaining()) {
-                    channel.write(buffer);
-                }
-                try {
-                    channel.force(true);
-                } catch (UnsupportedOperationException ignored) {
-                    // 个别文件系统不能对普通文件做 fsync。
-                }
-            }
-            try {
-                Files.move(temp, receiptPath(receipt.upgradeId()), StandardCopyOption.ATOMIC_MOVE,
-                        StandardCopyOption.REPLACE_EXISTING);
-            } catch (AtomicMoveNotSupportedException e) {
-                Files.move(temp, receiptPath(receipt.upgradeId()), StandardCopyOption.REPLACE_EXISTING);
-            }
-            forceReceiptDirectory();
-        } finally {
-            Files.deleteIfExists(temp);
-        }
-    }
-
-    private void forceReceiptDirectory() throws IOException {
-        try {
-            DsCommandExecutionJournal.forceDirectory(receiptRoot);
-        } catch (UnsupportedOperationException ignored) {
-            // 非 POSIX 文件系统无法对目录做 fsync。
-        }
-    }
-
-    private void ensureReceiptDirectory() throws IOException {
-        Files.createDirectories(receiptRoot);
-        try {
-            Files.setPosixFilePermissions(receiptRoot,
-                    EnumSet.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE,
-                            PosixFilePermission.OWNER_EXECUTE));
-        } catch (UnsupportedOperationException ignored) {
-            // Worker targets POSIX systems; the temporary file remains private by its default mode.
-        }
+        RECEIPT.createDirectories(receiptRoot);
+        RECEIPT.store(receiptPath(receipt.upgradeId()), receipt.toProperties());
     }
 
     private Path receiptPath(String upgradeId) throws IOException {
@@ -219,10 +163,7 @@ class DsSchemaReceiptStore {
         }
 
         Properties toProperties() {
-            Properties properties = new Properties();
-            properties.setProperty("upgradeId", upgradeId);
-            properties.setProperty("clusterId", Integer.toString(clusterId));
-            properties.setProperty("serviceInstanceId", Integer.toString(serviceInstanceId));
+            Properties properties = UpgradeStateFiles.identity(upgradeId, clusterId, serviceInstanceId);
             properties.setProperty("operation", operation);
             properties.setProperty("fingerprint", fingerprint);
             properties.setProperty("sourceProgramVersion", sourceProgramVersion);
@@ -248,21 +189,20 @@ class DsSchemaReceiptStore {
             try {
                 long pid = Long.parseLong(properties.getProperty("pid"));
                 long startEpochMillis = Long.parseLong(properties.getProperty("processStartEpochMillis"));
-                Set<DsSchemaMigration.ProcessIdentity> processes = parseProcessIdentities(properties.getProperty("processes", ""));
+                Set<DsSchemaMigration.ProcessIdentity> processes = parseProcessIdentities(orEmpty(properties, "processes"));
                 if (processes.isEmpty() && pid > 0) {
                     processes = Set.of(new DsSchemaMigration.ProcessIdentity(pid, startEpochMillis));
                 }
                 return new Receipt(properties.getProperty("upgradeId"),
-                        Integer.parseInt(properties.getProperty("clusterId")),
-                        Integer.parseInt(properties.getProperty("serviceInstanceId")),
+                        integer(properties, "clusterId"), integer(properties, "serviceInstanceId"),
                         properties.getProperty("operation"), properties.getProperty("fingerprint"),
-                        properties.getProperty("sourceProgramVersion", ""),
-                        properties.getProperty("sourceVersion", ""), properties.getProperty("targetVersion"),
+                        orEmpty(properties, "sourceProgramVersion"),
+                        orEmpty(properties, "sourceVersion"), properties.getProperty("targetVersion"),
                         properties.getProperty("targetPackage"), properties.getProperty("packageSha256"),
                         properties.getProperty("state"), Boolean.parseBoolean(properties.getProperty("scriptStarted")),
                         Boolean.parseBoolean(properties.getProperty("processExited")),
                         pid, startEpochMillis, Set.copyOf(processes),
-                        properties.getProperty("schemaVersion", ""));
+                        orEmpty(properties, "schemaVersion"));
             } catch (RuntimeException e) {
                 throw new IOException("DolphinScheduler schema receipt is invalid", e);
             }
