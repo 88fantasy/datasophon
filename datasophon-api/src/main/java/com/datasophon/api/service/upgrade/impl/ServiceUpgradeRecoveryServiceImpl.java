@@ -119,12 +119,6 @@ public class ServiceUpgradeRecoveryServiceImpl implements ServiceUpgradeRecovery
     }
 
     @Override
-    public ServiceUpgradeStatusResponse closeFailedInstall(Integer clusterId, String upgradeId,
-                                                           Boolean confirmed, String username) {
-        return closeFailedInstall(clusterId, upgradeId, confirmed, false, null, username);
-    }
-
-    @Override
     public ServiceUpgradeStatusResponse closeFailedInstall(Integer clusterId, String upgradeId, Boolean confirmed,
                                                            Boolean cleanupConfirmed, String cleanupReason, String username) {
         if (!Boolean.TRUE.equals(confirmed)) {

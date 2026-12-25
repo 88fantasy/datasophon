@@ -25,7 +25,6 @@ package com.datasophon.api.service.upgrade;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -103,7 +102,7 @@ class DsUpgradeInstallLifecycleTest {
         ServiceUpgradeAttemptEntity attempt = installAttempt();
         ServiceRoleInfo role = targetMaster();
 
-        ServiceUpgradeRequest initialize = fixture.service.nodeRequest(attempt,
+        ServiceUpgradeRequest initialize = fixture.admission.nodeRequest(attempt,
                 ServiceUpgradeOperation.INITIALIZE_SCHEMA, role);
         assertThat(initialize.getOperation()).isEqualTo(ServiceUpgradeOperation.INITIALIZE_SCHEMA);
         assertThat(initialize.getMigrationTimeoutSeconds()).isZero();
@@ -114,7 +113,7 @@ class DsUpgradeInstallLifecycleTest {
         assertThat(initialize.getTargetPackageSha256()).isEqualTo(PACKAGE_SHA);
 
         attempt.setSchemaFingerprint(FINGERPRINT);
-        ServiceUpgradeRequest verify = fixture.service.nodeRequest(attempt, ServiceUpgradeOperation.VERIFY_SCHEMA, role);
+        ServiceUpgradeRequest verify = fixture.admission.nodeRequest(attempt, ServiceUpgradeOperation.VERIFY_SCHEMA, role);
         assertThat(verify.getExpectedSchemaFingerprint()).isEqualTo(FINGERPRINT);
         assertThat(verify.getTargetPackage()).isEqualTo("ds-3.4.3.tar.gz");
         assertThat(verify.getTargetPackageSha256()).isEqualTo(PACKAGE_SHA);
@@ -133,7 +132,7 @@ class DsUpgradeInstallLifecycleTest {
                         """.formatted(policy, seconds));
                 for (var op : List.of(ServiceUpgradeOperation.INITIALIZE_SCHEMA, ServiceUpgradeOperation.MIGRATE_SCHEMA,
                         ServiceUpgradeOperation.VERIFY_SCHEMA, ServiceUpgradeOperation.PREPARE_NODE)) {
-                    var request = fixture.service.nodeRequest(attempt, op, role);
+                    var request = fixture.admission.nodeRequest(attempt, op, role);
                     boolean mutation = op == ServiceUpgradeOperation.INITIALIZE_SCHEMA || op == ServiceUpgradeOperation.MIGRATE_SCHEMA;
                     assertThat(ServiceUpgradeRequest.parseFrom(request.toByteArray()).getMigrationTimeoutSeconds())
                             .as("%s %s", policy, op).isEqualTo(mutation ? seconds : 0);
@@ -163,19 +162,16 @@ class DsUpgradeInstallLifecycleTest {
         ServiceUpgradeServiceImpl upgrades = spy(fixture.service);
         ServiceUpgradeAttemptEntity attempt = installAttempt();
         doReturn(attempt).when(upgrades).beginDeployment(COMMAND_ID);
-        doNothing().when(upgrades).assertCommandAllowed(any(), any(), any());
-        doNothing().when(upgrades).assertTargetRolesMatch(eq(attempt), any());
-        doNothing().when(upgrades).pinNodePlan(attempt);
-        doNothing().when(upgrades).restoreTargetRoleGroupCache(attempt);
-        doNothing().when(upgrades).openCommandFence(attempt, COMMAND_ID);
+        doNothing().when(fixture.admission).assertCommandAllowed(any(), any(), any());
+        doNothing().when(fixture.admission).assertTargetRolesMatch(eq(attempt), any());
+        doNothing().when(fixture.admission).pinNodePlan(attempt);
+        doNothing().when(fixture.admission).restoreTargetRoleGroupCache(attempt);
+        doNothing().when(fixture.admission).openCommandFence(attempt, COMMAND_ID);
         doReturn(FINGERPRINT).when(upgrades).inspectInstallDatabase(eq(attempt), any(), eq(COMMAND_ID));
-        doReturn(java.util.Map.of()).when(upgrades).targetConfigFileMap(eq(attempt), nullable(ClusterServiceRoleGroupConfig.class));
+        doReturn(java.util.Map.of()).when(fixture.admission).targetConfigFileMap(eq(attempt), nullable(ClusterServiceRoleGroupConfig.class));
         doNothing().when(upgrades).advance(anyString(), any(), any(), anyString());
         doNothing().when(upgrades).finish(anyString(), any(), any(), anyString(), anyString());
-        doNothing().when(upgrades).recordOperation(anyString(), anyString(), nullable(String.class),
-                nullable(String.class), anyString(), nullable(ServiceUpgradeReply.class));
         doNothing().when(upgrades).updateObservedSchema(anyString(), anyString(), anyString());
-        doNothing().when(upgrades).stopWithFailure(anyString(), anyBoolean(), anyString(), anyString());
 
         when(fixture.workerCalls.executeServiceUpgrade(eq(HOST), any(ServiceUpgradeRequest.class), anyLong()))
                 .thenAnswer(invocation -> {
@@ -186,7 +182,7 @@ class DsUpgradeInstallLifecycleTest {
                     return schemaReply(ServiceUpgradeResult.SCHEMA_VERIFIED, "c".repeat(64));
                 });
         ServiceRoleExecutor roleExecutor = mock(ServiceRoleExecutor.class);
-        StatefulFullStopUpgradeStrategy strategy = new StatefulFullStopUpgradeStrategy(upgrades,
+        StatefulFullStopUpgradeStrategy strategy = new StatefulFullStopUpgradeStrategy(upgrades, fixture.admission, fixture.attempts,
                 fixture.workerCalls, roleExecutor, mock(ClusterServiceRoleGroupConfigService.class));
         ServiceRoleInfo role = targetMaster();
         ServiceNode node = new ServiceNode();
@@ -230,19 +226,16 @@ class DsUpgradeInstallLifecycleTest {
         ServiceUpgradeServiceImpl upgrades = spy(fixture.service);
         ServiceUpgradeAttemptEntity attempt = installAttempt();
         doReturn(attempt).when(upgrades).beginDeployment(COMMAND_ID);
-        doNothing().when(upgrades).assertCommandAllowed(any(), any(), any());
-        doNothing().when(upgrades).assertTargetRolesMatch(eq(attempt), any());
-        doNothing().when(upgrades).pinNodePlan(attempt);
-        doNothing().when(upgrades).restoreTargetRoleGroupCache(attempt);
-        doNothing().when(upgrades).openCommandFence(attempt, COMMAND_ID);
+        doNothing().when(fixture.admission).assertCommandAllowed(any(), any(), any());
+        doNothing().when(fixture.admission).assertTargetRolesMatch(eq(attempt), any());
+        doNothing().when(fixture.admission).pinNodePlan(attempt);
+        doNothing().when(fixture.admission).restoreTargetRoleGroupCache(attempt);
+        doNothing().when(fixture.admission).openCommandFence(attempt, COMMAND_ID);
         doReturn(FINGERPRINT).when(upgrades).inspectInstallDatabase(eq(attempt), any(), eq(COMMAND_ID));
-        doReturn(java.util.Map.of()).when(upgrades).targetConfigFileMap(eq(attempt), nullable(ClusterServiceRoleGroupConfig.class));
+        doReturn(java.util.Map.of()).when(fixture.admission).targetConfigFileMap(eq(attempt), nullable(ClusterServiceRoleGroupConfig.class));
         doNothing().when(upgrades).advance(anyString(), any(), any(), anyString());
         doNothing().when(upgrades).finish(anyString(), any(), any(), anyString(), anyString());
-        doNothing().when(upgrades).recordOperation(anyString(), anyString(), nullable(String.class),
-                nullable(String.class), anyString(), nullable(ServiceUpgradeReply.class));
         doNothing().when(upgrades).updateObservedSchema(anyString(), anyString(), anyString());
-        doNothing().when(upgrades).stopWithFailure(anyString(), anyBoolean(), anyString(), anyString());
         when(fixture.workerCalls.executeServiceUpgrade(eq(HOST), any(ServiceUpgradeRequest.class), anyLong()))
                 .thenAnswer(invocation -> {
                     ServiceUpgradeRequest request = invocation.getArgument(1);
@@ -250,7 +243,7 @@ class DsUpgradeInstallLifecycleTest {
                             ? ServiceUpgradeResult.SCHEMA_INITIALIZED
                             : ServiceUpgradeResult.SCHEMA_VERIFIED, FINGERPRINT);
                 });
-        StatefulFullStopUpgradeStrategy strategy = new StatefulFullStopUpgradeStrategy(upgrades,
+        StatefulFullStopUpgradeStrategy strategy = new StatefulFullStopUpgradeStrategy(upgrades, fixture.admission, fixture.attempts,
                 fixture.workerCalls, mock(ServiceRoleExecutor.class), mock(ClusterServiceRoleGroupConfigService.class));
         ServiceRoleInfo role = targetMaster();
         ServiceNode node = new ServiceNode();
@@ -334,13 +327,13 @@ class DsUpgradeInstallLifecycleTest {
         private final FrameServiceService frameServices = mock(FrameServiceService.class);
         private final ClusterHostService hosts = mock(ClusterHostService.class);
         private final ServiceMigrationAdapter migrationAdapter = mock(ServiceMigrationAdapter.class);
-        private final ServiceUpgradeAdmissionService admission = new ServiceUpgradeAdmissionServiceImpl(
+        private final ServiceUpgradeAdmissionService admission = spy(new ServiceUpgradeAdmissionServiceImpl(
                 attempts, mock(ClusterInfoService.class), mock(ClusterServiceInstanceService.class),
                 mock(ClusterServiceRoleInstanceService.class), mock(ClusterServiceInstanceRoleGroupService.class),
                 mock(ClusterServiceRoleGroupConfigService.class), frameServices, mock(FrameServiceRoleService.class),
                 hosts, mock(ClusterServiceCommandService.class), mock(ClusterServiceCommandHostService.class),
                 mock(ClusterServiceCommandHostCommandService.class), mock(DAGService.class),
-                null, null, workerCalls, List.of(migrationAdapter));
+                null, null, workerCalls, List.of(migrationAdapter)));
         private final ServiceUpgradeServiceImpl service = new ServiceUpgradeServiceImpl(attempts, admission,
                 mock(ServiceUpgradeRecoveryService.class), mock(ClusterServiceRoleInstanceService.class),
                 mock(ClusterServiceRoleInstanceWebuisService.class));

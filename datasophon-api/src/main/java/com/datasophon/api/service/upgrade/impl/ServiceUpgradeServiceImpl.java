@@ -42,22 +42,17 @@ import com.datasophon.api.service.upgrade.UpgradeJson;
 import com.datasophon.common.command.GenerateServiceConfigCommand;
 import com.datasophon.common.enums.CommandType;
 import com.datasophon.common.model.DsCommandIdentity;
-import com.datasophon.common.model.Generators;
-import com.datasophon.common.model.ServiceConfig;
 import com.datasophon.common.model.ServiceNode;
 import com.datasophon.common.model.ServiceRoleInfo;
 import com.datasophon.common.model.ServiceUpgradePolicy;
 import com.datasophon.common.model.upgrade.RoleSnapshotPayload;
 import com.datasophon.common.model.upgrade.RoleSnapshotPayload.RoleSnapshotItem;
 import com.datasophon.dao.entity.ClusterServiceInstanceEntity;
-import com.datasophon.dao.entity.ClusterServiceRoleGroupConfig;
 import com.datasophon.dao.entity.ClusterServiceRoleInstanceEntity;
 import com.datasophon.dao.entity.ClusterServiceRoleInstanceWebuis;
 import com.datasophon.dao.entity.FrameServiceEntity;
 import com.datasophon.dao.entity.ServiceUpgradeAttemptEntity;
-import com.datasophon.grpc.api.ServiceUpgradeOperation;
 import com.datasophon.grpc.api.ServiceUpgradeReply;
-import com.datasophon.grpc.api.ServiceUpgradeRequest;
 import com.datasophon.grpc.api.ServiceUpgradeResult;
 
 import org.apache.commons.lang3.StringUtils;
@@ -126,12 +121,6 @@ public class ServiceUpgradeServiceImpl implements ServiceUpgradeService {
 
     @Override
     public ServiceUpgradeStatusResponse closeFailedInstall(Integer clusterId, String upgradeId, Boolean confirmed,
-                                                           String username) {
-        return recovery.closeFailedInstall(clusterId, upgradeId, confirmed, username);
-    }
-
-    @Override
-    public ServiceUpgradeStatusResponse closeFailedInstall(Integer clusterId, String upgradeId, Boolean confirmed,
                                                            Boolean cleanupConfirmed, String cleanupReason, String username) {
         return recovery.closeFailedInstall(clusterId, upgradeId, confirmed, cleanupConfirmed, cleanupReason, username);
     }
@@ -193,11 +182,6 @@ public class ServiceUpgradeServiceImpl implements ServiceUpgradeService {
     }
 
     @Override
-    public void assertCommandAllowed(Integer serviceInstanceId, String commandId, CommandType commandType) {
-        admission.assertCommandAllowed(serviceInstanceId, commandId, commandType);
-    }
-
-    @Override
     public void bindTargetRoles(String upgradeId, List<ServiceRoleInfo> targetRoles) {
         admission.bindTargetRoles(upgradeId, targetRoles);
     }
@@ -208,19 +192,9 @@ public class ServiceUpgradeServiceImpl implements ServiceUpgradeService {
     }
 
     @Override
-    public boolean requiresLifecycleGuard(Integer serviceInstanceId) {
-        return admission.requiresLifecycleGuard(serviceInstanceId);
-    }
-
-    @Override
     public List<ServiceRoleInfo> targetRolesForOperatorStop(ServiceUpgradeAttemptEntity attempt,
                                                             List<String> selectedRoleHosts) {
         return admission.targetRolesForOperatorStop(attempt, selectedRoleHosts);
-    }
-
-    @Override
-    public void finishOperatorStop(Integer serviceInstanceId, String commandId) {
-        admission.finishOperatorStop(serviceInstanceId, commandId);
     }
 
     @Override
@@ -250,7 +224,7 @@ public class ServiceUpgradeServiceImpl implements ServiceUpgradeService {
             throw new BusinessException("DAG 命令缺少服务实例或命令 ID，拒绝执行");
         }
         attempts.withExecutionLock(serviceInstanceId, () -> {
-            assertCommandAllowed(serviceInstanceId, commandId, commandType);
+            admission.assertCommandAllowed(serviceInstanceId, commandId, commandType);
             attempts.claimDagExecution(serviceInstanceId, commandId, commandType);
             ServiceUpgradeAttemptEntity active = attempts.findActive(serviceInstanceId);
             DsCommandIdentity identity = active == null ? null
@@ -259,11 +233,6 @@ public class ServiceUpgradeServiceImpl implements ServiceUpgradeService {
             attempts.assertExecutionLockHeld(serviceInstanceId);
             return null;
         });
-    }
-
-    @Override
-    public void assertExecutionLockHeld(Integer serviceInstanceId) {
-        attempts.assertExecutionLockHeld(serviceInstanceId);
     }
 
     @Override
@@ -289,90 +258,6 @@ public class ServiceUpgradeServiceImpl implements ServiceUpgradeService {
                 || attempt.getBackupConfirmedTime() == null) {
             throw new BusinessException("有状态升级缺少持久化的排空或备份可恢复证明，拒绝停机");
         }
-    }
-
-    @Override
-    public void assertTargetRolesMatch(ServiceUpgradeAttemptEntity attempt, List<ServiceRoleInfo> roles) {
-        admission.assertTargetRolesMatch(attempt, roles);
-    }
-
-    @Override
-    public void pinNodePlan(ServiceUpgradeAttemptEntity attempt) {
-        admission.pinNodePlan(attempt);
-    }
-
-    @Override
-    public void openCommandFence(ServiceUpgradeAttemptEntity attempt, String commandId) {
-        admission.openCommandFence(attempt, commandId);
-    }
-
-    @Override
-    public void closeRejectedPreflight(ServiceUpgradeAttemptEntity attempt, String commandId, String error) {
-        attempts.closeRejectedPreflight(attempt.getClusterId(), attempt.getUpgradeId(), commandId, error);
-    }
-
-    @Override
-    public void retainBeforeDispatchFailure(String upgradeId, String commandId, String error) {
-        attempts.retainBeforeDispatchFailure(upgradeId, commandId, error);
-    }
-
-    @Override
-    public void restoreTargetRoleGroupCache(ServiceUpgradeAttemptEntity attempt) {
-        admission.restoreTargetRoleGroupCache(attempt);
-    }
-
-    @Override
-    public ServiceUpgradePolicy resolveTargetPolicy(ServiceUpgradeAttemptEntity attempt) {
-        return admission.resolveTargetPolicy(attempt);
-    }
-
-    @Override
-    public ServiceMigrationAdapter resolveMigrationAdapter(String serviceName, ServiceUpgradePolicy policy) {
-        return admission.resolveMigrationAdapter(serviceName, policy);
-    }
-
-    @Override
-    public List<ServiceRoleInfo> sourceRoles(ServiceUpgradeAttemptEntity attempt) {
-        return admission.sourceRoles(attempt);
-    }
-
-    @Override
-    public List<ServiceRoleInfo> targetRoles(ServiceUpgradeAttemptEntity attempt) {
-        return admission.targetRoles(attempt);
-    }
-
-    @Override
-    public ServiceRoleInfo sourceMaster(ServiceUpgradeAttemptEntity attempt) {
-        return admission.sourceMaster(attempt);
-    }
-
-    @Override
-    public Map<Generators, List<ServiceConfig>> targetConfigFileMap(ServiceUpgradeAttemptEntity attempt,
-                                                                    ClusterServiceRoleGroupConfig savedConfig) {
-        return admission.targetConfigFileMap(attempt, savedConfig);
-    }
-
-    @Override
-    public ServiceUpgradeRequest nodeRequest(ServiceUpgradeAttemptEntity attempt, ServiceUpgradeOperation operation,
-                                             ServiceRoleInfo role) {
-        return admission.nodeRequest(attempt, operation, role);
-    }
-
-    @Override
-    public boolean nodeReceiptMatches(ServiceUpgradeAttemptEntity attempt, String hostname, ServiceUpgradeOperation operation,
-                                      ServiceUpgradeReply reply) {
-        return attempts.nodeReceiptMatches(attempt.getUpgradeId(), hostname, operation, reply);
-    }
-
-    @Override
-    public void recordOperation(String upgradeId, String operation, String hostname, String roleName,
-                                String result, ServiceUpgradeReply reply) {
-        attempts.recordOperation(upgradeId, operation, hostname, roleName, result, reply);
-    }
-
-    @Override
-    public void stopWithFailure(String upgradeId, boolean indeterminate, String operation, String error) {
-        attempts.stopWithFailure(upgradeId, indeterminate, operation, error);
     }
 
     @Override
@@ -421,7 +306,7 @@ public class ServiceUpgradeServiceImpl implements ServiceUpgradeService {
         if (existing != null) {
             throw new BusinessException("新增目标角色已有未归属元数据行，拒绝认领或覆盖");
         }
-        recordOperation(attempt.getUpgradeId(), "TARGET_ROLE_METADATA_CREATE", role.getHostname(),
+        attempts.recordOperation(attempt.getUpgradeId(), "TARGET_ROLE_METADATA_CREATE", role.getHostname(),
                 role.getName(), "IN_PROGRESS", null);
         return true;
     }
@@ -431,17 +316,17 @@ public class ServiceUpgradeServiceImpl implements ServiceUpgradeService {
         ClusterServiceRoleInstanceEntity instance = roleInstances.getOneServiceRole(
                 role.getName(), role.getHostname(), attempt.getClusterId());
         if (!matchesRoleInstance(instance, attempt, role)) {
-            recordOperation(attempt.getUpgradeId(), "TARGET_ROLE_METADATA_CREATE", role.getHostname(),
+            attempts.recordOperation(attempt.getUpgradeId(), "TARGET_ROLE_METADATA_CREATE", role.getHostname(),
                     role.getName(), "INDETERMINATE", null);
-            stopWithFailure(attempt.getUpgradeId(), true, "TARGET_ROLE_METADATA_CREATE", "INDETERMINATE");
+            attempts.stopWithFailure(attempt.getUpgradeId(), true, "TARGET_ROLE_METADATA_CREATE", "INDETERMINATE");
             throw new BusinessException("新增角色元数据行写入结果无法确认");
         }
         ClusterServiceRoleInstanceWebuis webui = roleWebuis.getRoleInstanceWebUi(instance.getId());
         if (webui != null && (!Objects.equals(webui.getServiceRoleInstanceId(), instance.getId())
                 || !Objects.equals(webui.getServiceInstanceId(), attempt.getServiceInstanceId()))) {
-            recordOperation(attempt.getUpgradeId(), "TARGET_ROLE_METADATA_CREATE", role.getHostname(),
+            attempts.recordOperation(attempt.getUpgradeId(), "TARGET_ROLE_METADATA_CREATE", role.getHostname(),
                     role.getName(), "INDETERMINATE", null);
-            stopWithFailure(attempt.getUpgradeId(), true, "TARGET_ROLE_METADATA_CREATE", "INDETERMINATE");
+            attempts.stopWithFailure(attempt.getUpgradeId(), true, "TARGET_ROLE_METADATA_CREATE", "INDETERMINATE");
             throw new BusinessException("新增角色 WebUI 元数据归属无法确认");
         }
         Map<String, Object> created = new LinkedHashMap<>();
@@ -450,22 +335,22 @@ public class ServiceUpgradeServiceImpl implements ServiceUpgradeService {
         created.put("serviceRoleName", role.getName());
         created.put("hostname", role.getHostname());
         created.put("webUiId", webui == null ? null : webui.getId());
-        recordOperation(attempt.getUpgradeId(), "TARGET_ROLE_METADATA_CREATE", role.getHostname(),
+        attempts.recordOperation(attempt.getUpgradeId(), "TARGET_ROLE_METADATA_CREATE", role.getHostname(),
                 role.getName(), UpgradeJson.toJson(created), null);
     }
 
     @Override
     public void markTargetRoleMetadataSaveUnknown(ServiceUpgradeAttemptEntity attempt, ServiceRoleInfo role) {
-        recordOperation(attempt.getUpgradeId(), "TARGET_ROLE_METADATA_CREATE", role.getHostname(),
+        attempts.recordOperation(attempt.getUpgradeId(), "TARGET_ROLE_METADATA_CREATE", role.getHostname(),
                 role.getName(), "INDETERMINATE", null);
-        stopWithFailure(attempt.getUpgradeId(), true, "TARGET_ROLE_METADATA_CREATE", "INDETERMINATE");
+        attempts.stopWithFailure(attempt.getUpgradeId(), true, "TARGET_ROLE_METADATA_CREATE", "INDETERMINATE");
     }
 
     @Override
     public String inspectInstallDatabase(ServiceUpgradeAttemptEntity attempt, ServiceRoleInfo role, String commandId) {
         attempts.assertExecutionLockHeld(attempt.getServiceInstanceId());
-        ServiceUpgradePolicy policy = resolveTargetPolicy(attempt);
-        ServiceMigrationAdapter adapter = resolveMigrationAdapter(attempt.getServiceName(), policy);
+        ServiceUpgradePolicy policy = admission.resolveTargetPolicy(attempt);
+        ServiceMigrationAdapter adapter = admission.resolveMigrationAdapter(attempt.getServiceName(), policy);
         if (adapter == null) {
             return null;
         }
@@ -499,15 +384,15 @@ public class ServiceUpgradeServiceImpl implements ServiceUpgradeService {
 
     @Override
     public void verifySourceBeforeMutation(ServiceUpgradeAttemptEntity attempt) {
-        ServiceUpgradePolicy policy = resolveTargetPolicy(attempt);
-        ServiceMigrationAdapter adapter = resolveMigrationAdapter(attempt.getServiceName(), policy);
+        ServiceUpgradePolicy policy = admission.resolveTargetPolicy(attempt);
+        ServiceMigrationAdapter adapter = admission.resolveMigrationAdapter(attempt.getServiceName(), policy);
         if (adapter == null) {
             return;
         }
         try {
-            adapter.verifySourceBeforeMutation(attempt, sourceMaster(attempt), policy, this::recordOperation);
+            adapter.verifySourceBeforeMutation(attempt, admission.sourceMaster(attempt), policy, attempts::recordOperation);
         } catch (BusinessException e) {
-            stopWithFailure(attempt.getUpgradeId(), true, "SOURCE_SCHEMA_RECHECK", "INDETERMINATE");
+            attempts.stopWithFailure(attempt.getUpgradeId(), true, "SOURCE_SCHEMA_RECHECK", "INDETERMINATE");
             throw e;
         }
     }

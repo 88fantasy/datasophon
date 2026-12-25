@@ -652,21 +652,27 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
     }
 
     private void failBoundCommand(ReconciliationSnapshot snapshot, Date now, String resultMessage) {
-        int commandUpdated = commandMapper.update(null, new LambdaUpdateWrapper<ClusterServiceCommandEntity>()
+        var binding = new LambdaUpdateWrapper<ClusterServiceCommandEntity>()
                 .eq(ClusterServiceCommandEntity::getCommandId, snapshot.commandId())
                 .eq(ClusterServiceCommandEntity::getServiceInstanceId, snapshot.attempt().getServiceInstanceId())
-                .eq(ClusterServiceCommandEntity::getCommandState, snapshot.commandState())
+                .eq(ClusterServiceCommandEntity::getCommandState, snapshot.commandState());
+        failCommandAndChildren(snapshot.commandId(), binding, now, resultMessage);
+    }
+
+    private void failCommandAndChildren(String commandId, LambdaUpdateWrapper<ClusterServiceCommandEntity> binding,
+                                        Date now, String resultMessage) {
+        int commandUpdated = commandMapper.update(null, binding
                 .set(ClusterServiceCommandEntity::getCommandState, CommandState.FAILED)
                 .set(ClusterServiceCommandEntity::getEndTime, now));
         if (commandUpdated != 1) {
             throw new BusinessException("绑定命令已变化，拒绝部分收口");
         }
         commandHostMapper.update(null, new LambdaUpdateWrapper<ClusterServiceCommandHostEntity>()
-                .eq(ClusterServiceCommandHostEntity::getCommandId, snapshot.commandId())
+                .eq(ClusterServiceCommandHostEntity::getCommandId, commandId)
                 .in(ClusterServiceCommandHostEntity::getCommandState, CommandState.WAIT, CommandState.RUNNING)
                 .set(ClusterServiceCommandHostEntity::getCommandState, CommandState.FAILED));
         hostCommandMapper.update(null, new LambdaUpdateWrapper<ClusterServiceCommandHostCommandEntity>()
-                .eq(ClusterServiceCommandHostCommandEntity::getCommandId, snapshot.commandId())
+                .eq(ClusterServiceCommandHostCommandEntity::getCommandId, commandId)
                 .in(ClusterServiceCommandHostCommandEntity::getCommandState, CommandState.WAIT, CommandState.RUNNING)
                 .set(ClusterServiceCommandHostCommandEntity::getCommandState, CommandState.FAILED)
                 .set(ClusterServiceCommandHostCommandEntity::getResultMsg, resultMessage));
@@ -822,24 +828,11 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
             return;
         }
         Date now = new Date();
-        int commandUpdated = commandMapper.update(null, new LambdaUpdateWrapper<ClusterServiceCommandEntity>()
+        var binding = new LambdaUpdateWrapper<ClusterServiceCommandEntity>()
                 .eq(ClusterServiceCommandEntity::getCommandId, attempt.getCommandId())
                 .eq(ClusterServiceCommandEntity::getServiceInstanceId, attempt.getServiceInstanceId())
-                .in(ClusterServiceCommandEntity::getCommandState, CommandState.WAIT, CommandState.RUNNING)
-                .set(ClusterServiceCommandEntity::getCommandState, CommandState.FAILED)
-                .set(ClusterServiceCommandEntity::getEndTime, now));
-        if (commandUpdated != 1) {
-            throw new BusinessException("绑定命令已变化，拒绝部分收口");
-        }
-        commandHostMapper.update(null, new LambdaUpdateWrapper<ClusterServiceCommandHostEntity>()
-                .eq(ClusterServiceCommandHostEntity::getCommandId, attempt.getCommandId())
-                .in(ClusterServiceCommandHostEntity::getCommandState, CommandState.WAIT, CommandState.RUNNING)
-                .set(ClusterServiceCommandHostEntity::getCommandState, CommandState.FAILED));
-        hostCommandMapper.update(null, new LambdaUpdateWrapper<ClusterServiceCommandHostCommandEntity>()
-                .eq(ClusterServiceCommandHostCommandEntity::getCommandId, attempt.getCommandId())
-                .in(ClusterServiceCommandHostCommandEntity::getCommandState, CommandState.WAIT, CommandState.RUNNING)
-                .set(ClusterServiceCommandHostCommandEntity::getCommandState, CommandState.FAILED)
-                .set(ClusterServiceCommandHostCommandEntity::getResultMsg, "派发前失败的新装命令已收口"));
+                .in(ClusterServiceCommandEntity::getCommandState, CommandState.WAIT, CommandState.RUNNING);
+        failCommandAndChildren(attempt.getCommandId(), binding, now, "派发前失败的新装命令已收口");
     }
 
     /**
@@ -1447,33 +1440,7 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
         if (hasPendingCommandForUpdate(attempt.getServiceInstanceId(), null)) {
             throw new BusinessException("仍有等待或执行中的命令，暂不能完成验收写回");
         }
-        assertExecutionLockConnectionHealthy();
-        persistAcceptedConfigurations(attempt, acceptedAt);
-
-        int serviceUpdated = serviceInstanceMapper.update(null,
-                new LambdaUpdateWrapper<ClusterServiceInstanceEntity>()
-                        .eq(ClusterServiceInstanceEntity::getId, attempt.getServiceInstanceId())
-                        .eq(ClusterServiceInstanceEntity::getClusterId, attempt.getClusterId())
-                        .eq(ClusterServiceInstanceEntity::getFrameServiceId, attempt.getSourceFrameServiceId())
-                        .set(ClusterServiceInstanceEntity::getFrameServiceId, attempt.getTargetFrameServiceId())
-                        .set(ClusterServiceInstanceEntity::getUpdateTime, acceptedAt));
-        if (serviceUpdated != 1) {
-            throw new BusinessException("服务实例版本定义已变化，拒绝验收写回");
-        }
-
-        casUpdateExactlyOne(upgradeId, attempt, update -> update
-                .eq(ServiceUpgradeAttemptEntity::getOperationKind, "UPGRADE")
-                .eq(ServiceUpgradeAttemptEntity::getPhase, ServiceUpgradePhase.AWAITING_ACCEPTANCE.name())
-                .eq(ServiceUpgradeAttemptEntity::getActiveServiceInstanceId, attempt.getServiceInstanceId())
-                .set(ServiceUpgradeAttemptEntity::getPhase, ServiceUpgradePhase.SUCCEEDED.name())
-                .set(ServiceUpgradeAttemptEntity::getActiveServiceInstanceId, null)
-                .set(ServiceUpgradeAttemptEntity::getAcceptedBy, username)
-                .set(ServiceUpgradeAttemptEntity::getAcceptedTime, acceptedAt)
-                .set(ServiceUpgradeAttemptEntity::getLastOperation, "MANUAL_ACCEPTANCE")
-                .set(ServiceUpgradeAttemptEntity::getLastResult, "ACCEPTED")
-                .set(ServiceUpgradeAttemptEntity::getLastError, ""),
-                acceptedAt, "验收状态或乐观锁版本已改变，拒绝重复写回");
-        assertExecutionLockConnectionHealthy();
+        persistAcceptance(upgradeId, attempt, username, acceptedAt, ServiceUpgradePhase.AWAITING_ACCEPTANCE);
     }
 
     @Override
@@ -1486,6 +1453,12 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
                 || StringUtils.isBlank(username)) {
             throw new BusinessException("升级尝试未处于可自动验收状态");
         }
+        persistAcceptance(upgradeId, attempt, username, acceptedAt, ServiceUpgradePhase.STARTING_TARGET);
+    }
+
+    private void persistAcceptance(String upgradeId, ServiceUpgradeAttemptEntity attempt, String username,
+                                   Date acceptedAt, ServiceUpgradePhase expectedPhase) {
+        boolean automatic = expectedPhase == ServiceUpgradePhase.STARTING_TARGET;
         assertExecutionLockConnectionHealthy();
         persistAcceptedConfigurations(attempt, acceptedAt);
 
@@ -1497,21 +1470,21 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
                         .set(ClusterServiceInstanceEntity::getFrameServiceId, attempt.getTargetFrameServiceId())
                         .set(ClusterServiceInstanceEntity::getUpdateTime, acceptedAt));
         if (serviceUpdated != 1) {
-            throw new BusinessException("服务实例版本定义已变化，拒绝自动验收写回");
+            throw new BusinessException(automatic ? "服务实例版本定义已变化，拒绝自动验收写回" : "服务实例版本定义已变化，拒绝验收写回");
         }
 
         casUpdateExactlyOne(upgradeId, attempt, update -> update
                 .eq(ServiceUpgradeAttemptEntity::getOperationKind, "UPGRADE")
-                .eq(ServiceUpgradeAttemptEntity::getPhase, ServiceUpgradePhase.STARTING_TARGET.name())
+                .eq(ServiceUpgradeAttemptEntity::getPhase, expectedPhase.name())
                 .eq(ServiceUpgradeAttemptEntity::getActiveServiceInstanceId, attempt.getServiceInstanceId())
                 .set(ServiceUpgradeAttemptEntity::getPhase, ServiceUpgradePhase.SUCCEEDED.name())
                 .set(ServiceUpgradeAttemptEntity::getActiveServiceInstanceId, null)
                 .set(ServiceUpgradeAttemptEntity::getAcceptedBy, username)
                 .set(ServiceUpgradeAttemptEntity::getAcceptedTime, acceptedAt)
-                .set(ServiceUpgradeAttemptEntity::getLastOperation, "AUTO_ACCEPTANCE")
-                .set(ServiceUpgradeAttemptEntity::getLastResult, "SUCCEEDED")
+                .set(ServiceUpgradeAttemptEntity::getLastOperation, automatic ? "AUTO_ACCEPTANCE" : "MANUAL_ACCEPTANCE")
+                .set(ServiceUpgradeAttemptEntity::getLastResult, automatic ? "SUCCEEDED" : "ACCEPTED")
                 .set(ServiceUpgradeAttemptEntity::getLastError, ""),
-                acceptedAt, "自动验收状态或乐观锁版本已改变");
+                acceptedAt, automatic ? "自动验收状态或乐观锁版本已改变" : "验收状态或乐观锁版本已改变，拒绝重复写回");
         assertExecutionLockConnectionHealthy();
     }
 

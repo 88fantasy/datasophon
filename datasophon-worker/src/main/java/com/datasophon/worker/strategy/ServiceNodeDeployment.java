@@ -246,10 +246,6 @@ public class ServiceNodeDeployment {
         });
     }
 
-    public void assertReadyToStartRestoredSource(DsCommandExecutionJournal.RecoveryGrant grant) throws Exception {
-        withRestoredRecoverySource(grant, () -> null);
-    }
-
     private void assertRecoverySourceReady(DsCommandExecutionJournal.RecoveryGrant grant) throws IOException, RejectedException {
         var spec = grant.spec();
         if (spec.nodeKind() != ServiceNodeKind.EXISTING) {

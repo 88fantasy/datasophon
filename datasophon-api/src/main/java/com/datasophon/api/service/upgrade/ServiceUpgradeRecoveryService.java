@@ -33,9 +33,6 @@ public interface ServiceUpgradeRecoveryService {
     ServiceUpgradeStatusResponse cancel(Integer clusterId, String upgradeId, String username);
 
     ServiceUpgradeStatusResponse closeFailedInstall(Integer clusterId, String upgradeId, Boolean confirmed,
-                                                    String username);
-
-    ServiceUpgradeStatusResponse closeFailedInstall(Integer clusterId, String upgradeId, Boolean confirmed,
                                                     Boolean cleanupConfirmed, String cleanupReason, String username);
 
     ServiceUpgradeReconcileResponse reconcileInterrupted(Integer clusterId, String upgradeId, String commandId,
