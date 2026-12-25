@@ -38,8 +38,8 @@ import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.time.Duration;
-import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.FutureTask;
@@ -50,17 +50,13 @@ import java.util.regex.Pattern;
 import org.slf4j.Logger;
 
 /** Verifies DolphinScheduler role state against its Java process, not just daemon PID files. */
-public final class DolphinSchedulerRoleStopVerifier {
+public final class DolphinSchedulerRoleStopVerifier extends AbstractRoleStopVerifier {
 
     public static final String VERIFIED_STOP = "DS_STOP_VERIFIED";
 
     public static final String VERIFIED_ABSENT_STOP = "DS_ABSENT_STOP_VERIFIED";
 
     private static final Pattern ANSI_ESCAPE = Pattern.compile("\\u001B\\[[;\\d]*m");
-
-    private static final Pattern PID = LinuxProcUtils.PID;
-
-    private static final long ROLE_EXIT_TIMEOUT_SECONDS = 60L;
 
     private static final int MAX_OUTPUT_BYTES = 64 * 1024;
 
@@ -72,22 +68,29 @@ public final class DolphinSchedulerRoleStopVerifier {
 
     private final ProcessInspector processInspector;
 
-    private final Path installRoot;
-
     private final int startAttempts;
 
     private final Duration retryInterval;
 
     public DolphinSchedulerRoleStopVerifier() {
-        this(DolphinSchedulerRoleStopVerifier::runCommand, DolphinSchedulerRoleStopVerifier::inspectLinuxProcesses,
-                Path.of(Constants.INSTALL_PATH), 3, Duration.ofSeconds(5));
+        this(Path.of(Constants.INSTALL_PATH), LinuxProcUtils.DEFAULT_PROC_ROOT);
+    }
+
+    DolphinSchedulerRoleStopVerifier(Path installRoot, Path procRoot) {
+        this(DolphinSchedulerRoleStopVerifier::runCommand, (mainClass, pid) -> inspectLinuxProcesses(procRoot, mainClass, pid),
+                installRoot, procRoot, 3, Duration.ofSeconds(5));
     }
 
     DolphinSchedulerRoleStopVerifier(CommandRunner commandRunner, ProcessInspector processInspector,
                                      Path installRoot, int startAttempts, Duration retryInterval) {
+        this(commandRunner, processInspector, installRoot, LinuxProcUtils.DEFAULT_PROC_ROOT, startAttempts, retryInterval);
+    }
+
+    private DolphinSchedulerRoleStopVerifier(CommandRunner commandRunner, ProcessInspector processInspector,
+                                             Path installRoot, Path procRoot, int startAttempts, Duration retryInterval) {
+        super(installRoot, procRoot, Duration.ofSeconds(60));
         this.commandRunner = commandRunner;
         this.processInspector = processInspector;
-        this.installRoot = installRoot;
         this.startAttempts = Math.max(1, startAttempts);
         this.retryInterval = retryInterval;
     }
@@ -149,7 +152,7 @@ public final class DolphinSchedulerRoleStopVerifier {
                 return absentStop;
             }
             RoleContext context = context(command);
-            RoleState state = readState(context, command.getStatusRunner(), "status", logger);
+            RoleState state = readState(context);
             if (state.status() == RoleStatus.RUNNING) {
                 return ExecResult.success(state.output());
             }
@@ -166,28 +169,17 @@ public final class DolphinSchedulerRoleStopVerifier {
         try {
             RoleContext context = context(command);
             validateRunner(command.getStartRunner(), "start", context.role().processName(), 600L);
-            RoleState before = readState(context, command.getStatusRunner(), "status", logger);
+            RoleState before = readState(context);
             if (before.status() == RoleStatus.RUNNING) {
                 return ExecResult.success(before.output());
             }
             if (before.status() != RoleStatus.STOP) {
                 return ExecResult.error(before.detail());
             }
-            CommandOutcome start = commandRunner.run(command.getStartRunner(), context.installDir(),
-                    command.getRunAs());
-            if (!start.success()) {
+            if (!commandRunner.run(command.getStartRunner(), context.installDir(), command.getRunAs()).success()) {
                 return ExecResult.error("DolphinScheduler role start command failed or timed out");
             }
-            for (int attempt = 0; attempt < startAttempts; attempt++) {
-                RoleState after = readState(context, command.getStatusRunner(), "status", logger);
-                if (after.status() == RoleStatus.RUNNING) {
-                    return ExecResult.success(after.output());
-                }
-                if (attempt + 1 < startAttempts) {
-                    sleep(retryInterval);
-                }
-            }
-            return ExecResult.error("DolphinScheduler start command completed without a verified running role");
+            return awaitRunning(context, before.processes(), "DolphinScheduler start command completed without a verified running role");
         } catch (Exception e) {
             logger.warn("DolphinScheduler role start could not be verified ({})", e.getClass().getSimpleName());
             return ExecResult.error("DolphinScheduler role start could not be verified");
@@ -198,31 +190,31 @@ public final class DolphinSchedulerRoleStopVerifier {
         try {
             RoleContext context = context(command);
             validateRunner(command.getRestartRunner(), "restart", context.role().processName(), 600L);
-            RoleState before = readState(context, command.getStatusRunner(), "status", logger);
+            RoleState before = readState(context);
             if (before.status() != RoleStatus.RUNNING && before.status() != RoleStatus.STOP) {
                 return ExecResult.error(before.detail());
             }
-            Set<ProcessIdentity> oldProcesses = before.processes();
-            CommandOutcome restart = commandRunner.run(command.getRestartRunner(), context.installDir(),
-                    command.getRunAs());
-            if (!restart.success()) {
+            if (!commandRunner.run(command.getRestartRunner(), context.installDir(), command.getRunAs()).success()) {
                 return ExecResult.error("DolphinScheduler role restart command failed or timed out");
             }
-            for (int attempt = 0; attempt < startAttempts; attempt++) {
-                RoleState after = readState(context, command.getStatusRunner(), "status", logger);
-                if (after.status() == RoleStatus.RUNNING && disjoint(oldProcesses, after.processes())
-                        && processesExited(oldProcesses)) {
-                    return ExecResult.success(after.output());
-                }
-                if (attempt + 1 < startAttempts) {
-                    sleep(retryInterval);
-                }
-            }
-            return ExecResult.error("DolphinScheduler restart completed without a newly verified role process");
+            return awaitRunning(context, before.processes(), "DolphinScheduler restart completed without a newly verified role process");
         } catch (Exception e) {
             logger.warn("DolphinScheduler role restart could not be verified ({})", e.getClass().getSimpleName());
             return ExecResult.error("DolphinScheduler role restart could not be verified");
         }
+    }
+
+    private ExecResult awaitRunning(RoleContext context, Set<ProcessIdentity> previous, String failure) throws Exception {
+        for (int attempt = 0; attempt < startAttempts; attempt++) {
+            RoleState after = readState(context);
+            if (after.status() == RoleStatus.RUNNING && Collections.disjoint(previous, after.processes()) && processesExited(previous)) {
+                return ExecResult.success(after.output());
+            }
+            if (attempt + 1 < startAttempts && retryInterval.isPositive()) {
+                TimeUnit.NANOSECONDS.sleep(retryInterval.toNanos());
+            }
+        }
+        return ExecResult.error(failure);
     }
 
     ExecResult stopRole(ServiceRoleOperateCommand command, Logger logger) {
@@ -239,28 +231,22 @@ public final class DolphinSchedulerRoleStopVerifier {
             }
             RoleContext context = context(command);
             validateRunner(command.getStopRunner(), "stop", context.role().processName(), 600L);
-            RoleState before = readState(context, command.getStatusRunner(), "status", logger);
+            RoleState before = readState(context);
             if (before.status() == RoleStatus.UNKNOWN) {
                 return ExecResult.error(before.detail());
             }
             if (before.status() == RoleStatus.STOP) {
                 return ExecResult.success(VERIFIED_STOP);
             }
-            CommandOutcome stop = commandRunner.run(command.getStopRunner(), context.installDir(),
-                    command.getRunAs());
-            if (!stop.success()) {
+            if (!commandRunner.run(command.getStopRunner(), context.installDir(), command.getRunAs()).success()) {
                 return ExecResult.error("DolphinScheduler role stop command failed or timed out");
             }
-            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(ROLE_EXIT_TIMEOUT_SECONDS);
-            while (System.nanoTime() < deadline) {
-                RoleState after = readState(context, command.getStatusRunner(), "status", logger);
-                if (after.status() == RoleStatus.STOP && pidFileIsAbsent(context)
-                        && processesExited(before.processes())) {
-                    return ExecResult.success(VERIFIED_STOP);
-                }
-                sleep(Duration.ofMillis(500));
-            }
-            return ExecResult.error("DolphinScheduler role process exit was not confirmed; manual restore is blocked");
+            return confirmStop(VERIFIED_STOP,
+                    "DolphinScheduler role process exit was not confirmed; manual restore is blocked", () -> {
+                        RoleState after = readState(context);
+                        return after.status() == RoleStatus.STOP && pidFileIsAbsent(context.pidFile())
+                                && processesExited(before.processes());
+                    });
         } catch (Exception e) {
             logger.warn("DolphinScheduler stop could not be verified ({})", e.getClass().getSimpleName());
             return ExecResult.error("DolphinScheduler role stop could not be verified; manual restore is blocked");
@@ -286,8 +272,9 @@ public final class DolphinSchedulerRoleStopVerifier {
         return matches == 1 ? parsed : RoleStatus.UNKNOWN;
     }
 
-    private RoleState readState(RoleContext context, ServiceRoleRunner runner, String action, Logger logger) throws Exception {
-        validateRunner(runner, action, context.role().processName(), 600L);
+    private RoleState readState(RoleContext context) throws Exception {
+        ServiceRoleRunner runner = context.command().getStatusRunner();
+        validateRunner(runner, "status", context.role().processName(), 600L);
         CommandOutcome status = commandRunner.run(runner, context.installDir(), context.command().getRunAs());
         if (!status.started() || status.timedOut() || !status.outputComplete()
                 || status.exitCode() != 0 && status.exitCode() != 1) {
@@ -297,22 +284,22 @@ public final class DolphinSchedulerRoleStopVerifier {
         if (statusLine == RoleStatus.UNKNOWN) {
             return RoleState.unknown("DolphinScheduler daemon status is unknown");
         }
-        Long pid = readPidFile(context);
+        Long pid = context.pid();
         ProcessSnapshot processSnapshot = processInspector.inspect(context.role().mainClass(), pid);
         if (!processSnapshot.known()) {
-            return RoleState.unknown("Linux process information is unavailable");
+            return RoleState.unknown(UNAVAILABLE);
         }
         List<RoleProcess> matching = processSnapshot.processes();
         Path expectedWorkDir = context.installDir().resolve(context.role().processName()).toRealPath();
         if (statusLine == RoleStatus.STOP) {
-            return matching.isEmpty() && pidFileIsAbsent(context)
+            return matching.isEmpty() && pidFileIsAbsent(context.pidFile())
                     ? RoleState.stop(status.output())
                     : RoleState.unknown("daemon reports STOP while a role JVM is alive or its PID file remains");
         }
         if (matching.size() != 1 || !matching.get(0).workingDirectory().equals(expectedWorkDir)) {
             return RoleState.unknown("daemon reports RUNNING without one matching role JVM and absolute work directory");
         }
-        if (pid == null || !pid.equals(readPidFile(context))) {
+        if (pid == null || !pid.equals(context.pid())) {
             return RoleState.unknown("daemon PID file does not identify the matching role JVM");
         }
         ProcessIdentity jvm = matching.get(0).identity();
@@ -325,21 +312,21 @@ public final class DolphinSchedulerRoleStopVerifier {
                 : RoleState.running(status.output(), Set.of(jvm, launcher));
     }
 
-    private static ProcessIdentity verifiedLauncher(RoleContext context, long pid, ProcessIdentity jvm) throws IOException {
-        Path process = Path.of("/proc", Long.toString(pid));
+    private ProcessIdentity verifiedLauncher(RoleContext context, long pid, ProcessIdentity jvm) throws IOException {
+        Path process = procRoot.resolve(Long.toString(pid));
         Path roleDir = context.installDir().resolve(context.role().processName()).toRealPath();
         Path startScript = roleDir.resolve("bin/start.sh");
         if (!isVerifiedLauncherProcess(process, roleDir, startScript)) {
             return null;
         }
-        ProcessHandle child = ProcessHandle.of(jvm.pid()).filter(ProcessHandle::isAlive).orElse(null);
+        ProcessHandle child = LinuxProcUtils.liveHandle(jvm.pid()).orElse(null);
         ProcessHandle parent = child == null ? null : child.parent().filter(ProcessHandle::isAlive).orElse(null);
         if (parent == null || parent.pid() != pid || !sameProcess(child, jvm)) {
             return null;
         }
-        Instant started = parent.info().startInstant().orElseThrow(
+        long started = LinuxProcUtils.startEpochMillis(parent).orElseThrow(
                 () -> new IOException("role launcher start time is unavailable"));
-        ProcessIdentity launcher = new ProcessIdentity(pid, started.toEpochMilli());
+        ProcessIdentity launcher = new ProcessIdentity(pid, started);
         return sameProcess(parent, launcher) && sameProcess(child, jvm)
                 && child.parent().map(p -> p.pid() == pid).orElse(false) ? launcher : null;
     }
@@ -348,32 +335,17 @@ public final class DolphinSchedulerRoleStopVerifier {
         Path realRoleDir = roleDir.toRealPath();
         Path realStartScript = startScript.toRealPath();
         if (!Files.isRegularFile(realStartScript) || Files.isSymbolicLink(realStartScript)
-                || !"bash".equals(executableName(process.resolve("exe")))
-                || !process.resolve("cwd").toRealPath().equals(realRoleDir)) {
+                || !"bash".equals(LinuxProcUtils.executableName(process))
+                || !LinuxProcUtils.workingDirectory(process).equals(realRoleDir)) {
             return false;
         }
-        List<String> arguments = commandArguments(process.resolve("cmdline"));
+        List<String> arguments = LinuxProcUtils.arguments(process);
         return arguments.size() == 2 && matchesLauncherScript(realStartScript, arguments.get(1));
     }
 
     static boolean matchesLauncherScript(Path startScript, String launcherArgument) throws IOException {
         Path argumentPath = Path.of(launcherArgument);
         return argumentPath.isAbsolute() && argumentPath.toRealPath().equals(startScript);
-    }
-
-    private static boolean sameProcess(ProcessHandle handle, ProcessIdentity identity) throws IOException {
-        return handle.isAlive() && handle.info().startInstant().orElseThrow(
-                () -> new IOException("role process start time is unavailable")).toEpochMilli() == identity.startEpochMillis();
-    }
-
-    private static boolean processesExited(Set<ProcessIdentity> identities) throws IOException {
-        for (ProcessIdentity identity : identities) {
-            ProcessHandle process = ProcessHandle.of(identity.pid()).orElse(null);
-            if (process != null && sameProcess(process, identity)) {
-                return false;
-            }
-        }
-        return true;
     }
 
     private ExecResult verifiedAbsentStop(ServiceRoleOperateCommand command) throws IOException {
@@ -399,7 +371,7 @@ public final class DolphinSchedulerRoleStopVerifier {
         }
         ProcessSnapshot snapshot = processInspector.inspect(role.mainClass(), null);
         if (!snapshot.known()) {
-            return ExecResult.error("Linux process information is unavailable");
+            return ExecResult.error(UNAVAILABLE);
         }
         if (!snapshot.processes().isEmpty()) {
             return ExecResult.error("DolphinScheduler role JVM is still alive after install directory removal");
@@ -526,110 +498,44 @@ public final class DolphinSchedulerRoleStopVerifier {
         return new CapturedOutput(output.toByteArray(), truncated);
     }
 
-    private static ProcessSnapshot inspectLinuxProcesses(String mainClass, Long daemonPid) throws IOException {
-        return inspectLinuxProcesses(Path.of("/proc"), mainClass, daemonPid);
-    }
-
     static ProcessSnapshot inspectLinuxProcesses(Path procRoot, String mainClass, Long daemonPid) throws IOException {
         if (!Files.isDirectory(procRoot)) {
             return ProcessSnapshot.unknown();
         }
         List<RoleProcess> matches = new ArrayList<>();
-        try (var processDirectories = Files.list(procRoot)) {
-            for (Path processDirectory : processDirectories.toList()) {
-                if (!PID.matcher(processDirectory.getFileName().toString()).matches()) {
-                    continue;
-                }
-                long pid;
+        boolean uncertain = scanProcesses(procRoot, process -> {
+            boolean possibleRoleProcess = daemonPid != null && daemonPid == process.pid();
+            Path directory = process.directory();
+            try {
+                List<String> arguments;
                 try {
-                    pid = Long.parseLong(processDirectory.getFileName().toString());
-                } catch (NumberFormatException e) {
-                    continue;
-                }
-                boolean possibleRoleProcess = daemonPid != null && daemonPid.longValue() == pid;
-                try {
-                    Path executable = processDirectory.resolve("exe");
-                    List<String> arguments;
-                    try {
-                        arguments = commandArguments(processDirectory.resolve("cmdline"));
-                    } catch (AccessDeniedException e) {
-                        // A known daemon PID or a possible Java process still needs positive identity evidence.
-                        if (possibleRoleProcess || "java".equals(executableName(executable))) {
-                            return ProcessSnapshot.unknown();
-                        }
-                        continue;
-                    }
-                    if (!arguments.contains(mainClass)) {
-                        continue;
-                    }
-                    possibleRoleProcess = true;
-                    if (!"java".equals(executableName(executable))) {
-                        continue;
-                    }
-                    Path workingDirectory = processDirectory.resolve("cwd").toRealPath();
-                    ProcessHandle handle = ProcessHandle.of(pid).filter(ProcessHandle::isAlive).orElse(null);
-                    if (handle == null) {
-                        continue;
-                    }
-                    Instant start = handle.info().startInstant().orElseThrow(
-                            () -> new IOException("role JVM start time is unavailable"));
-                    matches.add(new RoleProcess(new ProcessIdentity(pid, start.toEpochMilli()), workingDirectory));
-                } catch (NoSuchFileException e) {
-                    if (possibleRoleProcess && ProcessHandle.of(pid).filter(ProcessHandle::isAlive).isPresent()) {
-                        return ProcessSnapshot.unknown();
-                    }
+                    arguments = LinuxProcUtils.arguments(directory);
                 } catch (AccessDeniedException e) {
-                    if (!possibleRoleProcess && foreignProcess(procRoot, processDirectory)) {
-                        continue;
-                    }
-                    return ProcessSnapshot.unknown();
+                    // A known daemon PID or a possible Java process still needs positive identity evidence.
+                    return possibleRoleProcess || "java".equals(LinuxProcUtils.executableName(directory));
                 }
+                if (!arguments.contains(mainClass)) {
+                    return false;
+                }
+                possibleRoleProcess = true;
+                if (!"java".equals(LinuxProcUtils.executableName(directory))) {
+                    return false;
+                }
+                Path workingDirectory = LinuxProcUtils.workingDirectory(directory);
+                ProcessHandle handle = LinuxProcUtils.liveHandle(process.pid()).orElse(null);
+                if (handle != null) {
+                    long start = LinuxProcUtils.startEpochMillis(handle).orElseThrow(
+                            () -> new IOException("role JVM start time is unavailable"));
+                    matches.add(new RoleProcess(new ProcessIdentity(process.pid(), start), workingDirectory));
+                }
+                return false;
+            } catch (NoSuchFileException e) {
+                return possibleRoleProcess && process.alive();
+            } catch (AccessDeniedException e) {
+                return possibleRoleProcess || !process.foreignProcess();
             }
-        }
-        return new ProcessSnapshot(true, List.copyOf(matches));
-    }
-
-    private static boolean foreignProcess(Path procRoot, Path processDirectory) {
-        return LinuxProcUtils.foreignProcess(procRoot, processDirectory);
-    }
-
-    private static String executableName(Path executable) throws IOException {
-        return LinuxProcUtils.executableName(executable);
-    }
-
-    private static List<String> commandArguments(Path cmdline) throws IOException {
-        return LinuxProcUtils.commandArguments(cmdline);
-    }
-
-    private static Long readPidFile(RoleContext context) throws IOException {
-        Path pidFile = context.installDir().resolve(context.role().processName()).resolve("pid");
-        if (Files.isSymbolicLink(pidFile) || !Files.isRegularFile(pidFile, LinkOption.NOFOLLOW_LINKS)) {
-            return null;
-        }
-        String value = Files.readString(pidFile).trim();
-        if (!PID.matcher(value).matches()) {
-            return null;
-        }
-        try {
-            return Long.parseLong(value);
-        } catch (NumberFormatException e) {
-            return null;
-        }
-    }
-
-    private static boolean pidFileIsAbsent(RoleContext context) throws IOException {
-        Path pidFile = context.installDir().resolve(context.role().processName()).resolve("pid");
-        return Files.notExists(pidFile, LinkOption.NOFOLLOW_LINKS);
-    }
-
-    private static boolean disjoint(Set<ProcessIdentity> before, Set<ProcessIdentity> after) {
-        return before.stream().noneMatch(after::contains);
-    }
-
-    private static void sleep(Duration duration) throws InterruptedException {
-        if (!duration.isZero() && !duration.isNegative()) {
-            TimeUnit.NANOSECONDS.sleep(duration.toNanos());
-        }
+        });
+        return uncertain ? ProcessSnapshot.unknown() : new ProcessSnapshot(true, List.copyOf(matches));
     }
 
     private static Role role(String roleName) {
@@ -656,9 +562,6 @@ public final class DolphinSchedulerRoleStopVerifier {
     @FunctionalInterface
     interface ProcessInspector {
         ProcessSnapshot inspect(String mainClass, Long daemonPid) throws IOException;
-    }
-
-    record ProcessIdentity(long pid, long startEpochMillis) {
     }
 
     record RoleProcess(ProcessIdentity identity, Path workingDirectory) {
@@ -689,6 +592,13 @@ public final class DolphinSchedulerRoleStopVerifier {
     }
 
     private record RoleContext(ServiceRoleOperateCommand command, Role role, Path installDir) {
+        Long pid() throws IOException {
+            return LinuxProcUtils.parsePid(readPidFile(pidFile()));
+        }
+
+        Path pidFile() {
+            return installDir.resolve(role.processName()).resolve("pid");
+        }
     }
 
     private record RoleState(RoleStatus status, String output, String detail, Set<ProcessIdentity> processes) {

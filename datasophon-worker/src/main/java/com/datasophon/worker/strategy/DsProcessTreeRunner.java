@@ -22,13 +22,13 @@
 
 package com.datasophon.worker.strategy;
 
+import static com.datasophon.worker.strategy.LinuxProcUtils.DEFAULT_PROC_ROOT;
+import static com.datasophon.worker.strategy.LinuxProcUtils.liveHandle;
+import static com.datasophon.worker.strategy.LinuxProcUtils.startEpochMillis;
+
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.AccessDeniedException;
 import java.nio.file.Files;
-import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
-import java.time.Instant;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -36,7 +36,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
-import java.util.stream.Stream;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -50,8 +49,6 @@ final class DsProcessTreeRunner {
     static final long OBSERVATION_POLL_MILLIS = 250L;
 
     private static final Logger logger = LoggerFactory.getLogger(DsProcessTreeRunner.class);
-
-    private static final Path DEFAULT_PROC_ROOT = Path.of("/proc");
 
     private static final String READ_DATASOURCE_ENV = "source /etc/profile >/dev/null 2>&1 || true; "
             + "unset SPRING_DATASOURCE_URL SPRING_DATASOURCE_USERNAME SPRING_DATASOURCE_PASSWORD JAVA_HOME; "
@@ -85,26 +82,14 @@ final class DsProcessTreeRunner {
         if (process.exitValue() != 0) {
             throw new IOException("DolphinScheduler environment resolution failed");
         }
-        int[] separators = new int[4];
-        int offset = 0;
-        for (int index = 0; index < separators.length; index++) {
-            separators[index] = indexOf(output, 0, offset);
-            if (separators[index] < 0) {
-                throw new IOException("DolphinScheduler datasource configuration is incomplete");
-            }
-            offset = separators[index] + 1;
-        }
-        if (separators[3] != output.length - 1) {
+        String[] fields = LinuxProcUtils.nulFields(output);
+        if (fields.length != 5 || !fields[4].isEmpty()) {
             throw new IOException("DolphinScheduler datasource configuration is incomplete");
         }
-        String url = field(output, 0, separators[0]);
-        String username = field(output, separators[0] + 1, separators[1]);
-        String password = field(output, separators[1] + 1, separators[2]);
-        String javaHome = field(output, separators[2] + 1, separators[3]);
-        if (!url.startsWith("jdbc:mysql://") || username.isBlank() || javaHome.isBlank()) {
+        if (!fields[0].startsWith("jdbc:mysql://") || fields[1].isBlank() || fields[3].isBlank()) {
             throw new IOException("DolphinScheduler datasource or JAVA_HOME configuration is incomplete");
         }
-        return new DsSchemaMigration.DataSourceSettings(url, username, password, javaHome);
+        return new DsSchemaMigration.DataSourceSettings(fields[0], fields[1], fields[2], fields[3]);
     }
 
     static DsSchemaMigration.ScriptOutcome runUpgradeScript(DsSchemaPackage.StagedPackage target, Path configDir,
@@ -129,8 +114,7 @@ final class DsProcessTreeRunner {
             builder.environment().putAll(environment);
             process = builder.start();
             processGroupId = process.pid();
-            long start = process.toHandle().info().startInstant().map(Instant::toEpochMilli).orElse(0L);
-            observer.started(new DsSchemaMigration.ProcessIdentity(process.pid(), start));
+            observer.started(identity(process.toHandle()));
             return watchUpgradeProcess(process, processGroupId, timeoutSeconds, cancelled, observer,
                     (pgid, tree) -> collectProcessGroupMembers(DEFAULT_PROC_ROOT, pgid, tree));
         } catch (InterruptedException e) {
@@ -156,9 +140,8 @@ final class DsProcessTreeRunner {
         Set<ProcessHandle> processTree = new HashSet<>();
         ProcessHandle handle = process.toHandle();
         processTree.add(handle);
-        long start = handle.info().startInstant().map(Instant::toEpochMilli).orElse(0L);
         Set<DsSchemaMigration.ProcessIdentity> recorded = new HashSet<>();
-        recorded.add(new DsSchemaMigration.ProcessIdentity(process.pid(), start));
+        recorded.add(identity(handle));
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds);
         try {
             while (System.nanoTime() < deadline) {
@@ -195,14 +178,11 @@ final class DsProcessTreeRunner {
             return true;
         }
         for (DsSchemaMigration.ProcessIdentity process : processes) {
-            var handle = ProcessHandle.of(process.pid());
-            if (handle.isEmpty() || !handle.get().isAlive()) {
+            var handle = liveHandle(process.pid());
+            if (handle.isEmpty()) {
                 continue;
             }
-            if (process.startEpochMillis() <= 0) {
-                return true;
-            }
-            if (handle.get().info().startInstant().map(Instant::toEpochMilli)
+            if (process.startEpochMillis() <= 0 || startEpochMillis(handle.get())
                     .map(start -> start == process.startEpochMillis()).orElse(true)) {
                 return true;
             }
@@ -410,66 +390,21 @@ final class DsProcessTreeRunner {
         if (processGroupId <= 0) {
             return members;
         }
-        Path self = procRoot.resolve("self");
-        try (Stream<Path> processes = Files.list(procRoot)) {
-            for (Path processDirectory : processes.toList()) {
-                String name = processDirectory.getFileName().toString();
-                if (!name.matches("[1-9][0-9]{0,18}")) {
-                    continue;
-                }
-                long pid;
-                try {
-                    pid = Long.parseLong(name);
-                } catch (NumberFormatException e) {
-                    continue;
-                }
-                try {
-                    String stat = Files.readString(processDirectory.resolve("stat"));
-                    if (readProcessGroupId(stat) != processGroupId) {
-                        continue;
-                    }
-                    ProcessHandle.of(pid).filter(ProcessHandle::isAlive).ifPresent(handle -> {
-                        long start = handle.info().startInstant().map(Instant::toEpochMilli).orElse(0L);
-                        members.add(new DsSchemaMigration.ProcessIdentity(pid, start));
-                    });
-                } catch (NoSuchFileException e) {
-                    // Process exited while /proc was being enumerated.
-                } catch (AccessDeniedException e) {
-                    try {
-                        if (Files.exists(self) && Files.getOwner(processDirectory).equals(Files.getOwner(self))) {
-                            throw e;
-                        }
-                    } catch (NoSuchFileException ignored) {
-                        // The process exited between the access check and the owner lookup.
-                    }
-                    // Unrelated restricted processes owned by another user do not block enumeration.
-                } catch (NumberFormatException e) {
-                    throw new IOException("Linux process group information is invalid", e);
-                }
+        for (var process : LinuxProcUtils.processes(procRoot)) {
+            if (process.inGroup(processGroupId)) {
+                liveHandle(process.pid()).map(DsProcessTreeRunner::identity).ifPresent(members::add);
             }
         }
         return members;
     }
 
-    private static long readProcessGroupId(String stat) throws IOException {
-        int commandEnd = stat.lastIndexOf(')');
-        if (commandEnd < 0 || commandEnd + 1 >= stat.length()) {
-            throw new IOException("Linux process information is incomplete");
-        }
-        String[] fields = stat.substring(commandEnd + 1).trim().split("\\s+");
-        if (fields.length < 3) {
-            throw new IOException("Linux process information is incomplete");
-        }
-        try {
-            return Long.parseLong(fields[2]);
-        } catch (NumberFormatException e) {
-            throw new IOException("Linux process group id is invalid", e);
-        }
+    private static DsSchemaMigration.ProcessIdentity identity(ProcessHandle handle) {
+        return new DsSchemaMigration.ProcessIdentity(handle.pid(), startEpochMillis(handle).orElse(0L));
     }
 
     private static void collectProcessGroupMembers(Path procRoot, long processGroupId, Set<ProcessHandle> processTree) throws IOException {
         for (DsSchemaMigration.ProcessIdentity member : processGroupMembers(procRoot, processGroupId)) {
-            ProcessHandle.of(member.pid()).filter(ProcessHandle::isAlive).ifPresent(processTree::add);
+            liveHandle(member.pid()).ifPresent(processTree::add);
         }
     }
 
@@ -493,10 +428,7 @@ final class DsProcessTreeRunner {
 
     private static Set<DsSchemaMigration.ProcessIdentity> processIdentities(Set<ProcessHandle> processTree) {
         Set<DsSchemaMigration.ProcessIdentity> identities = new HashSet<>();
-        processTree.stream().filter(ProcessHandle::isAlive).forEach(handle -> {
-            long startEpochMillis = handle.info().startInstant().map(Instant::toEpochMilli).orElse(0L);
-            identities.add(new DsSchemaMigration.ProcessIdentity(handle.pid(), startEpochMillis));
-        });
+        processTree.stream().filter(ProcessHandle::isAlive).map(DsProcessTreeRunner::identity).forEach(identities::add);
         return Set.copyOf(identities);
     }
 
@@ -523,18 +455,5 @@ final class DsProcessTreeRunner {
         } catch (InterruptedException e) {
             // The caller must finish cleanup before propagating interruption.
         }
-    }
-
-    private static String field(byte[] output, int from, int to) {
-        return new String(output, from, to - from, StandardCharsets.UTF_8);
-    }
-
-    private static int indexOf(byte[] values, int value, int fromIndex) {
-        for (int index = Math.max(fromIndex, 0); index < values.length; index++) {
-            if ((values[index] & 0xff) == value) {
-                return index;
-            }
-        }
-        return -1;
     }
 }
