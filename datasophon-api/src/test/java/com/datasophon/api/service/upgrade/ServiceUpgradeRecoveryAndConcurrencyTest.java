@@ -784,7 +784,7 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
             });
             var upgrades = new ServiceUpgradeServiceImpl(f.store, admission, f.recovery, null, null);
             var executor = mock(ServiceRoleExecutor.class);
-            var strategy = new StatefulFullStopUpgradeStrategy(upgrades, f.workers, executor,
+            var strategy = new StatefulFullStopUpgradeStrategy(upgrades, admission, f.store, f.workers, executor,
                     mock(ClusterServiceRoleGroupConfigService.class));
             var role = rollbackRole("FixtureMaster", "node-a", 1);
             role.setServiceInstanceId(INSTANCE_ID);
@@ -1206,9 +1206,9 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
         node.setMasterRoles(List.of(role));
         var groups = mock(ClusterServiceRoleGroupConfigService.class);
         if (stateful) {
-            new StatefulFullStopUpgradeStrategy(upgrades, f.workers, executor, groups).execute(node);
+            new StatefulFullStopUpgradeStrategy(upgrades, f.admission, f.store, f.workers, executor, groups).execute(node);
         } else {
-            new StatelessDirectUpgradeStrategy(upgrades, f.workers, executor, groups).execute(node);
+            new StatelessDirectUpgradeStrategy(upgrades, f.admission, f.store, f.workers, executor, groups).execute(node);
         }
     }
 
@@ -1224,7 +1224,7 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
             String retry = dag.admission.executeUpgrade(CLUSTER_ID, id, "admin").commandId();
             var service = new ServiceUpgradeServiceImpl(f.store, dag.admission, f.recovery, null, null);
             assertThatThrownBy(() -> service.executeWithInstanceLock(INSTANCE_ID, first, CommandType.UPGRADE_SERVICE,
-                    () -> service.stopWithFailure(id, false, "LATE", "late"))).isInstanceOf(BusinessException.class);
+                    () -> f.store.stopWithFailure(id, false, "LATE", "late"))).isInstanceOf(BusinessException.class);
             when(f.admission.findByCommandId(retry)).thenAnswer(inv -> f.store.findByCommandId(retry));
             doAnswer(inv -> {
                 dag.admission.openCommandFence(inv.getArgument(0), retry);
@@ -1762,7 +1762,7 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
             f.mapper.insert(f.attempt("inst-fail", "INSTALL", ServiceUpgradePhase.PREPARED, "cmd-inst", "{}"));
             f.insertCommand("cmd-inst", CommandType.INSTALL_SERVICE, CommandState.FAILED);
 
-            var closed = f.recovery.closeFailedInstall(CLUSTER_ID, "inst-fail", true, "admin");
+            var closed = f.recovery.closeFailedInstall(CLUSTER_ID, "inst-fail", true, false, null, "admin");
             assertThat(closed.getPhase()).isEqualTo("CANCELLED");
             assertThat(f.store.findActive(INSTANCE_ID)).isNull();
 
@@ -1788,6 +1788,7 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
             tx.executeWithoutResult(status -> f.store.createInstallAfterAdmission(attempt));
 
             ServiceUpgradeService upgrades = mock(ServiceUpgradeService.class);
+            ServiceUpgradeAttemptStore attempts = mock(ServiceUpgradeAttemptStore.class);
             ServiceRoleExecutor executor = mock(ServiceRoleExecutor.class);
             doAnswer(invocation -> {
                 throw new BusinessException("bad yaml key");
@@ -1799,16 +1800,14 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
             doAnswer(invocation -> {
                 f.store.assertExecutionLockHeld(invocation.getArgument(0));
                 return null;
-            }).when(upgrades).assertExecutionLockHeld(any());
+            }).when(attempts).assertExecutionLockHeld(any());
             when(upgrades.beginDeployment(commandId)).thenAnswer(invocation -> f.store.findByCommandId(commandId));
-            when(upgrades.findByCommandId(commandId)).thenAnswer(invocation -> f.store.findByCommandId(commandId));
-            when(upgrades.resolveMigrationAdapter(any(), any())).thenReturn(null);
+            when(f.admission.findByCommandId(commandId)).thenAnswer(invocation -> f.store.findByCommandId(commandId));
             doAnswer(invocation -> {
-                ServiceUpgradeAttemptEntity current = invocation.getArgument(0);
-                tx.executeWithoutResult(status -> f.store.closeRejectedPreflight(current.getClusterId(),
-                        current.getUpgradeId(), invocation.getArgument(1), invocation.getArgument(2)));
+                tx.executeWithoutResult(status -> f.store.closeRejectedPreflight(invocation.getArgument(0),
+                        invocation.getArgument(1), invocation.getArgument(2), invocation.getArgument(3)));
                 return null;
-            }).when(upgrades).closeRejectedPreflight(any(), eq(commandId), any());
+            }).when(attempts).closeRejectedPreflight(eq(CLUSTER_ID), eq(upgradeId), eq(commandId), any());
 
             ServiceRoleInfo role = rollbackRole("ApiServer", "ddh-01", 1);
             role.setServiceInstanceId(INSTANCE_ID);
@@ -1818,7 +1817,7 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
             node.setCommandType(CommandType.INSTALL_SERVICE);
             node.setMasterRoles(List.of(role));
             StatefulFullStopUpgradeStrategy strategy = new StatefulFullStopUpgradeStrategy(
-                    upgrades, mock(WorkerCallAdapter.class), executor,
+                    upgrades, f.admission, attempts, mock(WorkerCallAdapter.class), executor,
                     mock(ClusterServiceRoleGroupConfigService.class));
 
             f.store.withExecutionLock(INSTANCE_ID, () -> {
@@ -1927,7 +1926,7 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
                     f.store.stopWithFailure(upgradeId, true, "INSTALL_TARGET", "interrupted install");
                     return null;
                 });
-                assertThatThrownBy(() -> f.recovery.closeFailedInstall(CLUSTER_ID, upgradeId, true, "admin"))
+                assertThatThrownBy(() -> f.recovery.closeFailedInstall(CLUSTER_ID, upgradeId, true, false, null, "admin"))
                         .hasMessageContaining("清理");
                 f.insertCommand("cleanup-busy", CommandType.START_SERVICE, CommandState.RUNNING);
                 assertThatThrownBy(() -> f.recovery.closeFailedInstall(CLUSTER_ID, upgradeId, true, true, "cleaned", "admin"))
@@ -2276,7 +2275,7 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
                     instance.setId(instanceId);
                     instance.setFrameServiceId(TARGET_FRAME_ID);
                     when(dag.instances.getById(instanceId)).thenReturn(instance);
-                    assertThat(service.requiresLifecycleGuard(instanceId)).isTrue();
+                    assertThat(dag.admission.requiresLifecycleGuard(instanceId)).isTrue();
                     f.insertCommand(instanceId, command, type, CommandState.WAIT);
                     CountDownLatch release = index == 0 ? releaseFirst : releaseOthers;
                     holders.add(pool.submit(() -> service.executeWithInstanceLock(instanceId, command, type, () -> {

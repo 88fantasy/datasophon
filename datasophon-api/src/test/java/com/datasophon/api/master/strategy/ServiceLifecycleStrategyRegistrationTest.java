@@ -30,6 +30,8 @@ import com.datasophon.api.master.transport.WorkerCallAdapter;
 import com.datasophon.api.service.ClusterServiceRoleGroupConfigService;
 import com.datasophon.api.service.ClusterServiceRoleInstanceService;
 import com.datasophon.api.service.cmd.ClusterServiceCommandHostCommandService;
+import com.datasophon.api.service.upgrade.ServiceUpgradeAdmissionService;
+import com.datasophon.api.service.upgrade.ServiceUpgradeAttemptStore;
 import com.datasophon.api.service.upgrade.ServiceUpgradeService;
 import com.datasophon.common.enums.CommandType;
 import com.datasophon.common.model.ServiceNode;
@@ -45,10 +47,12 @@ class ServiceLifecycleStrategyRegistrationTest {
 
     @Test
     void componentScanRegistersDualModeUpgradeStrategiesWithMutuallyExclusiveRouting() {
-        ServiceUpgradeService upgradeService = mock(ServiceUpgradeService.class);
+        ServiceUpgradeAdmissionService admission = mock(ServiceUpgradeAdmissionService.class);
         try (AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext()) {
             context.scan("com.datasophon.api.master.strategy");
-            context.registerBean(ServiceUpgradeService.class, () -> upgradeService);
+            context.registerBean(ServiceUpgradeService.class, () -> mock(ServiceUpgradeService.class));
+            context.registerBean(ServiceUpgradeAdmissionService.class, () -> admission);
+            context.registerBean(ServiceUpgradeAttemptStore.class, () -> mock(ServiceUpgradeAttemptStore.class));
             context.registerBean(WorkerCallAdapter.class, () -> mock(WorkerCallAdapter.class));
             context.registerBean(ClusterServiceCommandHostCommandService.class,
                     () -> mock(ClusterServiceCommandHostCommandService.class));
@@ -72,13 +76,13 @@ class ServiceLifecycleStrategyRegistrationTest {
             dsRole.setServiceInstanceId(17);
             dsNode.setMasterRoles(List.of(dsRole));
             assertThat(strategies.stream().filter(s -> s.supports(dsNode)).toList()).isEmpty();
-            when(upgradeService.requiresLifecycleGuard(17)).thenReturn(true);
+            when(admission.requiresLifecycleGuard(17)).thenReturn(true);
             assertThat(strategies.stream().filter(s -> s.supports(dsNode)).toList())
                     .singleElement().isInstanceOf(StatefulFullStopUpgradeStrategy.class);
 
             ServiceUpgradeAttemptEntity statelessAttempt = new ServiceUpgradeAttemptEntity();
             statelessAttempt.setUpgradeMode("STATELESS_DIRECT");
-            when(upgradeService.findByCommandId("stateless-cmd")).thenReturn(statelessAttempt);
+            when(admission.findByCommandId("stateless-cmd")).thenReturn(statelessAttempt);
 
             ServiceNode statelessNode = new ServiceNode();
             statelessNode.setServiceName("ZOOKEEPER");

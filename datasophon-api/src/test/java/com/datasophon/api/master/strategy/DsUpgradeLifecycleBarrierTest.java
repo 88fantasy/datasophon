@@ -48,6 +48,8 @@ import com.datasophon.api.master.handler.service.ServiceStatusHandler;
 import com.datasophon.api.master.handler.service.ServiceUpgradeHandler;
 import com.datasophon.api.master.transport.WorkerCallAdapter;
 import com.datasophon.api.service.ClusterServiceRoleGroupConfigService;
+import com.datasophon.api.service.upgrade.ServiceUpgradeAdmissionService;
+import com.datasophon.api.service.upgrade.ServiceUpgradeAttemptStore;
 import com.datasophon.api.service.upgrade.ServiceUpgradePhase;
 import com.datasophon.api.service.upgrade.ServiceUpgradeService;
 import com.datasophon.api.service.upgrade.impl.ServiceUpgradeServiceImpl;
@@ -244,12 +246,12 @@ class DsUpgradeLifecycleBarrierTest {
 
         verify(fixture.upgrades).finish(UPGRADE_ID, ServiceUpgradePhase.STARTING_TARGET,
                 ServiceUpgradePhase.AWAITING_ACCEPTANCE, "START_TARGET", "AWAITING_ACCEPTANCE");
-        verify(fixture.upgrades, never()).nodeRequest(eq(fixture.attempt),
+        verify(fixture.admission, never()).nodeRequest(eq(fixture.attempt),
                 eq(ServiceUpgradeOperation.INITIALIZE_SCHEMA), any(ServiceRoleInfo.class));
         verify(fixture.workerCalls, never()).executeServiceUpgrade(anyString(),
                 argThat((ServiceUpgradeRequest request) -> request.getOperation() == ServiceUpgradeOperation.INITIALIZE_SCHEMA),
                 anyLong());
-        verify(fixture.upgrades, times(3)).nodeReceiptMatches(eq(fixture.attempt), anyString(),
+        verify(fixture.attempts, times(3)).nodeReceiptMatches(eq(UPGRADE_ID), anyString(),
                 eq(ServiceUpgradeOperation.PREPARE_NODE), any(ServiceUpgradeReply.class));
         verify(fixture.upgrades).updateObservedSchema(UPGRADE_ID, TARGET_VERSION, SCHEMA_FINGERPRINT);
         verify(fixture.upgrades).recordTargetRoleMetadataCreated(fixture.attempt, fixture.addedWorker);
@@ -307,12 +309,12 @@ class DsUpgradeLifecycleBarrierTest {
         assertThat(badPrepare.getTargetPackageSha256()).isEqualTo(WRONG_PACKAGE_SHA);
         assertThat(requestCaptor.getAllValues().get(1).getTargetPackageSha256()).isEqualTo(PACKAGE_SHA);
 
-        verify(fixture.upgrades).stopWithFailure(UPGRADE_ID, true, "PREPARE_NODE", "INDETERMINATE");
-        verify(fixture.upgrades, never()).nodeReceiptMatches(eq(fixture.attempt), anyString(),
+        verify(fixture.attempts).stopWithFailure(UPGRADE_ID, true, "PREPARE_NODE", "INDETERMINATE");
+        verify(fixture.attempts, never()).nodeReceiptMatches(eq(UPGRADE_ID), anyString(),
                 eq(ServiceUpgradeOperation.PREPARE_NODE), any(ServiceUpgradeReply.class));
-        verify(fixture.upgrades, never()).nodeRequest(eq(fixture.attempt),
+        verify(fixture.admission, never()).nodeRequest(eq(fixture.attempt),
                 eq(ServiceUpgradeOperation.VERIFY_SCHEMA), any(ServiceRoleInfo.class));
-        verify(fixture.upgrades, never()).nodeRequest(eq(fixture.attempt),
+        verify(fixture.admission, never()).nodeRequest(eq(fixture.attempt),
                 eq(ServiceUpgradeOperation.INITIALIZE_SCHEMA), any(ServiceRoleInfo.class));
         // 仅停旧角色前的配置预检（3 个目标角色各一次）；未进入安装阶段
         verify(fixture.roleExecutor, times(3)).prepareRoleInfoWithoutConfig(any(ServiceRoleInfo.class));
@@ -530,8 +532,8 @@ class DsUpgradeLifecycleBarrierTest {
         com.datasophon.common.model.ServiceUpgradePolicy policy = new com.datasophon.common.model.ServiceUpgradePolicy();
         policy.setMode(com.datasophon.common.model.ServiceUpgradePolicy.UpgradeMode.STATEFUL_FULL_STOP);
         policy.setRequiresAcceptance(false);
-        when(fixture.upgrades.resolveTargetPolicy(fixture.attempt)).thenReturn(policy);
-        when(fixture.upgrades.resolveMigrationAdapter(eq("DS"), any())).thenReturn(null);
+        when(fixture.admission.resolveTargetPolicy(fixture.attempt)).thenReturn(policy);
+        when(fixture.admission.resolveMigrationAdapter(eq("DS"), any())).thenReturn(null);
         java.util.concurrent.atomic.AtomicBoolean accepted = new java.util.concurrent.atomic.AtomicBoolean();
         doAnswer(inv -> {
             accepted.set(true);
@@ -559,7 +561,7 @@ class DsUpgradeLifecycleBarrierTest {
         }
         assertThat(fixture.trace).noneMatch(event -> event.startsWith("MIGRATE_SCHEMA:") || event.startsWith("VERIFY_SCHEMA:"));
         assertThat(fixture.trace).filteredOn(event -> event.startsWith("PREPARE_NODE:")).hasSize(3);
-        verify(fixture.upgrades, never()).sourceMaster(any());
+        verify(fixture.admission, never()).sourceMaster(any());
         verify(fixture.upgrades, never()).inspectInstallDatabase(any(), any(), anyString());
         verify(fixture.upgrades).finish(UPGRADE_ID, ServiceUpgradePhase.CONFIGURING_TARGET,
                 ServiceUpgradePhase.STARTING_TARGET, "CONFIGURE_TARGET", "SUCCEEDED");
@@ -571,9 +573,9 @@ class DsUpgradeLifecycleBarrierTest {
         for (boolean lostLock : List.of(false, true)) {
             Fixture fixture = new Fixture(false);
             fixture.attempt.setCommandId(COMMAND_ID);
-            when(fixture.upgrades.findByCommandId(COMMAND_ID)).thenReturn(fixture.attempt);
+            when(fixture.admission.findByCommandId(COMMAND_ID)).thenReturn(fixture.attempt);
             RuntimeException failure = lostLock
-                    ? new com.datasophon.api.service.upgrade.ServiceUpgradeAttemptStore.ExecutionLockLostException("session lost")
+                    ? new ServiceUpgradeAttemptStore.ExecutionLockLostException("session lost")
                     : new IllegalStateException("metadata write failed");
             doThrow(failure).when(fixture.upgrades).finish(UPGRADE_ID, ServiceUpgradePhase.INSTALLING_TARGET,
                     ServiceUpgradePhase.CONFIGURING_TARGET, "INSTALL_TARGET", "SUCCEEDED");
@@ -587,9 +589,9 @@ class DsUpgradeLifecycleBarrierTest {
                 commands.verify(() -> ServiceCommandUtils.handleCommandResult(anyString(), eq(true), anyString()), never());
             }
             if (lostLock) {
-                verify(fixture.upgrades, never()).stopWithFailure(anyString(), anyBoolean(), anyString(), anyString());
+                verify(fixture.attempts, never()).stopWithFailure(anyString(), anyBoolean(), anyString(), anyString());
             } else {
-                verify(fixture.upgrades).stopWithFailure(UPGRADE_ID, true, "DEPLOYMENT", "metadata write failed");
+                verify(fixture.attempts).stopWithFailure(UPGRADE_ID, true, "DEPLOYMENT", "metadata write failed");
             }
         }
     }
@@ -597,6 +599,8 @@ class DsUpgradeLifecycleBarrierTest {
     private static final class Fixture {
 
         private final ServiceUpgradeService upgrades = mock(ServiceUpgradeServiceImpl.class);
+        private final ServiceUpgradeAdmissionService admission = mock(ServiceUpgradeAdmissionService.class);
+        private final ServiceUpgradeAttemptStore attempts = mock(ServiceUpgradeAttemptStore.class);
         private final WorkerCallAdapter workerCalls = mock(WorkerCallAdapter.class);
         private final ServiceRoleExecutor roleExecutor = mock(ServiceRoleExecutor.class);
         private final ServiceUpgradeAttemptEntity attempt = upgradeAttempt();
@@ -612,17 +616,17 @@ class DsUpgradeLifecycleBarrierTest {
                 3, CommandType.INSTALL_SERVICE);
         private final ServiceNode node = upgradeNode(targetMaster, targetWorker, addedWorker);
         private final StatefulFullStopUpgradeStrategy strategy = new StatefulFullStopUpgradeStrategy(
-                upgrades, workerCalls, roleExecutor, mock(ClusterServiceRoleGroupConfigService.class));
+                upgrades, admission, attempts, workerCalls, roleExecutor, mock(ClusterServiceRoleGroupConfigService.class));
         private final List<String> trace = new ArrayList<>();
         private final Map<String, ServiceUpgradeReply> replyByOperationAndHost = new HashMap<>();
 
         private Fixture(boolean wrongPrepareSha) {
-            DsServiceLifecycleStrategyTest.runInMockedInstanceLock(upgrades);
+            DsServiceLifecycleStrategyTest.runInMockedInstanceLock(upgrades, admission);
             when(upgrades.beginDeployment(COMMAND_ID)).thenReturn(attempt);
-            when(upgrades.sourceMaster(attempt)).thenReturn(oldMaster);
-            when(upgrades.sourceRoles(attempt)).thenReturn(new ArrayList<>(List.of(oldMaster, oldWorker)));
+            when(admission.sourceMaster(attempt)).thenReturn(oldMaster);
+            when(admission.sourceRoles(attempt)).thenReturn(new ArrayList<>(List.of(oldMaster, oldWorker)));
             when(upgrades.beginTargetRoleMetadataSave(attempt, addedWorker)).thenReturn(true);
-            when(upgrades.nodeRequest(eq(attempt), any(ServiceUpgradeOperation.class), any(ServiceRoleInfo.class)))
+            when(admission.nodeRequest(eq(attempt), any(ServiceUpgradeOperation.class), any(ServiceRoleInfo.class)))
                     .thenAnswer(invocation -> {
                         ServiceUpgradeOperation operation = invocation.getArgument(1);
                         ServiceRoleInfo role = invocation.getArgument(2);
@@ -634,7 +638,7 @@ class DsUpgradeLifecycleBarrierTest {
                 return null;
             })
                     .when(upgrades).verifySourceBeforeMutation(attempt);
-            when(upgrades.nodeReceiptMatches(eq(attempt), anyString(), eq(ServiceUpgradeOperation.PREPARE_NODE),
+            when(attempts.nodeReceiptMatches(eq(UPGRADE_ID), anyString(), eq(ServiceUpgradeOperation.PREPARE_NODE),
                     any(ServiceUpgradeReply.class))).thenAnswer(invocation -> {
                         String host = invocation.getArgument(1);
                         ServiceUpgradeReply rep = invocation.getArgument(3);

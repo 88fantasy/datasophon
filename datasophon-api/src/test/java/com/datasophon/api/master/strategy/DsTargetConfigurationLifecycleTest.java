@@ -25,11 +25,9 @@ package com.datasophon.api.master.strategy;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.ArgumentMatchers.nullable;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doReturn;
@@ -185,20 +183,20 @@ class DsTargetConfigurationLifecycleTest {
         private final ClusterServiceRoleGroupConfigService configs = mock(ClusterServiceRoleGroupConfigService.class);
         private final ClusterHostService hosts = mock(ClusterHostService.class);
         private final ServiceUpgradeAttemptStore attemptStore = mock(ServiceUpgradeAttemptStore.class);
-        private final ServiceUpgradeAdmissionService admission = new ServiceUpgradeAdmissionServiceImpl(
+        private final ServiceUpgradeAdmissionService admission = spy(new ServiceUpgradeAdmissionServiceImpl(
                 attemptStore, mock(ClusterInfoService.class), mock(ClusterServiceInstanceService.class),
                 roles, mock(com.datasophon.api.service.ClusterServiceInstanceRoleGroupService.class),
                 configs, definitions, mock(FrameServiceRoleService.class), hosts,
                 mock(ClusterServiceCommandService.class), mock(ClusterServiceCommandHostService.class),
                 mock(ClusterServiceCommandHostCommandService.class), mock(DAGService.class),
-                null, null, worker, List.of());
+                null, null, worker, List.of()));
         private final ServiceUpgradeServiceImpl upgrades = spy(new ServiceUpgradeServiceImpl(
                 attemptStore, admission, mock(ServiceUpgradeRecoveryService.class),
                 roles, mock(ClusterServiceRoleInstanceWebuisService.class)));
         private final ServiceRoleExecutor executor = new ServiceRoleExecutor(
                 mock(ClusterServiceCommandHostCommandService.class), roles, configs);
         private final StatefulFullStopUpgradeStrategy strategy = new StatefulFullStopUpgradeStrategy(
-                upgrades, worker, executor, configs);
+                upgrades, admission, attemptStore, worker, executor, configs);
         private final ClusterServiceRoleGroupConfig saved = new ClusterServiceRoleGroupConfig();
         private final FrameServiceEntity target = new FrameServiceEntity();
         private final ServiceUpgradeAttemptEntity attempt = new ServiceUpgradeAttemptEntity();
@@ -261,24 +259,21 @@ class DsTargetConfigurationLifecycleTest {
             host.setCpuArchitecture("amd64");
             when(hosts.getClusterHostByHostname(HOST)).thenReturn(host);
             doReturn(attempt).when(upgrades).beginDeployment(node.getCommandId());
-            DsServiceLifecycleStrategyTest.runInMockedInstanceLock(upgrades);
+            DsServiceLifecycleStrategyTest.runInMockedInstanceLock(upgrades, admission);
             doNothing().when(upgrades).assertBackupConfirmation(attempt);
-            doNothing().when(upgrades).assertTargetRolesMatch(eq(attempt), any());
-            doNothing().when(upgrades).pinNodePlan(attempt);
+            doNothing().when(admission).assertTargetRolesMatch(eq(attempt), any());
+            doNothing().when(admission).pinNodePlan(attempt);
             doNothing().when(upgrades).verifySourceBeforeMutation(attempt);
-            doReturn(role).when(upgrades).sourceMaster(attempt);
-            doReturn(new ArrayList<>(List.of(role))).when(upgrades).sourceRoles(attempt);
+            doReturn(role).when(admission).sourceMaster(attempt);
+            doReturn(new ArrayList<>(List.of(role))).when(admission).sourceRoles(attempt);
             doNothing().when(upgrades).advance(anyString(), any(), any(), anyString());
             doNothing().when(upgrades).finish(anyString(), any(), any(), anyString(), anyString());
-            doNothing().when(upgrades).recordOperation(anyString(), anyString(), nullable(String.class),
-                    nullable(String.class), anyString(), nullable(ServiceUpgradeReply.class));
             doNothing().when(upgrades).updateObservedSchema(anyString(), anyString(), anyString());
-            doNothing().when(upgrades).stopWithFailure(anyString(), anyBoolean(), anyString(), anyString());
-            doReturn(true).when(upgrades).nodeReceiptMatches(eq(attempt), anyString(), any(), any());
+            doReturn(true).when(attemptStore).nodeReceiptMatches(eq(UPGRADE_ID), anyString(), any(), any());
             doReturn(false).when(upgrades).beginTargetRoleMetadataSave(eq(attempt), any());
             doAnswer(invocation -> ServiceUpgradeRequest.newBuilder()
                     .setOperation(invocation.getArgument(1)).setUpgradeId(UPGRADE_ID).build())
-                    .when(upgrades).nodeRequest(eq(attempt), any(), any());
+                    .when(admission).nodeRequest(eq(attempt), any(), any());
             when(worker.executeServiceUpgrade(eq(HOST), any(), anyLong())).thenAnswer(invocation -> {
                 ServiceUpgradeOperation op = ((ServiceUpgradeRequest) invocation.getArgument(1)).getOperation();
                 ServiceUpgradeResult result = switch (op) {

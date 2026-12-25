@@ -29,21 +29,13 @@ import com.datasophon.api.dto.upgrade.ServiceUpgradePrepareRequest;
 import com.datasophon.api.dto.upgrade.ServiceUpgradeReconcileResponse;
 import com.datasophon.api.dto.upgrade.ServiceUpgradeStatusResponse;
 import com.datasophon.common.enums.CommandType;
-import com.datasophon.common.model.Generators;
-import com.datasophon.common.model.ServiceConfig;
 import com.datasophon.common.model.ServiceNode;
 import com.datasophon.common.model.ServiceRoleInfo;
-import com.datasophon.common.model.ServiceUpgradePolicy;
 import com.datasophon.dao.entity.ClusterServiceInstanceEntity;
-import com.datasophon.dao.entity.ClusterServiceRoleGroupConfig;
 import com.datasophon.dao.entity.FrameServiceEntity;
 import com.datasophon.dao.entity.ServiceUpgradeAttemptEntity;
-import com.datasophon.grpc.api.ServiceUpgradeOperation;
-import com.datasophon.grpc.api.ServiceUpgradeReply;
-import com.datasophon.grpc.api.ServiceUpgradeRequest;
 
 import java.util.List;
-import java.util.Map;
 
 /**
  * Facade and lifecycle runtime coordinator for generic service upgrades across both
@@ -65,9 +57,6 @@ public interface ServiceUpgradeService {
     ServiceUpgradeStatusResponse status(Integer clusterId, String upgradeId);
 
     ServiceUpgradeStatusResponse cancel(Integer clusterId, String upgradeId, String username);
-
-    ServiceUpgradeStatusResponse closeFailedInstall(Integer clusterId, String upgradeId, Boolean confirmed,
-                                                    String username);
 
     ServiceUpgradeStatusResponse closeFailedInstall(Integer clusterId, String upgradeId, Boolean confirmed,
                                                     Boolean cleanupConfirmed, String cleanupReason, String username);
@@ -98,18 +87,12 @@ public interface ServiceUpgradeService {
 
     void assertReplayAdmission(ServiceNode serviceNode);
 
-    void assertCommandAllowed(Integer serviceInstanceId, String commandId, CommandType commandType);
-
     void bindTargetRoles(String upgradeId, List<ServiceRoleInfo> targetRoles);
 
     ServiceUpgradeAttemptEntity operatorStopAttempt(Integer serviceInstanceId, String commandId);
 
-    boolean requiresLifecycleGuard(Integer serviceInstanceId);
-
     List<ServiceRoleInfo> targetRolesForOperatorStop(ServiceUpgradeAttemptEntity attempt,
                                                      List<String> selectedRoleHosts);
-
-    void finishOperatorStop(Integer serviceInstanceId, String commandId);
 
     ServiceUpgradeAttemptEntity findByCommandId(String commandId);
 
@@ -122,47 +105,9 @@ public interface ServiceUpgradeService {
     void executeWithInstanceLock(Integer serviceInstanceId, String commandId, CommandType commandType,
                                  Runnable execution);
 
-    void assertExecutionLockHeld(Integer serviceInstanceId);
-
     ServiceUpgradeAttemptEntity beginDeployment(String commandId);
 
     void assertBackupConfirmation(ServiceUpgradeAttemptEntity attempt);
-
-    void assertTargetRolesMatch(ServiceUpgradeAttemptEntity attempt, List<ServiceRoleInfo> roles);
-
-    void pinNodePlan(ServiceUpgradeAttemptEntity attempt);
-
-    void openCommandFence(ServiceUpgradeAttemptEntity attempt, String commandId);
-
-    void closeRejectedPreflight(ServiceUpgradeAttemptEntity attempt, String commandId, String error);
-
-    void retainBeforeDispatchFailure(String upgradeId, String commandId, String error);
-
-    void restoreTargetRoleGroupCache(ServiceUpgradeAttemptEntity attempt);
-
-    ServiceUpgradePolicy resolveTargetPolicy(ServiceUpgradeAttemptEntity attempt);
-
-    ServiceMigrationAdapter resolveMigrationAdapter(String serviceName, ServiceUpgradePolicy policy);
-
-    List<ServiceRoleInfo> sourceRoles(ServiceUpgradeAttemptEntity attempt);
-
-    List<ServiceRoleInfo> targetRoles(ServiceUpgradeAttemptEntity attempt);
-
-    ServiceRoleInfo sourceMaster(ServiceUpgradeAttemptEntity attempt);
-
-    Map<Generators, List<ServiceConfig>> targetConfigFileMap(ServiceUpgradeAttemptEntity attempt,
-                                                             ClusterServiceRoleGroupConfig savedConfig);
-
-    ServiceUpgradeRequest nodeRequest(ServiceUpgradeAttemptEntity attempt, ServiceUpgradeOperation operation,
-                                      ServiceRoleInfo role);
-
-    boolean nodeReceiptMatches(ServiceUpgradeAttemptEntity attempt, String hostname, ServiceUpgradeOperation operation,
-                               ServiceUpgradeReply reply);
-
-    void recordOperation(String upgradeId, String operation, String hostname, String roleName,
-                         String result, ServiceUpgradeReply reply);
-
-    void stopWithFailure(String upgradeId, boolean indeterminate, String operation, String error);
 
     void advance(String upgradeId, ServiceUpgradePhase expected, ServiceUpgradePhase next, String operation);
 
