@@ -90,7 +90,7 @@ public static final int HEARTBEAT_TIMEOUT_SECONDS  = HEARTBEAT_INTERVAL_SECONDS 
 2. **修改协议**。编辑 `src/main/proto/*.proto` 后，执行 `./mvnw -pl datasophon-api,datasophon-worker -am clean test-compile` 验证两端。提交协议和消费方改动，生成的 Java 文件不入库。
 3. **端口/心跳常量只在 `GrpcConstants` 改**——`datasophon-api` 和 `datasophon-worker` 都引用此处的常量，禁止两端各自硬编码。
 4. **生成目录**。插件自动将 `target/generated-sources/protobuf/java` 和 `target/generated-sources/protobuf/grpc-java` 注册为编译源码目录。生成文件由 `clean` 清理，Spotless 仅检查 `GrpcConstants.java` 和测试源码。
-5. **依赖**：`io.grpc:grpc-stub`、`io.grpc:grpc-protobuf`、`jakarta.annotation:jakarta.annotation-api`（Spring Boot 3 用的 `@Generated`）、`javax.annotation:javax.annotation-api:1.3.2`（grpc-java 生成代码用 `javax.annotation.Generated`）——同时引入两个 annotation 包以兼容两套生成器。
+5. **依赖**：`io.grpc:grpc-stub`、`io.grpc:grpc-protobuf`、`javax.annotation:javax.annotation-api:1.3.2`（grpc-java 生成代码用 `javax.annotation.Generated`）。升级生成器时复查 `target/generated-sources/protobuf/` 的注解引用。
 
 ---
 

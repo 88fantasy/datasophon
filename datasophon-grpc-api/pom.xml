@@ -42,11 +42,6 @@
             <groupId>io.grpc</groupId>
             <artifactId>grpc-protobuf</artifactId>
         </dependency>
-        <!-- Jakarta annotation（@Generated for Spring Boot 3） -->
-        <dependency>
-            <groupId>jakarta.annotation</groupId>
-            <artifactId>jakarta.annotation-api</artifactId>
-        </dependency>
         <!-- javax.annotation（grpc-java 生成的 stub 代码使用 javax.annotation.Generated） -->
         <dependency>
             <groupId>javax.annotation</groupId>

@@ -17,6 +17,10 @@
 
     <dependencies>
         <dependency>
+            <groupId>cn.hutool</groupId>
+            <artifactId>hutool-core</artifactId>
+        </dependency>
+        <dependency>
             <groupId>com.datasophon</groupId>
             <artifactId>datasophon-common</artifactId>
             <version>${project.version}</version>

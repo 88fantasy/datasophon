@@ -29,12 +29,13 @@ import com.datasophon.common.utils.ExecResult;
 import com.datasophon.common.utils.PkgInstallPathUtils;
 import com.datasophon.common.utils.ShellUtils;
 import com.datasophon.worker.handler.ServiceHandler;
+import com.datasophon.worker.utils.SqlUtils;
 
 import java.io.File;
 import java.sql.Connection;
-import java.util.ArrayList;
+import java.sql.DriverManager;
+import java.sql.Statement;
 import java.util.HashMap;
-import java.util.List;
 import java.util.Map;
 
 import javax.xml.parsers.DocumentBuilder;
@@ -44,17 +45,12 @@ import org.w3c.dom.Document;
 import org.w3c.dom.Element;
 import org.w3c.dom.NodeList;
 
-import cn.hutool.db.DbUtil;
-import cn.hutool.db.ds.simple.SimpleDataSource;
-import cn.hutool.db.handler.RsHandler;
-import cn.hutool.db.sql.SqlExecutor;
-
 public class HiveMetaStoreHandlerStrategy extends AbstractHandlerStrategy implements ServiceRoleStrategy {
-    
+
     public HiveMetaStoreHandlerStrategy(String serviceName, String serviceRoleName) {
         super(serviceName, serviceRoleName);
     }
-    
+
     @Override
     public ExecResult handler(ServiceRoleOperateCommand command) {
         ExecResult startResult;
@@ -72,27 +68,16 @@ public class HiveMetaStoreHandlerStrategy extends AbstractHandlerStrategy implem
         }
         return serviceHandler.start(command.getStartRunner(), command.getStatusRunner(), command, command.getRunAs(), command.isCheckStatus());
     }
-    
-    private ExecResult initDb(String workPath, String hiveSitePath) {
-        boolean ready = true;
+
+    ExecResult initDb(String workPath, String hiveSitePath) {
         Map<String, String> hiveSiteProps = getHiveSiteProps(hiveSitePath);
         String url = hiveSiteProps.get("javax.jdo.option.ConnectionURL");
         String username = hiveSiteProps.get("javax.jdo.option.ConnectionUserName");
         String password = hiveSiteProps.get("javax.jdo.option.ConnectionPassword");
-        logger.info("database info is using  {}  on {} ", username, url);
-        Connection con = null;
         try {
-            con = DbUtil.use(new SimpleDataSource(url, username, password)).getConnection();
-            List<String> entityList = SqlExecutor.query(con, "SHOW TABLES",
-                    (RsHandler<List<String>>) rs -> {
-                        final List<String> result = new ArrayList<>();
-                        while (rs.next()) {
-                            result.add(rs.getString(1));
-                        }
-                        return result;
-                    });
-            if (entityList.stream().noneMatch(s -> s.equals("VERSION"))) {
-                ready = false;
+            boolean ready;
+            try (Connection con = DriverManager.getConnection(url, username, password)) {
+                ready = SqlUtils.getTableList(con).contains("VERSION");
             }
             if (!ready) {
                 String initCmd = String.format("%s/bin/schematool -dbType mysql -initSchema", workPath);
@@ -105,26 +90,27 @@ public class HiveMetaStoreHandlerStrategy extends AbstractHandlerStrategy implem
                     return result;
                 }
             }
-            con = DbUtil.use(new SimpleDataSource(url, username, password)).getConnection();
-            // 修改表字段注解和表注解
-            SqlExecutor.execute(con, "ALTER TABLE `COLUMNS_V2` MODIFY COLUMN `COMMENT` varchar(256) CHARACTER SET utf8");
-            SqlExecutor.execute(con, "ALTER TABLE `COLUMNS_V2` MODIFY COLUMN `COLUMN_NAME` varchar(767) CHARACTER SET utf8");
-            SqlExecutor.execute(con, "ALTER TABLE `TABLE_PARAMS` MODIFY COLUMN `PARAM_VALUE` mediumtext CHARACTER SET utf8");
-            // 修改分区字段注解
-            SqlExecutor.execute(con, "ALTER TABLE `PARTITION_PARAMS` MODIFY COLUMN `PARAM_VALUE` varchar(4000) CHARACTER SET utf8");
-            SqlExecutor.execute(con, "ALTER TABLE `PARTITION_KEYS` MODIFY COLUMN `PKEY_COMMENT` varchar(4000) CHARACTER SET utf8");
-            // 修改索引注解
-            SqlExecutor.execute(con, "ALTER TABLE `INDEX_PARAMS` MODIFY COLUMN `PARAM_VALUE` varchar(4000) CHARACTER SET utf8");
+            try (
+                    Connection con = DriverManager.getConnection(url, username, password);
+                    Statement statement = con.createStatement()) {
+                // 修改表字段注解和表注解
+                statement.execute("ALTER TABLE `COLUMNS_V2` MODIFY COLUMN `COMMENT` varchar(256) CHARACTER SET utf8");
+                statement.execute("ALTER TABLE `COLUMNS_V2` MODIFY COLUMN `COLUMN_NAME` varchar(767) CHARACTER SET utf8");
+                statement.execute("ALTER TABLE `TABLE_PARAMS` MODIFY COLUMN `PARAM_VALUE` mediumtext CHARACTER SET utf8");
+                // 修改分区字段注解
+                statement.execute("ALTER TABLE `PARTITION_PARAMS` MODIFY COLUMN `PARAM_VALUE` varchar(4000) CHARACTER SET utf8");
+                statement.execute("ALTER TABLE `PARTITION_KEYS` MODIFY COLUMN `PKEY_COMMENT` varchar(4000) CHARACTER SET utf8");
+                // 修改索引注解
+                statement.execute("ALTER TABLE `INDEX_PARAMS` MODIFY COLUMN `PARAM_VALUE` varchar(4000) CHARACTER SET utf8");
+            }
             logger.info("hive schema Chinese optimize 完成");
         } catch (Exception e) {
             logger.error("hive初始化数据库失败, ", e);
             return ExecResult.error("hive初始化数据库失败, " + e.getMessage());
-        } finally {
-            DbUtil.close(con);
         }
         return ExecResult.success();
     }
-    
+
     private Map<String, String> getHiveSiteProps(String hiveSitePath) {
         Map<String, String> props = new HashMap<>();
         try {
@@ -132,7 +118,7 @@ public class HiveMetaStoreHandlerStrategy extends AbstractHandlerStrategy implem
             DocumentBuilder builder = factory.newDocumentBuilder();
             Document document = builder.parse(hiveSitePath);
             Element root = document.getDocumentElement();
-            
+
             NodeList propertyNodes = root.getElementsByTagName("property");
             for (int i = 0; i < propertyNodes.getLength(); i++) {
                 Element node = (Element) propertyNodes.item(i);

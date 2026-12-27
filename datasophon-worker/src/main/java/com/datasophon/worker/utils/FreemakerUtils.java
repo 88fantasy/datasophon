@@ -43,7 +43,6 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Properties;
 import java.util.regex.Pattern;
 
@@ -64,8 +63,6 @@ import com.alibaba.nacos.common.http.param.Query;
 
 import cn.hutool.core.io.FileUtil;
 import cn.hutool.core.util.StrUtil;
-import cn.hutool.json.JSONArray;
-import cn.hutool.json.JSONUtil;
 import freemarker.cache.ClassTemplateLoader;
 import freemarker.cache.FileTemplateLoader;
 import freemarker.cache.MultiTemplateLoader;
@@ -364,10 +361,7 @@ public class FreemakerUtils {
             HttpRestResult<String> result = nacosRestTemplate.get(url + namespacesUrl, header, Query.newInstance().initParams(new HashMap<>()), String.class);
             if (result.getCode() == 200) {
                 logger.info("检查命名空间");
-                String data = result.getData();
-                JSONArray jsonArray = JSONUtil.parseObj(data).getJSONArray("data");
-                boolean anyMatch = jsonArray.stream().anyMatch(str -> Objects.equals(JSONUtil.parseObj(str).getStr("namespace"), profile));
-                if (!anyMatch) {
+                if (!NacosNamespaces.contains(result.getData(), profile)) {
                     logger.info("创建命名空间:{}", profile);
                     Map<String, String> params = new HashMap<>();
                     params.put("customNamespaceId", profile);

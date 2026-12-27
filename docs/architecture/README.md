@@ -1,11 +1,39 @@
-# 公共依赖与消费者基线（AO-20）
+# 公共依赖与消费者基线（AO-20 / AO-21）
 
-**建议暂缓 AO-21。** 在 `0350419ca3200975526e46786145e6c41d9a5c9d`，唯一试验边为
+## AO-21 复验
+
+以 `9b6321a8` 为基线。common、API 和 Worker 直接使用 Hutool core、crypto、http，
+K8s Agent 直接使用 core，并经 common 获得另外两个组件。三端保留 FreeMarker 和
+`bcprov-jdk18on`。拆分后不再分发 Hutool 的模板 SPI，探针输出 `hutool-template=not-packaged`。
+Worker 仍需直接渲染 FreeMarker 模板。探针还检查 Bouncy Castle 提供者和 SM4 往返，只记录结果。
+
+在两个版本的干净副本中使用 JDK 21 和同一份已校验的 UI ZIP。按根目录构建说明生成 ZIP，
+将 `ui` 设为其绝对路径。以下命令只对相对基线有变化的 Java 文件运行格式检查。
+
+```bash
+set -eu
+files=$(git diff --name-only 9b6321a8 HEAD -- '*.java' | sed 's/\./[.]/g' | paste -sd '|' -)
+scope=".*(${files:-(?!)})$"
+./mvnw -B -s "$HOME/.m2/setting.xml" -Dmaven.gitcommitid.nativegit=true \
+  -Dspotless.ratchetFrom=NONE "-DspotlessFiles=$scope" \
+  -pl datasophon-common,datasophon-grpc-api,datasophon-api,datasophon-worker,datasophon-k8s-agent \
+  -DskipTests -Dui.archive="$ui" -Dui.sha256="$(cat "$ui.sha256")" clean package \
+  org.apache.maven.plugins:maven-dependency-plugin:3.6.1:tree \
+  -Dverbose -Dscope=runtime -DoutputFile=target/runtime-tree.txt
+python3 -B docs/architecture/runtime_dependencies.py target/runtime-report --probes baseline
+```
+
+逐端核对 `*.lib`、`*.spi` 和 `probes.tsv`。统计体积时按普通发布包一级 `lib/*.jar`
+成员的字节数求和。树中被标为重复省略的依赖仍可能随包分发。
+
+## AO-20 历史试验
+
+以下记录和命令对应拆分前的 reactor。在 `0350419ca3200975526e46786145e6c41d9a5c9d`，唯一试验边为
 `datasophon-common → org.freemarker:freemarker:2.3.30`。Worker 已经直接声明该库。
 API 和 K8s Agent 均由 common 引入。两者移除 JAR 后，Hutool SPI 能发现的模板引擎发生变化。
 仓内未找到直接调用 Hutool 模板工厂的生产代码，仍需核对插件和实际业务调用。
 
-## 复验
+### 历史复验
 
 从同一提交的两个全新、可信的本地副本分别执行以下命令。工作目录为仓库根，使用 JDK 21
 并设置 `JAVA_HOME`，Python 3.10+ 只需标准库。采集前确认无旧 `target/`，采集期间不切换提交。
@@ -55,7 +83,7 @@ python3 -B docs/architecture/test_runtime_dependencies.py -v
   -DskipTests=false -Dsurefire.failIfNoSpecifiedTests=false -DfailIfNoTests=false test
 ```
 
-## 如何读报告
+### 如何读报告
 
 - `paths.txt` 每行是一条完整引入链。保留 Maven 的版本管理、冲突及重复省略信息。
   本次共 1,155 条，其中 23 条冲突省略、557 条重复省略。common 有 21 条直接边。
@@ -74,7 +102,7 @@ python3 -B docs/architecture/test_runtime_dependencies.py -v
 | Worker | 351 / 5 | 154 / 170 | `datasophon-worker/lib/freemarker-2.3.30.jar` | 完整组调用 `FreemakerUtils.renderDefaultConfigFormat` 返回 `count=0`。剔除后探针自身在构造 `Template` 时缺类，尚未进入 Worker 渲染方法。未启动 Worker main |
 | K8s Agent | 225 / 4 | 130 / 148 | `datasophon-k8s-agent/lib/hadoop-common-3.3.6.jar` | 两组均用临时公钥在回环随机端口启动 Spring 上下文，检查健康控制器后关闭 |
 
-## 唯一试验边与迁移目标
+### 唯一试验边与迁移目标
 
 | 声明者与消费者 | 使用和加载方式 | 迁移目标（待确认） | 需保护的行为与回退入口 |
 | --- | --- | --- | --- |
@@ -87,7 +115,7 @@ python3 -B docs/architecture/test_runtime_dependencies.py -v
 Worker 仍发现原引擎并渲染出 `count=0`。API 和 Agent 的 Hutool 引擎均不可用，Agent 可启动。
 POM 改动仅用于临时副本，采集使用本次修订的脚本。未验证 Master、Worker 完整启动或外部插件。
 
-## 其他依赖与保留依据
+### 其他依赖与保留依据
 
 以下各项维持现有声明和加载位置，本轮没有迁移或回退操作。
 
