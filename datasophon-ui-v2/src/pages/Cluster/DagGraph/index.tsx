@@ -7,9 +7,10 @@
 import { blue, gold, green, grey, red } from '@ant-design/colors';
 import { Graph, IS_SAFARI } from '@antv/x6';
 import { request, useParams } from '@umijs/max';
-import { Alert, Button, Modal, message, Spin } from 'antd';
+import { Alert, App, Button, Modal, Spin } from 'antd';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { getDagGraph, redeployDag } from '@/services/dag';
+import { RecheckButton } from '../Command/ReconciliationStatus';
 import { invokeGenPort, invokeGenSourceAndTarget } from './antvUtils';
 import DataProcessingDagNode from './DataProcessingDagNode';
 import dagEvent, { dagUiEvent } from './dagEvent';
@@ -155,6 +156,7 @@ function applyLrLayout(nodes: any[], edges: any[]): any[] {
 // ── 组件 ────────────────────────────────────────────────────────────────────
 
 const DagGraphPage: React.FC = () => {
+  const { message } = App.useApp();
   const { clusterId: clusterIdStr, dagId } = useParams<{
     clusterId: string;
     dagId: string;
@@ -168,6 +170,8 @@ const DagGraphPage: React.FC = () => {
   const requestIdRef = useRef(0);
   const [loadError, setLoadError] = useState<string>();
   const [loading, setLoading] = useState(false);
+  const [canReconcile, setCanReconcile] = useState(false);
+  const [journaled, setJournaled] = useState(false);
   const [lastUpdated, setLastUpdated] = useState<number>();
 
   // 调度日志 Modal 状态
@@ -247,6 +251,8 @@ const DagGraphPage: React.FC = () => {
           throw new Error('未返回有效的 DAG 数据');
         }
 
+        setCanReconcile(raw.canReconcile === true);
+        setJournaled(raw.journaled === true);
         const transferred = invokeTransferData(raw as DATASOPHON.DagGraph);
         nodeMapRef.current = transferred.nodeMap;
 
@@ -301,7 +307,7 @@ const DagGraphPage: React.FC = () => {
     } catch {
       message.error('重新运行失败');
     }
-  }, [clusterId, dagId, cancelPolling, invokeLoad]);
+  }, [clusterId, dagId, cancelPolling, invokeLoad, message]);
 
   // ── 调度日志 ───────────────────────────────────────────────────────────────
   const onLogClick = useCallback(async () => {
@@ -395,9 +401,18 @@ const DagGraphPage: React.FC = () => {
         }}
       >
         <Button onClick={onLogClick}>调度日志</Button>
-        <Button type="primary" onClick={onRedeployClick}>
-          重新运行
-        </Button>
+        {canReconcile && dagId && (
+          <RecheckButton
+            clusterId={clusterId}
+            dagId={dagId}
+            refresh={() => invokeLoad(true)}
+          />
+        )}
+        {!journaled && (
+          <Button type="primary" onClick={onRedeployClick}>
+            重新运行
+          </Button>
+        )}
       </div>
 
       {/* 调度日志 Modal */}

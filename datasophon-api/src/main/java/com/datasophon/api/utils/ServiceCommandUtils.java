@@ -25,6 +25,7 @@ package com.datasophon.api.utils;
 import com.datasophon.api.exceptions.BusinessException;
 import com.datasophon.api.load.Application;
 import com.datasophon.api.load.GlobalVariables;
+import com.datasophon.api.master.recovery.CommandSteps;
 import com.datasophon.api.master.service.ServiceCommandService;
 import com.datasophon.api.service.ClusterInfoService;
 import com.datasophon.api.service.ClusterServiceInstanceConfigService;
@@ -148,7 +149,7 @@ public class ServiceCommandUtils {
             serviceInstanceService.updateById(clusterServiceInstance);
         }
 
-        Integer roleGroupId = (Integer) CacheUtils.get("UseRoleGroup_" + clusterServiceInstance.getId());
+        Integer roleGroupId = CommandSteps.installGroup(serviceRoleInfo, (Integer) CacheUtils.get("UseRoleGroup_" + clusterServiceInstance.getId()));
         ClusterServiceInstanceRoleGroup roleGroup = roleGroupService.getById(roleGroupId);
         // save role instance
         ClusterServiceRoleInstanceEntity roleInstanceEntity = serviceRoleInstanceService

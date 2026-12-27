@@ -47,11 +47,14 @@ public class ClusterManagerGuard {
     }
 
     public void requireClusterManager(Integer clusterId, UserInfoEntity user) {
-        requireAuthenticated(clusterId, user);
-        if (!SecurityUtils.isAdmin(user)
-                && !clusterRoleUserService.isClusterManager(user.getId(), String.valueOf(clusterId))) {
+        if (!canManage(clusterId, user)) {
             throw forbidden();
         }
+    }
+
+    public boolean canManage(Integer clusterId, UserInfoEntity user) {
+        return clusterId != null && user != null && user.getId() != null
+                && (SecurityUtils.isAdmin(user) || clusterRoleUserService.isClusterManager(user.getId(), String.valueOf(clusterId)));
     }
 
     private static ResponseStatusException forbidden() {

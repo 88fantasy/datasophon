@@ -23,6 +23,8 @@
 package com.datasophon.api.master.handler.service;
 
 import com.datasophon.api.load.Application;
+import com.datasophon.api.master.recovery.CommandJournal.Step;
+import com.datasophon.api.master.recovery.CommandSteps;
 import com.datasophon.api.master.transport.WorkerCallAdapter;
 import com.datasophon.common.cache.CacheUtils;
 import com.datasophon.common.command.GenerateServiceConfigCommand;
@@ -58,11 +60,12 @@ public class ServiceConfigureHandler extends ServiceHandler {
         if ("zkserver".equalsIgnoreCase(serviceRoleInfo.getName())) {
             cmd.setMyid((Integer) CacheUtils.get("zkserver_" + serviceRoleInfo.getHostname()));
         }
+        CommandSteps.requireConfiguration(serviceRoleInfo, cmd.getMyid());
         cmd.setServiceRoleName(serviceRoleInfo.getName());
         cmd.setUpgradeId(serviceRoleInfo.getUpgradeId());
         cmd.setExpectedPackageSha256(serviceRoleInfo.getExpectedPackageSha256());
         WorkerCallAdapter adapter = Application.getBean(WorkerCallAdapter.class);
-        ExecResult configResult = adapter.configureServiceRole(serviceRoleInfo.getHostname(), cmd);
+        ExecResult configResult = CommandSteps.rpc(serviceRoleInfo, Step.CONFIGURE, () -> adapter.configureServiceRole(serviceRoleInfo.getHostname(), cmd));
         if (Objects.nonNull(configResult) && configResult.getExecResult()) {
             if (Objects.nonNull(getNext())) {
                 return getNext().handlerRequest(serviceRoleInfo);

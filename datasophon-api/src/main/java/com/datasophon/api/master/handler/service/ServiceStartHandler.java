@@ -24,6 +24,8 @@ package com.datasophon.api.master.handler.service;
 
 import com.datasophon.api.load.Application;
 import com.datasophon.api.load.GlobalVariables;
+import com.datasophon.api.master.recovery.CommandJournal.Step;
+import com.datasophon.api.master.recovery.CommandSteps;
 import com.datasophon.api.master.transport.WorkerCallAdapter;
 import com.datasophon.common.Constants;
 import com.datasophon.common.cache.CacheUtils;
@@ -96,7 +98,7 @@ public class ServiceStartHandler extends ServiceHandler {
         }
         cmd.setPackageName(packageName);
         WorkerCallAdapter adapter = Application.getBean(WorkerCallAdapter.class);
-        ExecResult startResult = adapter.startServiceRole(serviceRoleInfo.getHostname(), cmd);
+        ExecResult startResult = CommandSteps.rpc(serviceRoleInfo, Step.START, () -> adapter.startServiceRole(serviceRoleInfo.getHostname(), cmd));
         if (Objects.nonNull(startResult) && startResult.getExecResult()) {
             // 角色启动成功
             if (Objects.nonNull(getNext())) {

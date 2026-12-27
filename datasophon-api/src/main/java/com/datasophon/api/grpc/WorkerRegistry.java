@@ -49,20 +49,20 @@ import org.springframework.stereotype.Component;
  */
 @Component
 public class WorkerRegistry {
-    
+
     private static final Logger log = LoggerFactory.getLogger(WorkerRegistry.class);
-    
+
     /** 心跳超时阈值（= {@link GrpcConstants#HEARTBEAT_TIMEOUT_SECONDS}）。 */
     private static final Duration HEARTBEAT_TIMEOUT =
             Duration.ofSeconds(GrpcConstants.HEARTBEAT_TIMEOUT_SECONDS);
-    
+
     private final ConcurrentHashMap<String, WorkerEndpoint> registry = new ConcurrentHashMap<>();
     private final ApplicationEventPublisher eventPublisher;
-    
+
     public WorkerRegistry(ApplicationEventPublisher eventPublisher) {
         this.eventPublisher = eventPublisher;
     }
-    
+
     /**
      * Master 启动时预热注册表：根据 DB 中已管理的主机列表，以默认端口预填端点。
      *
@@ -76,10 +76,10 @@ public class WorkerRegistry {
      */
     public void preRegister(String hostname, int grpcPort, int clusterId, String ip) {
         // 仅在节点尚未注册时才预热，避免覆盖已在线 Worker 的真实端点
-        registry.putIfAbsent(hostname, new WorkerEndpoint(hostname, ip != null ? ip : "", grpcPort, "", clusterId));
+        registry.putIfAbsent(hostname, new WorkerEndpoint(hostname, ip != null ? ip : "", grpcPort, "", clusterId, true));
         log.debug("Worker pre-registered from DB: hostname={}, ip={}, port={}", hostname, ip, grpcPort);
     }
-    
+
     /**
      * 注册 Worker 节点。
      * 若同名节点已存在（如 worker 重启后端口变更），先发布 {@link WorkerOfflineEvent}
@@ -98,7 +98,7 @@ public class WorkerRegistry {
         log.info("Worker registered: hostname={}, port={}, arch={}",
                 endpoint.getHostname(), endpoint.getGrpcPort(), endpoint.getCpuArchitecture());
     }
-    
+
     /**
      * 更新心跳时间。若 worker 不在注册表中，返回 false 触发重新注册。
      */
@@ -108,10 +108,15 @@ public class WorkerRegistry {
             log.warn("Heartbeat received from unregistered worker: {}", hostname);
             return false;
         }
+        // A heartbeat contains only a name. Require the Worker to send its actual address and cluster.
+        if (endpoint.isPrewarmed()) {
+            endpoint.setRegistrationRequested(true);
+            return false;
+        }
         endpoint.touch();
         return true;
     }
-    
+
     /**
      * 注销 Worker 节点，并发布 {@link WorkerOfflineEvent} 关闭其 gRPC Channel。
      */
@@ -122,7 +127,7 @@ public class WorkerRegistry {
             eventPublisher.publishEvent(new WorkerOfflineEvent(this, hostname));
         }
     }
-    
+
     /**
      * 获取指定 hostname 的 Worker 端点信息。
      * 若心跳超时，主动从注册表移除并发布 {@link WorkerOfflineEvent}。
@@ -145,7 +150,7 @@ public class WorkerRegistry {
         }
         return Optional.of(ep);
     }
-    
+
     /**
      * 返回所有已注册的在线 Worker 列表（过滤超时节点）。
      */
@@ -155,7 +160,7 @@ public class WorkerRegistry {
                 .filter(ep -> ep.getLastHeartbeat().isAfter(cutoff))
                 .toList();
     }
-    
+
     private boolean isTimedOut(WorkerEndpoint ep) {
         return ep.getLastHeartbeat().isBefore(Instant.now().minus(HEARTBEAT_TIMEOUT));
     }

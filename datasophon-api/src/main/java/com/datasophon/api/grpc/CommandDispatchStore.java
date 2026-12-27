@@ -23,20 +23,14 @@
 package com.datasophon.api.grpc;
 
 import com.datasophon.api.grpc.ConfigurationCommand.Target;
+import com.datasophon.api.master.recovery.CommandSteps;
+import com.datasophon.api.master.recovery.CommandTransactions;
 
 import java.util.UUID;
-import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.function.Supplier;
 
-import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
-import org.springframework.transaction.TransactionDefinition;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
-import org.springframework.transaction.support.TransactionTemplate;
 
 /** Owns only configuration dispatch facts. The service upgrade state machine retains its own terminal writes. */
 @Component
@@ -53,41 +47,18 @@ public class CommandDispatchStore {
     }
 
     private final JdbcTemplate jdbc;
-    private final TransactionTemplate transaction;
+    private final CommandTransactions transactions;
 
-    public CommandDispatchStore(JdbcTemplate jdbc, PlatformTransactionManager manager,
-                                @Value("${datasophon.command.recovery.enabled:false}") boolean recoveryEnabled) {
+    public CommandDispatchStore(JdbcTemplate jdbc, PlatformTransactionManager manager) {
         this.jdbc = jdbc;
-        this.transaction = new TransactionTemplate(manager);
-        transaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
-        if (recoveryEnabled) {
-            LoggerFactory.getLogger(CommandDispatchStore.class).warn("Command recovery is unavailable. Automatic replay remains disabled.");
-        }
-    }
-
-    // A rollback-only transaction can return normally. Publish no result until the independent commit is confirmed.
-    private <T> T committed(Supplier<T> work) {
-        var confirmed = new AtomicBoolean();
-        T result = transaction.execute(tx -> {
-            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-                @Override
-                public void afterCommit() {
-                    confirmed.set(true);
-                }
-            });
-            return work.get();
-        });
-        if (!confirmed.get()) {
-            throw new IllegalStateException("Command transaction was not committed");
-        }
-        return result;
+        transactions = new CommandTransactions(manager);
     }
 
     /** Only an explicit resend carries a predecessor. An ordinary DAG re-entry cannot create a second attempt. */
     Pending prepare(ConfigurationCommand command, Attempt previous) {
         Attempt next = new Attempt(previous == null ? UUID.randomUUID().toString() : previous.commandId(), UUID.randomUUID().toString());
         Target target = command.target();
-        return committed(() -> {
+        return transactions.committed(() -> {
             if (previous == null) {
                 requireOne(jdbc.update("""
                         INSERT INTO t_ddh_logical_command
@@ -104,6 +75,7 @@ public class CommandDispatchStore {
                     INSERT INTO t_ddh_command_attempt (command_id, attempt_id, status, create_time, update_time)
                     VALUES (?, ?, 'PENDING', CURRENT_TIMESTAMP(3), CURRENT_TIMESTAMP(3))
                     """, next.commandId(), next.attemptId()));
+            CommandSteps.bind(target.hostCommandId(), next.commandId(), next.attemptId(), target.digest());
             return new Pending(next, command);
         });
     }
@@ -133,16 +105,17 @@ public class CommandDispatchStore {
     }
 
     boolean claim(Attempt attempt) {
-        return committed(() -> transition(attempt, "PENDING", "DISPATCHING"));
+        return transactions.committed(() -> transition(attempt, "PENDING", "DISPATCHING"));
     }
 
     void finish(Attempt attempt, Outcome outcome) {
-        if (!committed(() -> transition(attempt, "DISPATCHING", outcome.name()))) {
+        if (!transactions.committed(() -> transition(attempt, "DISPATCHING", outcome.name()))) {
             throw new IllegalStateException("Attempt is no longer dispatching");
         }
     }
 
     private boolean transition(Attempt attempt, String expected, String status) {
+        CommandSteps.checkDispatch();
         int count = jdbc.update("""
                 UPDATE t_ddh_command_attempt SET status = ?, update_time = CURRENT_TIMESTAMP(3)
                 WHERE command_id = ? AND attempt_id = ? AND status = ?

@@ -56,8 +56,9 @@ class CommandIdentityMigration235Test {
     @Test
     void emptyDatabaseAndSecondStartup() throws Exception {
         include("2.3.5");
+        include("2.3.6");
         migrateTwice();
-        assertThat(history()).containsExactly("2.3.5");
+        assertThat(history()).containsExactly("2.3.5", "2.3.6");
     }
 
     @Test
@@ -79,9 +80,10 @@ class CommandIdentityMigration235Test {
         var original = jdbc.queryForList("SELECT * FROM t_ddh_service_upgrade_attempt");
 
         include("2.3.5");
+        include("2.3.6");
         migrateTwice();
 
-        assertThat(history()).containsExactly("2.3.3", "2.3.5");
+        assertThat(history()).containsExactly("2.3.3", "2.3.5", "2.3.6");
         assertThat(jdbc.queryForList("SELECT * FROM t_ddh_service_upgrade_attempt")).isEqualTo(original);
         assertThat(jdbc.queryForObject("SELECT meta_path FROM t_ddh_frame_service", String.class)).isEqualTo("3.4.3");
     }

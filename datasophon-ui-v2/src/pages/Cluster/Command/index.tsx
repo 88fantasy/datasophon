@@ -4,6 +4,7 @@ import { Badge } from 'antd';
 import React, { useCallback, useContext, useEffect, useRef } from 'react';
 import ClusterContext from '@/context/ClusterContext';
 import { listDagCommands } from '@/services/dag';
+import { RecheckButton, ReconciliationStatus } from './ReconciliationStatus';
 
 type DagStatus = DATASOPHON.DagStatus;
 type DagCommand = DATASOPHON.DagCommand;
@@ -65,8 +66,11 @@ const CommandList: React.FC = () => {
     {
       title: '状态',
       dataIndex: 'status',
-      width: 100,
+      width: 240,
       render: (_, record) => {
+        if (record.reconciliation) {
+          return <ReconciliationStatus evidence={record.reconciliation} />;
+        }
         const cfg = STATUS_CONFIG[record.status] ?? STATUS_CONFIG.PENDING;
         return (
           <span>
@@ -102,7 +106,7 @@ const CommandList: React.FC = () => {
     {
       title: '操作',
       valueType: 'option',
-      width: 80,
+      width: 160,
       render: (_, record) => [
         <a
           key="view"
@@ -112,6 +116,14 @@ const CommandList: React.FC = () => {
         >
           查看
         </a>,
+        record.reconciliation && record.canReconcile && (
+          <RecheckButton
+            key="recheck"
+            clusterId={clusterId}
+            dagId={record.id}
+            refresh={() => actionRef.current?.reload()}
+          />
+        ),
       ],
     },
   ];

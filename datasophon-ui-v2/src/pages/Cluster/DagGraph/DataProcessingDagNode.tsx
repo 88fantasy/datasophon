@@ -17,6 +17,7 @@ import insertCss from 'insert-css';
 import { isEqual } from 'lodash-es';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import { ReconciliationStatus } from '../Command/ReconciliationStatus';
 import dagEvent, { dagUiEvent } from './dagEvent';
 import { invokeGenStatusDom } from './dagStatus';
 
@@ -155,7 +156,7 @@ const Index = (props: any) => {
 
   useEffect(() => {
     invokEestimateLabelHeight();
-  }, [invokEestimateLabelHeight]);
+  }, [invokEestimateLabelHeight, nodeData.reconciliation]);
 
   /** 渲染子节点行：物理集群 → 按角色分组；K8s → 单服务卡片 */
   const invokeRenderChildren = () => {
@@ -248,14 +249,20 @@ const Index = (props: any) => {
           <Tooltip title={nodeName} mouseEnterDelay={0.8}>
             <div className="ellipsis-row node-name font-bold">{nodeName}</div>
           </Tooltip>
-          <div
-            className="status-action cursor-pointer"
-            onClick={onMainIconClick}
-          >
-            {invokeGenStatusDom({ val: nodeData.status }).com}
-          </div>
+          {!nodeData.reconciliation && (
+            <div
+              className="status-action cursor-pointer"
+              onClick={onMainIconClick}
+            >
+              {invokeGenStatusDom({ val: nodeData.status }).com}
+            </div>
+          )}
         </div>
-        {invokeRenderChildren()}
+        {nodeData.reconciliation ? (
+          <ReconciliationStatus evidence={nodeData.reconciliation} />
+        ) : (
+          invokeRenderChildren()
+        )}
       </div>
 
       {/* 简化日志 Modal：单文本，不分 Tab */}

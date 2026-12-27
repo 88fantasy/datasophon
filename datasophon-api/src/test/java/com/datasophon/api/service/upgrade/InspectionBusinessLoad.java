@@ -44,6 +44,7 @@ import com.datasophon.api.master.DAGExecutor;
 import com.datasophon.api.master.InspectionDispatcher;
 import com.datasophon.api.master.K8SDAGExecutor;
 import com.datasophon.api.master.MasterScheduledService;
+import com.datasophon.api.master.recovery.CommandDagRunner;
 import com.datasophon.api.master.service.ServiceRoleStatusCheckService;
 import com.datasophon.api.master.strategy.ServiceLifecycleStrategy;
 import com.datasophon.api.master.strategy.ServiceRoleExecutor;
@@ -190,7 +191,7 @@ public final class InspectionBusinessLoad implements AutoCloseable {
 
     private DAGExecutor executor(SimpleDAGRepository repository, List<ServiceLifecycleStrategy> strategies) {
         return new DAGExecutor(mock(DAGService.class, delegatesTo(repository)), null, null, null,
-                mock(ServiceHookDispatcher.class), strategies, roles, store);
+                mock(ServiceHookDispatcher.class), strategies, roles, store, mock(CommandDagRunner.class));
     }
 
     // Run the production lock, command claim and first phase transition. Stop before remote side effects.

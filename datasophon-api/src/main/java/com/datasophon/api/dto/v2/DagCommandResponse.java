@@ -22,6 +22,7 @@
 
 package com.datasophon.api.dto.v2;
 
+import com.datasophon.api.master.recovery.CommandJournal.Detail;
 import com.datasophon.dao.entity.dag.DagDefinitionEntity;
 import com.datasophon.dao.enums.dag.DagStatus;
 
@@ -43,6 +44,8 @@ public class DagCommandResponse {
     private String description;
     /** 序列化为枚举名称字符串（如 {@code "PENDING"}），与 TS {@code DagStatus} 匹配。 */
     private DagStatus status;
+    private Detail reconciliation;
+    private boolean canReconcile;
     private LocalDateTime createdTime;
     private LocalDateTime startedTime;
     private LocalDateTime completedTime;

@@ -33,6 +33,8 @@ import static com.datasophon.common.enums.CommandType.UPGRADE_SERVICE;
 import com.datasophon.api.exceptions.BusinessException;
 import com.datasophon.api.load.GlobalVariables;
 import com.datasophon.api.master.handler.service.ServiceStatusHandler;
+import com.datasophon.api.master.recovery.CommandJournal.Step;
+import com.datasophon.api.master.recovery.CommandSteps;
 import com.datasophon.api.service.ClusterServiceRoleGroupConfigService;
 import com.datasophon.api.service.ClusterServiceRoleInstanceService;
 import com.datasophon.api.service.cmd.ClusterServiceCommandHostCommandService;
@@ -185,6 +187,9 @@ public class ServiceRoleExecutor {
                         if (!deferCommandResults) {
                             ServiceCommandUtils.handleCommandResult(role.getHostCommandId(),
                                     lastResult.getExecResult(), lastResult.getExecOut());
+                            if (lastResult.isSuccess()) {
+                                CommandSteps.completed(role.getHostCommandId(), Step.ROLE_RESULT);
+                            }
                         }
                     }
                 }
@@ -210,9 +215,12 @@ public class ServiceRoleExecutor {
                         currentRole.getParentName(), currentRole.getName(), result.getExecOut());
                 throw new ServiceRoleExecException(message);
             }
-        } catch (ServiceRoleExecException ex) {
+        } catch (CommandSteps.Pending | ServiceRoleExecException ex) {
             throw ex;
         } catch (Throwable throwable) {
+            if (CommandSteps.tracking()) {
+                throw new ServiceRoleExecException("Role execution failed (" + throwable.getClass().getSimpleName() + ")");
+            }
             if (currentRole != null) {
                 log.error("在{}{}{}失败，原因：{}, ",
                         currentRole.getHostname(),
@@ -296,6 +304,9 @@ public class ServiceRoleExecutor {
         if (needTellResult) {
             ServiceCommandUtils.handleCommandResult(serviceRoleInfo.getHostCommandId(),
                     execResult.getExecResult(), execResult.getExecOut());
+            if (execResult.isSuccess()) {
+                CommandSteps.completed(serviceRoleInfo.getHostCommandId(), Step.ROLE_RESULT);
+            }
         } else if (!deferCommandResults) {
             ClusterServiceCommandHostCommandEntity hostCommand =
                     hostCommandService.getByHostCommandId(serviceRoleInfo.getHostCommandId());
@@ -312,7 +323,7 @@ public class ServiceRoleExecutor {
 
         ClusterServiceRoleGroupConfig config = null;
         if (Arrays.asList(INSTALL_SERVICE, UPGRADE_SERVICE).contains(serviceRoleInfo.getCommandType())) {
-            Integer roleGroupId = (Integer) CacheUtils.get("UseRoleGroup_" + serviceRoleInfo.getServiceInstanceId());
+            Integer roleGroupId = CommandSteps.installGroup(serviceRoleInfo, (Integer) CacheUtils.get("UseRoleGroup_" + serviceRoleInfo.getServiceInstanceId()));
             if (roleGroupId == null) {
                 throw new BusinessException("缓存已经失效，请重新安装");
             }
@@ -329,6 +340,7 @@ public class ServiceRoleExecutor {
 
         Map<Generators, List<ServiceConfig>> configFileMap = new HashMap<>();
         if (config != null) {
+            CommandSteps.configuration(serviceRoleInfo, config.getRoleGroupId(), config.getId());
             ServiceConfigUtils.generateConfigFileMap(configFileMap, config, serviceRoleInfo.getClusterId());
             Map<String, String> globalVariables = GlobalVariables.getVariables(serviceRoleInfo.getClusterId());
             for (Generators generators : configFileMap.keySet()) {
@@ -365,9 +377,12 @@ public class ServiceRoleExecutor {
                 getCommandPostAction(srvInfo).run();
             }
             return execResult;
-        } catch (com.datasophon.api.service.upgrade.ServiceUpgradeAttemptStore.ExecutionLockException e) {
+        } catch (CommandSteps.Pending | com.datasophon.api.service.upgrade.ServiceUpgradeAttemptStore.ExecutionLockException e) {
             throw e;
         } catch (Exception e) {
+            if (CommandSteps.tracking()) {
+                return ExecResult.error("Role execution failed (" + e.getClass().getSimpleName() + ")");
+            }
             log.error(e.getMessage(), e);
             String error = String.format("%s %s失败, 堆栈信息：%s",
                     srvInfo.getParentName(), srvInfo.getCommandType().getCommandName(Constants.CN),
