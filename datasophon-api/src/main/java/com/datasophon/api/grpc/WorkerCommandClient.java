@@ -141,7 +141,6 @@ public class WorkerCommandClient {
         return callWorker(hostname, "installServiceRole", () -> {
             String configMapJson = objectMapper.writeValueAsString(
                     ConfigFileEntry.fromMap(cmd.getCofigFileMap()));
-            cmd.setCofigFileMap(null);
             String jsonPayload = objectMapper.writeValueAsString(cmd);
             ServiceRoleRequest req = ServiceRoleRequest.newBuilder()
                     .setServiceName(nullToEmpty(cmd.getServiceName()))
@@ -162,14 +161,14 @@ public class WorkerCommandClient {
     /**
      * 配置服务角色（对应 ConfigureServiceActor）。
      *
-     * <p>由于 {@code cofigFileMap} 的 key 类型是 {@code Map<Generators, List<ServiceConfig>>}，
-     * JSON 不支持对象 key，因此单独序列化为 {@code config_map_json}（List&lt;ConfigFileEntry&gt;）。</p>
+     * <p>安装和配置命令的 {@code cofigFileMap} 以 {@code Generators} 为键，按 {@link ConfigFileEntry}
+     * 列表单独写入 {@code config_map_json}。两种命令均用 {@code @JsonIgnore} 将该字段排除在
+     * {@code json_payload} 之外，无需清空调用方的配置。</p>
      */
     public ExecResult configureServiceRole(String hostname, GenerateServiceConfigCommand cmd) {
         return callWorker(hostname, "configureServiceRole", () -> {
             String configMapJson = objectMapper.writeValueAsString(
                     ConfigFileEntry.fromMap(cmd.getCofigFileMap()));
-            cmd.setCofigFileMap(null); // 避免 JSON 序列化 Map<Object, ...> key 问题
             String jsonPayload = objectMapper.writeValueAsString(cmd);
             ServiceRoleRequest req = ServiceRoleRequest.newBuilder()
                     .setServiceName(nullToEmpty(cmd.getServiceName()))
