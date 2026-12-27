@@ -9,6 +9,8 @@ const STATE_COLORS = {
   warning: '#db9625',
   stopped: '#df6472',
   unknown: '#95a1b3',
+  decommissioning: '#db9625',
+  decommissioned: '#95a1b3',
 };
 
 /** 平面模式使用 SVG，WebGL 不可用时仍可浏览同一份部署数据。 */

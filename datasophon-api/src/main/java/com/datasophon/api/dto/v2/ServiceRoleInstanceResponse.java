@@ -23,26 +23,18 @@
 package com.datasophon.api.dto.v2;
 
 import com.datasophon.api.service.ServiceInstancePortResolver;
-import com.datasophon.common.utils.ProbeOutcome;
 import com.datasophon.dao.entity.ClusterServiceRoleInstanceEntity;
-import com.datasophon.dao.enums.ServiceRoleState;
 
 import java.util.Date;
 import java.util.List;
 
 import lombok.Data;
+import lombok.EqualsAndHashCode;
 
-/**
- * 服务角色实例响应体（v2）。
- *
- * <p>字段对应前端 {@code ServiceRoleInstanceInfo}：
- * <ul>
- *   <li>{@code serviceRoleState} — 枚举 {@link ServiceRoleState#name()}（英文字符串）</li>
- *   <li>{@code serviceRoleStateCode} — 枚举 {@link ServiceRoleState#getValue()}（整数）</li>
- * </ul>
- */
+/** 服务角色实例响应体（v2）。 */
 @Data
-public class ServiceRoleInstanceResponse {
+@EqualsAndHashCode(callSuper = true)
+public class ServiceRoleInstanceResponse extends RoleObservationResponse {
 
     private Integer id;
     private Integer serviceId;
@@ -50,24 +42,11 @@ public class ServiceRoleInstanceResponse {
     private String hostname;
     private Integer roleGroupId;
     private String roleGroupName;
-    /** 枚举英文名，如 "RUNNING" / "STOP" / "EXISTS_ALARM"。 */
-    private String serviceRoleState;
-    /** 枚举数值，如 1 / 2 / 3。 */
-    private Integer serviceRoleStateCode;
-    /** NULL 表示尚无巡检记录。UNKNOWN 不改变上一次明确的角色状态和时间。 */
-    private ProbeOutcome lastProbeStatus;
-    private Boolean probeValid;
-    private String lastProbeReason;
-    private Date lastReliableTime;
-    private Long observationSeq;
     private Integer clusterId;
     private Date createTime;
     /** 该角色实例当前监听的端口(可能多个)，由 controller 在 {@code fromList} 之后按实体逐条回填。 */
     private List<ServiceInstancePortResolver.RolePort> ports;
 
-    /**
-     * 可靠状态与最近探测结果分别返回，便于区分未探测、首次未知和失联前的可靠状态。
-     */
     public static ServiceRoleInstanceResponse from(ClusterServiceRoleInstanceEntity entity) {
         if (entity == null) {
             return null;
@@ -79,18 +58,7 @@ public class ServiceRoleInstanceResponse {
         r.setHostname(entity.getHostname());
         r.setRoleGroupId(entity.getRoleGroupId());
         r.setRoleGroupName(entity.getRoleGroupName());
-
-        ServiceRoleState state = entity.getServiceRoleState();
-        if (state != null) {
-            r.setServiceRoleState(state.name());
-            r.setServiceRoleStateCode(state.getValue());
-        }
-
-        r.setLastProbeStatus(entity.getLastProbeStatus());
-        r.setProbeValid(entity.getLastProbeStatus() == null ? null : entity.getLastProbeStatus() != ProbeOutcome.UNKNOWN);
-        r.setLastProbeReason(entity.getLastProbeReason());
-        r.setLastReliableTime(entity.getLastReliableTime());
-        r.setObservationSeq(entity.getObservationSeq());
+        r.readObservation(entity);
         r.setClusterId(entity.getClusterId());
         r.setCreateTime(entity.getCreateTime());
         return r;

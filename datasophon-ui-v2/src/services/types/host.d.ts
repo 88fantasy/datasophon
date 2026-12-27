@@ -53,12 +53,11 @@ declare namespace DATASOPHON {
   }
 
   /** v2 主机角色响应体。 */
-  interface HostRoleResponse {
+  interface HostRoleResponse extends RoleObservation {
     id: number;
     serviceRoleName: string;
     hostname?: string;
-    /** 角色状态码：1=运行中，2=停止，3=存在告警，4=退役中，5=已退役 */
-    serviceRoleStateCode?: number;
+    serviceRoleState?: string;
     serviceId?: number;
     clusterId?: number;
   }

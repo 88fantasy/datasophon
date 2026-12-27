@@ -42,7 +42,18 @@ declare namespace DATASOPHON {
     port: number;
   }
 
-  interface ServiceRoleInstanceInfo {
+  /** 旧响应缺少观测字段，未巡检的角色也可能返回 null。 */
+  interface RoleObservation {
+    serviceRoleStateCode?: number;
+    lastProbeStatus?: 'RUNNING' | 'STOPPED' | 'UNKNOWN' | null;
+    probeValid?: boolean | null;
+    lastProbeReason?: string | null;
+    /** 登记状态可被命令或告警单独更新，此时间只属于上次有效探测。 */
+    lastReliableTime?: string | null;
+    observationSeq?: number | null;
+  }
+
+  interface ServiceRoleInstanceInfo extends RoleObservation {
     id: number;
     serviceId: number;
     serviceRoleName: string;

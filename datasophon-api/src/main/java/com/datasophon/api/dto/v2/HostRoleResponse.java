@@ -27,22 +27,16 @@ import com.datasophon.dao.entity.ClusterServiceRoleInstanceEntity;
 import java.util.List;
 
 import lombok.Data;
+import lombok.EqualsAndHashCode;
 
-/**
- * 主机角色响应体。
- *
- * <p>{@code serviceRoleStateCode} 为整数状态码，
- * 来自 {@link ClusterServiceRoleInstanceEntity#getServiceRoleStateCode()}，
- * 供前端 {@code STATE_COLOR} map 使用。
- */
+/** 主机角色响应体。 */
 @Data
-public class HostRoleResponse {
+@EqualsAndHashCode(callSuper = true)
+public class HostRoleResponse extends RoleObservationResponse {
 
     private Integer id;
     private String serviceRoleName;
     private String hostname;
-    /** 角色状态码（整数），1=运行中，2=停止，3=存在告警，4=退役中，5=已退役。 */
-    private Integer serviceRoleStateCode;
     private Integer serviceId;
     private Integer clusterId;
 
@@ -51,7 +45,7 @@ public class HostRoleResponse {
         r.setId(entity.getId());
         r.setServiceRoleName(entity.getServiceRoleName());
         r.setHostname(entity.getHostname());
-        r.setServiceRoleStateCode(entity.getServiceRoleStateCode());
+        r.readObservation(entity);
         r.setServiceId(entity.getServiceId());
         r.setClusterId(entity.getClusterId());
         return r;

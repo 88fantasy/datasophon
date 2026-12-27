@@ -36,6 +36,7 @@ import {
 } from 'react';
 import { listClusters } from '@/services/cluster';
 import { serviceIconFor } from '../ObservabilityCollector/serviceIcon';
+import RoleObservation from '../RoleObservation';
 import styles from './index.module.css';
 import TopologyPlan from './TopologyPlan';
 import { loadTopology } from './topologyData';
@@ -57,6 +58,8 @@ const STATES: Record<ResourceState, { label: string; color: string }> = {
   warning: { label: '告警', color: '#d79b35' },
   stopped: { label: '停止', color: '#dc6575' },
   unknown: { label: '未知', color: '#8e9aab' },
+  decommissioning: { label: '退役中', color: '#d79b35' },
+  decommissioned: { label: '已退役', color: '#8e9aab' },
 };
 
 function ResourceIcon({ node }: { node: TopologyNode }) {
@@ -712,6 +715,9 @@ export default function ClusterTopology() {
                           {instance.label}
                         </b>
                         <span>{instance.hostname ?? '部署主机未确认'}</span>
+                        {instance.observation && (
+                          <RoleObservation view={instance.observation} />
+                        )}
                         {instance.ports && <small>{instance.ports}</small>}
                       </div>
                     ))}

@@ -6,6 +6,7 @@ import {
 } from '@/services/service';
 import { getApiFailureMessage } from '@/utils/apiResponse';
 import { BUILTIN_HOST_LABELS } from '@/utils/hostCategories';
+import { roleObservation } from '@/utils/roleObservation';
 import type {
   ResourceState,
   TopologyInstance,
@@ -304,7 +305,6 @@ export async function loadTopology(
       const results = await Promise.allSettled(
         batch.map((service) =>
           allPages(async (page) => {
-            // 公共 wrapper 的旧类型误写为数组；后端实际返回分页 data.data 与 data.total。
             const result = responseData<{
               data: DATASOPHON.ServiceRoleInstanceInfo[];
               total: number;
@@ -336,22 +336,26 @@ export async function loadTopology(
           );
         if (!roles.length)
           warn(`${node.label} 未登记可归属的角色，未显示服务器内部服务`);
-        node.instances = roles.map((role) => ({
-          id: `role:${clusterId}:${role.id}`,
-          label: role.serviceRoleName,
-          hostname: role.hostname || undefined,
-          state: numericState(role.serviceRoleStateCode),
-          ports:
-            role.ports
-              ?.filter(
-                (port) =>
-                  Number.isInteger(port.port) &&
-                  port.port > 0 &&
-                  port.port <= 65535,
-              )
-              .map((port) => `${port.label || port.paramName}: ${port.port}`)
-              .join(' · ') || undefined,
-        }));
+        node.instances = roles.map((role) => {
+          const observation = roleObservation(role);
+          return {
+            id: `role:${clusterId}:${role.id}`,
+            label: role.serviceRoleName,
+            hostname: role.hostname || undefined,
+            state: observation.state,
+            observation,
+            ports:
+              role.ports
+                ?.filter(
+                  (port) =>
+                    Number.isInteger(port.port) &&
+                    port.port > 0 &&
+                    port.port <= 65535,
+                )
+                .map((port) => `${port.label || port.paramName}: ${port.port}`)
+                .join(' · ') || undefined,
+          };
+        });
         node.state = aggregateState(node.instances);
         for (const instance of node.instances) {
           if (!instance.hostname) {
