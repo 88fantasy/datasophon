@@ -36,6 +36,7 @@ import com.datasophon.api.load.ServiceDefinitionMutex;
 import com.datasophon.api.load.ServiceInfoMap;
 import com.datasophon.api.load.ServiceRoleMap;
 import com.datasophon.api.service.*;
+import com.datasophon.api.service.ddl.PhysicalDdlValidation;
 import com.datasophon.api.service.impl.ClusterServiceInstanceServiceImpl;
 import com.datasophon.api.service.impl.FrameServiceServiceImpl;
 import com.datasophon.api.service.upgrade.impl.ServiceUpgradeAdmissionServiceImpl;
@@ -111,7 +112,14 @@ class DsVersionedDdlPersistenceTest {
     private final FrameServiceRoleService roleService = mock(FrameServiceRoleService.class);
     private final ClusterServiceInstanceService instances = mock(ClusterServiceInstanceService.class);
     private final ClusterInfoService clusters = mock(ClusterInfoService.class);
-    private final DdlMetaServiceImpl loader = new DdlMetaServiceImpl();
+    private final PhysicalDdlValidation validation = new PhysicalDdlValidation("enforce");
+    private final MetaStorage inlineStorage = mock(MetaStorage.class);
+    private final DdlMetaServiceImpl loader = new DdlMetaServiceImpl(validation) {
+        @Override
+        MetaStorage openMetaStorage() {
+            return inlineStorage;
+        }
+    };
     private FrameServiceServiceImpl service;
     private FrameInfoEntity frame;
     private String targetDdl;
@@ -186,6 +194,11 @@ class DsVersionedDdlPersistenceTest {
         frame.setFrameCode("datacluster-physical");
         Path root = Path.of("..").toAbsolutePath().normalize();
         targetDdl = Files.readString(root.resolve("package/raw/meta/datacluster-physical/DS/3.4.3/service_ddl.json"));
+        stubTemplates(inlineStorage);
+    }
+
+    private void stubTemplates(MetaStorage storage) throws Exception {
+        when(storage.getResourceAsString(any(), startsWith("templates/"), eq(true))).thenReturn("test template");
     }
 
     @Test
@@ -195,6 +208,7 @@ class DsVersionedDdlPersistenceTest {
         doAnswer(inv -> services.remove(target.getId()) == null ? 0 : 1).when(mapper).deleteById(target.getId());
         var item = dsItem();
         var storage = mock(MetaStorage.class);
+        stubTemplates(storage);
         var remote = new AtomicReference<>(targetDdl);
         when(storage.listService(MetaStorage.PHYSICAL)).thenReturn(List.of(item));
         when(storage.getServiceDdL(item)).thenAnswer(inv -> {
@@ -217,7 +231,7 @@ class DsVersionedDdlPersistenceTest {
             assertTrue(resume.await(5, TimeUnit.SECONDS));
             return frame;
         });
-        var reload = new LoadServiceMeta();
+        var reload = new LoadServiceMeta(validation);
         ReflectionTestUtils.setField(reload, "clusterInfoService", clusters);
         ReflectionTestUtils.setField(reload, "frameInfoService", frames);
         ReflectionTestUtils.setField(reload, "ddlMetaService", loader);
@@ -243,7 +257,9 @@ class DsVersionedDdlPersistenceTest {
             assertEquals(0, result.getPhysicalLoaded(), "stale reload recreated DS/3.4.3");
             assertTrue(services.isEmpty());
             assertTrue(result.getCreated().isEmpty());
-            assertEquals(List.of(frame.getFrameCode() + "/DS: 刷新期间服务定义已删除，请重新刷新。"), result.getErrors());
+            assertEquals(1, result.getErrors().size());
+            assertTrue(result.getErrors().getFirst().contains(frame.getFrameCode() + "/DS@3.4.3"));
+            assertTrue(result.getErrors().getFirst().contains("刷新期间服务定义已删除，请重新刷新。"));
         }
     }
 
@@ -271,6 +287,7 @@ class DsVersionedDdlPersistenceTest {
     void changedSnapshotRollsBackAndReleasesTheServiceLock(boolean sameVersion) throws Exception {
         var item = dsItem();
         var storage = mock(MetaStorage.class);
+        stubTemplates(storage);
         when(storage.getServiceDdL(item)).thenReturn(sameVersion ? targetDdl + " " : targetDdl.replace("3.4.3", "3.4.4"));
         var tx = metadataTransaction();
         var failure = assertThrows(BusinessHintException.class, () -> tx.execute(status -> loader.reloadServicePhysicalDdl(List.of(), frame, item, targetDdl, storage)));
@@ -287,6 +304,7 @@ class DsVersionedDdlPersistenceTest {
     void definitionWritesHoldTheServiceLockThroughAfterCommit(String operation) throws Exception {
         var item = dsItem();
         var storage = mock(MetaStorage.class);
+        stubTemplates(storage);
         when(storage.getServiceDdL(item)).thenReturn(targetDdl);
         var target = loader.loadServicePhysicalDdl(List.of(), frame, "DS", targetDdl, item.getVersionPath());
         stubDefinitionDeletion(target.getId());
@@ -342,7 +360,7 @@ class DsVersionedDdlPersistenceTest {
 
     @Test
     void collectorReloadPersistsFlatSourceAndVersionedTarget() throws Exception {
-        var reload = new LoadServiceMeta();
+        var reload = new LoadServiceMeta(validation);
         var frames = mock(FrameInfoService.class);
         when(frames.saveFrameIfAbsent(frame.getFrameCode())).thenReturn(frame);
         ReflectionTestUtils.setField(reload, "clusterInfoService", clusters);
@@ -350,6 +368,7 @@ class DsVersionedDdlPersistenceTest {
         ReflectionTestUtils.setField(reload, "frameInfoService", frames);
         ReflectionTestUtils.setField(reload, "ddlMetaService", loader);
         var storage = mock(MetaStorage.class);
+        stubTemplates(storage);
         var items = new ArrayList<ServiceMetaItem>();
         Path root = Path.of("../package/raw/meta/datacluster-physical/OTELCOLLECTOR");
         try (var paths = Files.walk(root, 2)) {
@@ -603,7 +622,8 @@ class DsVersionedDdlPersistenceTest {
                     assertTrue(error.getMessage().contains(scenario.equals("denied") ? "HTTP 403" : "HTTP 500"));
                 }
             }
-            assertEquals(List.of("GET " + path, "PUT " + path, "GET " + path), trace);
+            assertEquals(List.of("GET " + path, "GET " + path.replace("service_ddl.json", "templates/dolphinscheduler_env.ftl"),
+                    "PUT " + path, "GET " + path), trace);
             verify(mapper).updateById(any(FrameServiceEntity.class));
             String cached = ServiceInfoMap.get(frame.getFrameCode() + "_DS").getDescription();
             assertEquals("ok".equals(hint) ? "edited-definition-probe" : "调度组件", cached);
@@ -622,7 +642,7 @@ class DsVersionedDdlPersistenceTest {
                 var reload = new TransactionTemplate(new DataSourceTransactionManager(db));
                 Runnable refresh = () -> reload.executeWithoutResult(status -> loader.reloadServicePhysicalDdl(List.of(), frame, dsItem(), remote.get(), storage));
                 if (readUnavailable.get()) {
-                    assertThrows(IllegalStateException.class, refresh::run);
+                    assertTrue(assertThrows(BusinessHintException.class, refresh::run).getMessage().contains("TEMPLATE_READ_FAILED"));
                     assertEquals(targetDdl, jdbc.queryForObject(query, String.class, initial.getId()));
                     readUnavailable.set(false);
                 }
@@ -642,6 +662,7 @@ class DsVersionedDdlPersistenceTest {
         initial.setServiceJson(null);
         stubFrameLookup();
         var storage = mock(MetaStorage.class);
+        stubTemplates(storage);
         when(storage.getServiceDdL(dsItem())).thenReturn(targetDdl);
         when(storage.readServiceDdlForEdit(dsItem())).thenReturn(targetDdl);
         try (var local = mockStatic(StorageUtils.class)) {
@@ -662,6 +683,7 @@ class DsVersionedDdlPersistenceTest {
         stubFrameLookup();
         var initial = loader.loadServicePhysicalDdl(List.of(), frame, "DS", targetDdl, "3.4.3");
         var storage = mock(MetaStorage.class);
+        stubTemplates(storage);
         when(storage.readServiceDdlForEdit(dsItem())).thenAnswer(inv -> switch (scenario) {
             case "missing" -> throw new java.io.FileNotFoundException();
             case "wrongVersion" -> targetDdl.replace("3.4.3", "3.4.4");
@@ -689,6 +711,7 @@ class DsVersionedDdlPersistenceTest {
             doReturn(0).when(mapper).updateById(any(FrameServiceEntity.class));
         }
         var storage = mock(MetaStorage.class);
+        stubTemplates(storage);
         when(storage.readServiceDdlForEdit(dsItem())).thenReturn(targetDdl);
         try (var local = mockStatic(StorageUtils.class)) {
             local.when(StorageUtils::getMetaStorage).thenReturn(storage);
@@ -708,6 +731,7 @@ class DsVersionedDdlPersistenceTest {
         FrameServiceEntity older = loader.loadServicePhysicalDdl(List.of(), frame, "DS", oldDdl);
         FrameServiceEntity newer = loader.loadServicePhysicalDdl(List.of(), frame, "DS", targetDdl, "3.4.3");
         MetaStorage storage = mock(MetaStorage.class);
+        stubTemplates(storage);
         var oldItem = dsItem("");
         var newItem = dsItem();
         try (var storageUtils = mockStatic(StorageUtils.class)) {
@@ -939,11 +963,13 @@ class DsVersionedDdlPersistenceTest {
 
             if (commit) {
                 TransactionSynchronizationManager.getSynchronizations().forEach(TransactionSynchronization::afterCommit);
+                completeCommittedTransaction();
                 ServiceInfo cached = ServiceInfoMap.get(infoKey);
                 assertNotNull(cached);
                 assertEquals("3.4.3", cached.getVersion());
                 assertNotNull(PackageUtils.getServiceDcPackageName(frameCode, "DS"));
             } else {
+                TransactionSynchronizationManager.getSynchronizations().forEach(sync -> sync.afterCompletion(TransactionSynchronization.STATUS_ROLLED_BACK));
                 TransactionSynchronizationManager.clearSynchronization();
                 assertNull(ServiceInfoMap.get(infoKey));
                 assertNull(PackageUtils.getServiceDcPackageName(frameCode, "DS"));
@@ -1141,6 +1167,7 @@ class DsVersionedDdlPersistenceTest {
 
             // Delayed afterCommit of older 3.4.1 must not downgrade GlobalVariables for uninstalled cluster
             staleSyncs.forEach(TransactionSynchronization::afterCommit);
+            staleSyncs.forEach(sync -> sync.afterCompletion(TransactionSynchronization.STATUS_COMMITTED));
             assertEquals(newestPath, GlobalVariables.getValue(79, "ROOT.DS.INSTALL_PATH"));
         } finally {
             if (TransactionSynchronizationManager.isSynchronizationActive()) {

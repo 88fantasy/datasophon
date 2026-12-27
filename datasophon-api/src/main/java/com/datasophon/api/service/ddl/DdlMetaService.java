@@ -20,6 +20,10 @@ public interface DdlMetaService {
 
     FrameServiceEntity loadServicePhysicalDdl(List<ClusterInfoEntity> clusters, FrameInfoEntity frameInfo, String serviceName, String serviceDdl, String metaPath);
 
+    /** The caller supplies a checked snapshot. Batch refresh has no ambient transaction. */
+    FrameServiceEntity loadServicePhysicalDdl(List<ClusterInfoEntity> clusters, FrameInfoEntity frameInfo,
+                                              PhysicalDdlValidation.Candidate candidate);
+
     /** Revalidate a scanned storage entry before persisting it in its own transaction. */
     FrameServiceEntity reloadServicePhysicalDdl(List<ClusterInfoEntity> clusters, FrameInfoEntity frameInfo,
                                                 ServiceMetaItem item, String snapshot, MetaStorage storage);

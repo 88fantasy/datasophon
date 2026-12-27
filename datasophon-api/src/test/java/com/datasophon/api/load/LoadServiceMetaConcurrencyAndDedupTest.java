@@ -25,7 +25,7 @@ package com.datasophon.api.load;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
-import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -36,6 +36,7 @@ import com.datasophon.api.service.ClusterInfoService;
 import com.datasophon.api.service.ClusterVariableService;
 import com.datasophon.api.service.FrameInfoService;
 import com.datasophon.api.service.ddl.DdlMetaService;
+import com.datasophon.api.service.ddl.PhysicalDdlValidation;
 import com.datasophon.common.storage.MetaStorage;
 import com.datasophon.common.storage.vo.ServiceMetaItem;
 import com.datasophon.dao.entity.FrameInfoEntity;
@@ -82,8 +83,8 @@ class LoadServiceMetaConcurrencyAndDedupTest {
         when(storage.listService(MetaStorage.PHYSICAL)).thenReturn(List.of(blank, present));
         when(storage.listService(MetaStorage.K8S)).thenReturn(List.of());
         when(storage.getServiceDdL(blank)).thenReturn("{\"name\":\"HDFS\",\"version\":\"  \"}");
-        when(storage.getServiceDdL(present)).thenReturn("{\"name\":\"YARN\",\"version\":\"1.0\"}");
-        when(ddlMetaService.reloadServicePhysicalDdl(anyList(), any(), eq(present), any(), eq(storage)))
+        when(storage.getServiceDdL(present)).thenReturn(LoadServiceMetaReloadTest.ddl("YARN"));
+        when(ddlMetaService.loadServicePhysicalDdl(anyList(), any(), argThat(c -> present.equals(c.item()))))
                 .thenReturn(new FrameServiceEntity().setServiceName("YARN").setServiceVersion("1.0"));
 
         MetaReloadResult result = loadServiceMeta.reloadAllMeta();
@@ -91,8 +92,8 @@ class LoadServiceMetaConcurrencyAndDedupTest {
         assertThat(result.getPhysicalTotal()).isEqualTo(2);
         assertThat(result.getPhysicalLoaded()).isEqualTo(1);
         assertThat(result.getErrors()).singleElement().asString().contains("HDFS").contains("version");
-        verify(ddlMetaService).reloadServicePhysicalDdl(anyList(), any(), eq(present), any(), eq(storage));
-        verify(ddlMetaService, never()).reloadServicePhysicalDdl(anyList(), any(), eq(blank), any(), eq(storage));
+        verify(ddlMetaService).loadServicePhysicalDdl(anyList(), any(), argThat(c -> present.equals(c.item())));
+        verify(ddlMetaService, never()).loadServicePhysicalDdl(anyList(), any(), argThat(c -> blank.equals(c.item())));
     }
 
     @Test
@@ -102,14 +103,14 @@ class LoadServiceMetaConcurrencyAndDedupTest {
         loadServiceMeta.storage = storage;
         when(storage.listService(MetaStorage.PHYSICAL)).thenReturn(List.of(item));
         when(storage.listService(MetaStorage.K8S)).thenReturn(List.of());
-        when(storage.getServiceDdL(item)).thenReturn("{\"name\":\"HDFS\",\"version\":\"1.0\"}");
+        when(storage.getServiceDdL(item)).thenReturn(LoadServiceMetaReloadTest.ddl("HDFS"));
 
         AtomicInteger entered = new AtomicInteger();
         AtomicInteger inside = new AtomicInteger();
         AtomicBoolean overlapped = new AtomicBoolean(false);
         CountDownLatch firstInside = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
-        when(ddlMetaService.reloadServicePhysicalDdl(anyList(), any(), any(), any(), eq(storage))).thenAnswer(invocation -> {
+        when(ddlMetaService.loadServicePhysicalDdl(anyList(), any(), any(PhysicalDdlValidation.Candidate.class))).thenAnswer(invocation -> {
             int concurrent = inside.incrementAndGet();
             int visit = entered.incrementAndGet();
             try {
@@ -176,6 +177,10 @@ class LoadServiceMetaConcurrencyAndDedupTest {
     private static final class ProbeLoadServiceMeta extends LoadServiceMeta {
 
         private MetaStorage storage;
+
+        ProbeLoadServiceMeta() {
+            super(new PhysicalDdlValidation("enforce"));
+        }
 
         @Override
         MetaStorage openMetaStorage() {

@@ -39,6 +39,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.function.Function;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
@@ -58,33 +59,36 @@ public final class OfflineServiceMetadata {
     }
 
     static final Pattern VARIABLE = Pattern.compile("\\$\\{([\\w.-]+)}");
-    private final Path file;
+    private final Function<String, PhysicalDdlChecks.Template> templates;
     private final String relative;
     private final JSONObject raw;
     private final ServiceInfo info;
     private final List<Finding> findings = new ArrayList<>();
     private final Set<String> variables = new TreeSet<>();
 
-    private OfflineServiceMetadata(Path root, Path file) throws IOException {
-        this.file = file;
-        this.relative = root.relativize(file).toString().replace('\\', '/');
-        JSONObject json = null;
+    OfflineServiceMetadata(String relative, JSONObject raw, Function<String, PhysicalDdlChecks.Template> templates) {
+        this.relative = relative;
+        this.templates = templates;
+        this.raw = raw;
         ServiceInfo model = null;
-        if (Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
-            try {
-                json = JSON.parseObject(Files.readString(file), JSONReader.Feature.DisableReferenceDetect);
-                if (json != null) {
-                    model = PhysicalDdlChecks.bindServiceInfo(json);
-                }
-            } catch (JSONException | IllegalArgumentException e) {
-                // Do not include parser messages. They can contain credentials from the input.
-                json = null;
+        try {
+            if (raw != null) {
+                model = PhysicalDdlChecks.bindServiceInfo(raw);
             }
+        } catch (RuntimeException ignored) {
+            // Binding errors may contain credentials. Report only the rule and field.
         }
-        raw = json;
         info = model;
         if (info == null) {
             findings.add(new Finding("ERROR", "INVALID_DDL", "$"));
+        }
+    }
+
+    static JSONObject parse(String content) {
+        try {
+            return JSON.parseObject(content, JSONReader.Feature.DisableReferenceDetect);
+        } catch (JSONException | IllegalArgumentException e) {
+            return null;
         }
     }
 
@@ -95,25 +99,36 @@ public final class OfflineServiceMetadata {
         List<OfflineServiceMetadata> inputs = new ArrayList<>();
         try (var files = Files.walk(root)) {
             for (Path file : files.filter(path -> path.endsWith(Constants.SERVICE_DDL)).toList()) {
-                inputs.add(new OfflineServiceMetadata(root, file));
+                String relative = root.relativize(file).toString().replace('\\', '/');
+                JSONObject json = Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS) ? parse(Files.readString(file)) : null;
+                inputs.add(new OfflineServiceMetadata(relative, json, PhysicalDdlChecks.localTemplates(file.getParent().resolve("templates"))));
             }
         }
         if (inputs.isEmpty()) {
             throw new IOException("No service_ddl.json found");
         }
         inputs.sort(Comparator.comparing(input -> input.relative));
-        Map<String, List<OfflineServiceMetadata>> index = inputs.stream()
-                .filter(input -> input.info != null && input.info.getName() != null)
-                .collect(Collectors.groupingBy(input -> input.info.getName()));
+        var index = index(inputs);
         index.values().forEach(OfflineServiceMetadata::markDuplicateVersions);
         return inputs.stream().map(input -> input.check(framework, index)).toList();
     }
 
+    static Map<String, List<OfflineServiceMetadata>> index(List<OfflineServiceMetadata> inputs) {
+        return inputs.stream()
+                .filter(input -> input.info != null && input.info.getName() != null)
+                .collect(Collectors.groupingBy(input -> input.info.getName()));
+    }
+
+    private String declaredVersion() {
+        // Online scans must also count a duplicate whose policy failed model binding.
+        return info == null ? raw.getString("version") : info.getVersion();
+    }
+
     // Each scan covers one framework. Both flat and versioned paths can declare the same version.
-    private static void markDuplicateVersions(List<OfflineServiceMetadata> service) {
+    static void markDuplicateVersions(List<OfflineServiceMetadata> service) {
         var versions = service.stream()
-                .filter(input -> input.info.getVersion() != null && !input.info.getVersion().isBlank())
-                .collect(Collectors.groupingBy(input -> input.info.getVersion()));
+                .filter(input -> input.declaredVersion() != null && !input.declaredVersion().isBlank())
+                .collect(Collectors.groupingBy(OfflineServiceMetadata::declaredVersion));
         for (var definitions : versions.values()) {
             if (definitions.size() > 1) {
                 definitions.forEach(input -> input.findings.add(new Finding("ERROR", "DUPLICATE_SERVICE_VERSION", "version")));
@@ -121,10 +136,10 @@ public final class OfflineServiceMetadata {
         }
     }
 
-    private Entry check(String framework, Map<String, List<OfflineServiceMetadata>> index) {
+    Entry check(String framework, Map<String, List<OfflineServiceMetadata>> index) {
         String[] path = relative.split("/");
         if (info != null) {
-            new PhysicalDdlChecks(findings).check(file.getParent(), info, raw);
+            new PhysicalDdlChecks(findings).check(templates, info, raw);
             if (!path[0].equals(info.getName())) {
                 findings.add(new Finding("ERROR", "SERVICE_DIRECTORY", "name"));
             }

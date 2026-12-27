@@ -35,11 +35,12 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.function.Function;
 
 import com.alibaba.fastjson2.JSONArray;
 import com.alibaba.fastjson2.JSONObject;
 
-/** Static rules for one service version. Does not invoke runners, render templates or contact storage. */
+/** Static rules for one service version. Never execute runners or render templates. */
 final class PhysicalDdlChecks {
 
     private static final Set<String> TYPES = Set.of("input", "password", "textarea", "select", "multipleSelect",
@@ -87,7 +88,20 @@ final class PhysicalDdlChecks {
         return model.toJavaObject(ServiceInfo.class);
     }
 
-    void check(Path dir, ServiceInfo info, JSONObject raw) {
+    enum Template {
+        PRESENT, MISSING, INVALID, EMPTY, READ_FAILED
+    }
+
+    static Function<String, Template> localTemplates(Path templates) {
+        return name -> {
+            if (!safeTemplate(templates, name)) {
+                return Template.INVALID;
+            }
+            return Files.isRegularFile(templates.resolve(name)) ? Template.PRESENT : Template.MISSING;
+        };
+    }
+
+    void check(Function<String, Template> templates, ServiceInfo info, JSONObject raw) {
         if (blank(info.getName())) {
             error("REQUIRED", "name");
         }
@@ -113,7 +127,7 @@ final class PhysicalDdlChecks {
         } else {
             var generators = info.getConfigWriter().getGenerators();
             for (int i = 0; i < generators.size(); i++) {
-                checkGenerator(dir.resolve("templates"), generators.get(i), "configWriter.generators[" + i + "]");
+                checkGenerator(templates, generators.get(i), "configWriter.generators[" + i + "]");
             }
         }
     }
@@ -221,7 +235,7 @@ final class PhysicalDdlChecks {
         }
     }
 
-    private void checkGenerator(Path templates, Generators generator, String field) {
+    private void checkGenerator(Function<String, Template> templates, Generators generator, String field) {
         if (generator == null || blank(generator.getFilename())) {
             error("REQUIRED", field + ".filename");
             return;
@@ -250,13 +264,21 @@ final class PhysicalDdlChecks {
             error("MISSING_TEMPLATE", ref);
         } else if (OfflineServiceMetadata.VARIABLE.matcher(name).find()) {
             findings.add(new Finding("UNVERIFIED", "DYNAMIC_TEMPLATE", ref));
-        } else if (!safeTemplate(templates, name)) {
-            error("INVALID_TEMPLATE", ref);
-        } else if (!Files.isRegularFile(templates.resolve(name))) {
-            if (name.endsWith(".ftl") && BUILTINS.contains(name.substring(0, name.length() - 4))) {
-                findings.add(new Finding("UNVERIFIED", "WORKER_TEMPLATE", ref));
-            } else {
-                error("MISSING_TEMPLATE", ref);
+        } else {
+            switch (templates.apply(name)) {
+                case PRESENT -> {
+                    // Nothing to report.
+                }
+                case MISSING -> {
+                    if (name.endsWith(".ftl") && BUILTINS.contains(name.substring(0, name.length() - 4))) {
+                        findings.add(new Finding("UNVERIFIED", "WORKER_TEMPLATE", ref));
+                    } else {
+                        error("MISSING_TEMPLATE", ref);
+                    }
+                }
+                case INVALID -> error("INVALID_TEMPLATE", ref);
+                case EMPTY -> error("EMPTY_TEMPLATE", ref);
+                case READ_FAILED -> error("TEMPLATE_READ_FAILED", ref);
             }
         }
     }

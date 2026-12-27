@@ -21,6 +21,8 @@ import com.datasophon.api.service.FrameInfoService;
 import com.datasophon.api.service.FrameServiceRoleService;
 import com.datasophon.api.service.FrameServiceService;
 import com.datasophon.api.service.ddl.DdlMetaService;
+import com.datasophon.api.service.ddl.PhysicalDdlValidation;
+import com.datasophon.api.service.ddl.PhysicalDdlValidation.Candidate;
 import com.datasophon.api.service.frame.FrameK8sServiceService;
 import com.datasophon.api.utils.CommonUtils;
 import com.datasophon.api.utils.PackageUtils;
@@ -68,6 +70,7 @@ import java.util.stream.Collectors;
 import org.springframework.beans.BeanUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.env.PropertyResolver;
+import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Propagation;
@@ -79,6 +82,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import com.alibaba.fastjson2.JSON;
 import com.alibaba.fastjson2.JSONArray;
 import com.alibaba.fastjson2.JSONObject;
+import com.alibaba.fastjson2.JSONReader;
 import com.alibaba.fastjson2.JSONWriter;
 import com.alibaba.fastjson2.TypeReference;
 
@@ -95,6 +99,12 @@ import lombok.extern.slf4j.Slf4j;
 @Slf4j
 @Service("ddlMetaService")
 public class DdlMetaServiceImpl implements DdlMetaService {
+
+    private final PhysicalDdlValidation validation;
+
+    public DdlMetaServiceImpl(PhysicalDdlValidation validation) {
+        this.validation = validation;
+    }
 
     @Autowired
     private PlatformTransactionManager transactionManager;
@@ -155,22 +165,32 @@ public class DdlMetaServiceImpl implements DdlMetaService {
         } catch (IOException e) {
             throw new BusinessException(String.format("初始化框架失败，%s", e.getMessage()), e);
         }
-        List<String> installingCmp = Arrays.stream(Objects.requireNonNull(tplDir.listFiles(File::isDirectory)))
-                .map(File::getName)
-                .toList();
-        List<ClusterInfoEntity> clusters = clusterInfoService.list();
-        for (String cmp : installingCmp) {
-            ServiceMetaItem item = new ServiceMetaItem();
-            item.setServiceName(cmp);
-            item.setType(MetaStorage.PHYSICAL);
-            item.setFramework(entity.getFrameCode());
-            try {
-                loadServicePhysicalDdl(clusters, entity, cmp, metaStorage.getServiceDdL(item));
-            } catch (Exception e) {
-                log.error("invalid service ddl file: {}/{}", entity.getFrameCode(), cmp, e);
+        var items = Arrays.stream(Objects.requireNonNull(tplDir.listFiles(File::isDirectory)))
+                .map(dir -> physicalItem(entity, dir.getName(), "")).toList();
+        // A self-call would join the framework transaction. Commit the frame first, then isolate each package.
+        runAfterCommit(() -> {
+            var tx = new TransactionTemplate(transactionManager);
+            tx.setPropagationBehavior(Propagation.REQUIRES_NEW.value());
+            var clusters = clusterInfoService.list();
+            for (var candidate : validation.scan(metaStorage, items)) {
+                try {
+                    tx.executeWithoutResult(status -> loadServicePhysicalDdl(clusters, entity, candidate));
+                } catch (RuntimeException failure) {
+                    log.error("Framework DDL activation failed: {} ({})",
+                            candidate.failure("ACTIVATION_FAILED", "$").message(), failure.getClass().getSimpleName());
+                }
             }
-        }
+        });
         return entity;
+    }
+
+    private static ServiceMetaItem physicalItem(FrameInfoEntity frame, String name, String path) {
+        ServiceMetaItem item = new ServiceMetaItem();
+        item.setServiceName(name);
+        item.setType(MetaStorage.PHYSICAL);
+        item.setFramework(frame.getFrameCode());
+        item.setVersionPath(path);
+        return item;
     }
 
     @Override
@@ -183,57 +203,51 @@ public class DdlMetaServiceImpl implements DdlMetaService {
     @Transactional
     public FrameServiceEntity loadServicePhysicalDdl(List<ClusterInfoEntity> clusters, FrameInfoEntity frameInfo,
                                                      String serviceName, String serviceDdl, String metaPath) {
-        return loadPhysicalDefinition(clusters, frameInfo, serviceName, serviceDdl, metaPath, null);
+        var item = physicalItem(frameInfo, serviceName, metaPath);
+        return loadServicePhysicalDdl(clusters, frameInfo, validation.supplied(item, serviceDdl, this::openMetaStorage));
+    }
+
+    MetaStorage openMetaStorage() {
+        return StorageUtils.getMetaStorage();
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public FrameServiceEntity reloadServicePhysicalDdl(List<ClusterInfoEntity> clusters, FrameInfoEntity frameInfo,
+                                                       ServiceMetaItem item, String snapshot, MetaStorage storage) {
+        return loadServicePhysicalDdl(clusters, frameInfo, validation.remote(item, snapshot, storage));
     }
 
     @Override
     @Transactional
-    public FrameServiceEntity reloadServicePhysicalDdl(List<ClusterInfoEntity> clusters, FrameInfoEntity frameInfo,
-                                                       ServiceMetaItem item, String snapshot, MetaStorage storage) {
-        return loadPhysicalDefinition(clusters, frameInfo, item.getServiceName(), snapshot, item.getVersionPath(), () -> {
-            try {
-                // The duplicate check used this exact path and content. Never substitute a new version mid-scan.
-                if (!snapshot.equals(storage.getServiceDdL(item))) {
-                    throw new BusinessHintException("刷新期间服务定义已变更，请重新刷新。");
-                }
-            } catch (FileNotFoundException e) {
-                throw new BusinessHintException("刷新期间服务定义已删除，请重新刷新。");
-            }
-        });
-    }
-
-    private FrameServiceEntity loadPhysicalDefinition(List<ClusterInfoEntity> clusters, FrameInfoEntity frameInfo,
-                                                      String serviceName, String serviceDdl, String metaPath,
-                                                      Runnable verifySnapshot) {
-        String normalizedPath = ServiceMetaItem.normalizeVersionPath(metaPath);
-        ServiceInfo serviceInfo = JSONObject.parseObject(serviceDdl, new TypeReference<ServiceInfo>() {
-        });
-
-        if (StrUtil.isNotBlank(serviceName)) {
-            if (!serviceName.equals(serviceInfo.getName())) {
-                throw new IllegalStateException(String.format("服务名称%s与ddl定义的不一致", serviceName));
-            }
-        } else {
-            serviceName = serviceInfo.getName();
+    public FrameServiceEntity loadServicePhysicalDdl(List<ClusterInfoEntity> clusters, FrameInfoEntity frameInfo, Candidate checked) {
+        checked.requireValid();
+        ServiceMetaItem item = checked.item();
+        String serviceName = item.getServiceName();
+        String normalizedPath = ServiceMetaItem.normalizeVersionPath(item.getVersionPath());
+        String serviceDdl = checked.snapshot();
+        ServiceInfo serviceInfo;
+        try {
+            serviceInfo = JSON.parseObject(serviceDdl, ServiceInfo.class, JSONReader.Feature.DisableReferenceDetect);
+        } catch (RuntimeException malformed) {
+            throw checked.reject("INVALID_DDL", "$");
+        }
+        if (!Objects.equals(item.getFramework(), frameInfo.getFrameCode()) || !serviceName.equals(serviceInfo.getName())) {
+            throw checked.reject("SERVICE_DIRECTORY", "name");
         }
         Set<ConstraintViolation<ServiceInfo>> errors = validator.validate(serviceInfo);
         if (!errors.isEmpty()) {
-            List<String> errorList = new ArrayList<>();
-            errors.forEach(e -> errorList.add(e.getMessage()));
-            throw new IllegalStateException(String.format("服务%s的ddl文件不规范，存在错误:\n%s", serviceName, StrUtil.join(";", errorList)));
+            String field = errors.stream().map(e -> e.getPropertyPath().toString()).sorted().findFirst().orElse("$");
+            throw checked.reject("BEAN_VALIDATION", field);
         }
-        // @see ServiceInstallHandler#createLink
-        if (Objects.isNull(serviceInfo.getArch()) || serviceInfo.getArch().isEmpty()) {
-            throw new IllegalStateException(String.format("服务%s的ddl文件缺少arch字段，请为每种CPU架构配置packageName/decompressPackageName。", serviceName));
+        if (serviceInfo.getArch() == null || serviceInfo.getArch().isEmpty()) {
+            throw checked.reject("REQUIRED", "arch");
         }
         for (Map.Entry<String, ArchInfo> e : serviceInfo.getArch().entrySet()) {
-            String dcp = e.getValue().getDecompressPackageName();
-            if (StringUtils.isBlank(dcp)) {
-                throw new IllegalStateException(String.format("服务%s的arch.%s缺少decompressPackageName字段。", serviceName, e.getKey()));
+            if (e.getValue() == null || StringUtils.isBlank(e.getValue().getDecompressPackageName())) {
+                throw checked.reject("REQUIRED", "arch." + e.getKey() + ".decompressPackageName");
             }
-            // 服务名与解压文件名同名(如 NACOS/nacos)时，InstallServiceHandler#createLink 会跳过建软链，无需在此拦截
         }
-        log.info("arch:{}", serviceInfo.getArch());
 
         String serviceInfoMd5 = SecureUtil.md5(serviceDdl);
         FrameServiceEntity candidate = frameServiceService.getServiceByFrameIdAndServiceNameAndVersion(
@@ -242,20 +256,15 @@ public class DdlMetaServiceImpl implements DdlMetaService {
         boolean pinned = existing != null && frameServiceService.isReferencedByActiveUpgrade(existing.getId());
         if (pinned && (!Objects.equals(existing.getServiceJsonMd5(), serviceInfoMd5)
                 || (StringUtils.isNotEmpty(existing.getMetaPath()) && !existing.getMetaPath().equals(normalizedPath)))) {
-            throw new BusinessHintException("服务定义已被活动升级固定，拒绝覆盖。");
+            throw checked.reject("PINNED", "version");
         }
 
-        if (verifySnapshot != null) {
-            return ServiceDefinitionMutex.withTransactionLock(frameInfo.getFrameCode(), serviceInfo.getName(), () -> {
-                verifySnapshot.run();
-                return persistPhysicalDefinition(clusters, frameInfo, serviceInfo, serviceDdl, serviceInfoMd5, normalizedPath, existing, pinned);
-            });
-        }
-        return persistPhysicalDefinition(clusters, frameInfo, serviceInfo, serviceDdl, serviceInfoMd5, normalizedPath, existing, pinned);
+        return ServiceDefinitionMutex.withTransactionLock(frameInfo.getFrameCode(), serviceName,
+                () -> persistPhysicalDefinition(clusters, frameInfo, serviceInfo, checked, serviceInfoMd5, normalizedPath, existing, pinned));
     }
 
     private FrameServiceEntity persistPhysicalDefinition(List<ClusterInfoEntity> clusters, FrameInfoEntity frameInfo,
-                                                         ServiceInfo serviceInfo, String serviceDdl, String serviceInfoMd5,
+                                                         ServiceInfo serviceInfo, Candidate checked, String serviceInfoMd5,
                                                          String normalizedPath, FrameServiceEntity existing, boolean pinned) {
         String serviceName = serviceInfo.getName();
         // save service config
@@ -272,12 +281,15 @@ public class DdlMetaServiceImpl implements DdlMetaService {
         List<HomeWrite> homeWrites = planServiceHomeWrites(
                 frameInfo.getFrameCode(), clusters, serviceName, representativeDcp, latestVersion);
 
-        FrameServiceEntity serviceEntity = saveFrameService(frameInfo, serviceName, serviceDdl, serviceInfo,
+        checked.verifySnapshot();
+        FrameServiceEntity serviceEntity = saveFrameService(frameInfo, serviceName, checked.snapshot(), serviceInfo,
                 serviceInfoMd5, configFileMap, existing, pinned, normalizedPath);
-        saveFrameServiceRole(frameInfo.getFrameCode(), serviceName, serviceInfo, serviceEntity, pinned);
-        FrameInfoEntity frameSnapshot = frameInfo;
-        String publishedName = serviceName;
-        runAfterCommit(() -> publishLatestCaches(frameSnapshot, publishedName, serviceInfo, representativeDcp,
+        try {
+            saveFrameServiceRole(frameInfo.getFrameCode(), serviceName, serviceInfo, serviceEntity, pinned);
+        } catch (DataAccessException failure) {
+            throw checked.reject("ROLE_WRITE_FAILED", "roles");
+        }
+        runAfterCommit(() -> publishLatestCaches(frameInfo, serviceName, serviceInfo, representativeDcp,
                 configFileMap, homeWrites));
         return serviceEntity;
     }
@@ -399,7 +411,9 @@ public class DdlMetaServiceImpl implements DdlMetaService {
         if (Objects.isNull(serviceEntity)) {
             serviceEntity = new FrameServiceEntity().setMetaPath(metaPath);
             buildServiceEntity(frameInfo, serviceName, serviceDdl, serviceInfo, serviceInfoMd5, serviceEntity, configFileMap);
-            frameServiceService.save(serviceEntity);
+            if (!frameServiceService.save(serviceEntity)) {
+                throw new BusinessException("服务定义写入失败，已取消保存。");
+            }
         } else if (!pinned) {
             String configMapStr = JSONObject.toJSONString(configFileMap);
             String configFileMapStrMd5 = SecureUtil.md5(configMapStr);
@@ -420,7 +434,9 @@ public class DdlMetaServiceImpl implements DdlMetaService {
             }
         } else if (!Objects.equals(serviceEntity.getMetaPath(), metaPath)) {
             serviceEntity.setMetaPath(metaPath);
-            frameServiceService.updateById(serviceEntity);
+            if (!frameServiceService.updateById(serviceEntity)) {
+                throw new BusinessException("服务定义路径更新失败，已取消保存。");
+            }
         }
 
         return serviceEntity;
@@ -500,7 +516,9 @@ public class DdlMetaServiceImpl implements DdlMetaService {
         refreshPlatformManagedConfigValues(serviceName, serviceConfigs, parameters, globalVariables);
         // 更新服务实例的配置
         config.setConfigJson(JSONObject.toJSONString(serviceConfigs));
-        roleGroupConfigService.updateById(config);
+        if (!roleGroupConfigService.updateById(config)) {
+            throw new BusinessException("服务角色组配置更新失败，已取消保存。");
+        }
     }
 
     static void refreshPlatformManagedConfigValues(
@@ -661,14 +679,10 @@ public class DdlMetaServiceImpl implements DdlMetaService {
         }
         FrameInfoEntity frameInfo = frameInfoService.getById(service.getFrameId());
         ServiceDefinitionMutex.withTransactionLock(frameInfo.getFrameCode(), service.getServiceName(), () -> {
-            ServiceMetaItem item = new ServiceMetaItem();
-            item.setServiceName(service.getServiceName());
-            item.setType(MetaStorage.PHYSICAL);
-            item.setFramework(frameInfo.getFrameCode());
-            item.setVersionPath(service.getMetaPath());
+            var item = physicalItem(frameInfo, service.getServiceName(), service.getMetaPath());
             MetaStorage storage = StorageUtils.getMetaStorage();
             String original = verifyEditSource(storage, item, service);
-            loadServicePhysicalDdl(clusterInfoService.list(), frameInfo, service.getServiceName(), serviceDdl, service.getMetaPath());
+            loadServicePhysicalDdl(clusterInfoService.list(), frameInfo, validation.supplied(item, serviceDdl, () -> storage));
             saveAndVerifyDdl(storage, item, serviceId, original, serviceDdl);
             return null;
         });
