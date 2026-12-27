@@ -23,6 +23,7 @@ import com.datasophon.common.storage.MetaStorage;
 import com.datasophon.common.storage.PackageStorage;
 import com.datasophon.common.storage.StorageUtils;
 import com.datasophon.common.utils.PathUtils;
+import com.datasophon.common.utils.SmUtil.Sm4Exception;
 import com.datasophon.common.utils.TarUtils;
 import com.datasophon.dao.entity.ClusterInfoEntity;
 import com.datasophon.dao.entity.FrameInfoEntity;
@@ -60,7 +61,6 @@ import cn.hutool.core.collection.CollectionUtil;
 import cn.hutool.core.io.FileUtil;
 import cn.hutool.core.util.RandomUtil;
 import cn.hutool.core.util.StrUtil;
-import cn.hutool.crypto.CryptoException;
 import lombok.Data;
 
 /**
@@ -140,7 +140,7 @@ public class ExtRepoMetaServiceImpl implements ExtRepoMetaService {
             MetaUtils.decodeMatchedFiles(unzipDir, dto.getContentDecodePasswd());
 
             return mapper.apply(unzipDir);
-        } catch (CryptoException e) {
+        } catch (Sm4Exception e) {
             if (e.getCause() instanceof BadPaddingException) {
                 throw new BusinessException("密码错误");
             }

@@ -48,6 +48,7 @@ import com.datasophon.common.model.ServiceRoleInfo;
 import com.datasophon.common.model.StartWorkerMessage;
 import com.datasophon.common.model.UpdateCommandHostMessage;
 import com.datasophon.common.utils.HostUtils;
+import com.datasophon.common.utils.Md5Utils;
 import com.datasophon.common.utils.PropertyUtils;
 import com.datasophon.dao.entity.ClusterHostDO;
 import com.datasophon.dao.entity.ClusterInfoEntity;
@@ -80,7 +81,6 @@ import org.slf4j.LoggerFactory;
 import cn.hutool.core.bean.BeanUtil;
 import cn.hutool.core.util.IdUtil;
 import cn.hutool.core.util.StrUtil;
-import cn.hutool.crypto.SecureUtil;
 
 /** 命令实体生成、执行结果回写、安装信息落库(原 ProcessUtils 拆出)。 */
 public class ServiceCommandUtils {
@@ -136,7 +136,7 @@ public class ServiceCommandUtils {
             clusterServiceInstanceConfig.setClusterId(serviceRoleInfo.getClusterId());
             clusterServiceInstanceConfig.setServiceId(clusterServiceInstance.getId());
             clusterServiceInstanceConfig.setConfigJson(config);
-            clusterServiceInstanceConfig.setConfigJsonMd5(SecureUtil.md5(config));
+            clusterServiceInstanceConfig.setConfigJsonMd5(Md5Utils.md5Hex(config));
             clusterServiceInstanceConfig.setConfigVersion(1);
             clusterServiceInstanceConfig.setCreateTime(new Date());
             clusterServiceInstanceConfig.setUpdateTime(new Date());

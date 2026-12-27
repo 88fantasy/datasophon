@@ -3,6 +3,7 @@ package com.datasophon.common.storage.impl;
 import com.datasophon.common.Constants;
 import com.datasophon.common.storage.PackageStorage;
 import com.datasophon.common.storage.vo.DownloadResult;
+import com.datasophon.common.utils.Md5Utils;
 import com.datasophon.common.utils.NexusFileUtils;
 import com.datasophon.common.utils.PathUtils;
 
@@ -27,7 +28,6 @@ import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
-import cn.hutool.crypto.digest.DigestUtil;
 import lombok.extern.slf4j.Slf4j;
 
 /**
@@ -159,7 +159,7 @@ public class NexusPackageStorage extends NexusStorageSupport implements PackageS
             boolean remoteMd5Present = remoteMd5 != null && !remoteMd5.isBlank();
             boolean needDownload = !Files.exists(target);
             if (!needDownload && remoteMd5Present) {
-                needDownload = !DigestUtil.md5Hex(target.toFile()).equalsIgnoreCase(remoteMd5);
+                needDownload = !Md5Utils.md5Hex(target).equalsIgnoreCase(remoteMd5);
             }
             if (needDownload) {
                 String path = "packages/" + resourceName;
@@ -171,7 +171,7 @@ public class NexusPackageStorage extends NexusStorageSupport implements PackageS
                 } catch (FileNotFoundException e) {
                     throw new IllegalStateException(String.format("package %s does not exists at %s", resourceName, NexusFileUtils.getNexusRawObjectUrl(path)), e);
                 }
-                if (remoteMd5Present && !remoteMd5.equalsIgnoreCase(DigestUtil.md5Hex(temporary.toFile()))) {
+                if (remoteMd5Present && !remoteMd5.equalsIgnoreCase(Md5Utils.md5Hex(temporary))) {
                     throw new IllegalStateException("package md5 mismatch: " + resourceName);
                 }
                 try (FileChannel channel = FileChannel.open(temporary, StandardOpenOption.WRITE)) {

@@ -57,6 +57,10 @@ public final class Sha256Utils {
         return MessageDigest.isEqual(expected, actual);
     }
 
+    public static String sha256Hex(String text) {
+        return sha256Hex(text == null ? new byte[0] : text.getBytes(StandardCharsets.UTF_8));
+    }
+
     public static String sha256Hex(byte[] input) {
         if (input == null) {
             throw new IllegalArgumentException("SHA-256 input bytes must not be null");

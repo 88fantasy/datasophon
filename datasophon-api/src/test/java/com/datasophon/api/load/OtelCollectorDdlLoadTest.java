@@ -28,6 +28,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.datasophon.common.utils.JacksonUtils;
+import com.datasophon.common.utils.Md5Utils;
 
 import java.io.File;
 import java.nio.charset.StandardCharsets;
@@ -92,7 +93,7 @@ class OtelCollectorDdlLoadTest {
             assertEquals("POST_INSTALL", hook.path("type").asText(null));
             JsonNode params = hook.get("params");
             var script = new File(directory, params.path("from").asText(null)).toPath();
-            assertEquals(cn.hutool.crypto.SecureUtil.md5(script.toFile()), params.path("md5").asText(null));
+            assertEquals(Md5Utils.md5Hex(script), params.path("md5").asText(null));
             assertTrue(Files.readString(script).contains("9>&- &"));
             for (String template : List.of("otelcol.ftl", "otelcol-env.ftl")) {
                 assertTrue(Files.isRegularFile(new File(directory, "templates/" + template).toPath()));

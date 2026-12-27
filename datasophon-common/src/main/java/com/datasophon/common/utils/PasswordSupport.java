@@ -1,15 +1,21 @@
 package com.datasophon.common.utils;
 
+import com.datasophon.common.utils.SmUtil.SM4;
+
 import java.nio.charset.StandardCharsets;
+import java.util.HexFormat;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import cn.hutool.core.codec.Base64;
+import cn.hutool.core.lang.Validator;
 import cn.hutool.core.util.HexUtil;
 import cn.hutool.core.util.StrUtil;
-import cn.hutool.crypto.SmUtil;
-import cn.hutool.crypto.symmetric.SM4;
+import cn.hutool.core.util.SystemPropsUtil;
 
+// Keep the existing key declaration and demo data out of formatting diffs.
+// @formatter:off
 public class PasswordSupport {
     
     private static final Logger logger = LoggerFactory.getLogger(PasswordSupport.class);
@@ -21,15 +27,19 @@ public class PasswordSupport {
             return password;
         }
         
-        return sm4.encryptHex(password);
+        // @formatter:on
+        return HexFormat.of().formatHex(sm4.encrypt(password.getBytes(StandardCharsets.UTF_8)));
     }
-    
+
     public static String decryptDbPassword(String encryptPassword) {
-        
         if (StrUtil.isBlank(encryptPassword)) {
             return encryptPassword;
         }
-        return sm4.decryptStr(encryptPassword, StandardCharsets.UTF_8);
+        // Legacy readers also accept Base64 and allow disabling hex detection for ambiguous values.
+        boolean hex = SystemPropsUtil.getBoolean("hutool.crypto.decodeHex", true) && Validator.isHex(encryptPassword);
+        byte[] ciphertext = hex ? HexUtil.decodeHex(encryptPassword) : Base64.decode(encryptPassword);
+        return new String(sm4.decrypt(ciphertext), StandardCharsets.UTF_8);
+        // @formatter:off
     }
     
     public static void main(String[] args) {
@@ -40,3 +50,4 @@ public class PasswordSupport {
     }
     
 }
+// @formatter:on

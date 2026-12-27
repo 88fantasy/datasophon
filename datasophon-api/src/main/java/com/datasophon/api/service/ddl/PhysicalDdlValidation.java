@@ -29,6 +29,7 @@ import com.datasophon.common.model.ServiceUpgradePolicy;
 import com.datasophon.common.storage.MetaStorage;
 import com.datasophon.common.storage.vo.ServiceMetaItem;
 import com.datasophon.common.utils.JacksonUtils;
+import com.datasophon.common.utils.Sha256Utils;
 
 import java.io.FileNotFoundException;
 import java.io.IOException;
@@ -49,7 +50,6 @@ import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectReader;
 
-import cn.hutool.crypto.SecureUtil;
 import lombok.extern.slf4j.Slf4j;
 
 /** Scan one framework at a time. Only the exact checked content can be activated. */
@@ -260,7 +260,7 @@ public final class PhysicalDdlValidation {
 
         private String templateDigest(MetaStorage storage, String name) throws IOException {
             String content = storage.getResourceAsString(item(), "templates/" + name, true);
-            return content == null || content.isBlank() ? null : SecureUtil.sha256(content);
+            return content == null || content.isBlank() ? null : Sha256Utils.sha256Hex(content);
         }
 
         private void add(String severity, String rule, String field, boolean blocking) {

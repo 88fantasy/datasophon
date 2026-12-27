@@ -7,8 +7,6 @@ import com.datasophon.common.storage.vo.DownloadResult;
 
 import org.junit.jupiter.api.Test;
 
-import cn.hutool.crypto.digest.MD5;
-
 class InstallMetadataTest {
     @Test
     void existingInstallMarkersRemainValidForMissingAndExplicitOptions() {
@@ -17,10 +15,9 @@ class InstallMetadataTest {
         result.setMd5("file-digest");
         var command = new InstallServiceRoleCommand();
         command.setDecompressPackageName("sample");
-        assertEquals(MD5.create().digestHex("""
-                {"decompressPackageName":"sample","md5":"file-digest"}"""), handler.getInstallMetaSign(result, command));
+        // Recorded before the digest migration, including the original JSON field order.
+        assertEquals("01feb47b716f12189cc5943b0ecfe229", handler.getInstallMetaSign(result, command));
         command.setCreateDecompressDir(false);
-        assertEquals(MD5.create().digestHex("""
-                {"createDecompressDir":false,"decompressPackageName":"sample","md5":"file-digest"}"""), handler.getInstallMetaSign(result, command));
+        assertEquals("366cf4643d2ac6ed46ac74e48e300025", handler.getInstallMetaSign(result, command));
     }
 }

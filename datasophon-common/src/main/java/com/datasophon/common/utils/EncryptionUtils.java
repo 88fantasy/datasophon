@@ -22,11 +22,6 @@
 
 package com.datasophon.common.utils;
 
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
-import java.util.HexFormat;
-
 /**
  * encryption utils
  */
@@ -38,12 +33,6 @@ public class EncryptionUtils {
      * @return md5(rawStr)
      */
     public static String getMd5(String rawStr) {
-        try {
-            byte[] bytes = rawStr == null ? new byte[0] : rawStr.getBytes(StandardCharsets.UTF_8);
-            return HexFormat.of().formatHex(MessageDigest.getInstance("MD5").digest(bytes));
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException("MD5 algorithm unavailable", e);
-        }
+        return Md5Utils.md5Hex(rawStr);
     }
-
 }

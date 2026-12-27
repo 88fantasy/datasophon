@@ -27,6 +27,7 @@ import com.datasophon.api.dto.upgrade.ServiceUpgradeConfigPreviewResponse.Config
 import com.datasophon.api.exceptions.BusinessException;
 import com.datasophon.common.model.Generators;
 import com.datasophon.common.model.ServiceConfig;
+import com.datasophon.common.utils.Md5Utils;
 import com.datasophon.dao.entity.ClusterServiceRoleGroupConfig;
 import com.datasophon.dao.entity.FrameServiceEntity;
 
@@ -45,8 +46,6 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import com.fasterxml.jackson.core.type.TypeReference;
-
-import cn.hutool.crypto.SecureUtil;
 
 /**
  * Generic Jackson-backed config merger and diff calculator used during preview, deployment, and acceptance.
@@ -114,9 +113,9 @@ public final class ServiceUpgradeConfigMerger {
         result.setServiceName(saved.getServiceName());
         result.setConfigVersion(saved.getConfigVersion() + 1);
         result.setConfigJson(UpgradeJson.toJson(merged.values()));
-        result.setConfigJsonMd5(SecureUtil.md5(result.getConfigJson()));
+        result.setConfigJsonMd5(Md5Utils.md5Hex(result.getConfigJson()));
         result.setConfigFileJson(UpgradeJson.serializeConfigFileMap(mergeFiles(target, saved, safeOverrides)));
-        result.setConfigFileJsonMd5(SecureUtil.md5(result.getConfigFileJson()));
+        result.setConfigFileJsonMd5(Md5Utils.md5Hex(result.getConfigFileJson()));
         return result;
     }
 

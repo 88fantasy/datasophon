@@ -48,6 +48,7 @@ import com.datasophon.common.model.ServiceConfig;
 import com.datasophon.common.utils.ConfigurationPayloadDigest;
 import com.datasophon.common.utils.ExecResult;
 import com.datasophon.common.utils.ProbeOutcome;
+import com.datasophon.common.utils.Sha256Utils;
 import com.datasophon.common.utils.ShellUtils;
 import com.datasophon.grpc.api.CommandReceiptReply;
 import com.datasophon.grpc.api.CommandReceiptRequest;
@@ -514,7 +515,7 @@ class WorkerCommandGrpcServiceTest {
         assertThat(ready.getRecoveryStage()).isEqualTo(com.datasophon.grpc.api.ServiceRecoveryStage.RECOVERY_STOP);
         assertThat(ready.getOriginalCommandId()).isEqualTo("command");
         assertThat(ready.getCommandId()).isEqualTo("recovery");
-        Path directory = commandJournalDirectory.resolve(cn.hutool.crypto.SecureUtil.sha256("5\n17\nrecovery"));
+        Path directory = commandJournalDirectory.resolve(Sha256Utils.sha256Hex("5\n17\nrecovery"));
         assertThat(directory.resolve("recovery-grant.properties")).isRegularFile();
         assertThat(directory.resolve("enrolled")).doesNotExist();
         var restarted = new DsCommandExecutionJournal(commandJournalDirectory);
@@ -540,10 +541,10 @@ class WorkerCommandGrpcServiceTest {
         journal.open(identity);
         journal.execute(identity, () -> ExecResult.error("unknown child"), ExecResult::isSuccess);
         assertThat(stub.executeServiceUpgrade(recoveryRequest()).getResult()).isEqualTo(ServiceUpgradeResult.REJECTED);
-        Path original = commandJournalDirectory.resolve(cn.hutool.crypto.SecureUtil.sha256("5\n17\ncommand"));
+        Path original = commandJournalDirectory.resolve(Sha256Utils.sha256Hex("5\n17\ncommand"));
         assertThat(original.resolve("active")).isRegularFile();
         assertThat(original.resolve("revoked")).isRegularFile();
-        Path recovery = commandJournalDirectory.resolve(cn.hutool.crypto.SecureUtil.sha256("5\n17\nrecovery"));
+        Path recovery = commandJournalDirectory.resolve(Sha256Utils.sha256Hex("5\n17\nrecovery"));
         assertThat(recovery.resolve("recovery-grant.properties")).doesNotExist();
     }
 
@@ -700,7 +701,7 @@ class WorkerCommandGrpcServiceTest {
             }
             return null;
         }).when(storage).downResource(any(), anyString(), any());
-        Path journal = commandJournalDirectory.resolve(cn.hutool.crypto.SecureUtil.sha256("5\n17\ncommand"));
+        Path journal = commandJournalDirectory.resolve(Sha256Utils.sha256Hex("5\n17\ncommand"));
         try (var storages = mockStatic(com.datasophon.common.storage.StorageUtils.class); var shell = mockStatic(ShellUtils.class)) {
             storages.when(com.datasophon.common.storage.StorageUtils::getMetaStorage).thenReturn(storage);
             shell.when(() -> ShellUtils.execShell("fixture failure")).thenReturn(ExecResult.error("unknown child"));
@@ -1063,7 +1064,7 @@ class WorkerCommandGrpcServiceTest {
                 if ("tar-timeout".equals(mode)) {
                     assertThat(result.getExecOut()).contains("command timed out:", tar.toString());
                 }
-                Path journal = commandJournalDirectory.resolve(cn.hutool.crypto.SecureUtil.sha256("5\n17\n" + mode));
+                Path journal = commandJournalDirectory.resolve(Sha256Utils.sha256Hex("5\n17\n" + mode));
                 assertThat(journal.resolve("active")).isRegularFile();
                 assertThat(stub.executeServiceUpgrade(commandRequest(ServiceUpgradeOperation.REVOKE_COMMAND).toBuilder().setCommandId(mode).build()).getResult())
                         .isEqualTo(ServiceUpgradeResult.INDETERMINATE);

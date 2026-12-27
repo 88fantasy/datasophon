@@ -9,6 +9,7 @@ import com.datasophon.common.model.k8s.K8sServiceInfo;
 import com.datasophon.common.storage.MetaStorage;
 import com.datasophon.common.utils.JacksonUtils;
 import com.datasophon.common.utils.PathUtils;
+import com.datasophon.common.utils.SmUtil;
 import com.datasophon.common.utils.YamlUtils;
 import com.datasophon.dao.model.extrepo.ExtRepoMetaFsModel;
 import com.datasophon.dao.model.extrepo.FrameworkMeta;
@@ -38,7 +39,6 @@ import cn.hutool.core.codec.Base64;
 import cn.hutool.core.io.FileUtil;
 import cn.hutool.core.io.IORuntimeException;
 import cn.hutool.core.util.StrUtil;
-import cn.hutool.crypto.SmUtil;
 
 /**
  * 安装包的解析工具。 安装包的结构如下：
@@ -128,8 +128,8 @@ public class MetaUtils {
             return cipherText;
         }
         log.info("decode file: {}", file.getAbsolutePath());
-        String plainText = SmUtil.sm4(Base64.decode(cipherKey)).decryptStr(Base64.decode(cipherText), StandardCharsets.UTF_8);
-        return plainText;
+        byte[] plaintext = SmUtil.sm4(Base64.decode(cipherKey)).decrypt(Base64.decode(cipherText));
+        return new String(plaintext, StandardCharsets.UTF_8);
 
     }
 

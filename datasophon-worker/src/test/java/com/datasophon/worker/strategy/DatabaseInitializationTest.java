@@ -19,10 +19,9 @@ import java.util.List;
 import java.util.Properties;
 import java.util.UUID;
 
+import org.bouncycastle.crypto.generators.OpenBSDBCrypt;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-
-import cn.hutool.crypto.digest.BCrypt;
 
 class DatabaseInitializationTest {
 
@@ -47,7 +46,11 @@ class DatabaseInitializationTest {
                     var rows = statement.executeQuery("SELECT u.username, u.password, u.enabled, r.role FROM users u JOIN roles r ON u.username = r.username")) {
                 assertTrue(rows.next());
                 assertEquals("nacos", rows.getString(1));
-                assertTrue(BCrypt.checkpw(properties.getProperty("nacos.core.auth.server.identity.value"), rows.getString(2)));
+                String hash = rows.getString(2);
+                assertEquals(60, hash.length());
+                assertTrue(hash.startsWith("$2a$10$"));
+                assertTrue(OpenBSDBCrypt.checkPassword(hash, properties.getProperty("nacos.core.auth.server.identity.value").toCharArray()));
+                assertFalse(OpenBSDBCrypt.checkPassword(hash, "different".toCharArray()));
                 assertEquals(1, rows.getInt(3));
                 assertEquals("ROLE_ADMIN", rows.getString(4));
                 assertFalse(rows.next());

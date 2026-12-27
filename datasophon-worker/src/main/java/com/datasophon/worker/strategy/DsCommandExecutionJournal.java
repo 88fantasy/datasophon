@@ -26,6 +26,7 @@ import static com.datasophon.worker.strategy.UpgradeStateFiles.JOURNAL;
 import static com.datasophon.worker.strategy.UpgradeStateFiles.integer;
 
 import com.datasophon.common.model.DsCommandIdentity;
+import com.datasophon.common.utils.Sha256Utils;
 import com.datasophon.grpc.api.ServiceNodeKind;
 import com.datasophon.grpc.api.ServiceRecoveryStage;
 import com.datasophon.grpc.api.ServiceUpgradeRequest;
@@ -46,8 +47,6 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Predicate;
-
-import cn.hutool.crypto.SecureUtil;
 
 /** Durable revocation of RPC chains; it does not prove that daemon or migration processes have stopped. */
 public final class DsCommandExecutionJournal {
@@ -407,7 +406,7 @@ public final class DsCommandExecutionJournal {
 
     private Path directory(DsCommandIdentity identity) throws IOException {
         JOURNAL.createDirectories(root);
-        Path directory = root.resolve(SecureUtil.sha256(scope(identity)));
+        Path directory = root.resolve(Sha256Utils.sha256Hex(scope(identity)));
         JOURNAL.createDirectories(directory);
         return directory;
     }
