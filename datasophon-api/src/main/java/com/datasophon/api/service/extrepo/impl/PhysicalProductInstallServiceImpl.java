@@ -40,6 +40,7 @@ import com.datasophon.common.model.ServiceNode;
 import com.datasophon.common.model.ServiceRoleHostMapping;
 import com.datasophon.common.model.ServiceRoleInfo;
 import com.datasophon.common.utils.IdUtils;
+import com.datasophon.common.utils.JacksonUtils;
 import com.datasophon.dao.entity.ClusterHostDO;
 import com.datasophon.dao.entity.ClusterInfoEntity;
 import com.datasophon.dao.entity.ClusterServiceInstanceEntity;
@@ -79,10 +80,6 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
-
-import com.alibaba.fastjson2.JSON;
-import com.alibaba.fastjson2.JSONObject;
-import com.alibaba.fastjson2.JSONWriter;
 
 import cn.hutool.core.bean.BeanUtil;
 import cn.hutool.core.bean.copier.CopyOptions;
@@ -192,7 +189,7 @@ public class PhysicalProductInstallServiceImpl extends ProductDeployHandlerSuppo
     public InstallResult deploy(DeploymentDTO dto) {
         DeploymentModel model = doParseDeploymentFile(dto);
         List<DeploySrvModel> apps = getTargetApps(model);
-        log.debug("解析到配置\n：{}", JSON.toJSONString(model, JSONWriter.Feature.PrettyFormat));
+        log.debug("解析到配置\n：{}", JacksonUtils.pretty(model));
         log.info("完成解析部署VOS格式的制品文件, 需要部署VOS格式的制品{}个应用", apps.size());
 
         // 保存serviceRole和host的映射
@@ -363,7 +360,7 @@ public class PhysicalProductInstallServiceImpl extends ProductDeployHandlerSuppo
             List<ServiceRoleInfo> clientRoles = new ArrayList<>();
 
             // serviceInfo 每个服务节点只解析一次（原先在内层循环里每个 hostCommand 重复解析）
-            ServiceInfo serviceInfo = JSONObject.parseObject(serviceEntity.getServiceJson(), ServiceInfo.class);
+            ServiceInfo serviceInfo = JacksonUtils.read(serviceEntity.getServiceJson(), ServiceInfo.class);
 
             List<ClusterServiceCommandHostCommandEntity> hostCommands = context.getCmdHostList(cmd.getCommandId());
             hostCommands.sort(Comparator.comparing(ClusterServiceCommandHostCommandEntity::getSort, Comparator.nullsLast(Comparator.naturalOrder())));
@@ -402,7 +399,7 @@ public class PhysicalProductInstallServiceImpl extends ProductDeployHandlerSuppo
                 for (ClusterServiceCommandHostCommandEntity hostCommand : hostCommands) {
                     FrameServiceRoleEntity frameServiceRoleEntity = srvRoleMap.get(hostCommand.getServiceRoleName());
 
-                    ServiceRoleInfo serviceRoleInfo = JSONObject.parseObject(frameServiceRoleEntity.getServiceRoleJson(), ServiceRoleInfo.class);
+                    ServiceRoleInfo serviceRoleInfo = JacksonUtils.read(frameServiceRoleEntity.getServiceRoleJson(), ServiceRoleInfo.class);
                     serviceRoleInfo.setClusterId(clusterInfo.getId());
 
                     serviceRoleInfo.setHostname(hostCommand.getHostname());
@@ -456,7 +453,7 @@ public class PhysicalProductInstallServiceImpl extends ProductDeployHandlerSuppo
 
             NodeDefinitionEntity node = new NodeDefinitionEntity();
             node.setNodeName(info.getName());
-            node.setNodeConfig(JSONObject.toJSONString(serviceNode));
+            node.setNodeConfig(JacksonUtils.write(serviceNode));
             nodeMap.put(info.getName(), node);
         });
 
@@ -561,7 +558,7 @@ public class PhysicalProductInstallServiceImpl extends ProductDeployHandlerSuppo
         nodes.sort(Comparator.comparing(this::firstReplayInstanceId, Comparator.nullsLast(Integer::compareTo)));
         List<String> commandIds = new ArrayList<>();
         for (NodeDefinition node : nodes) {
-            ServiceNode serviceNode = JSONObject.parseObject((String) node.getNodeConfig(), ServiceNode.class);
+            ServiceNode serviceNode = JacksonUtils.read((String) node.getNodeConfig(), ServiceNode.class);
             upgradeService.assertReplayAdmission(serviceNode);
 
             if (dto.isRestart() && !node.getStatus().equals(NodeStatus.SUCCESS)) {
@@ -580,7 +577,7 @@ public class PhysicalProductInstallServiceImpl extends ProductDeployHandlerSuppo
 
         for (NodeDefinition node : nodes) {
             if (dto.isRestart() && !NodeStatus.SUCCESS.equals(node.getStatus())) {
-                ServiceNode serviceNode = JSONObject.parseObject((String) node.getNodeConfig(), ServiceNode.class);
+                ServiceNode serviceNode = JacksonUtils.read((String) node.getNodeConfig(), ServiceNode.class);
                 if (upgradeService.findByCommandId(serviceNode.getCommandId()) == null) {
                     updateNode(node);
                 }
@@ -592,7 +589,7 @@ public class PhysicalProductInstallServiceImpl extends ProductDeployHandlerSuppo
     }
 
     private Integer firstReplayInstanceId(NodeDefinition node) {
-        ServiceNode serviceNode = JSONObject.parseObject((String) node.getNodeConfig(), ServiceNode.class);
+        ServiceNode serviceNode = JacksonUtils.read((String) node.getNodeConfig(), ServiceNode.class);
         if (serviceNode == null) {
             return null;
         }
@@ -616,7 +613,7 @@ public class PhysicalProductInstallServiceImpl extends ProductDeployHandlerSuppo
      *
      */
     private void updateNode(NodeDefinition node) {
-        ServiceNode serviceNode = JSONObject.parseObject((String) node.getNodeConfig(), ServiceNode.class);
+        ServiceNode serviceNode = JacksonUtils.read((String) node.getNodeConfig(), ServiceNode.class);
         List<ServiceRoleInfo> roleInfoList = new ArrayList<>();
         if (serviceNode.getMasterRoles() != null) {
             roleInfoList.addAll(serviceNode.getMasterRoles());
@@ -663,7 +660,7 @@ public class PhysicalProductInstallServiceImpl extends ProductDeployHandlerSuppo
                 });
             }
 
-            ServiceInfo serviceDef = JSONObject.parseObject(serviceEntity.getServiceJson(), ServiceInfo.class);
+            ServiceInfo serviceDef = JacksonUtils.read(serviceEntity.getServiceJson(), ServiceInfo.class);
             CopyOptions cpOpt = CopyOptions.create().setIgnoreProperties(
                     ServiceRoleInfo::getClusterId, ServiceRoleInfo::getHostname, ServiceRoleInfo::getHostCommandId,
                     ServiceRoleInfo::getParentName, ServiceRoleInfo::getCommandType, ServiceRoleInfo::getServiceInstanceId,
@@ -671,7 +668,7 @@ public class PhysicalProductInstallServiceImpl extends ProductDeployHandlerSuppo
             // 根据最新的ddl，更新配置信息
             for (ServiceRoleInfo oldOne : roleInfoList) {
                 FrameServiceRoleEntity frameServiceRoleEntity = srvRoleMap.get(oldOne.getName());
-                ServiceRoleInfo newOne = JSONObject.parseObject(frameServiceRoleEntity.getServiceRoleJson(), ServiceRoleInfo.class);
+                ServiceRoleInfo newOne = JacksonUtils.read(frameServiceRoleEntity.getServiceRoleJson(), ServiceRoleInfo.class);
                 if (!newOne.getRoleType().equals(oldOne.getRoleType())) {
                     throw new BusinessHintException(String.format("服务%s %s的角色类型发生变更，请重新执行%s操作", serviceNode.getServiceName(),
                             oldOne.getName(), serviceNode.getCommandType().getCommandName(Constants.CN)));
@@ -695,7 +692,7 @@ public class PhysicalProductInstallServiceImpl extends ProductDeployHandlerSuppo
         }
 
         node.setStatus(NodeStatus.PENDING);
-        node.setNodeConfig(JSONObject.toJSONString(serviceNode));
+        node.setNodeConfig(JacksonUtils.write(serviceNode));
         dagService.updateNode(node);
     }
 

@@ -29,6 +29,7 @@ import com.datasophon.common.Constants;
 import com.datasophon.common.command.BaseCommand;
 import com.datasophon.common.command.GenerateServiceConfigCommand;
 import com.datasophon.common.command.InstallServiceRoleCommand;
+import com.datasophon.common.utils.JacksonUtils;
 import com.datasophon.common.utils.SemanticVersionUtils;
 import com.datasophon.common.utils.Sha256Utils;
 import com.datasophon.grpc.api.ServiceNodeKind;
@@ -78,7 +79,7 @@ public class ServiceNodeDeployment {
     static final String STATE_DIRECTORY = ".datasophon-node-deployments";
 
     private static final String DEFAULT_SERVICE_NAME = "DS";
-    private static final ObjectMapper NODE_STATE_MAPPER = new ObjectMapper();
+    private static final ObjectMapper NODE_STATE_MAPPER = JacksonUtils.getInstance();
     private static final ConcurrentHashMap<Path, ReentrantReadWriteLock> GLOBAL_GATES = new ConcurrentHashMap<>();
     private static final ConcurrentHashMap<ServiceGateKey, ReentrantReadWriteLock> SERVICE_GATES = new ConcurrentHashMap<>();
     private static final ConcurrentHashMap<Path, SharedFileLockCoordinator> SHARED_FILE_LOCKS = new ConcurrentHashMap<>();

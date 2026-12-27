@@ -34,6 +34,7 @@ import com.datasophon.common.Constants;
 import com.datasophon.common.model.ServiceConfig;
 import com.datasophon.common.model.ServiceInfo;
 import com.datasophon.common.model.ServiceRoleInfo;
+import com.datasophon.common.utils.JacksonUtils;
 import com.datasophon.dao.entity.ClusterInfoEntity;
 import com.datasophon.dao.entity.ClusterServiceInstanceEntity;
 import com.datasophon.dao.entity.ClusterServiceRoleGroupConfig;
@@ -52,8 +53,6 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Component;
-
-import com.alibaba.fastjson2.JSON;
 
 @Component
 public class OtelScrapeConfigBuilder {
@@ -215,7 +214,7 @@ public class OtelScrapeConfigBuilder {
 
     private String extractPort(String key, ServiceRoleInfo meta, String configJson) {
         try {
-            List<ServiceConfig> configs = JSON.parseArray(configJson, ServiceConfig.class);
+            List<ServiceConfig> configs = JacksonUtils.readList(configJson, ServiceConfig.class);
             for (ServiceConfig serviceConfig : configs) {
                 if (meta.getJmxPortParam().equals(serviceConfig.getName()) && serviceConfig.getValue() != null) {
                     String value = String.valueOf(serviceConfig.getValue()).trim();

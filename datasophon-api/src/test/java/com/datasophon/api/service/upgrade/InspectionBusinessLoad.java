@@ -62,6 +62,7 @@ import com.datasophon.common.enums.CommandType;
 import com.datasophon.common.enums.ServiceRoleType;
 import com.datasophon.common.model.ServiceNode;
 import com.datasophon.common.model.k8s.K8sServiceNode;
+import com.datasophon.common.utils.JacksonUtils;
 import com.datasophon.dao.entity.ClusterServiceRoleInstanceEntity;
 import com.datasophon.dao.entity.cluster.K8sClusterConfig;
 import com.datasophon.dao.enums.dag.DagStatus;
@@ -88,7 +89,6 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.springframework.test.util.ReflectionTestUtils;
 
-import com.alibaba.fastjson2.JSON;
 import com.baomidou.mybatisplus.core.conditions.Wrapper;
 
 /** Isolated DAGs with a real upgrade checkpoint. No connection to an external Worker or K8s cluster. */
@@ -157,7 +157,7 @@ public final class InspectionBusinessLoad implements AutoCloseable {
     }
 
     private static SimpleDAGRepository repository(Object node) {
-        return new SimpleDAGRepository(List.of(JSON.toJSONString(node)), List.of());
+        return new SimpleDAGRepository(List.of(JacksonUtils.write(node)), List.of());
     }
 
     public void register(AnnotationConfigApplicationContext context) {

@@ -24,6 +24,7 @@ package com.datasophon.api.service.impl;
 
 import com.datasophon.api.configuration.AiProperties;
 import com.datasophon.api.dto.v2.ChatRequest;
+import com.datasophon.common.utils.JacksonUtils;
 import com.datasophon.dao.entity.ChatConversationEntity;
 import com.datasophon.dao.entity.ChatMessageEntity;
 import com.datasophon.dao.mapper.ChatConversationMapper;
@@ -51,21 +52,21 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 
 @Service
 public class ChatStreamService {
-    
+
     private static final Logger log = LoggerFactory.getLogger(ChatStreamService.class);
-    
+
     @Autowired
     private ChatConversationMapper conversationMapper;
-    
+
     @Autowired
     private ChatMessageMapper messageMapper;
-    
+
     @Autowired
     private AiProperties aiProperties;
-    
+
     private final HttpClient httpClient = HttpClient.newHttpClient();
-    private final ObjectMapper objectMapper = new ObjectMapper();
-    
+    private final ObjectMapper objectMapper = JacksonUtils.getInstance();
+
     @Async
     public void stream(ChatRequest req,
                        ChatConversationEntity conv,
@@ -78,17 +79,17 @@ public class ChatStreamService {
             body.put("clusterId", req.getClusterId());
             body.put("userId", conv.getUserId());
             String json = objectMapper.writeValueAsString(body);
-            
+
             HttpRequest httpReq = HttpRequest.newBuilder()
                     .uri(URI.create(aiProperties.getSidecarUrl() + "/agent/chat"))
                     .header("Content-Type", "application/json")
                     .header("X-Agent-Token", aiProperties.getInternalToken())
                     .POST(HttpRequest.BodyPublishers.ofString(json))
                     .build();
-            
+
             HttpResponse<java.io.InputStream> resp = httpClient.send(
                     httpReq, HttpResponse.BodyHandlers.ofInputStream());
-            
+
             if (resp.statusCode() != 200) {
                 emitter.send(SseEmitter.event()
                         .name("error")
@@ -97,7 +98,7 @@ public class ChatStreamService {
                 emitter.complete();
                 return;
             }
-            
+
             try (
                     BufferedReader reader = new BufferedReader(
                             new InputStreamReader(resp.body(), StandardCharsets.UTF_8))) {
@@ -119,7 +120,7 @@ public class ChatStreamService {
                                 @SuppressWarnings("unchecked")
                                 Map<String, Object> delta =
                                         (Map<String, Object>) choices.get(0).get("delta");
-                                if (delta != null && delta.get("content")instanceof String s) {
+                                if (delta != null && delta.get("content") instanceof String s) {
                                     assistantBuf.append(s);
                                 }
                             }
@@ -129,18 +130,18 @@ public class ChatStreamService {
                     }
                 }
             }
-            
+
             if (!assistantBuf.isEmpty()) {
                 saveMessage(conv.getId(), "assistant", assistantBuf.toString());
             }
             emitter.complete();
-            
+
         } catch (Exception e) {
             log.error("chat stream error", e);
             emitter.completeWithError(e);
         }
     }
-    
+
     private void saveMessage(Long conversationId, String role, String content) {
         ChatMessageEntity msg = new ChatMessageEntity();
         msg.setConversationId(conversationId);

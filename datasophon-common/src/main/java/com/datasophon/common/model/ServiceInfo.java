@@ -22,8 +22,11 @@
 
 package com.datasophon.common.model;
 
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+
+import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
 
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
@@ -60,6 +63,8 @@ public class ServiceInfo {
      */
     private Boolean createDecompressDir;
 
+    // Preserve the map iteration order used in stored service definitions and their digests.
+    @JsonDeserialize(as = HashMap.class)
     private Map<String, ArchInfo> arch;
 
     private DsSchemaUpgradePolicy schemaUpgrade;

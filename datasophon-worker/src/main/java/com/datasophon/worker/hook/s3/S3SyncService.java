@@ -1,5 +1,6 @@
 package com.datasophon.worker.hook.s3;
 
+import com.datasophon.common.utils.JacksonUtils;
 import com.datasophon.common.utils.PathUtils;
 import com.datasophon.common.utils.ZipUtils;
 
@@ -16,6 +17,7 @@ import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 import com.alibaba.nacos.common.utils.VersionUtils;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import cn.hutool.core.io.FileUtil;
@@ -38,7 +40,7 @@ import software.amazon.awssdk.services.s3.model.S3Exception;
 @Slf4j
 public class S3SyncService {
 
-    private final ObjectMapper objectMapper;
+    private static final ObjectMapper MAPPER = JacksonUtils.getInstance();
 
     private final S3Client client;
 
@@ -47,7 +49,6 @@ public class S3SyncService {
     public S3SyncService(S3SyncParams params, S3Client client) {
         this.params = params;
         this.client = client;
-        this.objectMapper = new ObjectMapper();
     }
 
     /**
@@ -167,7 +168,8 @@ public class S3SyncService {
                     .key(metaObjectName)
                     .build();
             try (ResponseInputStream<GetObjectResponse> s3Object = client.getObject(getObjectRequest)) {
-                VersionMetaModel model = objectMapper.readValue(s3Object, VersionMetaModel.class);
+                VersionMetaModel model = MAPPER.readerFor(VersionMetaModel.class)
+                        .with(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES).readValue(s3Object);
                 return model.getSyncVersions();
             } catch (NoSuchKeyException e) {
                 // we just ignore when meta file do not exist
@@ -252,7 +254,7 @@ public class S3SyncService {
             List<String> versions = new ArrayList<>(addedVersions);
             versions.add(toUpdateVersion);
             model.setSyncVersions(versions);
-            String jsonContent = objectMapper.writeValueAsString(model);
+            String jsonContent = MAPPER.writeValueAsString(model);
             PutObjectRequest putObjectRequest = PutObjectRequest.builder()
                     .bucket(params.getBucket())
                     .key(params.getMetaObjectName())

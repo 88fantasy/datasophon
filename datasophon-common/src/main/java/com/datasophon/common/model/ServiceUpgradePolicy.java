@@ -27,7 +27,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
-import com.alibaba.fastjson2.annotation.JSONField;
 import com.fasterxml.jackson.annotation.JsonAlias;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 
@@ -49,7 +48,6 @@ public class ServiceUpgradePolicy implements Serializable {
     private UpgradeMode mode = UpgradeMode.STATELESS_DIRECT;
 
     @JsonAlias("minimumSourceVersion")
-    @JSONField(alternateNames = {"minimumSourceVersion"})
     private String minSourceVersion;
 
     private String maxSourceVersionExclusive;

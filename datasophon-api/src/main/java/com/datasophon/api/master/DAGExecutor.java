@@ -39,6 +39,7 @@ import com.datasophon.common.Constants;
 import com.datasophon.common.command.dag.DAGExecCommand;
 import com.datasophon.common.enums.HookType;
 import com.datasophon.common.model.ServiceNode;
+import com.datasophon.common.utils.JacksonUtils;
 import com.datasophon.dao.entity.cmd.ClusterServiceCommandEntity;
 import com.datasophon.dao.entity.cmd.ClusterServiceCommandHostCommandEntity;
 import com.datasophon.dao.entity.cmd.ClusterServiceCommandHostEntity;
@@ -51,8 +52,6 @@ import java.util.List;
 
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
-
-import com.alibaba.fastjson2.JSONObject;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -83,7 +82,7 @@ public class DAGExecutor {
         try {
             RepoDAG dag = createMultiServiceDAG(cmd);
             NodeTask task = nodeDef -> {
-                ServiceNode serviceNode = JSONObject.parseObject((String) nodeDef.getNodeConfig(), ServiceNode.class);
+                ServiceNode serviceNode = JacksonUtils.read((String) nodeDef.getNodeConfig(), ServiceNode.class);
                 List<ServiceLifecycleStrategy> matchingStrategies = serviceLifecycleStrategies.stream()
                         .filter(strategy -> strategy.supports(serviceNode)).toList();
                 if (matchingStrategies.size() > 1) {
@@ -116,7 +115,7 @@ public class DAGExecutor {
         dag.registerListener(new DAGListener() {
             @Override
             public void onNodeSuccess(NodeDefinition node, String result) {
-                ServiceNode serviceNode = JSONObject.parseObject((String) node.getNodeConfig(), ServiceNode.class);
+                ServiceNode serviceNode = JacksonUtils.read((String) node.getNodeConfig(), ServiceNode.class);
                 if (com.datasophon.common.enums.CommandType.INSTALL_SERVICE.equals(serviceNode.getCommandType())) {
                     serviceHookDispatcher.dispatch(serviceNode, HookType.POST_INSTALL);
                 }
@@ -131,7 +130,7 @@ public class DAGExecutor {
                     logLockFailureRetained(node, throwable);
                 }
                 if (!ignore) {
-                    ServiceNode serviceNode = JSONObject.parseObject((String) node.getNodeConfig(), ServiceNode.class);
+                    ServiceNode serviceNode = JacksonUtils.read((String) node.getNodeConfig(), ServiceNode.class);
                     log.info("更新{}{}的状态为{}",
                             serviceNode.getCommandType().getCommandName(Constants.CN),
                             serviceNode.getServiceName(), CommandState.FAILED);
@@ -141,7 +140,7 @@ public class DAGExecutor {
 
             @Override
             public void onNodeCancel(NodeDefinition node, Throwable throwable) {
-                ServiceNode serviceNode = JSONObject.parseObject((String) node.getNodeConfig(), ServiceNode.class);
+                ServiceNode serviceNode = JacksonUtils.read((String) node.getNodeConfig(), ServiceNode.class);
                 log.info("更新{}{}的状态为{}",
                         serviceNode.getCommandType().getCommandName(Constants.CN),
                         serviceNode.getServiceName(), CommandState.CANCEL);
@@ -153,7 +152,7 @@ public class DAGExecutor {
 
     /** 锁失败时无法证明已派发的 Worker 调用是否退出，命令状态保持在途，交由升级面板「核对中断状态」收口。 */
     private static void logLockFailureRetained(NodeDefinition node, Throwable throwable) {
-        ServiceNode serviceNode = JSONObject.parseObject((String) node.getNodeConfig(), ServiceNode.class);
+        ServiceNode serviceNode = JacksonUtils.read((String) node.getNodeConfig(), ServiceNode.class);
         log.warn("命令 {}（{}）执行锁失败，命令状态保持在途，需在升级面板执行「核对中断状态」收口: {}",
                 serviceNode.getCommandId(), serviceNode.getServiceName(), throwable.getMessage());
     }

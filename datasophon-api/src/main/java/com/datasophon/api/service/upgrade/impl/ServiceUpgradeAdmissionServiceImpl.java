@@ -72,6 +72,7 @@ import com.datasophon.common.model.ServiceUpgradePolicy;
 import com.datasophon.common.model.upgrade.NodePlanEntry;
 import com.datasophon.common.model.upgrade.RoleSnapshotPayload;
 import com.datasophon.common.model.upgrade.RoleSnapshotPayload.RoleSnapshotItem;
+import com.datasophon.common.utils.JacksonUtils;
 import com.datasophon.common.utils.PkgInstallPathUtils;
 import com.datasophon.common.utils.PlaceholderUtils;
 import com.datasophon.common.utils.SemanticVersionUtils;
@@ -120,7 +121,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
-import com.alibaba.fastjson2.JSONObject;
 import com.fasterxml.jackson.core.type.TypeReference;
 
 import cn.hutool.core.collection.CollectionUtil;
@@ -570,7 +570,7 @@ public class ServiceUpgradeAdmissionServiceImpl implements ServiceUpgradeAdmissi
 
         NodeDefinitionEntity nodeEntity = new NodeDefinitionEntity();
         nodeEntity.setNodeName(targetInfo.getName());
-        nodeEntity.setNodeConfig(JSONObject.toJSONString(serviceNode));
+        nodeEntity.setNodeConfig(JacksonUtils.write(serviceNode));
 
         DagDefinition definition = new DagDefinition();
         definition.setDagName(String.format("升级服务-%s-%s",
@@ -894,7 +894,7 @@ public class ServiceUpgradeAdmissionServiceImpl implements ServiceUpgradeAdmissi
         }
         ServiceUpgradePolicy policy = parseServiceInfo(service).resolveUpgradePolicy();
         if (policy != null && policy.getMigrationTimeoutSeconds() != null
-                && !ServiceUpgradePolicy.validDeclaredTimeouts(JSONObject.parseObject(service.getServiceJson()))) {
+                && !ServiceUpgradePolicy.validDeclaredTimeouts(JacksonUtils.readMap(service.getServiceJson()))) {
             throw new BusinessException("migrationTimeoutSeconds 必须为 60–86400 的整数");
         }
         return policy;

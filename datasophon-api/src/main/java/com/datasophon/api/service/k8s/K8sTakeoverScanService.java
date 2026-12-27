@@ -7,6 +7,7 @@ import com.datasophon.api.service.instance.K8sServiceInstanceService;
 import com.datasophon.api.vo.k8s.K8sTakeoverScanResult;
 import com.datasophon.common.k8s.vo.helm.HelmReleaseListItemVO;
 import com.datasophon.common.model.k8s.K8sArtifact;
+import com.datasophon.common.utils.JacksonUtils;
 import com.datasophon.dao.entity.cluster.K8sClusterConfig;
 import com.datasophon.dao.entity.frame.FrameK8sServiceEntity;
 import com.datasophon.dao.enums.k8s.InstanceSource;
@@ -22,8 +23,6 @@ import java.util.Set;
 import java.util.stream.Collectors;
 
 import org.springframework.stereotype.Service;
-
-import com.alibaba.fastjson2.JSONObject;
 
 /**
  * 扫描目标集群已存在的 Helm release，并与框架服务定义做匹配。
@@ -175,7 +174,7 @@ public class K8sTakeoverScanService {
         if (definition.getArtifact() == null || definition.getArtifact().isBlank()) {
             return null;
         }
-        K8sArtifact artifact = JSONObject.parseObject(definition.getArtifact(), K8sArtifact.class);
+        K8sArtifact artifact = JacksonUtils.read(definition.getArtifact(), K8sArtifact.class);
         if (artifact == null || artifact.getHelm() == null || artifact.getHelm().isBlank()) {
             return null;
         }

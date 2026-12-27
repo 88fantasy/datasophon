@@ -47,6 +47,7 @@ import com.datasophon.api.service.upgrade.ServiceUpgradeService;
 import com.datasophon.common.enums.CommandType;
 import com.datasophon.common.model.ServiceNode;
 import com.datasophon.common.model.ServiceRoleInfo;
+import com.datasophon.common.utils.JacksonUtils;
 import com.datasophon.dao.entity.ClusterServiceInstanceEntity;
 import com.datasophon.dao.entity.ClusterServiceRoleInstanceEntity;
 import com.datasophon.dao.entity.FrameServiceRoleEntity;
@@ -58,8 +59,6 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.mockito.InOrder;
 import org.springframework.test.util.ReflectionTestUtils;
-
-import com.alibaba.fastjson2.JSON;
 
 class PhysicalProductInstallServiceImplTest {
 
@@ -150,7 +149,7 @@ class PhysicalProductInstallServiceImplTest {
         serviceNode.setMasterRoles(List.of(role));
         NodeDefinition node = new NodeDefinition();
         node.setId("node-" + instanceId);
-        node.setNodeConfig(JSON.toJSONString(serviceNode));
+        node.setNodeConfig(JacksonUtils.write(serviceNode));
         return node;
     }
 

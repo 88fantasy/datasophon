@@ -22,9 +22,12 @@
 
 package com.datasophon.api.load;
 
+import static com.datasophon.api.load.DdlTestNodes.stream;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.datasophon.common.utils.JacksonUtils;
 
 import java.io.File;
 import java.nio.charset.StandardCharsets;
@@ -36,8 +39,7 @@ import java.util.regex.Pattern;
 
 import org.junit.jupiter.api.Test;
 
-import com.alibaba.fastjson2.JSONArray;
-import com.alibaba.fastjson2.JSONObject;
+import com.fasterxml.jackson.databind.JsonNode;
 
 /** 验证 OTELCOLLECTOR service_ddl.json 结构与关键字段(Task 4 — Phase A1)。 */
 class OtelCollectorDdlLoadTest {
@@ -81,16 +83,16 @@ class OtelCollectorDdlLoadTest {
         assertFalse(new File(root, "0.156.0").exists());
         for (String version : List.of("0.156.0", "0.157.0")) {
             File directory = "0.156.0".equals(version) ? root : new File(root, version);
-            JSONObject ddl = JSONObject.parseObject(Files.readString(new File(directory, "service_ddl.json").toPath()));
-            assertEquals(version, ddl.getString("version"));
-            JSONObject arch = ddl.getJSONObject("arch");
+            JsonNode ddl = JacksonUtils.getInstance().readTree(Files.readString(new File(directory, "service_ddl.json").toPath()));
+            assertEquals(version, ddl.path("version").asText(null));
+            JsonNode arch = ddl.get("arch");
             assertEquals("0.157.0".equals(version) ? java.util.Set.of("x86_64") : java.util.Set.of("x86_64", "aarch64"),
-                    arch.keySet());
-            JSONObject hook = ddl.getJSONArray("roles").getJSONObject(0).getJSONArray("hooks").getJSONObject(0);
-            assertEquals("POST_INSTALL", hook.getString("type"));
-            JSONObject params = hook.getJSONObject("params");
-            var script = new File(directory, params.getString("from")).toPath();
-            assertEquals(cn.hutool.crypto.SecureUtil.md5(script.toFile()), params.getString("md5"));
+                    arch.properties().stream().map(java.util.Map.Entry::getKey).collect(java.util.stream.Collectors.toSet()));
+            JsonNode hook = ddl.get("roles").get(0).get("hooks").get(0);
+            assertEquals("POST_INSTALL", hook.path("type").asText(null));
+            JsonNode params = hook.get("params");
+            var script = new File(directory, params.path("from").asText(null)).toPath();
+            assertEquals(cn.hutool.crypto.SecureUtil.md5(script.toFile()), params.path("md5").asText(null));
             assertTrue(Files.readString(script).contains("9>&- &"));
             for (String template : List.of("otelcol.ftl", "otelcol-env.ftl")) {
                 assertTrue(Files.isRegularFile(new File(directory, "templates/" + template).toPath()));
@@ -101,15 +103,14 @@ class OtelCollectorDdlLoadTest {
     @Test
     void secretParametersUsePasswordFieldType() throws Exception {
         for (String version : List.of("0.156.0", "0.157.0")) {
-            JSONObject ddl = JSONObject.parseObject(Files.readString(
+            JsonNode ddl = JacksonUtils.getInstance().readTree(Files.readString(
                     ("0.156.0".equals(version) ? locateDdl() : locateRepoFile(META_RELATIVE + "/" + version + "/service_ddl.json")).toPath()));
             for (String name : List.of("dorisPassword", "s3SecretKey")) {
-                JSONObject parameter = ddl.getJSONArray("parameters").stream()
-                        .map(JSONObject.class::cast)
-                        .filter(item -> name.equals(item.getString("name")))
+                JsonNode parameter = stream(ddl.get("parameters"))
+                        .filter(item -> name.equals(item.path("name").asText(null)))
                         .findFirst()
                         .orElseThrow(() -> new AssertionError(version + " missing " + name));
-                assertEquals("password", parameter.getString("type"), version + " " + name);
+                assertEquals("password", parameter.path("type").asText(null), version + " " + name);
             }
         }
     }
@@ -120,31 +121,31 @@ class OtelCollectorDdlLoadTest {
         assertTrue(ddl.exists(), "service_ddl.json 必须存在: " + ddl.getAbsolutePath());
 
         String content = new String(Files.readAllBytes(ddl.toPath()), StandardCharsets.UTF_8);
-        JSONObject json = JSONObject.parseObject(content);
+        JsonNode json = JacksonUtils.getInstance().readTree(content);
 
         // 服务名
-        assertEquals("OTELCOLLECTOR", json.getString("name"));
+        assertEquals("OTELCOLLECTOR", json.path("name").asText(null));
 
         // 角色断言
-        JSONArray roles = json.getJSONArray("roles");
-        JSONObject role = roles.getJSONObject(0);
-        assertEquals("OtelCollector", role.getString("name"));
-        assertEquals("worker", role.getString("roleType"));
-        assertEquals("1+", role.getString("cardinality"));
-        assertEquals("otelSelfMetricsPort", role.getString("jmxPortParam"));
+        JsonNode roles = json.get("roles");
+        JsonNode role = roles.get(0);
+        assertEquals("OtelCollector", role.path("name").asText(null));
+        assertEquals("worker", role.path("roleType").asText(null));
+        assertEquals("1+", role.path("cardinality").asText(null));
+        assertEquals("otelSelfMetricsPort", role.path("jmxPortParam").asText(null));
 
         // configWriter 指向 otelcol.ftl
-        JSONObject yamlGenerator = json.getJSONObject("configWriter")
-                .getJSONArray("generators")
-                .getJSONObject(0);
-        String templateName = yamlGenerator.getString("templateName");
+        JsonNode yamlGenerator = json.get("configWriter")
+                .get("generators")
+                .get(0);
+        String templateName = yamlGenerator.path("templateName").asText(null);
         assertEquals("otelcol.ftl", templateName);
-        assertTrue(yamlGenerator.getJSONArray("includeParams").contains("nodeHostname"),
+        assertTrue(stream(yamlGenerator.get("includeParams")).anyMatch(item -> "nodeHostname".equals(item.textValue())),
                 "otelcol.ftl 使用 nodeHostname，首次安装 DDL includeParams 必须传入该变量");
 
         // POST_INSTALL hook 下载 control.sh
-        JSONObject hook = role.getJSONArray("hooks").getJSONObject(0);
-        assertEquals("download", hook.getString("action"));
+        JsonNode hook = role.get("hooks").get(0);
+        assertEquals("download", hook.path("action").asText(null));
     }
 
     /**
@@ -162,17 +163,18 @@ class OtelCollectorDdlLoadTest {
         String ddlContent = new String(Files.readAllBytes(ddl.toPath()), StandardCharsets.UTF_8);
         String readmeContent = new String(Files.readAllBytes(readme.toPath()), StandardCharsets.UTF_8);
 
-        JSONObject json = JSONObject.parseObject(ddlContent);
-        JSONObject arch = json.getJSONObject("arch");
+        JsonNode json = JacksonUtils.getInstance().readTree(ddlContent);
+        JsonNode arch = json.get("arch");
         assertTrue(arch != null && !arch.isEmpty(), "arch 字段必须存在且非空");
 
         // 正则匹配 README 中每行 `| packageName | ... | <32位md5> |` 的格式
         Pattern md5Pattern = Pattern.compile("[a-f0-9]{32}");
 
         List<String> missing = new ArrayList<>();
-        for (String archKey : arch.keySet()) {
-            JSONObject archEntry = arch.getJSONObject(archKey);
-            String packageName = archEntry.getString("packageName");
+        for (var entry : arch.properties()) {
+            String archKey = entry.getKey();
+            JsonNode archEntry = entry.getValue();
+            String packageName = archEntry.path("packageName").asText(null);
             assertTrue(packageName != null && !packageName.isEmpty(),
                     "arch." + archKey + ".packageName 不能为空");
 

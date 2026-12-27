@@ -29,6 +29,7 @@ import com.datasophon.common.model.Generators;
 import com.datasophon.common.model.RunAs;
 import com.datasophon.common.model.ServiceConfig;
 import com.datasophon.common.utils.ExecResult;
+import com.datasophon.common.utils.JacksonUtils;
 import com.datasophon.common.utils.PkgInstallPathUtils;
 import com.datasophon.common.utils.PlaceholderUtils;
 import com.datasophon.common.utils.ShellUtils;
@@ -51,8 +52,6 @@ import java.util.Set;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-
-import com.alibaba.fastjson2.JSONObject;
 
 import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.io.FileUtil;
@@ -251,8 +250,6 @@ public class ConfigureServiceHandler {
                 if (config.getSeparator() == null) {
                     throw new IllegalStateException(String.format("配置项%s配置有误, 类型为multiple要求分割符(separator)不能为空。", config.getName()));
                 }
-                // gRPC 命令经 Jackson 反序列化后，值实际类型是 java.util.ArrayList 而非
-                // fastjson2 的 JSONArray，此处按 List 接口取值而非硬转型到具体实现类
                 List<?> value2 = (List<?>) config.getValue();
                 List<String> valueList = value2.stream()
                         .map(String::valueOf)
@@ -282,9 +279,9 @@ public class ConfigureServiceHandler {
                         if (targetValue instanceof String) {
                             targetValue = PlaceholderUtils.replacePlaceholders((String) targetValue, paramMap, Constants.REGEX_VARIABLE);
                         } else if (targetValue instanceof Map) {
-                            String json = JSONObject.toJSONString(targetValue);
+                            String json = JacksonUtils.write(targetValue);
                             json = PlaceholderUtils.replacePlaceholders(json, paramMap, Constants.REGEX_VARIABLE);
-                            targetValue = JSONObject.parse(json);
+                            targetValue = JacksonUtils.readMap(json);
                         }
                         item.remove(oldKey);
                         item.put(newKey, targetValue);

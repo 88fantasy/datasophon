@@ -23,6 +23,7 @@
 package com.datasophon.api.observability;
 
 import com.datasophon.api.service.ServiceInstancePortResolver;
+import com.datasophon.common.utils.JacksonUtils;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -46,7 +47,7 @@ public class OtelTracesQueryService {
 
     static final Set<String> ALLOWED_STATUS = Set.of("OK", "ERROR");
 
-    private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
+    private static final ObjectMapper OBJECT_MAPPER = JacksonUtils.getInstance();
     private static final class MapTypeRef extends TypeReference<Map<String, Object>> {
     }
 

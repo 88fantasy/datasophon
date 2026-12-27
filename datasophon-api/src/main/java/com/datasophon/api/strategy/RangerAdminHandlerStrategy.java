@@ -33,6 +33,7 @@ import com.datasophon.api.service.ServiceInstallService;
 import com.datasophon.api.utils.ServiceConfigUtils;
 import com.datasophon.common.Constants;
 import com.datasophon.common.model.ServiceConfig;
+import com.datasophon.common.utils.JacksonUtils;
 import com.datasophon.dao.entity.ClusterInfoEntity;
 import com.datasophon.dao.entity.ClusterServiceInstanceEntity;
 import com.datasophon.dao.entity.ClusterServiceRoleGroupConfig;
@@ -46,8 +47,6 @@ import java.util.stream.Collectors;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-
-import com.alibaba.fastjson2.JSON;
 
 public class RangerAdminHandlerStrategy extends ServiceHandlerAbstract implements ServiceRoleStrategy {
 
@@ -130,7 +129,7 @@ public class RangerAdminHandlerStrategy extends ServiceHandlerAbstract implement
             Integer roleGroupId = roleList.get(0).getRoleGroupId();
 
             ClusterServiceRoleGroupConfig config = roleGroupConfigService.getConfigByRoleGroupId(roleGroupId);
-            List<ServiceConfig> serviceConfigs = JSON.parseArray(config.getConfigJson(), ServiceConfig.class);
+            List<ServiceConfig> serviceConfigs = JacksonUtils.readList(config.getConfigJson(), ServiceConfig.class);
             Map<String, ServiceConfig> map = serviceConfigs.stream()
                     .collect(Collectors.toMap(ServiceConfig::getName, serviceConfig -> serviceConfig, (v1, v2) -> v1));
 

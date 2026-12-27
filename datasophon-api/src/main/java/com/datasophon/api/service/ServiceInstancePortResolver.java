@@ -29,6 +29,7 @@ import com.datasophon.common.Constants;
 import com.datasophon.common.model.ServiceConfig;
 import com.datasophon.common.model.ServiceInfo;
 import com.datasophon.common.model.ServiceRoleInfo;
+import com.datasophon.common.utils.JacksonUtils;
 import com.datasophon.dao.entity.ClusterHostDO;
 import com.datasophon.dao.entity.ClusterInfoEntity;
 import com.datasophon.dao.entity.ClusterServiceInstanceEntity;
@@ -49,8 +50,6 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Component;
-
-import com.alibaba.fastjson2.JSON;
 
 /**
  * 集群服务角色实例的端口信息解析器。
@@ -322,7 +321,7 @@ public class ServiceInstancePortResolver {
     private Map<String, ServiceConfig> extractParams(String serviceRoleName, String configJson) {
         Map<String, ServiceConfig> params = new LinkedHashMap<>();
         try {
-            List<ServiceConfig> configs = JSON.parseArray(configJson, ServiceConfig.class);
+            List<ServiceConfig> configs = JacksonUtils.readList(configJson, ServiceConfig.class);
             for (ServiceConfig config : configs) {
                 if (StringUtils.isNotBlank(config.getName())) {
                     params.put(config.getName(), config);

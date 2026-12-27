@@ -47,6 +47,7 @@ import com.datasophon.api.service.upgrade.ServiceUpgradeAttemptStore;
 import com.datasophon.common.command.dag.DAGExecCommand;
 import com.datasophon.common.enums.CommandType;
 import com.datasophon.common.model.ServiceNode;
+import com.datasophon.common.utils.JacksonUtils;
 import com.datasophon.dao.entity.cmd.ClusterServiceCommandEntity;
 import com.datasophon.dao.entity.cmd.ClusterServiceCommandHostCommandEntity;
 import com.datasophon.dao.entity.cmd.ClusterServiceCommandHostEntity;
@@ -57,7 +58,6 @@ import java.util.List;
 
 import org.junit.jupiter.api.Test;
 
-import com.alibaba.fastjson2.JSON;
 import com.baomidou.mybatisplus.extension.conditions.query.LambdaQueryChainWrapper;
 import com.baomidou.mybatisplus.extension.conditions.update.LambdaUpdateChainWrapper;
 
@@ -160,7 +160,7 @@ class DAGExecutorLockCancellationTest {
     }
 
     private static SimpleDAGRepository repository(List<ServiceNode> nodes, List<int[]> edges) {
-        List<Object> configs = nodes.stream().map(JSON::toJSONString).map(value -> (Object) value).toList();
+        List<Object> configs = nodes.stream().map(JacksonUtils::write).map(value -> (Object) value).toList();
         return new SimpleDAGRepository(configs, edges);
     }
 

@@ -27,6 +27,7 @@ import com.datasophon.api.observability.PrometheusVectorResult.VectorSample;
 import com.datasophon.api.service.ClusterAlertHistoryService;
 import com.datasophon.api.service.ClusterAlertQuotaService;
 import com.datasophon.api.service.ClusterInfoService;
+import com.datasophon.common.utils.JacksonUtils;
 import com.datasophon.dao.entity.ClusterAlertQuota;
 import com.datasophon.dao.entity.ClusterInfoEntity;
 import com.datasophon.dao.enums.AlertLevel;
@@ -51,8 +52,6 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
-
-import com.alibaba.fastjson2.JSONObject;
 
 @Component
 public class OtelAlertScheduler {
@@ -217,7 +216,7 @@ public class OtelAlertScheduler {
         AlertMessage message = new AlertMessage();
         message.setStatus(status);
         message.setAlerts(List.of(alert));
-        return JSONObject.toJSONString(message);
+        return JacksonUtils.write(message);
     }
 
     List<ClusterAlertQuota> metricQuotas() {
@@ -332,7 +331,7 @@ public class OtelAlertScheduler {
     }
 
     private static String seriesKey(Map<String, String> labels) {
-        return JSONObject.toJSONString(new TreeMap<>(labels));
+        return JacksonUtils.write(new TreeMap<>(labels));
     }
 
     private static double toDouble(Object value) {

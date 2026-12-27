@@ -27,6 +27,7 @@ import com.datasophon.api.service.ServiceInstallService;
 import com.datasophon.common.model.ServiceConfig;
 import com.datasophon.common.model.ServiceRoleHostMapping;
 import com.datasophon.common.utils.ConverterUtils;
+import com.datasophon.common.utils.JacksonUtils;
 import com.datasophon.common.utils.Result;
 
 import java.io.IOException;
@@ -39,8 +40,6 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
-
-import com.alibaba.fastjson2.JSONArray;
 
 import io.swagger.v3.oas.annotations.Operation;
 import jakarta.servlet.http.HttpServletResponse;
@@ -75,8 +74,7 @@ public class ServiceInstallController extends ApiController {
     @RequestMapping("/saveServiceConfig")
     @UserPermission
     public Result saveServiceConfig(Integer clusterId, String serviceName, String serviceConfig, Integer roleGroupId) {
-        JSONArray jsonArray = JSONArray.parseArray(serviceConfig);
-        List<ServiceConfig> list = jsonArray.toJavaList(ServiceConfig.class);
+        List<ServiceConfig> list = JacksonUtils.readList(serviceConfig, ServiceConfig.class);
         serviceInstallService.saveServiceConfig(clusterId, serviceName, list, roleGroupId);
         return Result.success();
     }

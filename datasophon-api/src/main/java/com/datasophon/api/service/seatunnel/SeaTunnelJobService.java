@@ -26,6 +26,7 @@ import com.datasophon.api.service.ClusterServiceInstanceService;
 import com.datasophon.api.service.ClusterServiceRoleInstanceService;
 import com.datasophon.api.service.ServiceInstancePortResolver;
 import com.datasophon.api.service.ServiceInstancePortResolver.RolePort;
+import com.datasophon.common.utils.JacksonUtils;
 import com.datasophon.dao.entity.ClusterServiceInstanceEntity;
 import com.datasophon.dao.entity.ClusterServiceRoleInstanceEntity;
 
@@ -38,6 +39,7 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.stream.Collectors;
 
@@ -45,9 +47,6 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
-
-import com.alibaba.fastjson2.JSON;
-import com.alibaba.fastjson2.JSONObject;
 
 /** Read-only proxy to the SeaTunnel Zeta masters in a cluster. */
 @Service
@@ -172,7 +171,7 @@ public class SeaTunnelJobService {
     private static Object parseResponse(String body, boolean removeUnassignedSlot) {
         Object data;
         try {
-            data = JSON.parse(body);
+            data = JacksonUtils.read(body, Object.class);
         } catch (RuntimeException e) {
             throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "SeaTunnel master 返回无效 JSON", e);
         }
@@ -180,7 +179,7 @@ public class SeaTunnelJobService {
             throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "SeaTunnel master 返回空 JSON");
         }
         if (removeUnassignedSlot) {
-            if (!(data instanceof JSONObject object)) {
+            if (!(data instanceof Map<?, ?> object)) {
                 throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "SeaTunnel master overview 不是对象");
             }
             object.remove("unassignedSlot");

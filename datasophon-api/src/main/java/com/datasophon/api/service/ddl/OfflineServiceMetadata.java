@@ -24,6 +24,7 @@ package com.datasophon.api.service.ddl;
 
 import com.datasophon.common.Constants;
 import com.datasophon.common.model.ServiceInfo;
+import com.datasophon.common.utils.JacksonUtils;
 
 import java.io.IOException;
 import java.io.PrintStream;
@@ -37,16 +38,12 @@ import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.function.Function;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
-
-import com.alibaba.fastjson2.JSON;
-import com.alibaba.fastjson2.JSONException;
-import com.alibaba.fastjson2.JSONObject;
-import com.alibaba.fastjson2.JSONReader;
 
 /** Reads physical service definitions without starting Spring or resolving deployment variables. */
 public final class OfflineServiceMetadata {
@@ -61,12 +58,12 @@ public final class OfflineServiceMetadata {
     static final Pattern VARIABLE = Pattern.compile("\\$\\{([\\w.-]+)}");
     private final Function<String, PhysicalDdlChecks.Template> templates;
     private final String relative;
-    private final JSONObject raw;
+    private final Map<String, Object> raw;
     private final ServiceInfo info;
     private final List<Finding> findings = new ArrayList<>();
     private final Set<String> variables = new TreeSet<>();
 
-    OfflineServiceMetadata(String relative, JSONObject raw, Function<String, PhysicalDdlChecks.Template> templates) {
+    OfflineServiceMetadata(String relative, Map<String, Object> raw, Function<String, PhysicalDdlChecks.Template> templates) {
         this.relative = relative;
         this.templates = templates;
         this.raw = raw;
@@ -84,10 +81,10 @@ public final class OfflineServiceMetadata {
         }
     }
 
-    static JSONObject parse(String content) {
+    static Map<String, Object> parse(String content) {
         try {
-            return JSON.parseObject(content, JSONReader.Feature.DisableReferenceDetect);
-        } catch (JSONException | IllegalArgumentException e) {
+            return JacksonUtils.readMap(content);
+        } catch (IllegalArgumentException e) {
             return null;
         }
     }
@@ -100,7 +97,7 @@ public final class OfflineServiceMetadata {
         try (var files = Files.walk(root)) {
             for (Path file : files.filter(path -> path.endsWith(Constants.SERVICE_DDL)).toList()) {
                 String relative = root.relativize(file).toString().replace('\\', '/');
-                JSONObject json = Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS) ? parse(Files.readString(file)) : null;
+                Map<String, Object> json = Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS) ? parse(Files.readString(file)) : null;
                 inputs.add(new OfflineServiceMetadata(relative, json, PhysicalDdlChecks.localTemplates(file.getParent().resolve("templates"))));
             }
         }
@@ -121,7 +118,7 @@ public final class OfflineServiceMetadata {
 
     private String declaredVersion() {
         // Online scans must also count a duplicate whose policy failed model binding.
-        return info == null ? raw.getString("version") : info.getVersion();
+        return info == null ? Objects.toString(raw.get("version"), null) : info.getVersion();
     }
 
     // Each scan covers one framework. Both flat and versioned paths can declare the same version.
@@ -233,7 +230,7 @@ public final class OfflineServiceMetadata {
         }
         try {
             var entries = scan(Path.of(args[2]), args[1]);
-            out.println(JSON.toJSONString(entries));
+            out.println(JacksonUtils.write(entries));
             return exitCode(entries, "strict".equals(args[0]));
         } catch (IOException | UncheckedIOException | InvalidPathException e) {
             err.println("Cannot scan service definitions: " + e.getMessage());

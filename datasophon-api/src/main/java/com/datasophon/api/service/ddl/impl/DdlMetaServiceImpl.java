@@ -41,6 +41,7 @@ import com.datasophon.common.model.k8s.K8sServiceInfo;
 import com.datasophon.common.storage.MetaStorage;
 import com.datasophon.common.storage.StorageUtils;
 import com.datasophon.common.storage.vo.ServiceMetaItem;
+import com.datasophon.common.utils.JacksonUtils;
 import com.datasophon.common.utils.YamlUtils;
 import com.datasophon.dao.entity.ClusterInfoEntity;
 import com.datasophon.dao.entity.ClusterServiceInstanceEntity;
@@ -78,13 +79,6 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
-
-import com.alibaba.fastjson2.JSON;
-import com.alibaba.fastjson2.JSONArray;
-import com.alibaba.fastjson2.JSONObject;
-import com.alibaba.fastjson2.JSONReader;
-import com.alibaba.fastjson2.JSONWriter;
-import com.alibaba.fastjson2.TypeReference;
 
 import cn.hutool.core.io.FileUtil;
 import cn.hutool.core.util.StrUtil;
@@ -228,7 +222,7 @@ public class DdlMetaServiceImpl implements DdlMetaService {
         String serviceDdl = checked.snapshot();
         ServiceInfo serviceInfo;
         try {
-            serviceInfo = JSON.parseObject(serviceDdl, ServiceInfo.class, JSONReader.Feature.DisableReferenceDetect);
+            serviceInfo = JacksonUtils.read(serviceDdl, ServiceInfo.class);
         } catch (RuntimeException malformed) {
             throw checked.reject("INVALID_DDL", "$");
         }
@@ -381,7 +375,7 @@ public class DdlMetaServiceImpl implements DdlMetaService {
             if (pinned) {
                 continue;
             }
-            String serviceRoleJson = JSONObject.toJSONString(serviceRole, JSONWriter.Feature.IgnoreErrorGetter);
+            String serviceRoleJson = JacksonUtils.write(serviceRole);
             String serviceRoleJsonMd5 = SecureUtil.md5(serviceRoleJson);
             // 持久化服务角色元信息至数据库
             FrameServiceRoleEntity role = roleService.getServiceRoleByServiceIdAndServiceRoleName(serviceEntity.getId(), serviceRole.getName());
@@ -415,7 +409,7 @@ public class DdlMetaServiceImpl implements DdlMetaService {
                 throw new BusinessException("服务定义写入失败，已取消保存。");
             }
         } else if (!pinned) {
-            String configMapStr = JSONObject.toJSONString(configFileMap);
+            String configMapStr = ServiceConfigUtils.serializeFrameConfigFileMap(configFileMap);
             String configFileMapStrMd5 = SecureUtil.md5(configMapStr);
             boolean configChange = !configFileMapStrMd5.equals(serviceEntity.getConfigFileJsonMd5());
             boolean needUpdate = configChange || !Objects.equals(serviceEntity.getServiceJsonMd5(), serviceInfoMd5)
@@ -511,11 +505,11 @@ public class DdlMetaServiceImpl implements DdlMetaService {
                                               List<ServiceConfig> parameters,
                                               Map<String, String> globalVariables) {
         String configJson = config.getConfigJson();
-        List<ServiceConfig> serviceConfigs = JSONArray.parseArray(configJson, ServiceConfig.class);
+        List<ServiceConfig> serviceConfigs = JacksonUtils.readList(configJson, ServiceConfig.class);
         ServiceConfigUtils.addAll(serviceConfigs, parameters);
         refreshPlatformManagedConfigValues(serviceName, serviceConfigs, parameters, globalVariables);
         // 更新服务实例的配置
-        config.setConfigJson(JSONObject.toJSONString(serviceConfigs));
+        config.setConfigJson(JacksonUtils.write(serviceConfigs));
         if (!roleGroupConfigService.updateById(config)) {
             throw new BusinessException("服务角色组配置更新失败，已取消保存。");
         }
@@ -558,14 +552,14 @@ public class DdlMetaServiceImpl implements DdlMetaService {
         serviceEntity.setFrameId(frameInfo.getId());
         serviceEntity.setServiceDesc(serviceInfo.getDescription());
         serviceEntity.setServiceVersion(serviceInfo.getVersion());
-        serviceEntity.setArch(JSON.toJSONString(serviceInfo.getArch()));
+        serviceEntity.setArch(JacksonUtils.write(serviceInfo.getArch()));
         serviceEntity.setDependencies(StringUtils.join(serviceInfo.getDependencies(), ","));
         serviceEntity.setFrameCode(frameInfo.getFrameCode());
-        serviceEntity.setServiceConfig(JSON.toJSONString(serviceInfo.getParameters()));
+        serviceEntity.setServiceConfig(JacksonUtils.write(serviceInfo.getParameters()));
         serviceEntity.setServiceJson(serviceDdl);
         serviceEntity.setServiceJsonMd5(serviceInfoMd5);
         serviceEntity.setDecompressPackageName(representativeDecompressPackageName(serviceInfo));
-        serviceEntity.setConfigFileJson(JSONObject.toJSONString(configFileMap));
+        serviceEntity.setConfigFileJson(ServiceConfigUtils.serializeFrameConfigFileMap(configFileMap));
         serviceEntity.setConfigFileJsonMd5(SecureUtil.md5(serviceEntity.getConfigFileJson()));
         serviceEntity.setSortNum(serviceInfo.getSortNum());
         serviceEntity.setType(serviceInfo.getType());
@@ -621,8 +615,8 @@ public class DdlMetaServiceImpl implements DdlMetaService {
         entity.setRuntime(serviceInfo.getRuntime());
         entity.setServiceDesc(serviceInfo.getDescription());
         entity.setDependencies(serviceInfo.getDependencies());
-        entity.setArtifact(JSONObject.toJSONString(serviceInfo.getArtifact()));
-        entity.setManifestJson(JSONObject.toJSONString(serviceInfo));
+        entity.setArtifact(JacksonUtils.write(serviceInfo.getArtifact()));
+        entity.setManifestJson(JacksonUtils.write(serviceInfo));
         entity.setSupportArtifacts(supportArtifacts);
         entity.setServiceVersion(serviceInfo.getVersion());
         frameK8sServiceService.saveOrUpdate(entity);
@@ -670,7 +664,7 @@ public class DdlMetaServiceImpl implements DdlMetaService {
         if (frameServiceService.isReferencedByActiveUpgrade(service.getId())) {
             throw new BusinessHintException("服务定义已被活动升级固定，拒绝覆盖。");
         }
-        ServiceInfo requestedDefinition = JSONObject.parseObject(serviceDdl, ServiceInfo.class);
+        ServiceInfo requestedDefinition = JacksonUtils.read(serviceDdl, ServiceInfo.class);
         if (requestedDefinition == null || !Objects.equals(service.getServiceVersion(), requestedDefinition.getVersion())) {
             throw new BusinessHintException("编辑服务定义时必须保持版本一致，新版本请通过元数据刷新加载。");
         }
@@ -702,9 +696,9 @@ public class DdlMetaServiceImpl implements DdlMetaService {
             String layout = StringUtils.isEmpty(item.getVersionPath()) ? "平铺" : "";
             throw new BusinessHintException("Nexus " + layout + "DDL 与数据库内容不一致，拒绝覆盖。请核对并刷新元数据。");
         }
-        JSONObject ddl = JSON.parseObject(original);
-        if (ddl == null || !Objects.equals(service.getServiceName(), ddl.getString("name"))
-                || !Objects.equals(service.getServiceVersion(), ddl.getString("version"))) {
+        var ddl = JacksonUtils.readMap(original);
+        if (ddl == null || !Objects.equals(service.getServiceName(), ddl.get("name"))
+                || !Objects.equals(service.getServiceVersion(), ddl.get("version"))) {
             throw new BusinessHintException("Nexus 服务名称或版本与待编辑定义不一致，拒绝覆盖。");
         }
         return original;
@@ -748,8 +742,7 @@ public class DdlMetaServiceImpl implements DdlMetaService {
         if (frameInfo == null || serviceEntity == null || StringUtils.isBlank(serviceEntity.getServiceJson())) {
             return;
         }
-        ServiceInfo serviceInfo = JSONObject.parseObject(serviceEntity.getServiceJson(), new TypeReference<ServiceInfo>() {
-        });
+        ServiceInfo serviceInfo = JacksonUtils.read(serviceEntity.getServiceJson(), ServiceInfo.class);
         if (serviceInfo == null) {
             return;
         }

@@ -7,6 +7,7 @@ import com.datasophon.common.Constants;
 import com.datasophon.common.model.ServiceInfo;
 import com.datasophon.common.model.k8s.K8sServiceInfo;
 import com.datasophon.common.storage.MetaStorage;
+import com.datasophon.common.utils.JacksonUtils;
 import com.datasophon.common.utils.PathUtils;
 import com.datasophon.common.utils.YamlUtils;
 import com.datasophon.dao.model.extrepo.ExtRepoMetaFsModel;
@@ -33,11 +34,6 @@ import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import com.alibaba.fastjson2.JSON;
-import com.alibaba.fastjson2.JSONObject;
-import com.alibaba.fastjson2.JSONWriter;
-import com.alibaba.fastjson2.TypeReference;
-
 import cn.hutool.core.codec.Base64;
 import cn.hutool.core.io.FileUtil;
 import cn.hutool.core.io.IORuntimeException;
@@ -61,7 +57,7 @@ import cn.hutool.crypto.SmUtil;
  * @author zhanghuangbin
  */
 public class MetaUtils {
-    
+
     /**
      * 需要解密文件内容的文件
      */
@@ -69,9 +65,9 @@ public class MetaUtils {
             "config/meta/**/vos_ddl/**/service_ddl.json",
             "config/meta/**/k8s/**/manifest.yaml",
             "config/meta/**/k8s/**/values.yaml");
-    
+
     private static final Logger log = LoggerFactory.getLogger(MetaUtils.class);
-    
+
     /**
      * 对需要解压的文件，进行文件内容解压
      *
@@ -100,15 +96,15 @@ public class MetaUtils {
                 }
                 return FileVisitResult.CONTINUE;
             }
-            
+
             @Override
             public FileVisitResult visitFileFailed(Path file, IOException exc) throws IOException {
                 throw exc;
             }
         });
-        
+
     }
-    
+
     /**
      * 解密文件内容，并写回原文件
      *
@@ -134,30 +130,30 @@ public class MetaUtils {
         log.info("decode file: {}", file.getAbsolutePath());
         String plainText = SmUtil.sm4(Base64.decode(cipherKey)).decryptStr(Base64.decode(cipherText), StandardCharsets.UTF_8);
         return plainText;
-        
+
     }
-    
+
     /**
      * 解析meta文件的信息
      *
      */
     public static ExtRepoMetaFsModel parseRepoMeta(MetaParseOption option) {
         String root = option.getRoot();
-        
+
         ExtRepoMetaFsModel vo = new ExtRepoMetaFsModel();
-        
+
         Path base = getConfPath(root);
         if (!base.toFile().exists()) {
             throw new BusinessException("meta文件未包含config目录");
         }
-        
+
         List<String> errors = new ArrayList<>();
-        
+
         File tpl = base.resolve("template").toFile();
         if (tpl.exists() && tpl.isDirectory()) {
             vo.setTemplate(PathUtils.relative(tpl, root));
         }
-        
+
         File metaDir = base.resolve("meta").toFile();
         if (metaDir.exists()) {
             vo.setMeta(PathUtils.relative(metaDir, root));
@@ -172,19 +168,19 @@ public class MetaUtils {
                 }
             }
         }
-        
+
         if (!errors.isEmpty()) {
             throw new BusinessException(StringUtils.joinWith(";", errors));
         }
-        
-        log.debug("解析到meta文件信息：{}", JSON.toJSONString(vo, JSONWriter.Feature.PrettyFormat));
+
+        log.debug("解析到meta文件信息：{}", JacksonUtils.pretty(vo));
         return vo;
     }
-    
+
     private static FrameworkMeta parseFrameMeta(MetaParseOption option, File frameDir, List<String> errors) {
         FrameworkMeta meta = new FrameworkMeta();
         meta.setFrameCode(frameDir.getName());
-        
+
         File physicalDdlDir = new File(frameDir, MetaStorage.PHYSICAL);
         if (physicalDdlDir.exists()) {
             File[] services = physicalDdlDir.listFiles();
@@ -211,85 +207,84 @@ public class MetaUtils {
                 }
             }
         }
-        
+
         return meta;
     }
-    
+
     private static List<PhysicalDdlServiceMeta> parsePhysicalDdlServiceMeta(SrvParseCtx ctx, File serviceDir) {
         String root = ctx.getOption().getRoot();
         Path currentPath = PathUtils.join(getConfPath(ctx.getOption().getRoot()), "meta", ctx.getFramework(), MetaStorage.PHYSICAL, serviceDir.getName());
-        
+
         File ddl = currentPath.resolve(Constants.SERVICE_DDL).toFile();
         if (!ddl.exists()) {
             return Collections.emptyList();
         }
-        
+
         PhysicalDdlServiceMeta meta = new PhysicalDdlServiceMeta();
         meta.setFrameCode(ctx.getFramework());
         meta.setName(serviceDir.getName());
         meta.setDdl(PathUtils.relative(ddl, root));
-        
+
         String content = FileUtil.readString(ddl, StandardCharsets.UTF_8);
-        ServiceInfo serviceInfo = JSONObject.parseObject(content, new TypeReference<ServiceInfo>() {
-        });
-        
+        ServiceInfo serviceInfo = JacksonUtils.read(content, ServiceInfo.class);
+
         List<String> packageNames = new ArrayList<>();
         if (serviceInfo.getArch() != null) {
             serviceInfo.getArch().values().forEach(arch -> packageNames.add(arch.getPackageName()));
         }
         meta.setPackageNames(packageNames);
         meta.setVersion(serviceInfo.getVersion());
-        
+
         if (!StringUtils.equals(meta.getName(), serviceInfo.getName())) {
             ctx.addError(String.format("框架%s服务%s ddl文件放置有误，name不一致", ctx.getFramework(), meta.getName()));
         }
         meta.setDependencies(serviceInfo.getDependencies());
         return Collections.singletonList(meta);
     }
-    
+
     private static List<K8sDdLServiceMeta> parseK8sDdlServiceMeta(SrvParseCtx ctx, File serviceDir) {
         String root = ctx.getOption().getRoot();
         Path currentPath = PathUtils.join(getConfPath(ctx.getOption().getRoot()), "meta", ctx.getFramework(), MetaStorage.K8S, serviceDir.getName());
-        
+
         File ddl = currentPath.resolve(Constants.MANIFEST_DDL).toFile();
         if (!ddl.exists()) {
             return Collections.emptyList();
         }
-        
+
         K8sDdLServiceMeta meta = new K8sDdLServiceMeta();
         meta.setFrameCode(ctx.getFramework());
         meta.setName(serviceDir.getName());
         meta.setManifest(PathUtils.relative(ddl, root));
-        
+
         String content = FileUtil.readString(ddl, StandardCharsets.UTF_8);
         K8sServiceInfo serviceInfo = YamlUtils.parseYaml(content, K8sServiceInfo.class);
-        
+
         meta.setVersion(serviceInfo.getVersion());
         if (!StringUtils.equals(meta.getName(), serviceInfo.getName())) {
             ctx.addError(String.format("框架%s服务%s ddl文件放置有误，name不一致", ctx.getFramework(), meta.getName()));
         }
-        
+
         meta.setDependencies(serviceInfo.getDependencies() == null ? new ArrayList<>(0) : serviceInfo.getDependencies());
         if (serviceInfo.getArtifact() != null && StrUtil.isNotBlank(serviceInfo.getArtifact().getHelm())) {
             meta.getCharts().add(serviceInfo.getArtifact().getHelm());
         }
         return Collections.singletonList(meta);
     }
-    
+
     public static Path getConfPath(String root) {
         return Paths.get(root, "config");
     }
-    
+
     public static Path getPkgPath(String root) {
         return Paths.get(root, "packages", "raw");
     }
-    
+
     public static Path getImagePath(String root) {
         return Paths.get(root, "packages", "docker");
     }
-    
+
     public static String getMd5FileName(String pkgName) {
         return pkgName.endsWith(".md5") ? pkgName : pkgName + ".md5";
     }
-    
+
 }

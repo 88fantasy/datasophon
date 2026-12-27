@@ -46,6 +46,7 @@ import com.datasophon.common.command.ServiceRoleOperateCommand;
 import com.datasophon.common.model.Generators;
 import com.datasophon.common.model.ServiceConfig;
 import com.datasophon.common.utils.ExecResult;
+import com.datasophon.common.utils.JacksonUtils;
 import com.datasophon.dao.entity.ClusterServiceInstanceEntity;
 import com.datasophon.dao.entity.ClusterServiceInstanceRoleGroup;
 import com.datasophon.dao.entity.ClusterServiceRoleGroupConfig;
@@ -65,9 +66,6 @@ import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
-
-import com.alibaba.fastjson2.JSONArray;
-import com.alibaba.fastjson2.JSONObject;
 
 class OtelCollectorConfigServiceTest {
 
@@ -373,7 +371,7 @@ class OtelCollectorConfigServiceTest {
         ServiceConfig existing = new ServiceConfig();
         existing.setName("exporterMode");
         existing.setValue("s3");
-        config.setConfigJson(JSONObject.toJSONString(List.of(existing)));
+        config.setConfigJson(JacksonUtils.write(List.of(existing)));
         when(roleGroupConfigService.getConfigByRoleGroupId(3)).thenReturn(config);
         OtelCollectorConfigService svc = new OtelCollectorConfigService(adapter, installService, builder,
                 serviceInstanceService, roleGroupService, roleGroupConfigService, null, roles, attempts);
@@ -385,7 +383,7 @@ class OtelCollectorConfigServiceTest {
         ArgumentCaptor<ClusterServiceRoleGroupConfig> captor =
                 ArgumentCaptor.forClass(ClusterServiceRoleGroupConfig.class);
         verify(roleGroupConfigService).updateById(captor.capture());
-        List<ServiceConfig> saved = JSONArray.parseArray(captor.getValue().getConfigJson(), ServiceConfig.class);
+        List<ServiceConfig> saved = JacksonUtils.readList(captor.getValue().getConfigJson(), ServiceConfig.class);
         assertThat(saved).extracting(ServiceConfig::getName, ServiceConfig::getValue)
                 .containsExactly(org.assertj.core.groups.Tuple.tuple("exporterMode", "doris"));
     }

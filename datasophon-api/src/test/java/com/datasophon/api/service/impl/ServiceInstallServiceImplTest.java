@@ -29,6 +29,7 @@ import com.datasophon.api.utils.ServiceConfigUtils;
 import com.datasophon.common.model.Generators;
 import com.datasophon.common.model.ServiceConfig;
 import com.datasophon.common.model.ServiceRoleInfo;
+import com.datasophon.common.utils.JacksonUtils;
 import com.datasophon.dao.entity.ClusterServiceRoleGroupConfig;
 import com.datasophon.dao.entity.FrameServiceEntity;
 
@@ -37,8 +38,6 @@ import java.util.List;
 import java.util.Map;
 
 import org.junit.jupiter.api.Test;
-
-import com.alibaba.fastjson2.JSON;
 
 class ServiceInstallServiceImplTest {
 
@@ -91,6 +90,13 @@ class ServiceInstallServiceImplTest {
     }
 
     @Test
+    void registeredStructuredValuesRemainJson() {
+        var config = new ServiceConfig();
+        config.setValue(List.of(Map.of("endpoint", "node")));
+        assertThat(ServiceInstallServiceImpl.registeredVariableValue(config)).isEqualTo("[{\"endpoint\":\"node\"}]");
+    }
+
+    @Test
     void rejectsNullRegisteredVariableInsteadOfPersistingLiteralNull() {
         ServiceConfig config = new ServiceConfig();
         config.setName("root_password");
@@ -118,7 +124,7 @@ class ServiceInstallServiceImplTest {
         ServiceRoleInfo role = new ServiceRoleInfo();
         role.setName("OtelCollector");
 
-        String json = JSON.toJSONString(role);
+        String json = JacksonUtils.write(role);
 
         assertThat(json).doesNotContain("packageName", "decompressPackageName");
     }

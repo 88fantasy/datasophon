@@ -42,14 +42,15 @@ import org.apache.commons.lang3.StringUtils;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
-import com.alibaba.fastjson2.JSONObject;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 
@@ -105,9 +106,9 @@ public class ClusterYarnQueueServiceImpl extends ServiceImpl<ClusterYarnQueueMap
 
         ArrayList<ServiceConfig> serviceConfigs = new ArrayList<>();
         ServiceConfig config = new ServiceConfig();
-        ArrayList<JSONObject> queueList = new ArrayList<>();
+        ArrayList<Map<String, Object>> queueList = new ArrayList<>();
         for (ClusterYarnQueue clusterYarnQueue : list) {
-            JSONObject queue = new JSONObject();
+            Map<String, Object> queue = new LinkedHashMap<>();
             Integer minMem = clusterYarnQueue.getMinMem() * 1024;
             Integer maxMem = clusterYarnQueue.getMaxMem() * 1024;
             clusterYarnQueue.setMinResources(minMem + "mb," + clusterYarnQueue.getMinCore() + "vcores");

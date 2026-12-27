@@ -36,11 +36,13 @@ import com.datasophon.api.load.ServiceDefinitionMutex;
 import com.datasophon.api.load.ServiceInfoMap;
 import com.datasophon.api.load.ServiceRoleMap;
 import com.datasophon.api.service.*;
+import com.datasophon.api.service.ddl.OfflineServiceMetadata;
 import com.datasophon.api.service.ddl.PhysicalDdlValidation;
 import com.datasophon.api.service.impl.ClusterServiceInstanceServiceImpl;
 import com.datasophon.api.service.impl.FrameServiceServiceImpl;
 import com.datasophon.api.service.upgrade.impl.ServiceUpgradeAdmissionServiceImpl;
 import com.datasophon.api.utils.PackageUtils;
+import com.datasophon.api.utils.ServiceConfigUtils;
 import com.datasophon.common.Constants;
 import com.datasophon.common.model.ServiceConfig;
 import com.datasophon.common.model.ServiceInfo;
@@ -50,6 +52,7 @@ import com.datasophon.common.storage.PackageStorage;
 import com.datasophon.common.storage.StorageUtils;
 import com.datasophon.common.storage.impl.NexusMetaStorage;
 import com.datasophon.common.storage.vo.ServiceMetaItem;
+import com.datasophon.common.utils.JacksonUtils;
 import com.datasophon.common.utils.nexus.NexusFacade;
 import com.datasophon.common.utils.nexus.client.RawRepoClient;
 import com.datasophon.dao.entity.*;
@@ -90,7 +93,6 @@ import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
-import com.alibaba.fastjson2.JSON;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.conditions.Wrapper;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
@@ -359,6 +361,45 @@ class DsVersionedDdlPersistenceTest {
     }
 
     @Test
+    void loadsEveryBundledDefinitionWithItsOriginalParametersAndRoles() throws Exception {
+        Path root = Path.of("../package/raw/meta/datacluster-physical");
+        var entries = OfflineServiceMetadata.scan(root, frame.getFrameCode());
+        assertTrue(entries.size() >= 21);
+        for (var entry : entries) {
+            assertFalse(entry.findings().stream().anyMatch(f -> "ERROR".equals(f.severity())), entry.file());
+            Path path = root.resolve(entry.file());
+            String raw = Files.readString(path);
+            var ddl = JacksonUtils.getInstance().readTree(raw);
+            String versionPath = path.getParent().getParent().equals(root) ? "" : entry.version();
+            var saved = loader.loadServicePhysicalDdl(List.of(), frame, entry.service(), raw, versionPath);
+            assertEquals(raw, saved.getServiceJson());
+            assertEquals(ddl.get("version").asText(), saved.getServiceVersion());
+            var parameters = JacksonUtils.getInstance().readTree(saved.getServiceConfig());
+            assertEquals(ddl.get("parameters").size(), parameters.size(), entry.file());
+            for (int i = 0; i < parameters.size(); i++) {
+                var input = ddl.get("parameters").get(i);
+                assertEquals(input.get("name"), parameters.get(i).get("name"), entry.file());
+                assertEquals(input.get("defaultValue"), parameters.get(i).get("defaultValue"), entry.file());
+            }
+            var files = ServiceConfigUtils.parseConfigFileMap(saved.getConfigFileJson());
+            for (var generator : ddl.at("/configWriter/generators")) {
+                if (!generator.hasNonNull("conditionalOnProperty")) {
+                    assertTrue(files.keySet().stream().anyMatch(g -> g.getFilename().equals(generator.get("filename").asText())), entry.file());
+                }
+            }
+            for (var role : ddl.get("roles")) {
+                var row = roles.get(saved.getId() + ":" + role.get("name").asText());
+                assertNotNull(row, entry.file());
+                var stored = JacksonUtils.getInstance().readTree(row.getServiceRoleJson());
+                assertEquals(role.get("name"), stored.get("name"));
+                assertEquals(entry.service(), stored.get("parentName").asText());
+                assertEquals(role.get("roleType").asText().toLowerCase(Locale.ROOT), stored.get("roleType").asText());
+                assertFalse(stored.has("packageName") || stored.has("decompressPackageName"));
+            }
+        }
+    }
+
+    @Test
     void collectorReloadPersistsFlatSourceAndVersionedTarget() throws Exception {
         var reload = new LoadServiceMeta(validation);
         var frames = mock(FrameInfoService.class);
@@ -400,13 +441,13 @@ class DsVersionedDdlPersistenceTest {
     void newVersionPreservesEverySourceFieldAndRoleAndReloadsIdempotently() {
         String sourceDdl = targetDdl.replace("3.4.3", "3.4.1");
         FrameServiceEntity source = loader.loadServicePhysicalDdl(List.of(), frame, "DS", sourceDdl);
-        String sourceSnapshot = JSON.toJSONString(source);
+        String sourceSnapshot = JacksonUtils.write(source);
         Map<String, String> roleSnapshots = new LinkedHashMap<>();
-        roles.forEach((k, v) -> roleSnapshots.put(k, JSON.toJSONString(v)));
+        roles.forEach((k, v) -> roleSnapshots.put(k, JacksonUtils.write(v)));
         FrameServiceEntity target = loader.loadServicePhysicalDdl(List.of(), frame, "DS", targetDdl);
         assertNotEquals(source.getId(), target.getId());
-        assertEquals(sourceSnapshot, JSON.toJSONString(services.get(source.getId())));
-        roleSnapshots.forEach((k, snapshot) -> assertEquals(snapshot, JSON.toJSONString(roles.get(k))));
+        assertEquals(sourceSnapshot, JacksonUtils.write(services.get(source.getId())));
+        roleSnapshots.forEach((k, snapshot) -> assertEquals(snapshot, JacksonUtils.write(roles.get(k))));
         assertEquals("3.4.3", target.getServiceVersion());
         int count = roles.size();
         assertEquals(target.getId(), loader.loadServicePhysicalDdl(List.of(), frame, "DS", targetDdl).getId());

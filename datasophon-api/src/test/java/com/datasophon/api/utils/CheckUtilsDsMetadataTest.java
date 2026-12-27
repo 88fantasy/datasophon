@@ -23,6 +23,7 @@ import com.datasophon.api.service.frame.ServiceDefinitionResolver;
 import com.datasophon.api.service.frame.impl.ServiceDefinitionResolverImpl;
 import com.datasophon.api.service.upgrade.ServiceUpgradeAttemptStore;
 import com.datasophon.common.model.ServiceRoleInfo;
+import com.datasophon.common.utils.JacksonUtils;
 import com.datasophon.dao.entity.ClusterInfoEntity;
 import com.datasophon.dao.entity.ClusterServiceInstanceEntity;
 import com.datasophon.dao.entity.ClusterServiceRoleInstanceEntity;
@@ -39,8 +40,6 @@ import org.mockito.MockedStatic;
 import org.mockito.Mockito;
 import org.springframework.transaction.PlatformTransactionManager;
 
-import com.alibaba.fastjson2.JSON;
-
 class CheckUtilsDsMetadataTest {
 
     @Test
@@ -49,7 +48,7 @@ class CheckUtilsDsMetadataTest {
         when(fixture.worker.executeCmdOutcome(anyString(), any(), anyLong())).thenReturn(statusOutcome(noContractExit(0)));
         try (MockedStatic<ServiceRoleMap> latestCache = Mockito.mockStatic(ServiceRoleMap.class)) {
             latestCache.when(() -> ServiceRoleMap.get("datacluster-physical_DS_MasterServer"))
-                    .thenReturn(JSON.parseObject(
+                    .thenReturn(JacksonUtils.read(
                             "{\"parentName\":\"DS\",\"statusRunner\":{\"program\":\"new-status.sh\",\"args\":[]}}",
                             ServiceRoleInfo.class));
 

@@ -87,7 +87,7 @@ flowchart LR
 | `datasophon-api`                | Master 主服务                 | Spring Boot 进程          | HTTP 8081(`/ddh`)、gRPC 18081 | Spring Boot 3.4.5、MyBatis-Plus 3.5.9、Flyway 9 |
 | `datasophon-worker`             | Worker 节点进程                | 每节点 1 进程,纯 main         | gRPC 18082                   | grpc-java 1.68.1、Hutool 5.8.40                |
 | `datasophon-grpc-api`           | gRPC 共享 stub               | 库,无进程                   | —                            | protobuf 3.25.5（构建时自动生成 stub）                 |
-| `datasophon-common`             | 公共库(K8s 客户端、模型、命令消息、Nexus) | 库,无进程                   | —                            | fabric8 K8s client、fastjson2、Jackson          |
+| `datasophon-common`             | 公共库(K8s 客户端、模型、命令消息、Nexus) | 库,无进程                   | —                            | fabric8 K8s client、Jackson                    |
 | `datasophon-cli-go`             | 节点初始化 CLI                  | Go 二进制 `datasophon-cli` | —                            | Go 1.21、Cobra、`golang.org/x/crypto/ssh`       |
 | `datasophon-k8s-agent`          | K8s 内 Agent                | Spring Boot Web         | HTTP(可配置)                    | RSA 签名鉴权                                      |
 | `datasophon-flink-metrics-otel` | Flink 1.20.x OTLP 指标插件     | Flink plugin shaded jar | —                            | Flink Metrics SPI、OpenTelemetry OTLP/gRPC     |

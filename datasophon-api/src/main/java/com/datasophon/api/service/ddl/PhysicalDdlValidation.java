@@ -28,6 +28,7 @@ import com.datasophon.common.Constants;
 import com.datasophon.common.model.ServiceUpgradePolicy;
 import com.datasophon.common.storage.MetaStorage;
 import com.datasophon.common.storage.vo.ServiceMetaItem;
+import com.datasophon.common.utils.JacksonUtils;
 
 import java.io.FileNotFoundException;
 import java.io.IOException;
@@ -44,10 +45,9 @@ import java.util.stream.Collectors;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
-import com.alibaba.fastjson2.JSONObject;
-import com.fasterxml.jackson.core.JsonFactory;
-import com.fasterxml.jackson.core.JsonToken;
-import com.fasterxml.jackson.core.StreamReadFeature;
+import com.fasterxml.jackson.core.JsonParser;
+import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.ObjectReader;
 
 import cn.hutool.crypto.SecureUtil;
 import lombok.extern.slf4j.Slf4j;
@@ -57,8 +57,10 @@ import lombok.extern.slf4j.Slf4j;
 @Slf4j
 public final class PhysicalDdlValidation {
 
-    // Fastjson model binding also accepts non-JSON syntax and can collapse duplicate keys.
-    private static final JsonFactory JSON_SYNTAX = JsonFactory.builder().enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION).build();
+    // Reject duplicate keys and trailing documents before binding the typed service model.
+    private static final ObjectReader DDL_READER = JacksonUtils.getInstance().readerForMapOf(Object.class)
+            .with(JsonParser.Feature.STRICT_DUPLICATE_DETECTION)
+            .with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS, DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS);
     private final boolean report;
 
     public PhysicalDdlValidation(@Value("${datasophon.meta.validation.mode:enforce}") String mode) {
@@ -193,11 +195,9 @@ public final class PhysicalDdlValidation {
                 error("EMPTY_DDL", "$");
                 return;
             }
-            JSONObject raw;
-            try (var parser = JSON_SYNTAX.createParser(ddl)) {
-                raw = parser.nextToken() == JsonToken.START_OBJECT && parser.skipChildren().nextToken() == null
-                        ? OfflineServiceMetadata.parse(ddl)
-                        : null;
+            Map<String, Object> raw;
+            try {
+                raw = DDL_READER.readValue(ddl);
             } catch (IOException | RuntimeException malformed) {
                 raw = null;
             }

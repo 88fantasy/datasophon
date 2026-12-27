@@ -22,10 +22,13 @@
 
 package com.datasophon.api.load;
 
+import static com.datasophon.api.load.DdlTestNodes.stream;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.datasophon.common.utils.JacksonUtils;
 
 import java.io.File;
 import java.nio.charset.StandardCharsets;
@@ -39,8 +42,7 @@ import java.util.stream.Collectors;
 
 import org.junit.jupiter.api.Test;
 
-import com.alibaba.fastjson2.JSONArray;
-import com.alibaba.fastjson2.JSONObject;
+import com.fasterxml.jackson.databind.JsonNode;
 
 /** 验证 DS 分发插件与平台托管对象存储凭据。 */
 class DsDdlLoadTest {
@@ -61,13 +63,12 @@ class DsDdlLoadTest {
     @Test
     void taskPluginsAreDistributedToAllRequiredRoles() throws Exception {
         File metaDir = locateMetaDir();
-        JSONObject ddl = loadDdl(metaDir);
-        Map<String, JSONObject> roles = ddl.getJSONArray("roles").stream()
-                .map(JSONObject.class::cast)
-                .collect(Collectors.toMap(role -> role.getString("name"), Function.identity()));
+        JsonNode ddl = loadDdl(metaDir);
+        Map<String, JsonNode> roles = stream(ddl.get("roles"))
+                .collect(Collectors.toMap(role -> role.path("name").asText(null), Function.identity()));
 
         for (String roleName : TASK_PLUGIN_ROLES) {
-            JSONObject role = roles.get(roleName);
+            JsonNode role = roles.get(roleName);
             assertNotNull(role, "缺少 DS 角色: " + roleName);
             String serverDir = switch (roleName) {
                 case "ApiServer" -> "api-server";
@@ -75,12 +76,12 @@ class DsDdlLoadTest {
                 case "WorkerServer" -> "worker-server";
                 default -> throw new IllegalArgumentException(roleName);
             };
-            JSONArray hooks = role.getJSONArray("hooks");
+            JsonNode hooks = role.get("hooks");
             for (String plugin : TASK_PLUGINS) {
                 String jarName = "dolphinscheduler-task-" + plugin + "-3.4.3.jar";
-                JSONObject hook = findNexusHook(hooks, serverDir + "/libs/" + jarName);
-                assertEquals("plugins/ds/" + jarName, hook.getJSONObject("params").getString("from"));
-                assertEquals(TASK_PLUGIN_MD5.get(plugin), hook.getJSONObject("params").getString("md5"));
+                JsonNode hook = findNexusHook(hooks, serverDir + "/libs/" + jarName);
+                assertEquals("plugins/ds/" + jarName, hook.get("params").path("from").asText(null));
+                assertEquals(TASK_PLUGIN_MD5.get(plugin), hook.get("params").path("md5").asText(null));
             }
         }
     }
@@ -88,49 +89,48 @@ class DsDdlLoadTest {
     @Test
     void manifestAndDdlUseVerified343Package() throws Exception {
         File metaDir = locateMetaDir();
-        JSONObject ddl = loadDdl(metaDir);
+        JsonNode ddl = loadDdl(metaDir);
         File repoRoot = metaDir.toPath().resolve("../../../../../..").normalize().toFile();
         File manifestFile = new File(repoRoot, "package/manifest.json");
-        JSONArray manifest = JSONArray.parseArray(Files.readString(manifestFile.toPath(), StandardCharsets.UTF_8));
-        Map<String, JSONObject> packages = manifest.stream()
-                .map(JSONObject.class::cast)
-                .filter(pkg -> "DS".equals(pkg.getString("service")))
-                .collect(Collectors.toMap(pkg -> pkg.getString("packageName"), Function.identity()));
+        JsonNode manifest = JacksonUtils.getInstance().readTree(Files.readString(manifestFile.toPath(), StandardCharsets.UTF_8));
+        Map<String, JsonNode> packages = stream(manifest)
+                .filter(pkg -> "DS".equals(pkg.path("service").asText(null)))
+                .collect(Collectors.toMap(pkg -> pkg.path("packageName").asText(null), Function.identity()));
 
-        assertEquals("3.4.3", ddl.getString("version"));
-        JSONObject common = ddl.getJSONObject("arch").getJSONObject("common");
-        assertEquals("apache-dolphinscheduler-3.4.3-bin.tar.gz", common.getString("packageName"));
-        assertEquals("apache-dolphinscheduler-3.4.3-bin", common.getString("decompressPackageName"));
+        assertEquals("3.4.3", ddl.path("version").asText(null));
+        JsonNode common = ddl.get("arch").get("common");
+        assertEquals("apache-dolphinscheduler-3.4.3-bin.tar.gz", common.path("packageName").asText(null));
+        assertEquals("apache-dolphinscheduler-3.4.3-bin", common.path("decompressPackageName").asText(null));
 
-        JSONObject mainPackage = packages.get("apache-dolphinscheduler-3.4.3-bin.tar.gz");
+        JsonNode mainPackage = packages.get("apache-dolphinscheduler-3.4.3-bin.tar.gz");
         assertNotNull(mainPackage);
         assertEquals("https://archive.apache.org/dist/dolphinscheduler/3.4.3/apache-dolphinscheduler-3.4.3-bin.tar.gz",
-                mainPackage.getString("downloadUrl"));
+                mainPackage.path("downloadUrl").asText(null));
 
-        JSONObject schemaUpgrade = ddl.getJSONObject("schemaUpgrade");
+        JsonNode schemaUpgrade = ddl.get("schemaUpgrade");
         assertNotNull(schemaUpgrade);
-        assertEquals("3.0.0", schemaUpgrade.getString("minimumSourceVersion"));
-        assertEquals(DS_PACKAGE_SHA256, schemaUpgrade.getString("packageSha256"));
-        JSONArray blockedSourceRanges = schemaUpgrade.getJSONArray("blockedSourceRanges");
+        assertEquals("3.0.0", schemaUpgrade.path("minimumSourceVersion").asText(null));
+        assertEquals(DS_PACKAGE_SHA256, schemaUpgrade.path("packageSha256").asText(null));
+        JsonNode blockedSourceRanges = schemaUpgrade.get("blockedSourceRanges");
         assertEquals(1, blockedSourceRanges.size());
-        JSONObject blockedRange = blockedSourceRanges.getJSONObject(0);
-        assertEquals("3.0.0", blockedRange.getString("minimumInclusive"));
-        assertEquals("3.2.0", blockedRange.getString("maximumExclusive"));
-        assertEquals("3.2.0 resource center migration requires independent handling", blockedRange.getString("reason"));
+        JsonNode blockedRange = blockedSourceRanges.get(0);
+        assertEquals("3.0.0", blockedRange.path("minimumInclusive").asText(null));
+        assertEquals("3.2.0", blockedRange.path("maximumExclusive").asText(null));
+        assertEquals("3.2.0 resource center migration requires independent handling", blockedRange.path("reason").asText(null));
 
-        JSONObject s3Package = packages.get("dolphinscheduler-storage-s3-3.4.3-shade.jar");
+        JsonNode s3Package = packages.get("dolphinscheduler-storage-s3-3.4.3-shade.jar");
         assertNotNull(s3Package);
         assertEquals("https://repo1.maven.org/maven2/org/apache/dolphinscheduler/dolphinscheduler-storage-s3/3.4.3/dolphinscheduler-storage-s3-3.4.3-shade.jar",
-                s3Package.getString("downloadUrl"));
-        assertEquals("plugins/ds", s3Package.getString("subDir"));
+                s3Package.path("downloadUrl").asText(null));
+        assertEquals("plugins/ds", s3Package.path("subDir").asText(null));
 
         for (String plugin : TASK_PLUGINS) {
             String jarName = "dolphinscheduler-task-" + plugin + "-3.4.3.jar";
-            JSONObject taskPackage = packages.get(jarName);
+            JsonNode taskPackage = packages.get(jarName);
             assertNotNull(taskPackage, "manifest package missing: " + jarName);
             assertEquals("https://repo1.maven.org/maven2/org/apache/dolphinscheduler/dolphinscheduler-task-" + plugin
-                    + "/3.4.3/" + jarName, taskPackage.getString("downloadUrl"));
-            assertEquals("plugins/ds", taskPackage.getString("subDir"));
+                    + "/3.4.3/" + jarName, taskPackage.path("downloadUrl").asText(null));
+            assertEquals("plugins/ds", taskPackage.path("subDir").asText(null));
         }
         assertEquals(8, packages.size());
     }
@@ -138,7 +138,7 @@ class DsDdlLoadTest {
     @Test
     void controlScriptChecksumAndMysqlDriverHooksMatch() throws Exception {
         File metaDir = locateMetaDir();
-        JSONObject ddl = loadDdl(metaDir);
+        JsonNode ddl = loadDdl(metaDir);
         byte[] controlScript = Files.readAllBytes(new File(metaDir, "script/control_ds.sh").toPath());
         String controlScriptSha256 = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(controlScript));
         String controlScriptMd5 = HexFormat.of().formatHex(MessageDigest.getInstance("MD5").digest(controlScript));
@@ -151,27 +151,25 @@ class DsDdlLoadTest {
                 "AlertServer", "alert-server");
 
         for (Map.Entry<String, String> entry : roleDirs.entrySet()) {
-            JSONObject role = ddl.getJSONArray("roles").stream()
-                    .map(JSONObject.class::cast)
-                    .filter(candidate -> entry.getKey().equals(candidate.getString("name")))
+            JsonNode role = stream(ddl.get("roles"))
+                    .filter(candidate -> entry.getKey().equals(candidate.path("name").asText(null)))
                     .findFirst()
                     .orElseThrow(() -> new AssertionError("Role not found: " + entry.getKey()));
-            JSONObject controlHook = findHook(role.getJSONArray("hooks"), "download", "from", "script/control_ds.sh");
-            assertEquals(controlScriptMd5, controlHook.getJSONObject("params").getString("md5"));
+            JsonNode controlHook = findHook(role.get("hooks"), "download", "from", "script/control_ds.sh");
+            assertEquals(controlScriptMd5, controlHook.get("params").path("md5").asText(null));
 
-            JSONObject driverHook = findHook(role.getJSONArray("hooks"), "link", "target",
+            JsonNode driverHook = findHook(role.get("hooks"), "link", "target",
                     entry.getValue() + "/libs/mysql-connector-j-8.2.0.jar");
             assertEquals("${ROOT.VosManager.INSTALL_PATH}/datasophon-worker/lib/mysql-connector-j-8.2.0.jar",
-                    driverHook.getJSONObject("params").getString("source"));
+                    driverHook.get("params").path("source").asText(null));
         }
-        JSONObject master = ddl.getJSONArray("roles").stream()
-                .map(JSONObject.class::cast)
-                .filter(role -> "MasterServer".equals(role.getString("name")))
+        JsonNode master = stream(ddl.get("roles"))
+                .filter(role -> "MasterServer".equals(role.path("name").asText(null)))
                 .findFirst()
                 .orElseThrow(() -> new AssertionError("MasterServer role not found"));
         assertEquals("tools/libs/mysql-connector-j-8.2.0.jar",
-                findHook(master.getJSONArray("hooks"), "link", "target", "tools/libs/mysql-connector-j-8.2.0.jar")
-                        .getJSONObject("params").getString("target"));
+                findHook(master.get("hooks"), "link", "target", "tools/libs/mysql-connector-j-8.2.0.jar")
+                        .get("params").path("target").asText(null));
     }
 
     @Test
@@ -188,125 +186,114 @@ class DsDdlLoadTest {
 
     @Test
     void s3PluginIsDistributedOnlyToRolesThatLoadStoragePlugins() throws Exception {
-        JSONObject ddl = loadDdl(locateMetaDir());
-        Map<String, JSONObject> roles = ddl.getJSONArray("roles").stream()
-                .map(JSONObject.class::cast)
-                .collect(Collectors.toMap(role -> role.getString("name"), Function.identity()));
+        JsonNode ddl = loadDdl(locateMetaDir());
+        Map<String, JsonNode> roles = stream(ddl.get("roles"))
+                .collect(Collectors.toMap(role -> role.path("name").asText(null), Function.identity()));
         String jarName = "dolphinscheduler-storage-s3-3.4.3-shade.jar";
 
         for (String roleName : TASK_PLUGIN_ROLES) {
-            JSONObject role = roles.get(roleName);
+            JsonNode role = roles.get(roleName);
             assertNotNull(role, "缺少 DS 角色: " + roleName);
-            JSONObject hook = findNexusHook(role.getJSONArray("hooks"), "plugins/storage-plugins/" + jarName);
-            assertEquals("plugins/ds/" + jarName, hook.getJSONObject("params").getString("from"));
-            assertEquals(S3_PLUGIN_MD5, hook.getJSONObject("params").getString("md5"));
+            JsonNode hook = findNexusHook(role.get("hooks"), "plugins/storage-plugins/" + jarName);
+            assertEquals("plugins/ds/" + jarName, hook.get("params").path("from").asText(null));
+            assertEquals(S3_PLUGIN_MD5, hook.get("params").path("md5").asText(null));
         }
 
-        JSONObject alert = roles.get("AlertServer");
+        JsonNode alert = roles.get("AlertServer");
         assertNotNull(alert, "缺少 DS 角色: AlertServer");
-        assertFalse(alert.getJSONArray("hooks").stream()
-                .map(JSONObject.class::cast)
-                .anyMatch(hook -> "nexus".equals(hook.getString("action"))
-                        && ("plugins/ds/" + jarName).equals(hook.getJSONObject("params").getString("from"))));
+        assertFalse(stream(alert.get("hooks"))
+                .anyMatch(hook -> "nexus".equals(hook.path("action").asText(null))
+                        && ("plugins/ds/" + jarName).equals(hook.get("params").path("from").asText(null))));
     }
 
     @Test
     void obsoleteDataQualityJarParameterIsRemoved() throws Exception {
-        JSONObject ddl = loadDdl(locateMetaDir());
+        JsonNode ddl = loadDdl(locateMetaDir());
 
-        assertFalse(ddl.getJSONArray("parameters").stream()
-                .map(JSONObject.class::cast)
-                .anyMatch(parameter -> "data-quality.jar.name".equals(parameter.getString("name"))));
-        assertFalse(ddl.getJSONObject("configWriter").getJSONArray("generators").stream()
-                .map(JSONObject.class::cast)
-                .flatMap(generator -> generator.getJSONArray("includeParams").stream())
-                .anyMatch(name -> "data-quality.jar.name".equals(name)));
+        assertFalse(stream(ddl.get("parameters"))
+                .anyMatch(parameter -> "data-quality.jar.name".equals(parameter.path("name").asText(null))));
+        assertFalse(stream(ddl.get("configWriter").get("generators"))
+                .flatMap(generator -> stream(generator.get("includeParams")))
+                .anyMatch(name -> "data-quality.jar.name".equals(name.textValue())));
     }
 
     @Test
     void databaseAndObjectStorageSecretsUsePasswordFieldType() throws Exception {
-        JSONArray parameters = loadDdl(locateMetaDir()).getJSONArray("parameters");
+        JsonNode parameters = loadDdl(locateMetaDir()).get("parameters");
         for (String name : List.of("password", "aws.s3.access.key.secret")) {
-            JSONObject parameter = parameters.stream()
-                    .map(JSONObject.class::cast)
-                    .filter(item -> name.equals(item.getString("name")))
+            JsonNode parameter = stream(parameters)
+                    .filter(item -> name.equals(item.path("name").asText(null)))
                     .findFirst()
                     .orElseThrow(() -> new AssertionError("parameter not found: " + name));
-            assertEquals("password", parameter.getString("type"), name);
+            assertEquals("password", parameter.path("type").asText(null), name);
         }
     }
 
     @Test
     void objectStorageCredentialsArePlatformManaged() throws Exception {
-        JSONObject ddl = loadDdl(locateMetaDir());
-        JSONArray parameters = ddl.getJSONArray("parameters");
+        JsonNode ddl = loadDdl(locateMetaDir());
+        JsonNode parameters = ddl.get("parameters");
 
         assertManagedCredential(parameters, "aws.s3.access.key.id", "${ROOT.Rustfs.access_key}");
         assertManagedCredential(parameters, "aws.s3.access.key.secret", "${ROOT.Rustfs.secret_key}");
 
-        ddl.getJSONArray("roles").stream()
-                .map(JSONObject.class::cast)
-                .flatMap(role -> role.getJSONArray("hooks").stream())
-                .map(JSONObject.class::cast)
-                .filter(hook -> "s3Sync".equals(hook.getString("action")))
-                .map(hook -> hook.getJSONObject("params"))
+        stream(ddl.get("roles"))
+                .flatMap(role -> stream(role.get("hooks")))
+                .filter(hook -> "s3Sync".equals(hook.path("action").asText(null)))
+                .map(hook -> hook.get("params"))
                 .forEach(params -> {
-                    assertEquals("${ROOT.Rustfs.access_key}", params.getString("accessKey"));
-                    assertEquals("${ROOT.Rustfs.secret_key}", params.getString("secretKey"));
+                    assertEquals("${ROOT.Rustfs.access_key}", params.path("accessKey").asText(null));
+                    assertEquals("${ROOT.Rustfs.secret_key}", params.path("secretKey").asText(null));
                 });
     }
 
     @Test
     void apiTokenIsOptionalPlatformOnlyConfig() throws Exception {
-        JSONObject ddl = loadDdl(locateMetaDir());
-        JSONObject apiToken = ddl.getJSONArray("parameters").stream()
-                .map(JSONObject.class::cast)
-                .filter(parameter -> "apiToken".equals(parameter.getString("name")))
+        JsonNode ddl = loadDdl(locateMetaDir());
+        JsonNode apiToken = stream(ddl.get("parameters"))
+                .filter(parameter -> "apiToken".equals(parameter.path("name").asText(null)))
                 .findFirst()
                 .orElseThrow(() -> new AssertionError("parameter not found: apiToken"));
 
-        assertFalse(apiToken.getBooleanValue("required"));
-        assertEquals("password", apiToken.getString("type"));
-        assertEquals("", apiToken.getString("defaultValue"));
-        assertFalse(apiToken.getBooleanValue("register"));
-        assertTrue(apiToken.getString("description").contains("不会下发"));
-        assertFalse(ddl.getJSONObject("configWriter").toJSONString().contains("apiToken"));
+        assertFalse(apiToken.path("required").asBoolean());
+        assertEquals("password", apiToken.path("type").asText(null));
+        assertEquals("", apiToken.path("defaultValue").asText(null));
+        assertFalse(apiToken.path("register").asBoolean());
+        assertTrue(apiToken.path("description").asText(null).contains("不会下发"));
+        assertFalse(ddl.get("configWriter").toString().contains("apiToken"));
     }
 
-    private static void assertManagedCredential(JSONArray parameters, String name, String expectedDefault) {
-        JSONObject parameter = parameters.stream()
-                .map(JSONObject.class::cast)
-                .filter(candidate -> name.equals(candidate.getString("name")))
+    private static void assertManagedCredential(JsonNode parameters, String name, String expectedDefault) {
+        JsonNode parameter = stream(parameters)
+                .filter(candidate -> name.equals(candidate.path("name").asText(null)))
                 .findFirst()
                 .orElseThrow(() -> new AssertionError("parameter not found: " + name));
-        assertEquals(expectedDefault, parameter.getString("defaultValue"));
-        assertTrue(parameter.getBooleanValue("hidden"), name + " 不应作为 DS 独立凭据开放编辑");
-        assertFalse(parameter.getBooleanValue("configurableInWizard"), name + " 应由平台对象存储配置投影");
+        assertEquals(expectedDefault, parameter.path("defaultValue").asText(null));
+        assertTrue(parameter.path("hidden").asBoolean(), name + " 不应作为 DS 独立凭据开放编辑");
+        assertFalse(parameter.path("configurableInWizard").asBoolean(), name + " 应由平台对象存储配置投影");
     }
 
-    private static JSONObject findNexusHook(JSONArray hooks, String target) {
-        return hooks.stream()
-                .map(JSONObject.class::cast)
-                .filter(hook -> "POST_INSTALL".equals(hook.getString("type")))
-                .filter(hook -> "nexus".equals(hook.getString("action")))
-                .filter(hook -> target.equals(hook.getJSONObject("params").getString("to")))
+    private static JsonNode findNexusHook(JsonNode hooks, String target) {
+        return stream(hooks)
+                .filter(hook -> "POST_INSTALL".equals(hook.path("type").asText(null)))
+                .filter(hook -> "nexus".equals(hook.path("action").asText(null)))
+                .filter(hook -> target.equals(hook.get("params").path("to").asText(null)))
                 .findFirst()
                 .orElseThrow(() -> new AssertionError("Nexus hook not found: " + target));
     }
 
-    private static JSONObject findHook(JSONArray hooks, String action, String field, String value) {
-        return hooks.stream()
-                .map(JSONObject.class::cast)
-                .filter(hook -> action.equals(hook.getString("action")))
-                .filter(hook -> value.equals(hook.getJSONObject("params").getString(field)))
+    private static JsonNode findHook(JsonNode hooks, String action, String field, String value) {
+        return stream(hooks)
+                .filter(hook -> action.equals(hook.path("action").asText(null)))
+                .filter(hook -> value.equals(hook.get("params").path(field).asText(null)))
                 .findFirst()
                 .orElseThrow(() -> new AssertionError("Hook not found: " + action + " " + field + "=" + value));
     }
 
-    private static JSONObject loadDdl(File metaDir) throws Exception {
+    private static JsonNode loadDdl(File metaDir) throws Exception {
         File ddl = new File(metaDir, "service_ddl.json");
         assertTrue(ddl.isFile(), "service_ddl.json 必须存在: " + ddl.getAbsolutePath());
-        return JSONObject.parseObject(Files.readString(ddl.toPath(), StandardCharsets.UTF_8));
+        return JacksonUtils.getInstance().readTree(Files.readString(ddl.toPath(), StandardCharsets.UTF_8));
     }
 
     private static File locateMetaDir() {

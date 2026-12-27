@@ -1,6 +1,6 @@
 package com.datasophon.common.model.k8s;
 
-import com.alibaba.fastjson2.JSONObject;
+import com.datasophon.common.utils.JacksonUtils;
 
 import lombok.Data;
 
@@ -51,7 +51,7 @@ public class K8sArtifact {
         if (artifactJson == null || artifactJson.isBlank()) {
             return null;
         }
-        K8sArtifact artifact = JSONObject.parseObject(artifactJson, K8sArtifact.class);
+        K8sArtifact artifact = JacksonUtils.read(artifactJson, K8sArtifact.class);
         if (artifact == null || !KIND_OPERATOR.equals(artifact.effectiveKind())) {
             return null;
         }

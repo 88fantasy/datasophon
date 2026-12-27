@@ -22,6 +22,7 @@ import com.datasophon.common.storage.MetaStorage;
 import com.datasophon.common.storage.StorageUtils;
 import com.datasophon.common.storage.vo.ServiceMetaItem;
 import com.datasophon.common.utils.ExecResult;
+import com.datasophon.common.utils.JacksonUtils;
 import com.datasophon.common.utils.PathUtils;
 import com.datasophon.dao.entity.cluster.K8sClusterConfig;
 import com.datasophon.dao.entity.cluster.K8sClusterNamespace;
@@ -42,8 +43,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-
-import com.alibaba.fastjson2.JSONObject;
 
 import cn.hutool.core.bean.BeanUtil;
 import cn.hutool.core.collection.CollectionUtil;
@@ -213,7 +212,7 @@ public class ApplyServiceHandler extends ServiceHandler {
     private String downloadHelmChart(FrameK8sServiceEntity serviceDef) {
         ServiceMetaItem item = frameK8sServiceService.getServiceMetaItem(serviceDef.getId());
         MetaStorage metaStorage = StorageUtils.getMetaStorage();
-        K8sArtifact artifact = JSONObject.parseObject(serviceDef.getArtifact(), K8sArtifact.class);
+        K8sArtifact artifact = JacksonUtils.read(serviceDef.getArtifact(), K8sArtifact.class);
         File tmp = PathUtils.createTmpFile("helm/" + RandomUtil.randomString(12), artifact.getHelm());
         try (OutputStream out = Files.newOutputStream(tmp.toPath())) {
             metaStorage.downResource(item, artifact.getHelm(), () -> out);
@@ -232,7 +231,7 @@ public class ApplyServiceHandler extends ServiceHandler {
      * @return Chart 文件路径
      */
     private String generateChart(FrameK8sServiceEntity serviceDef, K8sServiceInstanceValues values) {
-        K8sArtifact artifact = JSONObject.parseObject(serviceDef.getArtifact(), K8sArtifact.class);
+        K8sArtifact artifact = JacksonUtils.read(serviceDef.getArtifact(), K8sArtifact.class);
         File tmp = PathUtils.createTmpFile("yaml/" + RandomUtil.randomString(12), artifact.getYaml());
 
         // 使用全量 values 或 delta values

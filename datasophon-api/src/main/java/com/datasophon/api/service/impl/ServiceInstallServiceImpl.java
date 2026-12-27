@@ -54,6 +54,7 @@ import com.datasophon.common.storage.MetaStorage;
 import com.datasophon.common.storage.StorageUtils;
 import com.datasophon.common.storage.vo.ServiceMetaItem;
 import com.datasophon.common.utils.HostUtils;
+import com.datasophon.common.utils.JacksonUtils;
 import com.datasophon.common.utils.PlaceholderUtils;
 import com.datasophon.common.utils.Result;
 import com.datasophon.common.utils.nexus.NexusFacade;
@@ -88,9 +89,6 @@ import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import com.alibaba.fastjson2.JSON;
-import com.alibaba.fastjson2.JSONArray;
-import com.alibaba.fastjson2.JSONObject;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 
 import cn.hutool.crypto.SecureUtil;
@@ -233,17 +231,16 @@ public class ServiceInstallServiceImpl implements ServiceInstallService {
         if (StringUtils.isNotBlank(serviceConfig) && serviceConfig.stripLeading().startsWith("[")) {
             String resolved = PlaceholderUtils.replacePlaceholders(
                     serviceConfig, globalVariables, Constants.REGEX_VARIABLE);
-            return applyDefaultValues(JSONArray.parseArray(resolved, ServiceConfig.class));
+            return applyDefaultValues(JacksonUtils.readList(resolved, ServiceConfig.class));
         }
 
-        JSONObject serviceDdl = JSON.parseObject(frameService.getServiceJson());
-        JSONArray parameters = serviceDdl.getJSONArray("parameters");
-        if (parameters == null) {
+        var serviceDdl = JacksonUtils.readMap(frameService.getServiceJson());
+        if (!(serviceDdl.get("parameters") instanceof List<?> parameters)) {
             throw new ServiceException(500, "服务 DDL 缺少 parameters 配置");
         }
         String resolved = PlaceholderUtils.replacePlaceholders(
-                parameters.toJSONString(), globalVariables, Constants.REGEX_VARIABLE);
-        return applyDefaultValues(JSONArray.parseArray(resolved, ServiceConfig.class));
+                JacksonUtils.write(parameters), globalVariables, Constants.REGEX_VARIABLE);
+        return applyDefaultValues(JacksonUtils.readList(resolved, ServiceConfig.class));
     }
 
     static List<ServiceConfig> applyDefaultValues(List<ServiceConfig> configs) {
@@ -424,7 +421,8 @@ public class ServiceInstallServiceImpl implements ServiceInstallService {
         if (config.getValue() == null) {
             throw new ServiceException(500, "注册配置项缺少有效值: " + config.getName());
         }
-        return String.valueOf(config.getValue());
+        Object value = config.getValue();
+        return value instanceof List<?> || value instanceof Map<?, ?> ? JacksonUtils.write(value) : String.valueOf(value);
     }
 
     private String getServiceName(String frameCode, String serviceRoleName) {
@@ -824,7 +822,7 @@ public class ServiceInstallServiceImpl implements ServiceInstallService {
                              List<ServiceConfig> list,
                              Map<Generators, List<ServiceConfig>> configFileMap,
                              ClusterServiceRoleGroupConfig roleGroupConfig) {
-        String configJson = JSONObject.toJSONString(list);
+        String configJson = JacksonUtils.write(list);
         String configFileJson = ServiceConfigUtils.serializeConfigFileMap(configFileMap);
         roleGroupConfig.setConfigJson(configJson);
         roleGroupConfig.setConfigJsonMd5(SecureUtil.md5(configJson));
@@ -868,6 +866,6 @@ public class ServiceInstallServiceImpl implements ServiceInstallService {
                 roleGroupService.getDefaultRoleGroupByServiceInstanceId(serviceInstance.getId());
         ClusterServiceRoleGroupConfig config =
                 groupConfigService.getConfigByRoleGroupId(roleGroup.getId());
-        return JSONArray.parseArray(config.getConfigJson(), ServiceConfig.class);
+        return JacksonUtils.readList(config.getConfigJson(), ServiceConfig.class);
     }
 }

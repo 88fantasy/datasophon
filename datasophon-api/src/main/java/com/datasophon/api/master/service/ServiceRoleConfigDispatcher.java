@@ -35,6 +35,7 @@ import com.datasophon.common.model.ServiceConfig;
 import com.datasophon.common.model.ServiceInfo;
 import com.datasophon.common.model.ServiceRoleInfo;
 import com.datasophon.common.utils.ExecResult;
+import com.datasophon.common.utils.JacksonUtils;
 import com.datasophon.dao.entity.ClusterHostDO;
 import com.datasophon.dao.entity.ClusterInfoEntity;
 import com.datasophon.dao.entity.ClusterServiceInstanceEntity;
@@ -50,8 +51,6 @@ import java.util.Map;
 
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Component;
-
-import com.alibaba.fastjson2.JSON;
 
 /**
  * Constructor-injected dispatcher for pushing single-role configuration files using the
@@ -111,7 +110,7 @@ public class ServiceRoleConfigDispatcher {
         command.setServiceRoleName(roleInstanceEntity.getServiceRoleName());
         command.setPackageName(arch.getPackageName());
         command.setDecompressPackageName(arch.getDecompressPackageName());
-        ServiceInfo serviceInfo = JSON.parseObject(frameServiceEntity.getServiceJson(), ServiceInfo.class);
+        ServiceInfo serviceInfo = JacksonUtils.read(frameServiceEntity.getServiceJson(), ServiceInfo.class);
         if (serviceInfo == null) {
             throw new BusinessException("服务版本定义缺少元数据，拒绝下发配置");
         }

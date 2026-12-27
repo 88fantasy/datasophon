@@ -65,7 +65,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 
-import com.alibaba.fastjson2.JSONArray;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 
 import cn.hutool.core.date.DateUtil;
@@ -253,8 +252,9 @@ public class ClusterDeleteService {
                                 c.setConfigType(Constants.MV_PATH);
                             }
                         } else if (Constants.MULTIPLE.equals(c.getType())) {
-                            JSONArray value = (JSONArray) c.getValue();
-                            List<String> newPaths = value.toJavaList(String.class).stream()
+                            List<?> value = (List<?>) c.getValue();
+                            List<String> newPaths = value.stream()
+                                    .map(v -> Objects.toString(v, null))
                                     .map(p -> getPathNewName(p, clusterInfo.getId()))
                                     .filter(Objects::nonNull)
                                     .toList();
