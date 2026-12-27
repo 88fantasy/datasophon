@@ -1,6 +1,7 @@
 package com.datasophon.common.storage.impl;
 
 import com.datasophon.common.Constants;
+import com.datasophon.common.http.JdkHttpClients;
 import com.datasophon.common.k8s.spec.helm.HelmUtils;
 import com.datasophon.common.storage.MetaStorage;
 import com.datasophon.common.storage.vo.ServiceMetaItem;
@@ -11,17 +12,11 @@ import com.datasophon.common.utils.nexus.client.RawRepoClient;
 import com.datasophon.common.utils.nexus.vo.Component;
 
 import org.apache.commons.lang3.StringUtils;
-import org.apache.http.client.HttpResponseException;
-import org.apache.http.client.config.RequestConfig;
-import org.apache.http.client.methods.HttpPut;
-import org.apache.http.entity.ContentType;
-import org.apache.http.entity.StringEntity;
-import org.apache.http.impl.client.CloseableHttpClient;
-import org.apache.http.impl.client.HttpClients;
 
 import java.io.File;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.net.http.HttpRequest.BodyPublishers;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
@@ -97,22 +92,20 @@ public class NexusMetaStorage extends NexusStorageSupport implements MetaStorage
             super(REPO);
         }
 
+        private static final int DDL_CONNECT_MS = 5_000;
+        private static final int DDL_TIMEOUT_MS = 15_000;
+
         @Override
-        protected CloseableHttpClient newLongTimeClient() {
-            RequestConfig timeouts = RequestConfig.custom().setConnectTimeout(5000).setSocketTimeout(15000).build();
-            return HttpClients.custom().setDefaultRequestConfig(timeouts)
-                    .disableAutomaticRetries().disableRedirectHandling().build();
+        protected JdkHttpClients.Response openDownload(String url) throws IOException {
+            return JdkHttpClients.send(authenticated(url, DDL_TIMEOUT_MS).GET().build(), DDL_CONNECT_MS);
         }
 
         private void put(String path, String content) throws IOException {
-            HttpPut request = new HttpPut(getNexusRawObjectUrl(path));
-            prepareAuth(request);
-            request.setEntity(new StringEntity(content, ContentType.APPLICATION_JSON));
-            try (var client = newLongTimeClient(); var response = client.execute(request)) {
-                int status = response.getStatusLine().getStatusCode();
-                if (status < 200 || status >= 300) {
-                    throw new HttpResponseException(status, "Nexus DDL PUT failed");
-                }
+            var request = authenticated(getNexusRawObjectUrl(path), DDL_TIMEOUT_MS)
+                    .header("Content-Type", "application/json; charset=UTF-8")
+                    .PUT(BodyPublishers.ofString(content)).build();
+            try (var response = JdkHttpClients.send(request, DDL_CONNECT_MS)) {
+                response.requireSuccess();
             }
         }
     }

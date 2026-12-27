@@ -112,11 +112,10 @@ JSON 字段决定：
   - `DataSophonMySQLStartupTest`：需本机真实 MySQL（`127.0.0.1:3306/datasophon`），仅在显式加 `-Pintegration-tests` 或 `-Dtest=DataSophonMySQLStartupTest` 时运行。
   - `**/*ExternalTest.java`（根 pom 继承）：后续新增依赖外部服务的测试统一以此后缀命名，默认跳过，`-Pintegration-tests` 或 `-Dtest=...` 才运行。
   - `MetaUtilsTaskTest`：本机路径依赖（硬编码路径）。
-  - `NexusUtilsTaskTest`：本机 Nexus 仓库路径依赖（硬编码路径）。
 - 集成测试：`@ActiveProfiles("integration")` + `src/test/resources/application-integration.yml`，连真实 MySQL（`127.0.0.1:3306/datasophon`，账号 `root/localmysql`），同时跑 `datasophon.migration.enable=true`；有 MySQL 时用 `-Pintegration-tests` 或 `-Dtest=DataSophonMySQLStartupTest` 单独触发。
 - 测试文件位置：
   - `src/test/java/com/datasophon/api/grpc/WorkerRegistryTest.java`：纯 Java 单元测试，覆盖注册/心跳/注销/超时与 `WorkerOfflineEvent` 时机。**新增 gRPC 行为改动时请同步此测试。**
   - `src/test/java/com/datasophon/api/grpc/WorkerCommandClientTest.java`：用 `grpc-inprocess` 走 in-process Channel，无需真实 TCP。
   - `src/test/java/com/datasophon/api/DataSophonApplicationServerTest.java`、`DataSophonMySQLStartupTest.java`：Spring 上下文启动测试。
-  - `src/test/java/com/datasophon/api/utils/task/`：上面两个被排除的遗留测试 + `PropertiesPathUtils` 工具类。
+  - `src/test/java/com/datasophon/api/utils/task/`：NexusUtilsTaskTest 使用临时目录和回环 HTTP 服务，另有默认排除的 MetaUtilsTaskTest 及 `PropertiesPathUtils` 工具类。
 - 目录内**没有** `.http` 接口测试文件，新增 REST 接口时不要找这种位置存放请求样例；如需样例，放到 `datasophon-api/src/test/resources/` 下新建 `*.http`（当前不存在，先例）即可。

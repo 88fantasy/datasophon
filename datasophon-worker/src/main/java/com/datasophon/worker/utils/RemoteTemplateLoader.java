@@ -1,20 +1,20 @@
 package com.datasophon.worker.utils;
 
+import com.datasophon.common.http.HttpStatusException;
+import com.datasophon.common.http.JdkHttpClients;
+
 import org.apache.commons.lang3.StringUtils;
 
 import java.io.ByteArrayInputStream;
-import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.Reader;
 import java.net.URLEncoder;
+import java.net.http.HttpRequest;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 
-import cn.hutool.http.HttpRequest;
-import cn.hutool.http.HttpResponse;
-import cn.hutool.http.HttpUtil;
 import freemarker.cache.TemplateLoader;
 
 /**
@@ -73,13 +73,11 @@ public class RemoteTemplateLoader implements TemplateLoader {
     }
 
     protected HttpRequest createRequest(String url) {
-        return HttpUtil.createGet(url)
-                .setConnectionTimeout(connectTimeoutMs)
-                .setReadTimeout(readTimeoutMs);
+        return JdkHttpClients.request(url, readTimeoutMs).GET().build();
     }
 
     @Override
-    public Object findTemplateSource(String name) throws FileNotFoundException {
+    public Object findTemplateSource(String name) throws IOException {
         StringBuilder downloadUrl = new StringBuilder(
                 String.format("%s/ddh/api/service/install/downloadTemplate?templateName=%s", baseUrl, URLEncoder.encode(name, StandardCharsets.UTF_8)));
         if (StringUtils.isNotBlank(frameCode)) {
@@ -91,12 +89,12 @@ public class RemoteTemplateLoader implements TemplateLoader {
         if (StringUtils.isNotBlank(metaPath)) {
             downloadUrl.append("&metaPath=").append(URLEncoder.encode(metaPath, StandardCharsets.UTF_8));
         }
-        try (HttpResponse resp = createRequest(downloadUrl.toString()).execute()) {
-            if (resp.getStatus() < 200 || resp.getStatus() >= 300) {
-                return null;
-            }
-            byte[] content = resp.bodyBytes();
+        try (var response = JdkHttpClients.send(createRequest(downloadUrl.toString()), connectTimeoutMs)) {
+            response.requireSuccess();
+            byte[] content = response.body().readAllBytes();
             return content.length == 0 ? null : new ByteArrayInputStream(content);
+        } catch (HttpStatusException e) {
+            return null;
         }
     }
 

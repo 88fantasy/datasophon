@@ -15,17 +15,17 @@ import cn.hutool.core.util.StrUtil;
  * 远程文件下载器接口
  */
 public interface RemoteFileDownloader {
-    
+
     /**
      * 是否支持该 URL 协议
      */
     boolean supports(String url);
-    
+
     /**
      * 下载文件
      */
     void download(String url, File destFile, DownloadProgressVO progress) throws IOException;
-    
+
     /**
      * 确定文件名
      *
@@ -46,12 +46,12 @@ public interface RemoteFileDownloader {
             } else {
                 fileName = "download_" + System.currentTimeMillis();
             }
-            
+
             // URL 解码
             fileName = URLDecoder.decode(fileName, StandardCharsets.UTF_8.name());
             return fileName;
         } catch (Exception e) {
-            throw new IllegalStateException(String.format("从URL %s解析文件名错误，%s", dto.getUrl(), e.getMessage()), e);
+            throw new IllegalStateException("从 URL 解析文件名错误");
         }
     }
 }

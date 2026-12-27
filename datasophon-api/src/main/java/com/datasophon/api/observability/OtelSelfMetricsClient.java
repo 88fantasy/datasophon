@@ -22,9 +22,12 @@
 
 package com.datasophon.api.observability;
 
-import org.springframework.stereotype.Component;
+import com.datasophon.common.http.JdkHttpClients;
 
-import cn.hutool.http.HttpUtil;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+
+import org.springframework.stereotype.Component;
 
 @Component
 public class OtelSelfMetricsClient {
@@ -32,7 +35,17 @@ public class OtelSelfMetricsClient {
     private static final int FETCH_TIMEOUT_MILLIS = 2000;
 
     public OtelSelfMetrics fetch(String nodeHost) {
-        return parse(HttpUtil.get("http://" + nodeHost + ":8888/metrics", FETCH_TIMEOUT_MILLIS));
+        return fetchEndpoint("http://" + nodeHost + ":8888/metrics");
+    }
+
+    OtelSelfMetrics fetchEndpoint(String url) {
+        var request = JdkHttpClients.request(url, FETCH_TIMEOUT_MILLIS).GET().build();
+        try (var response = JdkHttpClients.send(request, FETCH_TIMEOUT_MILLIS)) {
+            response.requireSuccess();
+            return parse(response.text());
+        } catch (IOException e) {
+            throw new UncheckedIOException("Failed to fetch collector metrics", e);
+        }
     }
 
     OtelSelfMetrics parse(String text) {

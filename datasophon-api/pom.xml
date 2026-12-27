@@ -39,10 +39,6 @@
             <groupId>cn.hutool</groupId>
             <artifactId>hutool-crypto</artifactId>
         </dependency>
-        <dependency>
-            <groupId>cn.hutool</groupId>
-            <artifactId>hutool-http</artifactId>
-        </dependency>
 
         <!-- 合并自 datasophon-domain -->
         <dependency>
@@ -178,7 +174,6 @@
                     <excludes combine.children="append">
                         <exclude>${surefire.mysqlTestExclude}</exclude>
                         <exclude>**/MetaUtilsTaskTest.java</exclude>
-                        <exclude>**/NexusUtilsTaskTest.java</exclude>
                     </excludes>
                 </configuration>
             </plugin>

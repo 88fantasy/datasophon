@@ -30,6 +30,7 @@ import com.datasophon.api.utils.ServiceConfigUtils;
 import com.datasophon.api.utils.ServicePkgNameUtils;
 import com.datasophon.common.Constants;
 import com.datasophon.common.cache.CacheUtils;
+import com.datasophon.common.http.HttpStatusException;
 import com.datasophon.common.model.ArchInfo;
 import com.datasophon.common.model.ConfigWriter;
 import com.datasophon.common.model.Generators;
@@ -53,7 +54,6 @@ import com.datasophon.dao.enums.NeedRestart;
 import com.datasophon.dao.mapper.FrameServiceMapper;
 
 import org.apache.commons.lang3.StringUtils;
-import org.apache.http.client.HttpResponseException;
 
 import java.io.File;
 import java.io.FileNotFoundException;
@@ -716,7 +716,7 @@ public class DdlMetaServiceImpl implements DdlMetaService {
             storage.saveServiceDdl(item, requested);
         } catch (IOException | RuntimeException e) {
             // Never replay an ambiguous PUT or include a server response body in the error.
-            writeFailure = e instanceof HttpResponseException http ? "HTTP " + http.getStatusCode() : "未收到成功响应";
+            writeFailure = e instanceof HttpStatusException http ? "HTTP " + http.getStatusCode() : "未收到成功响应";
             log.warn("DDL edit serviceId={} Nexus={} failure={}", id, writeFailure, e.getClass().getSimpleName());
         }
         String actual;
