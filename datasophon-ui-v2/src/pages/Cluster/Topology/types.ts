@@ -1,7 +1,9 @@
+import type { RoleObservationView } from '@/utils/roleObservation';
+
 export type TopologyMode = '3d' | '2.5d' | '2d';
 export type TopologyTheme = 'light' | 'dark';
 export type ZoneId = 'edge' | 'k8s' | 'doris' | 'vm' | 'other';
-export type ResourceState = 'running' | 'warning' | 'stopped' | 'unknown';
+export type ResourceState = RoleObservationView['state'];
 
 export interface TopologyInstance {
   id: string;
@@ -9,6 +11,7 @@ export interface TopologyInstance {
   hostname?: string;
   state: ResourceState;
   ports?: string;
+  observation?: RoleObservationView;
 }
 
 export interface TopologyNode {

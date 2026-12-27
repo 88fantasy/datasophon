@@ -19,6 +19,8 @@ const STATE_COLORS = {
   warning: '#ffbb4d',
   stopped: '#fb7185',
   unknown: '#93a1b8',
+  decommissioning: '#ffbb4d',
+  decommissioned: '#93a1b8',
 };
 
 function modelKind(node: TopologyNode): ModelKind {

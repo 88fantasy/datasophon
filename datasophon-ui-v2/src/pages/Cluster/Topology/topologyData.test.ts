@@ -97,6 +97,44 @@ describe('loadTopology', () => {
     expect(middleware?.subtitle).toContain('8030');
   });
 
+  it.each([
+    [1, 'RUNNING', 'unknown'],
+    [2, 'STOP', 'unknown'],
+    [3, 'EXISTS_ALARM', 'unknown'],
+    [4, 'DECOMMISSIONING', 'decommissioning'],
+    [5, 'DECOMMISSIONED', 'decommissioned'],
+  ] as const)('propagates UNKNOWN with registered code %i to the service and its role, independently of host health', async (code, serviceRoleState, state) => {
+    vi.mocked(listClusterServices).mockResolvedValue({
+      data: [service(1, 'HDFS')],
+    } as never);
+    vi.mocked(listServiceRoleInstances).mockResolvedValue({
+      success: true,
+      data: {
+        total: 1,
+        data: [
+          {
+            ...role(41),
+            serviceRoleStateCode: code,
+            serviceRoleState,
+            roleGroupId: 1,
+            lastProbeStatus: 'UNKNOWN',
+            probeValid: false,
+            lastProbeReason: 'TRANSPORT_UNAVAILABLE /tmp/private',
+          },
+        ],
+      },
+    });
+    const { nodes } = await loadTopology(cluster);
+    const hostNode = nodes.find((node) => node.kind === 'host');
+    const serviceNode = nodes.find((node) => node.kind === 'service');
+    expect(hostNode?.state).toBe('running');
+    expect(serviceNode?.state).toBe(state);
+    for (const node of [hostNode, serviceNode]) {
+      expect(node?.instances[0]).toMatchObject({ id: 'role:7:41', state });
+      expect(JSON.stringify(node?.instances)).not.toContain('/tmp/private');
+    }
+  });
+
   it('loads all host and role pages beyond 100 without inventing communication links', async () => {
     const hosts = Array.from({ length: 105 }, (_, i) => host(i + 1));
     const roles = Array.from({ length: 103 }, (_, i) => role(i + 1));

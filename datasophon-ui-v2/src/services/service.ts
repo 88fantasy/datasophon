@@ -37,7 +37,9 @@ export async function listServiceRoleInstances(
     roleGroupId?: number;
   },
 ) {
-  return request<DATASOPHON.ApiResponse<DATASOPHON.ServiceRoleInstanceInfo[]>>(
+  return request<
+    DATASOPHON.ApiResponse<{ data: DATASOPHON.ServiceRoleInstanceInfo[]; total: number }>
+  >(
     `/cluster/${clusterId}/service/instance/${instanceId}/role/list`,
     { method: 'GET', params },
   );

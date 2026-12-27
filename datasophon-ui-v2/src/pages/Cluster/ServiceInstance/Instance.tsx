@@ -15,17 +15,11 @@ import {
   getServiceRoleTypeList,
   listServiceRoleInstances,
 } from '@/services/service';
+import { roleObservation } from '@/utils/roleObservation';
+import RoleObservation from '../RoleObservation';
 import AddRoleGroupModal from './components/AddRoleGroupModal';
 import AssignRoleGroupModal from './components/AssignRoleGroupModal';
 import LogModal from './components/LogModal';
-
-const serviceRoleStateMap: Record<number, string> = {
-  1: '正在运行',
-  2: '停止',
-  3: '告警',
-  4: '退役中',
-  5: '已退役',
-};
 
 interface InstanceTabProps {
   clusterId: number;
@@ -173,7 +167,7 @@ const InstanceTab: React.FC<InstanceTabProps> = ({ clusterId, instanceId }) => {
         render: (_, record) => (
           <div>
             <Badge
-              color={record.serviceRoleStateCode === 1 ? 'green' : 'red'}
+              status={roleObservation(record).color}
               style={{ marginRight: 8 }}
             />
             {record.serviceRoleName}
@@ -209,18 +203,10 @@ const InstanceTab: React.FC<InstanceTabProps> = ({ clusterId, instanceId }) => {
       {
         title: '状态',
         dataIndex: 'serviceRoleState',
-        ellipsis: true,
-        valueEnum: serviceRoleStateMap,
-        render: (_, record) => {
-          const colorMap: Record<number, 'success' | 'error' | 'warning'> = {
-            1: 'success',
-            2: 'error',
-          };
-          const stateStr =
-            serviceRoleStateMap[record.serviceRoleStateCode] || '存在告警';
-          const color = colorMap[record.serviceRoleStateCode] || 'warning';
-          return <Tag color={color}>{stateStr}</Tag>;
-        },
+        width: 290,
+        render: (_, record) => (
+          <RoleObservation view={roleObservation(record)} />
+        ),
       },
       {
         title: '操作',
@@ -313,7 +299,7 @@ const InstanceTab: React.FC<InstanceTabProps> = ({ clusterId, instanceId }) => {
             serviceRoleName: rest.serviceRoleName as string | undefined,
             roleGroupId: rest.roleGroupName as number | undefined,
           });
-          const data = Array.isArray(res) ? (res as any) : (res as any).data;
+          const { data } = res;
           return {
             data: data?.data ?? [],
             success: true,
