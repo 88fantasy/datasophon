@@ -23,89 +23,54 @@
 package com.datasophon.common.utils;
 
 import com.datasophon.common.Constants;
+import com.datasophon.common.http.JdkHttpClients;
 import com.datasophon.common.model.PromMetricInfo;
 import com.datasophon.common.model.PromResponceInfo;
 import com.datasophon.common.model.PromResultInfo;
 
-import org.apache.commons.lang3.StringUtils;
-
-import java.util.HashMap;
+import java.io.IOException;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
-import java.util.Map;
-import java.util.Objects;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.alibaba.fastjson2.JSON;
 
-import cn.hutool.http.HttpUtil;
-
 /**
  * @Description:
  */
 public class PromInfoUtils {
-    
+
     private static final Logger log = LoggerFactory.getLogger(PromInfoUtils.class);
-    
+
     public static List<PromResultInfo> getPrometheusMetrics(String promURL, String promQL) {
-        
-        // log.info("请求地址：{}，请求QL：{}", promURL, promQL);
-        Map param = new HashMap<String, String>();
-        param.put(Constants.QUERY, promQL);
-        String http = null;
-        try {
-            http = HttpUtil.get(promURL, param, 10000);
-        } catch (Exception e) {
-            log.error("请求地址：{}，请求QL：{}，异常信息：{}", promURL, promQL, e);
-        }
-        PromResponceInfo responceInfo = JSON.parseObject(http, PromResponceInfo.class);
-        // log.info("请求地址：{}，请求QL：{}，返回信息：{}", promURL, promQL, responceInfo);
-        if (Objects.isNull(responceInfo)) {
+
+        String separator = promURL.contains("?") ? "&" : "?";
+        String url = promURL + separator + Constants.QUERY + "=" + URLEncoder.encode(promQL, StandardCharsets.UTF_8);
+        try (var response = JdkHttpClients.send(JdkHttpClients.request(url, 10_000).GET().build(), 10_000)) {
+            response.requireSuccess();
+            PromResponceInfo result = JSON.parseObject(response.text(), PromResponceInfo.class);
+            if (result == null || !Constants.SUCCESS.equals(result.getStatus()) || result.getData() == null) {
+                return null;
+            }
+            return result.getData().getResult();
+        } catch (IOException | RuntimeException e) {
+            log.error("Prometheus 请求失败 ({})", e.getClass().getSimpleName());
             return null;
         }
-        String status = responceInfo.getStatus();
-        if (StringUtils.isBlank(status)
-                || !Constants.SUCCESS.equals(status)) {
-            return null;
-        }
-        List<PromResultInfo> result = responceInfo.getData().getResult();
-        return result;
     }
-    
+
     public static String getSinglePrometheusMetric(String promURL, String promQL) {
-        
-        // log.info("请求地址：{}，请求QL：{}", promURL, promQL);
-        Map param = new HashMap<String, String>();
-        param.put(Constants.QUERY, promQL);
-        String http = null;
-        try {
-            http = HttpUtil.get(promURL, param, 10000);
-        } catch (Exception e) {
-            log.error("请求地址：{}，请求QL：{}，异常信息：{}", promURL, promQL, e.getMessage());
-        }
-        PromResponceInfo responceInfo = JSON.parseObject(http, PromResponceInfo.class);
-        // log.info("请求地址：{}，请求QL：{}，返回信息：{}", promURL, promQL, responceInfo);
-        if (Objects.isNull(responceInfo)) {
-            return null;
-        }
-        String status = responceInfo.getStatus();
-        if (StringUtils.isBlank(status)
-                || !Constants.SUCCESS.equals(status)) {
-            log.error("请求地址：{}，请求QL：{}，异常信息：{}", promURL, promQL, "status is failed");
-            return null;
-        }
-        List<PromResultInfo> result = responceInfo.getData().getResult();
-        if (result.size() > 0) {
-            return result.get(0).getValue()[1];
-        }
-        return null;
+        List<PromResultInfo> result = getPrometheusMetrics(promURL, promQL);
+        return result == null || result.isEmpty() ? null : result.get(0).getValue()[1];
     }
-    
+
     public static void main(String[] args) {
         // List<PromResultInfo> windowsOsInfo = getWindowsInfo("http://10.0.50.225:9090/api/v1/query",
         // PromConstants.WINDOWS_OS_INFO);
-        
+
         List<PromResultInfo> hadoop_nameNode_threads = getPrometheusMetrics("http://172.31.96.16:9090/api/v1/query",
                 "up{job=\"hdfs\",instance=\"172.31.96.16:27001\"}");
         for (PromResultInfo hadoop_nameNode_thread : hadoop_nameNode_threads) {
@@ -113,5 +78,5 @@ public class PromInfoUtils {
             log.info(metric.getName() + ":" + hadoop_nameNode_thread.getValue()[1]);
         }
     }
-    
+
 }

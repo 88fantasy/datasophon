@@ -25,9 +25,12 @@ package com.datasophon.api.controller.v2;
 import com.datasophon.api.configuration.PrometheusProxyProperties;
 import com.datasophon.api.controller.ApiController;
 import com.datasophon.api.dto.ApiResponse;
+import com.datasophon.common.http.JdkHttpClients;
 
+import java.io.IOException;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.util.regex.Pattern;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -39,11 +42,6 @@ import org.springframework.web.bind.annotation.RestController;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-
-import cn.hutool.core.io.IORuntimeException;
-import cn.hutool.http.HttpException;
-import cn.hutool.http.HttpRequest;
-import cn.hutool.http.HttpResponse;
 
 /**
  * Prometheus 查询代理（v2 API）。
@@ -63,17 +61,19 @@ import cn.hutool.http.HttpResponse;
 @RestController
 @RequestMapping("/v2/prometheus")
 public class PrometheusProxyV2Controller extends ApiController {
-    
+
     private static final Logger logger = LoggerFactory.getLogger(PrometheusProxyV2Controller.class);
-    
+
+    private static final Pattern CREDENTIAL = Pattern.compile("(?i)authorization|\\b(?:basic|bearer)\\s+|token[\\s\\\"']*[:=]|https?://[^/\\s]+@");
+
     private final PrometheusProxyProperties props;
     private final ObjectMapper objectMapper;
-    
+
     public PrometheusProxyV2Controller(PrometheusProxyProperties props, ObjectMapper objectMapper) {
         this.props = props;
         this.objectMapper = objectMapper;
     }
-    
+
     /**
      * Instant query — 对应 Prometheus {@code /api/v1/query}。
      *
@@ -88,7 +88,7 @@ public class PrometheusProxyV2Controller extends ApiController {
                                        @RequestParam(required = false) Integer clusterId) {
         return forward(props.getUrl() + "/api/v1/query", query, time, null, null, null);
     }
-    
+
     /**
      * Range query — 对应 Prometheus {@code /api/v1/query_range}。
      *
@@ -107,9 +107,9 @@ public class PrometheusProxyV2Controller extends ApiController {
                                             @RequestParam(required = false) Integer clusterId) {
         return forward(props.getUrl() + "/api/v1/query_range", query, null, start, end, step);
     }
-    
+
     // ─── 内部转发逻辑 ──────────────────────────────────────────────────────────
-    
+
     /**
      * 统一转发到 Prometheus HTTP API，并把 {@code data} 字段包装为 v2 信封。
      *
@@ -129,39 +129,37 @@ public class PrometheusProxyV2Controller extends ApiController {
         try {
             responseBody = doHttpGet(url, query, time, start, end, step);
             if (responseBody == null || responseBody.isBlank()) {
-                logger.warn("Prometheus 返回空响应: url={} query={}", url, query);
+                logger.warn("Prometheus 返回空响应");
                 return ApiResponse.fail(502, "Prometheus 返回空响应");
             }
             JsonNode root = objectMapper.readTree(responseBody);
             String status = root.path("status").asText();
-            
+
             if ("success".equals(status)) {
                 JsonNode data = root.get("data");
                 if (data == null || data.isNull()) {
-                    logger.warn("Prometheus 成功响应缺少 data 字段: url={} query={}", url, query);
+                    logger.warn("Prometheus 成功响应缺少 data 字段");
                     return ApiResponse.fail(502, "Prometheus 响应缺少 data 字段");
                 }
                 return ApiResponse.ok(data);
             }
-            
+
             String errorMsg = root.path("error").asText("Prometheus 返回未知错误");
-            logger.warn("Prometheus 查询失败: url={} query={} error={}", url, query, errorMsg);
-            return ApiResponse.fail(400, errorMsg);
+            logger.warn("Prometheus 查询失败");
+            return ApiResponse.fail(400, safeError(errorMsg));
         } catch (JsonProcessingException e) {
-            String summary = summarizeNonJsonResponse(responseBody);
-            logger.warn("Prometheus 返回非 JSON 响应: url={} query={} reason={}", url, query, summary);
+            String summary = summarizeNonJsonResponse(safeError(responseBody));
+            logger.warn("Prometheus 返回非 JSON 响应");
             return ApiResponse.fail(502, "Prometheus 返回非 JSON 响应: " + summary);
-        } catch (HttpException | IORuntimeException e) {
-            // Hutool 在连接被拒/超时等网络故障时抛 IORuntimeException(包装 ConnectException/SocketTimeoutException),
-            // 仅协议级问题才抛 HttpException;两者都应归为 502。e.getMessage() 含内部主机/端口,只记日志不回前端。
-            logger.error("Prometheus 不可达: url={} reason={}", url, e.getMessage());
+        } catch (IOException e) {
+            logger.error("Prometheus 不可达 ({})", e.getClass().getSimpleName());
             return ApiResponse.fail(502, "Prometheus 不可达");
         } catch (Exception e) {
-            logger.error("Prometheus 代理异常: url={} reason={}", url, e.getMessage(), e);
+            logger.error("Prometheus 代理异常 ({})", e.getClass().getSimpleName());
             return ApiResponse.fail(500, "代理内部错误");
         }
     }
-    
+
     /**
      * 执行实际的 HTTP GET 请求，返回响应体字符串。
      *
@@ -172,18 +170,20 @@ public class PrometheusProxyV2Controller extends ApiController {
                                String time,
                                String start,
                                String end,
-                               String step) {
+                               String step) throws IOException {
         String requestUrl = buildRequestUrl(url, query, time, start, end, step);
-        try (HttpResponse resp = HttpRequest.get(requestUrl).timeout(props.getTimeoutMs()).execute()) {
-            return resp.body();
+        var request = JdkHttpClients.request(requestUrl, props.getTimeoutMs()).GET().build();
+        // Prometheus also returns its JSON error envelope on HTTP 4xx/5xx.
+        try (var response = JdkHttpClients.send(request, props.getTimeoutMs())) {
+            return response.text();
         }
     }
-    
+
     /**
      * 构建 Prometheus HTTP GET 请求 URL（package-private 供测试直接验证 URL 编码行为）。
      *
-     * <p>使用 {@link URLEncoder} 而非 Hutool form()：Hutool 对 GET 请求保留裸 {@code +}，
-     * 但 Prometheus/Go {@code net/url.ParseQuery()} 把裸 {@code +} 解码为空格，
+     * <p>使用 {@link URLEncoder} 编码查询参数。
+     * Prometheus/Go {@code net/url.ParseQuery()} 把裸 {@code +} 解码为空格，
      * 导致 PromQL 二元运算符（如 {@code a+b}）静默丢失。{@link URLEncoder#encode} 把
      * {@code +} 编为 {@code %2B}，与 Go URL 解码语义一致。
      */
@@ -205,7 +205,11 @@ public class PrometheusProxyV2Controller extends ApiController {
         }
         return sb.toString();
     }
-    
+
+    private static String safeError(String message) {
+        return message != null && CREDENTIAL.matcher(message).find() ? "上游错误信息包含敏感字段，已隐藏" : message;
+    }
+
     private String summarizeNonJsonResponse(String message) {
         if (message == null || message.isBlank()) {
             return "empty response";

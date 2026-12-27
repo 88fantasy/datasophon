@@ -523,7 +523,9 @@ class DsVersionedDdlPersistenceTest {
     @ParameterizedTest
     @CsvSource({
             "success, new, new, ok",
-            "denied, old, old, 仍为原内容",
+            "http403, old, old, 仍为原内容",
+            "http404, old, old, 仍为原内容",
+            "http409, old, old, 仍为原内容",
             "http500, old, old, 仍为原内容",
             "disconnect, old, old, 仍为原内容",
             "lostAck, old, new, 已是提交内容",
@@ -583,9 +585,9 @@ class DsVersionedDdlPersistenceTest {
                     if (scenario.equals("disconnect")) {
                         return;
                     }
-                    if (scenario.equals("denied")) {
-                        status = 403;
-                    } else if (!scenario.equals("http500")) {
+                    if (scenario.startsWith("http")) {
+                        status = Integer.parseInt(scenario.substring(4));
+                    } else {
                         remote.set(scenario.equals("wrongContent") ? "other" : content);
                         if (scenario.equals("lostAck")) {
                             return;
@@ -618,8 +620,8 @@ class DsVersionedDdlPersistenceTest {
                 var error = assertThrows(BusinessException.class, save);
                 assertTrue(error.getMessage().contains(hint), error::getMessage);
                 assertFalse(error.getMessage().contains("untrusted-response"));
-                if (scenario.equals("denied") || scenario.equals("http500")) {
-                    assertTrue(error.getMessage().contains(scenario.equals("denied") ? "HTTP 403" : "HTTP 500"));
+                if (scenario.startsWith("http")) {
+                    assertTrue(error.getMessage().contains("HTTP " + scenario.substring(4)));
                 }
             }
             assertEquals(List.of("GET " + path, "GET " + path.replace("service_ddl.json", "templates/dolphinscheduler_env.ftl"),

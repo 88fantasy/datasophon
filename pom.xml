@@ -77,7 +77,6 @@
         <bytebuddy.version>1.14.18</bytebuddy.version>
         <hadoop.version>3.3.6</hadoop.version>
         <bc.version>1.78.1</bc.version>
-        <httpclient.version>4.5.14</httpclient.version>
         <!-- 默认排除依赖外部服务（MySQL/远端集群等）的测试；激活 -Pintegration-tests 或显式 -Dtest=... 才运行 -->
         <surefire.externalTestExclude>**/*ExternalTest.java</surefire.externalTestExclude>
         <surefire.mysqlTestExclude>**/DataSophonMySQLStartupTest.java</surefire.mysqlTestExclude>
@@ -135,11 +134,6 @@
             <dependency>
                 <groupId>cn.hutool</groupId>
                 <artifactId>hutool-crypto</artifactId>
-                <version>${hutool.version}</version>
-            </dependency>
-            <dependency>
-                <groupId>cn.hutool</groupId>
-                <artifactId>hutool-http</artifactId>
                 <version>${hutool.version}</version>
             </dependency>
             <dependency>
@@ -332,16 +326,6 @@
                 <artifactId>mockito-junit-jupiter</artifactId>
                 <version>${mockito-junit-jupiter.version}</version>
                 <scope>test</scope>
-            </dependency>
-            <dependency>
-                <groupId>org.apache.httpcomponents</groupId>
-                <artifactId>httpmime</artifactId>
-                <version>${httpclient.version}</version>
-            </dependency>
-            <dependency>
-                <groupId>org.apache.httpcomponents</groupId>
-                <artifactId>httpclient</artifactId>
-                <version>${httpclient.version}</version>
             </dependency>
         </dependencies>
     </dependencyManagement>

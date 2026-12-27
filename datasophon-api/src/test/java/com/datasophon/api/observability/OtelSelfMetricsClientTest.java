@@ -23,8 +23,15 @@
 package com.datasophon.api.observability;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.io.UncheckedIOException;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
 
 import org.junit.jupiter.api.Test;
+
+import com.sun.net.httpserver.HttpServer;
 
 class OtelSelfMetricsClientTest {
 
@@ -65,5 +72,26 @@ class OtelSelfMetricsClientTest {
         OtelSelfMetrics metrics = client.parse("# comment\ninvalid\notelcol_exporter_queue_size NaN\n");
 
         assertThat(metrics).isEqualTo(new OtelSelfMetrics(0, 0, 0, 0, 0, 0, 0, 0));
+    }
+
+    @Test
+    void fetchesSamplesAndDoesNotInterpretHttpErrorsAsZeroes() throws Exception {
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/metrics", exchange -> {
+            try (exchange) {
+                byte[] body = "otelcol_exporter_queue_size 27\n".getBytes(StandardCharsets.UTF_8);
+                exchange.sendResponseHeaders(200, body.length);
+                exchange.getResponseBody().write(body);
+            }
+        });
+        server.start();
+        try {
+            String url = "http://127.0.0.1:" + server.getAddress().getPort();
+            assertThat(client.fetchEndpoint(url + "/metrics").queueSize()).isEqualTo(27);
+            assertThatThrownBy(() -> client.fetchEndpoint(url + "/unknown"))
+                    .isInstanceOf(UncheckedIOException.class).hasRootCauseMessage("Unexpected HTTP status 404");
+        } finally {
+            server.stop(0);
+        }
     }
 }

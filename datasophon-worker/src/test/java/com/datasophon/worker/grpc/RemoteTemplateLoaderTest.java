@@ -28,6 +28,7 @@ import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.mockito.Mockito.mockStatic;
 
 import com.datasophon.common.Constants;
+import com.datasophon.common.http.JdkHttpClients;
 import com.datasophon.common.model.Generators;
 import com.datasophon.common.utils.PropertyUtils;
 import com.datasophon.worker.utils.FreemakerUtils;
@@ -37,7 +38,8 @@ import java.io.IOException;
 import java.io.Reader;
 import java.io.StringWriter;
 import java.net.InetSocketAddress;
-import java.net.SocketTimeoutException;
+import java.net.http.HttpRequest;
+import java.net.http.HttpTimeoutException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -50,9 +52,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import com.sun.net.httpserver.HttpServer;
-
-import cn.hutool.http.HttpException;
-import cn.hutool.http.HttpRequest;
 
 class RemoteTemplateLoaderTest {
 
@@ -181,15 +180,8 @@ class RemoteTemplateLoaderTest {
 
         HttpRequest request = captured.get();
         assertThat(request).isNotNull();
-        var configField = HttpRequest.class.getDeclaredField("config");
-        configField.setAccessible(true);
-        Object config = configField.get(request);
-        var connectionTimeout = config.getClass().getDeclaredField("connectionTimeout");
-        connectionTimeout.setAccessible(true);
-        var readTimeout = config.getClass().getDeclaredField("readTimeout");
-        readTimeout.setAccessible(true);
-        assertThat(connectionTimeout.getInt(config)).isEqualTo(5_000);
-        assertThat(readTimeout.getInt(config)).isEqualTo(30_000);
+        assertThat(JdkHttpClients.client(inspecting.getConnectTimeoutMs()).connectTimeout()).contains(Duration.ofSeconds(5));
+        assertThat(request.timeout()).contains(Duration.ofSeconds(30));
     }
 
     @Test
@@ -208,10 +200,7 @@ class RemoteTemplateLoaderTest {
 
             assertThatThrownBy(() -> assertTimeoutPreemptively(Duration.ofSeconds(3),
                     () -> shortTimeout.findTemplateSource("valid.ftl")))
-                    .isInstanceOf(HttpException.class)
-                    .cause()
-                    .isInstanceOf(SocketTimeoutException.class)
-                    .hasMessageContaining("Read timed out");
+                    .isInstanceOf(HttpTimeoutException.class);
         } finally {
             slow.stop(0);
         }

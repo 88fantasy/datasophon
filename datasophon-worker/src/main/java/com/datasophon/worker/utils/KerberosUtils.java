@@ -24,47 +24,67 @@ package com.datasophon.worker.utils;
 
 import com.datasophon.common.Constants;
 import com.datasophon.common.cache.CacheUtils;
+import com.datasophon.common.http.JdkHttpClients;
 import com.datasophon.common.utils.PropertyUtils;
 import com.datasophon.common.utils.ShellUtils;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.PosixFileAttributeView;
+import java.nio.file.attribute.PosixFilePermissions;
+
 import cn.hutool.core.io.FileUtil;
-import cn.hutool.core.io.StreamProgress;
-import cn.hutool.core.lang.Console;
-import cn.hutool.http.HttpUtil;
 
 public class KerberosUtils {
-    
+
     public static void downloadKeytabFromMaster(String principal, String keytabName) {
         String masterHost = PropertyUtils.getString(Constants.MASTER_HOST);
         String masterPort = PropertyUtils.getString(Constants.MASTER_WEB_PORT);
         Integer clusterId = PropertyUtils.getInt("clusterId");
         String hostname = CacheUtils.getString("hostname");
-        
-        // get kerberos keytab
-        String downloadUrl =
-                "http://" + masterHost + ":" + masterPort + "/ddh/api/cluster/kerberos/downloadKeytab?clusterId="
-                        + clusterId + "&principal=" + principal + "&keytabName=" + keytabName + "&hostname=" + hostname;
-        
-        String dest = "/etc/security/keytab/";
-        HttpUtil.downloadFile(downloadUrl, FileUtil.file(dest), new StreamProgress() {
-            
-            @Override
-            public void start() {
-                Console.log("start to install。。。。");
-            }
-            
-            @Override
-            public void progress(long progressSize, long l1) {
-                Console.log("installed：{}", FileUtil.readableFileSize(progressSize));
-            }
-            
-            @Override
-            public void finish() {
-                Console.log("install success！");
-            }
-        });
+
+        try {
+            downloadKeytab("http://" + masterHost + ":" + masterPort, clusterId, principal, keytabName, hostname, Path.of("/etc/security/keytab"));
+        } catch (IOException e) {
+            throw new UncheckedIOException("Keytab download failed", e);
+        }
     }
-    
+
+    static void downloadKeytab(String master, int clusterId, String principal, String keytabName, String hostname, Path directory) throws IOException {
+        if (keytabName.isBlank() || keytabName.contains("/") || keytabName.contains("\\") || ".".equals(keytabName) || "..".equals(keytabName)) {
+            throw new IllegalArgumentException("Invalid keytab name");
+        }
+        String url = master + "/ddh/api/cluster/kerberos/downloadKeytab?clusterId=" + clusterId
+                + "&principal=" + URLEncoder.encode(principal, StandardCharsets.UTF_8)
+                + "&keytabName=" + URLEncoder.encode(keytabName, StandardCharsets.UTF_8)
+                + "&hostname=" + URLEncoder.encode(hostname, StandardCharsets.UTF_8);
+        try (var response = JdkHttpClients.send(JdkHttpClients.request(url, 30_000).GET().build(), 5_000)) {
+            response.requireSuccess();
+            // Role handlers skip existing keytabs. Only publish a complete, non-empty file.
+            Path temp = Files.createTempFile(directory, ".keytab-", ".part");
+            try {
+                try (var out = Files.newOutputStream(temp)) {
+                    if (response.body().transferTo(out) == 0) {
+                        throw new IOException("Empty keytab response");
+                    }
+                }
+                var attributes = Files.getFileAttributeView(temp, PosixFileAttributeView.class);
+                if (attributes != null) {
+                    attributes.setGroup(Files.readAttributes(directory, java.nio.file.attribute.PosixFileAttributes.class).group());
+                    attributes.setPermissions(PosixFilePermissions.fromString("rw-r-----"));
+                }
+                Files.move(temp, directory.resolve(keytabName), StandardCopyOption.ATOMIC_MOVE);
+            } finally {
+                Files.deleteIfExists(temp);
+            }
+        }
+    }
+
     public static void createKeytabDir() {
         if (!FileUtil.exist("/etc/security/keytab/")) {
             FileUtil.mkdir("/etc/security/keytab/");
