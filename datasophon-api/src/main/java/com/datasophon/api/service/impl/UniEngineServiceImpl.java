@@ -12,6 +12,7 @@ import com.datasophon.common.model.uni.HiveDatasource;
 import com.datasophon.common.model.uni.KafkaDatasource;
 import com.datasophon.common.model.uni.MysqlDatasource;
 import com.datasophon.common.model.uni.PaimonDatasource;
+import com.datasophon.common.utils.CollectionUtils;
 import com.datasophon.common.utils.PasswordSupport;
 import com.datasophon.common.utils.PropertyUtils;
 import com.datasophon.common.utils.Result;
@@ -20,7 +21,6 @@ import com.datasophon.dao.entity.ClusterInfoEntity;
 import com.datasophon.dao.entity.ClusterServiceRoleInstanceEntity;
 import com.datasophon.dao.entity.ClusterVariable;
 
-import org.apache.commons.collections.CollectionUtils;
 import org.apache.commons.lang3.StringUtils;
 
 import java.util.HashMap;

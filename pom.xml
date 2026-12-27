@@ -50,7 +50,6 @@
         <os-maven-plugin.version>1.7.1</os-maven-plugin.version>
         <opentelemetry-javaagent.version>2.29.0</opentelemetry-javaagent.version>
         <protobuf-maven-plugin.version>0.6.1</protobuf-maven-plugin.version>
-        <commons.httpclient>3.0.1</commons.httpclient>
         <commons.lang>3.12.0</commons.lang>
         <druid.version>1.2.24</druid.version>
         <fastjson2.version>2.0.57</fastjson2.version>
@@ -68,21 +67,16 @@
         <versions-maven-plugin.version>2.14.2</versions-maven-plugin.version>
         <h2.version>2.1.214</h2.version>
         <lombok.version>1.18.34</lombok.version>
-        <guava.version>31.1-jre</guava.version>
         <junit.version>5.9.0</junit.version>
         <org.freemarker.verion>2.3.30</org.freemarker.verion>
-        <commons-codec.version>1.15</commons-codec.version>
         <commons-compress.version>1.21</commons-compress.version>
-        <ant.version>1.10.12</ant.version>
         <jsch.version>0.2.19</jsch.version>
-        <commons-collections.version>3.2.2</commons-collections.version>
         <spotless.version>2.43.0</spotless.version>
         <spotless.ratchetFrom>main</spotless.ratchetFrom>
         <mockito-junit-jupiter.version>5.12.0</mockito-junit-jupiter.version>
         <bytebuddy.version>1.14.18</bytebuddy.version>
         <hadoop.version>3.3.6</hadoop.version>
         <bc.version>1.78.1</bc.version>
-        <zip4j.version>2.11.5</zip4j.version>
         <httpclient.version>4.5.14</httpclient.version>
         <!-- 默认排除依赖外部服务（MySQL/远端集群等）的测试；激活 -Pintegration-tests 或显式 -Dtest=... 才运行 -->
         <surefire.externalTestExclude>**/*ExternalTest.java</surefire.externalTestExclude>
@@ -127,31 +121,26 @@
                 <artifactId>commons-lang3</artifactId>
                 <version>${commons.lang}</version>
             </dependency>
-            <dependency>
-                <groupId>commons-httpclient</groupId>
-                <artifactId>commons-httpclient</artifactId>
-                <version>${commons.httpclient}</version>
-            </dependency>
             <!-- logback-classic version managed by Spring Boot 3 BOM -->
-            <dependency>
-                <groupId>cn.hutool</groupId>
-                <artifactId>hutool-all</artifactId>
-                <version>${hutool.version}</version>
-            </dependency>
             <dependency>
                 <groupId>org.bouncycastle</groupId>
                 <artifactId>bcprov-jdk18on</artifactId>
                 <version>${bc.version}</version>
             </dependency>
             <dependency>
-                <groupId>com.google.guava</groupId>
-                <artifactId>guava</artifactId>
-                <version>${guava.version}</version>
+                <groupId>cn.hutool</groupId>
+                <artifactId>hutool-core</artifactId>
+                <version>${hutool.version}</version>
             </dependency>
             <dependency>
-                <groupId>commons-codec</groupId>
-                <artifactId>commons-codec</artifactId>
-                <version>${commons-codec.version}</version>
+                <groupId>cn.hutool</groupId>
+                <artifactId>hutool-crypto</artifactId>
+                <version>${hutool.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>cn.hutool</groupId>
+                <artifactId>hutool-http</artifactId>
+                <version>${hutool.version}</version>
             </dependency>
             <dependency>
                 <groupId>org.freemarker</groupId>
@@ -165,19 +154,9 @@
             </dependency>
             <!-- jackson-annotations version managed by Spring Boot 3 BOM -->
             <dependency>
-                <groupId>org.apache.ant</groupId>
-                <artifactId>ant</artifactId>
-                <version>${ant.version}</version>
-            </dependency>
-            <dependency>
                 <groupId>com.github.mwiede</groupId>
                 <artifactId>jsch</artifactId>
                 <version>${jsch.version}</version>
-            </dependency>
-            <dependency>
-                <groupId>commons-collections</groupId>
-                <artifactId>commons-collections</artifactId>
-                <version>${commons-collections.version}</version>
             </dependency>
             <!-- snakeyaml version managed by Spring Boot 3 BOM -->
 
@@ -299,11 +278,6 @@
                         <artifactId>reload4j</artifactId>
                     </exclusion>
                 </exclusions>
-            </dependency>
-            <dependency>
-                <groupId>net.lingala.zip4j</groupId>
-                <artifactId>zip4j</artifactId>
-                <version>${zip4j.version}</version>
             </dependency>
             <dependency>
                 <groupId>io.swagger.core.v3</groupId>

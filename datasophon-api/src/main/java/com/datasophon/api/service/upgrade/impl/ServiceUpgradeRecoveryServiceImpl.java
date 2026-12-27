@@ -55,6 +55,7 @@ import com.datasophon.common.model.upgrade.NodePlanEntry;
 import com.datasophon.common.model.upgrade.RoleSnapshotPayload;
 import com.datasophon.common.model.upgrade.RoleSnapshotPayload.RoleSnapshotItem;
 import com.datasophon.common.utils.ExecResult;
+import com.datasophon.common.utils.Sha256Utils;
 import com.datasophon.dao.entity.ClusterServiceRoleInstanceEntity;
 import com.datasophon.dao.entity.ClusterServiceRoleInstanceWebuis;
 import com.datasophon.dao.entity.ServiceUpgradeAttemptEntity;
@@ -68,6 +69,7 @@ import com.datasophon.grpc.api.ServiceUpgradeResult;
 
 import org.apache.commons.lang3.StringUtils;
 
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.Date;
@@ -465,7 +467,7 @@ public class ServiceUpgradeRecoveryServiceImpl implements ServiceUpgradeRecovery
         Map<String, NodePlanEntry> canonical = new java.util.TreeMap<>();
         plan.forEach((host, entry) -> canonical.put(host, new NodePlanEntry(entry.nodeKind(), entry.currentInstallDir(),
                 entry.targetInstallDir(), entry.stableLink(), sortedRoles(entry.sourceRoleNames()), sortedRoles(entry.targetRoleNames()))));
-        String digest = org.apache.commons.codec.digest.DigestUtils.sha256Hex(UpgradeJson.toJson(canonical));
+        String digest = Sha256Utils.sha256Hex(UpgradeJson.toJson(canonical).getBytes(StandardCharsets.UTF_8));
         List<ServiceRoleInfo> sources = admission.sourceRoles(attempt);
         List<ServiceRoleInfo> targets = admission.targetRoles(attempt);
         Map<String, ServiceUpgradeRequest> requests = new java.util.LinkedHashMap<>();

@@ -27,8 +27,6 @@ import java.net.UnknownHostException;
 import java.util.Map;
 import java.util.regex.Pattern;
 
-import com.google.common.net.InetAddresses;
-
 /**
  * 读取hosts文件
  *
@@ -36,13 +34,57 @@ import com.google.common.net.InetAddresses;
  */
 public enum HostUtils {
     ;
-    
+
     public static final Pattern HOST_NAME_STR = Pattern.compile("[0-9a-zA-Z-.]{1,64}");
-    
+
     public static boolean checkIP(String ipStr) {
-        return InetAddresses.isInetAddress(ipStr);
+        // Parse literals only. Resolving hostnames would also accept abbreviated IPv4 addresses.
+        int scope = ipStr.indexOf('%');
+        String address = scope < 0 ? ipStr : ipStr.substring(0, scope);
+        int colon = address.lastIndexOf(':');
+        if (colon < 0) {
+            return scope < 0 && isIPv4(address);
+        }
+        if (address.indexOf('.') >= 0) {
+            if (scope >= 0 || !isIPv4(address.substring(colon + 1))) {
+                return false;
+            }
+            // A trailing IPv4 literal occupies two IPv6 groups.
+            address = address.substring(0, colon + 1) + "0:0";
+        }
+        String[] sides = address.split("::", -1);
+        if (sides.length > 2) {
+            return false;
+        }
+        int groups = 0;
+        for (String side : sides) {
+            if (side.isEmpty()) {
+                continue;
+            }
+            for (String group : side.split(":", -1)) {
+                if (group.isEmpty() || group.length() > 4 || !group.chars().allMatch(c -> Character.digit(c, 16) >= 0)) {
+                    return false;
+                }
+                groups++;
+            }
+        }
+        return sides.length == 2 ? groups < 8 : groups == 8;
     }
-    
+
+    private static boolean isIPv4(String address) {
+        String[] parts = address.split("\\.", -1);
+        if (parts.length != 4) {
+            return false;
+        }
+        for (String part : parts) {
+            if (part.isEmpty() || part.length() > 3 || (part.length() > 1 && part.charAt(0) == '0')
+                    || !part.chars().allMatch(Character::isDigit) || Integer.parseInt(part) > 255) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     private static void checkIPThrow(String ipStr, Map<String, String> ipHost) {
         if (!checkIP(ipStr)) {
             throw new RuntimeException("Invalid IP in file /etc/hosts, IP：" + ipStr);
@@ -51,26 +93,26 @@ public enum HostUtils {
             throw new RuntimeException("Duplicate ip in file /etc/hosts, IP：" + ipStr);
         }
     }
-    
+
     public static boolean checkHostname(String hostname) {
         if (!HOST_NAME_STR.matcher(hostname).matches()) {
             return false;
         }
         return !hostname.startsWith("-") && !hostname.endsWith("-");
     }
-    
+
     private static void validHostname(String hostname) {
         if (!checkHostname(hostname)) {
             throw new RuntimeException("Invalid hostname in file /etc/hosts, hostname：" + hostname);
         }
     }
-    
+
     public static String findIp(String hostname) {
         validHostname(hostname);
         String ip = getIp(hostname);
         return ip;
     }
-    
+
     public static String getHostName(String hostOrIp) {
         try {
             InetAddress byName = InetAddress.getByName(hostOrIp);
@@ -79,7 +121,7 @@ public enum HostUtils {
             throw new RuntimeException(e);
         }
     }
-    
+
     public static String getIp(String hostName) {
         try {
             InetAddress byName = InetAddress.getByName(hostName);
@@ -88,7 +130,7 @@ public enum HostUtils {
             throw new RuntimeException(e);
         }
     }
-    
+
     public static String getLocalIp() {
         try {
             InetAddress ip = InetAddress.getLocalHost();
@@ -97,7 +139,7 @@ public enum HostUtils {
             throw new RuntimeException(e);
         }
     }
-    
+
     public static String getLocalHostName() {
         try {
             InetAddress ip = InetAddress.getLocalHost();
@@ -106,5 +148,5 @@ public enum HostUtils {
             throw new RuntimeException(e);
         }
     }
-    
+
 }

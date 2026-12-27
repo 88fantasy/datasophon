@@ -22,10 +22,9 @@
 
 package com.datasophon.common.utils;
 
-import org.apache.commons.codec.binary.Hex;
+import org.apache.commons.compress.archivers.tar.TarArchiveEntry;
+import org.apache.commons.compress.archivers.tar.TarArchiveInputStream;
 import org.apache.commons.lang3.StringUtils;
-import org.apache.tools.tar.TarEntry;
-import org.apache.tools.tar.TarInputStream;
 
 import java.io.BufferedReader;
 import java.io.File;
@@ -33,15 +32,14 @@ import java.io.FileInputStream;
 import java.io.FileReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
+import java.io.StringWriter;
 import java.nio.charset.Charset;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
 import java.util.Iterator;
 import java.util.function.Consumer;
 import java.util.zip.GZIPInputStream;
-
-import com.google.common.io.CharStreams;
-import com.google.common.io.LineProcessor;
 
 /**
  * 基本文件的特殊操作，文件MD5，从 targz 压缩包不解压读取一个文本文件，读取一个文件的第一行 等
@@ -58,7 +56,7 @@ import com.google.common.io.LineProcessor;
  * @author zhenqin
  */
 public class FileUtils {
-    
+
     /**
      * 获取一个文件的md5值(可处理大文件)
      *
@@ -67,18 +65,18 @@ public class FileUtils {
     public static String md5(File file) {
         try (FileInputStream fileInputStream = new FileInputStream(file)) {
             MessageDigest md5 = MessageDigest.getInstance("MD5");
-            
+
             byte[] buffer = new byte[8192];
             int length;
             while ((length = fileInputStream.read(buffer)) != -1) {
                 md5.update(buffer, 0, length);
             }
-            return new String(Hex.encodeHex(md5.digest()));
+            return HexFormat.of().formatHex(md5.digest());
         } catch (Exception e) {
             throw new IllegalStateException(e);
         }
     }
-    
+
     public static String md5(Iterator<File> iterator, Consumer<Integer> consumer) {
         MessageDigest md5;
         try {
@@ -94,68 +92,55 @@ public class FileUtils {
                     }
                 }
             }
-            return new String(Hex.encodeHex(md5.digest()));
+            return HexFormat.of().formatHex(md5.digest());
         } catch (NoSuchAlgorithmException | IOException e) {
             throw new IllegalStateException(e);
         }
     }
-    
+
     /**
      * 从 tar.gz 的压缩包内读取一个 文本文件
      *
      * @throws IOException
      */
     public static String readTargzTextFile(File targz, String name, Charset charset) throws IOException {
-        String content = null;
-        TarEntry tarEntry = null;
         try (
-                TarInputStream tarInputStream = new TarInputStream(new GZIPInputStream(new FileInputStream(targz)));
-                BufferedReader reader = new BufferedReader(new InputStreamReader(tarInputStream, charset));) {
-            boolean hasNext = reader.readLine() != null;
-            if (hasNext) {
-                return null;
-            }
-            while ((tarEntry = tarInputStream.getNextEntry()) != null) {
-                String entryName = tarEntry.getName();
-                if (tarEntry.isDirectory()) {
-                    // 如果是文件夹,创建文件夹并加速循环
-                    continue;
-                }
-                if (entryName.endsWith(name)) {
-                    // 找到第一个文件就结束
-                    content = CharStreams.toString(reader);
-                    break;
+                FileInputStream file = new FileInputStream(targz);
+                GZIPInputStream gzip = new GZIPInputStream(file);
+                TarArchiveInputStream tar = new TarArchiveInputStream(gzip)) {
+            TarArchiveEntry entry;
+            while ((entry = tar.getNextTarEntry()) != null) {
+                if (!entry.isDirectory() && entry.getName().endsWith(name)) {
+                    try (BufferedReader reader = new BufferedReader(new InputStreamReader(tar, charset))) {
+                        StringWriter content = new StringWriter();
+                        reader.transferTo(content);
+                        return content.toString();
+                    }
                 }
             }
+            return null;
         }
-        return content;
     }
-    
+
     /**
      * 读取文件第一行，第一行的非空行
      *
      * @throws Exception
      */
     public static String readFirstLine(File file) throws Exception {
-        final String firstLine = CharStreams.readLines(new FileReader(file), new LineProcessor<String>() {
-            
-            String firstLine = null;
-            
-            @Override
-            public boolean processLine(String line) throws IOException {
-                this.firstLine = line;
-                // 第一行非空则返回
-                return StringUtils.trimToNull(line) == null;
+        try (BufferedReader reader = new BufferedReader(new FileReader(file))) {
+            String lastLine = null;
+            String line;
+            while ((line = reader.readLine()) != null) {
+                lastLine = line;
+                if (StringUtils.trimToNull(line) != null) {
+                    break;
+                }
             }
-            
-            @Override
-            public String getResult() {
-                return firstLine;
-            }
-        });
-        return firstLine;
+            return lastLine;
+        }
     }
-    
+
     /**
      * 连接路径
      *

@@ -26,6 +26,7 @@ import com.datasophon.common.command.ServiceRoleOperateCommand;
 import com.datasophon.common.enums.CommandType;
 import com.datasophon.common.model.ServiceRoleRunner;
 import com.datasophon.common.utils.ExecResult;
+import com.datasophon.common.utils.JacksonUtils;
 import com.datasophon.common.utils.PkgInstallPathUtils;
 import com.datasophon.common.utils.ThrowableUtils;
 import com.datasophon.grpc.api.OlapNodeType;
@@ -34,19 +35,31 @@ import com.datasophon.worker.handler.ServiceHandler;
 
 import java.util.ArrayList;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+
 import cn.hutool.core.net.NetUtil;
-import cn.hutool.json.JSONUtil;
 
 public class FEObserverHandlerStrategy extends AbstractHandlerStrategy implements ServiceRoleStrategy {
-    
+
+    private static final ObjectMapper MAPPER = JacksonUtils.getInstance();
+
     public FEObserverHandlerStrategy(String serviceName, String serviceRoleName) {
         super(serviceName, serviceRoleName);
     }
-    
+
+    // Only serialize routing fields. Command variables can contain credentials.
+    static ObjectNode commandSummary(ServiceRoleOperateCommand command) {
+        return MAPPER.createObjectNode()
+                .put("serviceName", command.getServiceName())
+                .put("serviceRoleName", command.getServiceRoleName())
+                .put("commandType", command.getCommandType() == null ? null : command.getCommandType().name());
+    }
+
     @Override
     public ExecResult handler(ServiceRoleOperateCommand command) {
         ExecResult startResult;
-        logger.info("FEObserverHandlerStrategy start fe observer" + JSONUtil.toJsonStr(command));
+        logger.info("FEObserverHandlerStrategy start fe observer {}", commandSummary(command));
         ServiceHandler serviceHandler = new ServiceHandler(command.getServiceName(), command.getServiceRoleName());
         String workPath = PkgInstallPathUtils.getInstallHome(command);
         if (command.getCommandType() == CommandType.INSTALL_SERVICE) {
@@ -55,7 +68,7 @@ public class FEObserverHandlerStrategy extends AbstractHandlerStrategy implement
             commands.add("--helper");
             commands.add(command.getMasterHost() + ":9010");
             commands.add("--daemon");
-            
+
             ServiceRoleRunner startRunner = new ServiceRoleRunner();
             startRunner.setProgram(command.getStartRunner().getProgram());
             startRunner.setArgs(commands);

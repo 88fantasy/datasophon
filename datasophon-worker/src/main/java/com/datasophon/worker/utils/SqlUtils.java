@@ -1,41 +1,51 @@
 package com.datasophon.worker.utils;
 
 import java.sql.Connection;
+import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.List;
 
-import cn.hutool.db.handler.RsHandler;
-import cn.hutool.db.sql.SqlExecutor;
-
 public class SqlUtils {
-    
+
     public static List<String> getTableList(Connection con) throws SQLException {
-        return SqlExecutor.query(con, "SHOW TABLES", (RsHandler<List<String>>) rs -> {
+        try (
+                Statement statement = con.createStatement();
+                ResultSet rs = statement.executeQuery("SHOW TABLES")) {
             final List<String> result = new ArrayList<>();
             while (rs.next()) {
                 result.add(rs.getString(1));
             }
             return result;
-        });
+        }
     }
-    
+
+    public static void executeBatch(Connection con, List<String> statements) throws SQLException {
+        try (Statement statement = con.createStatement()) {
+            for (String sql : statements) {
+                statement.addBatch(sql);
+            }
+            statement.executeBatch();
+        }
+    }
+
     public static String removeCommentSql(String sql) {
         SqlCommentParser sqlCommentParser = new SqlCommentParser(sql);
         return sqlCommentParser.removeCommentSql();
     }
-    
+
     public static class SqlCommentParser {
-        
+
         private final String sql;
         private int pos;
         private int start = 0;
-        
+
         public SqlCommentParser(String sql) {
             this.sql = sql;
             this.pos = 0;
         }
-        
+
         public String removeCommentSql() {
             StringBuilder newSQL = new StringBuilder();
             int startIndex = 0;
@@ -54,9 +64,9 @@ public class SqlUtils {
                 }
             }
             return newSQL.toString();
-            
+
         }
-        
+
         /**
          * Get next comment of sql
          * <p>
@@ -81,7 +91,7 @@ public class SqlUtils {
                             }
                         }
                         break;
-                    
+
                     case '`':
                         start = pos;
                         ++pos;
@@ -93,7 +103,7 @@ public class SqlUtils {
                             }
                         }
                         break;
-                    
+
                     case '\"':
                         start = pos;
                         ++pos;
@@ -105,7 +115,7 @@ public class SqlUtils {
                             }
                         }
                         break;
-                    
+
                     // parse the type of comment
                     case '/':
                         // possible start of '/*'
@@ -163,7 +173,7 @@ public class SqlUtils {
             }
             return null;
         }
-        
+
         private boolean isOpenQuote(char character) {
             if (character == '\"') {
                 return true;
@@ -174,7 +184,7 @@ public class SqlUtils {
             }
             return false;
         }
-        
+
         private int indexOfLineEnd(String sql, int i) {
             int length = sql.length();
             while (i < length) {
@@ -190,12 +200,12 @@ public class SqlUtils {
             return i;
         }
     }
-    
+
     public static class Comment {
-        
+
         private Integer startIndex;
         private Integer endIndex;
-        
+
         Comment(Integer startIndex, Integer endIndex) {
             this.startIndex = startIndex;
             this.endIndex = endIndex;

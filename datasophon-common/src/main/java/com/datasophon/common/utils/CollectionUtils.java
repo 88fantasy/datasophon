@@ -22,13 +22,14 @@
 
 package com.datasophon.common.utils;
 
-import org.apache.commons.collections.BeanMap;
 import org.apache.commons.lang3.StringUtils;
 
+import java.beans.IntrospectionException;
+import java.beans.Introspector;
+import java.beans.PropertyDescriptor;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -47,24 +48,24 @@ import java.util.Set;
  * @since 1.0
  */
 public class CollectionUtils {
-    
+
     private CollectionUtils() {
         throw new IllegalStateException("CollectionUtils class");
     }
-    
+
     public static boolean isNotEmpty(Collection coll) {
         return !isEmpty(coll);
     }
-    
+
     public static boolean isEmpty(Collection coll) {
         return coll == null || coll.isEmpty();
     }
-    
+
     /**
      * The load factor used when none specified in constructor.
      */
     static final float DEFAULT_LOAD_FACTOR = 0.75f;
-    
+
     /**
      * String to map
      *
@@ -75,7 +76,7 @@ public class CollectionUtils {
     public static Map<String, String> stringToMap(String str, String separator) {
         return stringToMap(str, separator, "");
     }
-    
+
     /**
      * String to map
      *
@@ -109,24 +110,24 @@ public class CollectionUtils {
         }
         return map;
     }
-    
+
     /**
      * Helper class to easily access cardinality properties of two collections.
      *
      * @param <O> the element type
      */
     private static class CardinalityHelper<O> {
-        
+
         /**
          * Contains the cardinality for each object in collection A.
          */
         final Map<O, Integer> cardinalityA;
-        
+
         /**
          * Contains the cardinality for each object in collection B.
          */
         final Map<O, Integer> cardinalityB;
-        
+
         /**
          * Create a new CardinalityHelper for two collections.
          *
@@ -137,7 +138,7 @@ public class CollectionUtils {
             cardinalityA = CollectionUtils.<O>getCardinalityMap(a);
             cardinalityB = CollectionUtils.<O>getCardinalityMap(b);
         }
-        
+
         /**
          * Returns the frequency of this object in collection A.
          *
@@ -147,7 +148,7 @@ public class CollectionUtils {
         public int freqA(final Object obj) {
             return getFreq(obj, cardinalityA);
         }
-        
+
         /**
          * Returns the frequency of this object in collection B.
          *
@@ -157,7 +158,7 @@ public class CollectionUtils {
         public int freqB(final Object obj) {
             return getFreq(obj, cardinalityB);
         }
-        
+
         private int getFreq(final Object obj, final Map<?, Integer> freqMap) {
             final Integer count = freqMap.get(obj);
             if (count != null) {
@@ -166,7 +167,7 @@ public class CollectionUtils {
             return 0;
         }
     }
-    
+
     /**
      * returns {@code true} iff the given {@link Collection}s contain
      * exactly the same elements with exactly the same cardinalities.
@@ -180,14 +181,14 @@ public class CollectionUtils {
         if (a == null && b == null) {
             return true;
         }
-        
+
         if (a == null || b == null) {
             return false;
         }
-        
+
         return isEqualCollection(a, b);
     }
-    
+
     /**
      * Returns {@code true} iff the given {@link Collection}s contain
      * exactly the same elements with exactly the same cardinalities.
@@ -215,7 +216,7 @@ public class CollectionUtils {
         }
         return true;
     }
-    
+
     /**
      * Returns a {@link Map} mapping each unique element in the given
      * {@link Collection} to an {@link Integer} representing the number
@@ -235,7 +236,7 @@ public class CollectionUtils {
         }
         return count;
     }
-    
+
     /**
      * Removes certain attributes of each object in the list
      * @param originList origin list
@@ -246,25 +247,35 @@ public class CollectionUtils {
     public static <T extends Object> List<Map<String, Object>> getListByExclusion(List<T> originList,
                                                                                   Set<String> exclusionSet) {
         List<Map<String, Object>> instanceList = new ArrayList<>();
-        if (exclusionSet == null) {
-            exclusionSet = new HashSet<>();
-        }
-        if (originList == null) {
-            return instanceList;
-        }
-        Map<String, Object> instanceMap;
-        for (T instance : originList) {
-            Map<String, Object> dataMap = new BeanMap(instance);
-            instanceMap = new LinkedHashMap<>(16, 0.75f, true);
-            for (Map.Entry<String, Object> entry : dataMap.entrySet()) {
-                if (exclusionSet.contains(entry.getKey())) {
-                    continue;
-                }
-                instanceMap.put(entry.getKey(), entry.getValue());
+        if (originList != null) {
+            for (T instance : originList) {
+                instanceList.add(beanToMap(instance, exclusionSet));
             }
-            instanceList.add(instanceMap);
         }
         return instanceList;
     }
-    
+
+    private static Map<String, Object> beanToMap(Object bean, Set<String> exclusions) {
+        Map<String, Object> result = new LinkedHashMap<>(16, 0.75f, true);
+        if (bean == null) {
+            return result;
+        }
+        try {
+            for (PropertyDescriptor property : Introspector.getBeanInfo(bean.getClass()).getPropertyDescriptors()) {
+                String name = property.getName();
+                if (property.getReadMethod() == null || (exclusions != null && exclusions.contains(name))) {
+                    continue;
+                }
+                try {
+                    result.put(name, property.getReadMethod().invoke(bean));
+                } catch (ReflectiveOperationException e) {
+                    // BeanMap kept readable properties with a null value when a getter failed.
+                    result.put(name, null);
+                }
+            }
+        } catch (IntrospectionException e) {
+            throw new IllegalArgumentException("Cannot inspect " + bean.getClass().getName(), e);
+        }
+        return result;
+    }
 }

@@ -1,8 +1,8 @@
 package com.datasophon.worker.utils;
 
-import org.apache.commons.collections.list.GrowthList;
 import org.apache.commons.lang3.StringUtils;
 
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
@@ -10,15 +10,12 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.yaml.snakeyaml.LoaderOptions;
 import org.yaml.snakeyaml.Yaml;
 import org.yaml.snakeyaml.constructor.Constructor;
+
 public class YamlParser {
-    
-    private static final Logger logger = LoggerFactory.getLogger(YamlParser.class);
-    
+
     /**
      * yml文件流转成单层map
      * 转Properties 改变了顺序
@@ -35,7 +32,7 @@ public class YamlParser {
         }
         return map;
     }
-    
+
     /**
      * yml文件流转成多次嵌套map
      *
@@ -50,7 +47,7 @@ public class YamlParser {
         }
         return result;
     }
-    
+
     /**
      * 多次嵌套map转成yml
      *
@@ -59,7 +56,7 @@ public class YamlParser {
         Yaml yaml = createYaml();
         return yaml.dumpAsMap(map);
     }
-    
+
     /**
      * 单层map转成yml
      *
@@ -68,7 +65,7 @@ public class YamlParser {
         Yaml yaml = createYaml();
         return yaml.dumpAsMap(flattenedMapToMultilayerMap(map));
     }
-    
+
     /**
      * 单层map转换多层map
      *
@@ -77,11 +74,11 @@ public class YamlParser {
         Map<String, Object> result = getMultilayerMap(map);
         return result;
     }
-    
+
     private static Yaml createYaml() {
         return new Yaml(new Constructor(new LoaderOptions()));
     }
-    
+
     @SuppressWarnings("unchecked")
     private static Map<String, Object> asMap(Object object) {
         Map<String, Object> result = new LinkedHashMap<>();
@@ -89,7 +86,7 @@ public class YamlParser {
             result.put("document", object);
             return result;
         }
-        
+
         Map<Object, Object> map = (Map<Object, Object>) object;
         for (Map.Entry<Object, Object> entry : map.entrySet()) {
             Object value = entry.getValue();
@@ -105,13 +102,13 @@ public class YamlParser {
         }
         return result;
     }
-    
+
     private static Map<String, Object> getFlattenedMap(Map<String, Object> source) {
         Map<String, Object> result = new LinkedHashMap<>();
         buildFlattenedMap(result, source, null);
         return result;
     }
-    
+
     private static void buildFlattenedMap(Map<String, Object> result, Map<String, Object> source, String path) {
         for (Map.Entry<String, Object> entry : source.entrySet()) {
             String key = entry.getKey();
@@ -141,7 +138,7 @@ public class YamlParser {
             }
         }
     }
-    
+
     private static Map<String, Object> getMultilayerMap(Map<String, Object> source) {
         Map<String, Object> rootResult = new LinkedHashMap<>();
         for (Map.Entry<String, Object> entry : source.entrySet()) {
@@ -150,82 +147,50 @@ public class YamlParser {
         }
         return rootResult;
     }
-    
+
     @SuppressWarnings("unchecked")
     private static void buildMultilayerMap(Map<String, Object> parent, String path, Object value) {
-        String[] keys = StringUtils.split(path, ".");
-        String key = keys[0];
-        if (key.endsWith("]")) {
-            String listKey = key.substring(0, key.indexOf("["));
-            String listPath = path.substring(key.indexOf("["));
-            List<Object> chlid = bulidChlidList(parent, listKey);
-            buildMultilayerList(chlid, listPath, value);
+        int dot = path.indexOf('.');
+        int bracket = path.indexOf('[');
+        if (bracket >= 0 && (dot < 0 || bracket < dot)) {
+            String name = path.substring(0, bracket);
+            List<Object> list = (List<Object>) parent.computeIfAbsent(name, k -> new ArrayList<>());
+            buildMultilayerList(list, path.substring(bracket), value);
+        } else if (dot >= 0) {
+            String name = path.substring(0, dot);
+            Map<String, Object> child = (Map<String, Object>) parent.computeIfAbsent(name, k -> new LinkedHashMap<>());
+            buildMultilayerMap(child, path.substring(dot + 1), value);
         } else {
-            if (keys.length == 1) {
-                parent.put(key, value);
-            } else {
-                String newpath = path.substring(path.indexOf(".") + 1);
-                Map<String, Object> chlid = bulidChlidMap(parent, key);;
-                buildMultilayerMap(chlid, newpath, value);
-            }
+            parent.put(path, value);
         }
     }
-    
+
     @SuppressWarnings("unchecked")
     private static void buildMultilayerList(List<Object> parent, String path, Object value) {
-        String[] keys = StringUtils.split(path, ".");
-        String key = keys[0];
-        int index = Integer.valueOf(key.replace("[", "").replace("]", ""));
-        if (keys.length == 1) {
-            parent.add(index, stringToObj(value.toString()));
-        } else {
-            String newpath = path.substring(path.indexOf(".") + 1);
-            Map<String, Object> chlid = bulidChlidMap(parent, index);;
-            buildMultilayerMap(chlid, newpath, value);
+        int end = path.indexOf(']');
+        int index = Integer.parseInt(path, 1, end, 10);
+        // Sparse paths can arrive out of order. Fill holes without shifting later indices.
+        while (parent.size() <= index) {
+            parent.add(null);
         }
-    }
-    
-    @SuppressWarnings("unchecked")
-    private static Map<String, Object> bulidChlidMap(Map<String, Object> parent, String key) {
-        if (parent.containsKey(key)) {
-            return (Map<String, Object>) parent.get(key);
-        } else {
-            Map<String, Object> chlid = new LinkedHashMap<>(16);
-            parent.put(key, chlid);
-            return chlid;
-        }
-    }
-    
-    @SuppressWarnings("unchecked")
-    private static Map<String, Object> bulidChlidMap(List<Object> parent, int index) {
-        Map<String, Object> chlid = null;
-        try {
-            Object obj = parent.get(index);
-            if (null != obj) {
-                chlid = (Map<String, Object>) obj;
+        String rest = path.substring(end + 1);
+        if (rest.isEmpty()) {
+            parent.set(index, stringToObj(value.toString()));
+        } else if (rest.startsWith("[")) {
+            if (parent.get(index) == null) {
+                parent.set(index, new ArrayList<>());
             }
-        } catch (Exception e) {
-            logger.warn("get list error");
-        }
-        
-        if (null == chlid) {
-            chlid = new LinkedHashMap<>(16);
-            parent.add(index, chlid);
-        }
-        return chlid;
-    }
-    
-    @SuppressWarnings("unchecked")
-    private static List<Object> bulidChlidList(Map<String, Object> parent, String key) {
-        if (parent.containsKey(key)) {
-            return (List<Object>) parent.get(key);
+            buildMultilayerList((List<Object>) parent.get(index), rest, value);
+        } else if (rest.startsWith(".")) {
+            if (parent.get(index) == null) {
+                parent.set(index, new LinkedHashMap<>());
+            }
+            buildMultilayerMap((Map<String, Object>) parent.get(index), rest.substring(1), value);
         } else {
-            List<Object> chlid = new GrowthList(16);
-            parent.put(key, chlid);
-            return chlid;
+            throw new IllegalArgumentException("Invalid list path: " + path);
         }
     }
-    
+
     private static Object stringToObj(String obj) {
         Object result = null;
         if (obj.equals("true") || obj.equals("false")) {
@@ -241,7 +206,7 @@ public class YamlParser {
         }
         return result;
     }
-    
+
     public static boolean isBigDecimal(String str) {
         if (str == null || str.trim().length() == 0) {
             return false;
@@ -268,5 +233,5 @@ public class YamlParser {
         }
         return true;
     }
-    
+
 }
