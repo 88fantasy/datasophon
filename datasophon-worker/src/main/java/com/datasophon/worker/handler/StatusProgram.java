@@ -24,14 +24,13 @@ package com.datasophon.worker.handler;
 
 import com.datasophon.common.model.ServiceRoleRunner;
 import com.datasophon.common.utils.ProbeOutcome;
+import com.datasophon.common.utils.Sha256Utils;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.List;
-
-import cn.hutool.crypto.SecureUtil;
 
 /** Bind stop evidence to reviewed program bytes AND the exact role and invocation in the DDL. */
 public final class StatusProgram {
@@ -80,7 +79,7 @@ public final class StatusProgram {
     private static String digest(String service, String script) {
         int end = script.indexOf(END);
         if (end < 0) {
-            return SecureUtil.sha256(script);
+            return Sha256Utils.sha256Hex(script);
         }
         String status = script.substring(0, end + END.length());
         if ("NGINX".equals(service)) {
@@ -88,7 +87,7 @@ public final class StatusProgram {
         } else if ("JUICEFS".equals(service)) {
             status = status.replaceFirst("(?m)^  }\\n(?:  check_mount '/[a-zA-Z0-9_./-]+'\\n)+(?=  case )", "  }\n");
         }
-        return SecureUtil.sha256(status);
+        return Sha256Utils.sha256Hex(status);
     }
 
     private static boolean matches(String service, String role, ServiceRoleRunner runner,

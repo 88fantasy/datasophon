@@ -15,6 +15,7 @@ import static org.mockito.Mockito.verify;
 
 import com.datasophon.common.model.uni.NexusUri;
 import com.datasophon.common.storage.vo.DownloadResult;
+import com.datasophon.common.utils.Md5Utils;
 import com.datasophon.common.utils.nexus.NexusFacade;
 import com.datasophon.common.utils.nexus.client.CommonNexusClient;
 import com.datasophon.common.utils.nexus.client.RawRepoClient;
@@ -34,13 +35,11 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.mockito.MockedStatic;
 
-import cn.hutool.crypto.digest.DigestUtil;
-
 class NexusPackageStorageTest {
 
     private static final byte[] CONTENT = "jar-content".getBytes(StandardCharsets.UTF_8);
 
-    private static final String CONTENT_MD5 = DigestUtil.md5Hex(CONTENT);
+    private static final String CONTENT_MD5 = Md5Utils.md5Hex(CONTENT);
 
     @TempDir
     Path cacheDir;

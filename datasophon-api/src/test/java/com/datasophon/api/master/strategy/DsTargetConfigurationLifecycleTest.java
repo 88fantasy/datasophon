@@ -77,6 +77,7 @@ import com.datasophon.common.model.ServiceNode;
 import com.datasophon.common.model.ServiceRoleInfo;
 import com.datasophon.common.utils.ExecResult;
 import com.datasophon.common.utils.JacksonUtils;
+import com.datasophon.common.utils.Md5Utils;
 import com.datasophon.dao.entity.ClusterHostDO;
 import com.datasophon.dao.entity.ClusterServiceRoleGroupConfig;
 import com.datasophon.dao.entity.ClusterServiceRoleInstanceEntity;
@@ -97,8 +98,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
-
-import cn.hutool.crypto.SecureUtil;
 
 class DsTargetConfigurationLifecycleTest {
 
@@ -231,7 +230,7 @@ class DsTargetConfigurationLifecycleTest {
                     config("savedOnly", "saved-extra"), config("disabled", false), config("empty", ""))));
             saved.setConfigFileJson(ServiceConfigUtils.serializeConfigFileMap(
                     Map.of(generator("source.conf", "conf"), List.of(config("database", "live-db")))));
-            saved.setConfigFileJsonMd5(SecureUtil.md5(saved.getConfigFileJson()));
+            saved.setConfigFileJsonMd5(Md5Utils.md5Hex(saved.getConfigFileJson()));
             CacheUtils.put("UseRoleGroup_" + INSTANCE_ID, ROLE_GROUP_ID);
             GlobalVariables.put(CLUSTER_ID, Map.of("${target.default}", "resolved-default", "${target.conf}", "resolved-conf"));
             when(configs.getConfigByRoleGroupId(ROLE_GROUP_ID)).thenReturn(saved);

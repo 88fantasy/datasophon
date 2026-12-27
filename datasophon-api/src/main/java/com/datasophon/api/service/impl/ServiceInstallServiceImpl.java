@@ -55,6 +55,7 @@ import com.datasophon.common.storage.StorageUtils;
 import com.datasophon.common.storage.vo.ServiceMetaItem;
 import com.datasophon.common.utils.HostUtils;
 import com.datasophon.common.utils.JacksonUtils;
+import com.datasophon.common.utils.Md5Utils;
 import com.datasophon.common.utils.PlaceholderUtils;
 import com.datasophon.common.utils.Result;
 import com.datasophon.common.utils.nexus.NexusFacade;
@@ -91,7 +92,6 @@ import org.springframework.transaction.annotation.Transactional;
 
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 
-import cn.hutool.crypto.SecureUtil;
 import jakarta.servlet.http.HttpServletResponse;
 
 @Service("serviceInstallService")
@@ -825,9 +825,9 @@ public class ServiceInstallServiceImpl implements ServiceInstallService {
         String configJson = JacksonUtils.write(list);
         String configFileJson = ServiceConfigUtils.serializeConfigFileMap(configFileMap);
         roleGroupConfig.setConfigJson(configJson);
-        roleGroupConfig.setConfigJsonMd5(SecureUtil.md5(configJson));
+        roleGroupConfig.setConfigJsonMd5(Md5Utils.md5Hex(configJson));
         roleGroupConfig.setConfigFileJson(configFileJson);
-        roleGroupConfig.setConfigFileJsonMd5(SecureUtil.md5(configFileJson));
+        roleGroupConfig.setConfigFileJsonMd5(Md5Utils.md5Hex(configFileJson));
     }
 
     private void serviceValidation(ServiceRoleHostMapping serviceRoleHostMapping) {

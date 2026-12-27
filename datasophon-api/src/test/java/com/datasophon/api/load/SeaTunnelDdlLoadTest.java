@@ -30,6 +30,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.datasophon.common.utils.JacksonUtils;
+import com.datasophon.common.utils.Md5Utils;
 
 import java.io.File;
 import java.io.StringWriter;
@@ -47,7 +48,6 @@ import org.yaml.snakeyaml.Yaml;
 
 import com.fasterxml.jackson.databind.JsonNode;
 
-import cn.hutool.crypto.SecureUtil;
 import freemarker.template.Configuration;
 import freemarker.template.Template;
 import freemarker.template.TemplateException;
@@ -190,7 +190,7 @@ class SeaTunnelDdlLoadTest {
     void controlScriptHookMd5MatchesTheScriptOnDisk() throws Exception {
         File script = new File(metaDir(), "script/control.sh");
         assertTrue(script.isFile(), "control.sh 缺失: " + script.getAbsolutePath());
-        String actual = SecureUtil.md5(script);
+        String actual = Md5Utils.md5Hex(script.toPath());
 
         List<String> declared = stream(loadDdl().get("roles"))
                 .flatMap(role -> stream(role.get("hooks")))

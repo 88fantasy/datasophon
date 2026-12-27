@@ -2,6 +2,7 @@ package com.datasophon.common.utils.nexus.client;
 
 import com.datasophon.common.enums.RepositoriesType;
 import com.datasophon.common.http.MultipartBodyPublisher;
+import com.datasophon.common.utils.Md5Utils;
 import com.datasophon.common.utils.nexus.dto.AssertQueryDTO;
 import com.datasophon.common.utils.nexus.vo.Assert;
 import com.datasophon.common.utils.nexus.vo.ExecResult;
@@ -10,7 +11,6 @@ import java.io.File;
 import java.io.IOException;
 
 import cn.hutool.core.util.StrUtil;
-import cn.hutool.crypto.SecureUtil;
 import lombok.extern.slf4j.Slf4j;
 
 /**
@@ -39,7 +39,7 @@ public class RawRepoClient extends CommonNexusClient {
 
         Assert nexusAssert = getAssert(repo, AssertQueryDTO.builder().group(path).name(String.format("%s/%s", path, file.getName())).build());
         if (nexusAssert != null) {
-            String md5 = SecureUtil.md5(file);
+            String md5 = Md5Utils.md5Hex(file.toPath());
             if (md5.equals(nexusAssert.getMd5())) {
                 log.info("file {} is already exist and content is not changed", file.getAbsolutePath());
                 return ExecResult.success("already exists, we do not need to upload");

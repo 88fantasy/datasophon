@@ -42,6 +42,7 @@ import com.datasophon.common.storage.MetaStorage;
 import com.datasophon.common.storage.StorageUtils;
 import com.datasophon.common.storage.vo.ServiceMetaItem;
 import com.datasophon.common.utils.JacksonUtils;
+import com.datasophon.common.utils.Md5Utils;
 import com.datasophon.common.utils.YamlUtils;
 import com.datasophon.dao.entity.ClusterInfoEntity;
 import com.datasophon.dao.entity.ClusterServiceInstanceEntity;
@@ -82,7 +83,6 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import cn.hutool.core.io.FileUtil;
 import cn.hutool.core.util.StrUtil;
-import cn.hutool.crypto.SecureUtil;
 import jakarta.validation.ConstraintViolation;
 import jakarta.validation.Validator;
 import lombok.extern.slf4j.Slf4j;
@@ -243,7 +243,7 @@ public class DdlMetaServiceImpl implements DdlMetaService {
             }
         }
 
-        String serviceInfoMd5 = SecureUtil.md5(serviceDdl);
+        String serviceInfoMd5 = Md5Utils.md5Hex(serviceDdl);
         FrameServiceEntity candidate = frameServiceService.getServiceByFrameIdAndServiceNameAndVersion(
                 frameInfo.getId(), serviceName, serviceInfo.getVersion());
         FrameServiceEntity existing = candidate == null ? null : frameServiceService.lockDefinition(candidate.getId());
@@ -376,7 +376,7 @@ public class DdlMetaServiceImpl implements DdlMetaService {
                 continue;
             }
             String serviceRoleJson = JacksonUtils.write(serviceRole);
-            String serviceRoleJsonMd5 = SecureUtil.md5(serviceRoleJson);
+            String serviceRoleJsonMd5 = Md5Utils.md5Hex(serviceRoleJson);
             // 持久化服务角色元信息至数据库
             FrameServiceRoleEntity role = roleService.getServiceRoleByServiceIdAndServiceRoleName(serviceEntity.getId(), serviceRole.getName());
             if (role == null) {
@@ -410,7 +410,7 @@ public class DdlMetaServiceImpl implements DdlMetaService {
             }
         } else if (!pinned) {
             String configMapStr = ServiceConfigUtils.serializeFrameConfigFileMap(configFileMap);
-            String configFileMapStrMd5 = SecureUtil.md5(configMapStr);
+            String configFileMapStrMd5 = Md5Utils.md5Hex(configMapStr);
             boolean configChange = !configFileMapStrMd5.equals(serviceEntity.getConfigFileJsonMd5());
             boolean needUpdate = configChange || !Objects.equals(serviceEntity.getServiceJsonMd5(), serviceInfoMd5)
                     || !Objects.equals(serviceEntity.getServiceJson(), serviceDdl)
@@ -560,7 +560,7 @@ public class DdlMetaServiceImpl implements DdlMetaService {
         serviceEntity.setServiceJsonMd5(serviceInfoMd5);
         serviceEntity.setDecompressPackageName(representativeDecompressPackageName(serviceInfo));
         serviceEntity.setConfigFileJson(ServiceConfigUtils.serializeFrameConfigFileMap(configFileMap));
-        serviceEntity.setConfigFileJsonMd5(SecureUtil.md5(serviceEntity.getConfigFileJson()));
+        serviceEntity.setConfigFileJsonMd5(Md5Utils.md5Hex(serviceEntity.getConfigFileJson()));
         serviceEntity.setSortNum(serviceInfo.getSortNum());
         serviceEntity.setType(serviceInfo.getType());
     }

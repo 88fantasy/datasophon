@@ -53,6 +53,7 @@ import com.datasophon.common.storage.StorageUtils;
 import com.datasophon.common.storage.impl.NexusMetaStorage;
 import com.datasophon.common.storage.vo.ServiceMetaItem;
 import com.datasophon.common.utils.JacksonUtils;
+import com.datasophon.common.utils.Md5Utils;
 import com.datasophon.common.utils.nexus.NexusFacade;
 import com.datasophon.common.utils.nexus.client.RawRepoClient;
 import com.datasophon.dao.entity.*;
@@ -681,7 +682,7 @@ class DsVersionedDdlPersistenceTest {
             if (expectedRemote.equals("new") && expectedDb.equals("old")) {
                 // Simulate a fresh read of the rolled-back row, then run the regular reload transaction.
                 initial.setServiceJson(stored);
-                initial.setServiceJsonMd5(cn.hutool.crypto.SecureUtil.md5(stored));
+                initial.setServiceJsonMd5(Md5Utils.md5Hex(stored));
                 var reload = new TransactionTemplate(new DataSourceTransactionManager(db));
                 Runnable refresh = () -> reload.executeWithoutResult(status -> loader.reloadServicePhysicalDdl(List.of(), frame, dsItem(), remote.get(), storage));
                 if (readUnavailable.get()) {

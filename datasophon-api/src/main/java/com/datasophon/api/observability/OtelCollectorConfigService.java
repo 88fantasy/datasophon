@@ -39,6 +39,7 @@ import com.datasophon.common.model.ServiceConfig;
 import com.datasophon.common.model.ServiceRoleRunner;
 import com.datasophon.common.utils.ExecResult;
 import com.datasophon.common.utils.JacksonUtils;
+import com.datasophon.common.utils.Md5Utils;
 import com.datasophon.dao.entity.ClusterServiceInstanceEntity;
 import com.datasophon.dao.entity.ClusterServiceInstanceRoleGroup;
 import com.datasophon.dao.entity.ClusterServiceRoleGroupConfig;
@@ -55,8 +56,6 @@ import java.util.Objects;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
-
-import cn.hutool.crypto.SecureUtil;
 
 /** OTELCOLLECTOR 配置下发主干：按节点重生成配置(otelcol.yaml + otelcol.env)→ 推送 → 重启。 */
 @Service
@@ -238,7 +237,7 @@ public class OtelCollectorConfigService {
         }
         String configJson = JacksonUtils.write(configs);
         config.setConfigJson(configJson);
-        config.setConfigJsonMd5(SecureUtil.md5(configJson));
+        config.setConfigJsonMd5(Md5Utils.md5Hex(configJson));
         roleGroupConfigService.updateById(config);
     }
 

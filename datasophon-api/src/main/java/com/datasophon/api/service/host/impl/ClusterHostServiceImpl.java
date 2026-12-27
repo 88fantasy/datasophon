@@ -33,6 +33,7 @@ import com.datasophon.common.cache.CacheUtils;
 import com.datasophon.common.command.ExecuteCmdCommand;
 import com.datasophon.common.command.GenerateRackPropCommand;
 import com.datasophon.common.model.HostInfo;
+import com.datasophon.common.utils.Md5Utils;
 import com.datasophon.common.utils.Result;
 import com.datasophon.dao.entity.ClusterHostDO;
 import com.datasophon.dao.entity.ClusterInfoEntity;
@@ -63,8 +64,6 @@ import org.springframework.transaction.annotation.Transactional;
 
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
-
-import cn.hutool.crypto.SecureUtil;
 
 @Service("clusterHostService")
 @Transactional
@@ -209,7 +208,7 @@ public class ClusterHostServiceImpl extends ServiceImpl<ClusterHostMapper, Clust
             @SuppressWarnings("unchecked")
             Map<String, HostInfo> map =
                     (Map<String, HostInfo>) CacheUtils.get(clusterCode + Constants.HOST_MAP);
-            String md5 = SecureUtil.md5(host.getHostname());
+            String md5 = Md5Utils.md5Hex(host.getHostname());
             if (Objects.nonNull(map)) {
                 map.remove(host.getHostname());
             }

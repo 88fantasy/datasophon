@@ -10,6 +10,7 @@ import com.datasophon.common.storage.PackageStorage;
 import com.datasophon.common.storage.StorageUtils;
 import com.datasophon.common.storage.vo.DownloadResult;
 import com.datasophon.common.utils.ExecResult;
+import com.datasophon.common.utils.Md5Utils;
 import com.datasophon.common.utils.PkgInstallPathUtils;
 import com.datasophon.worker.hook.HookContext;
 
@@ -25,13 +26,11 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.mockito.MockedStatic;
 
-import cn.hutool.crypto.digest.DigestUtil;
-
 class NexusResourceStrategyTest {
 
     private static final byte[] CONTENT = "jar-content".getBytes(StandardCharsets.UTF_8);
 
-    private static final String CONTENT_MD5 = DigestUtil.md5Hex(CONTENT);
+    private static final String CONTENT_MD5 = Md5Utils.md5Hex(CONTENT);
 
     static {
         URL url = NexusResourceStrategyTest.class.getClassLoader().getResource("common-test.properties");
@@ -113,7 +112,7 @@ class NexusResourceStrategyTest {
         Path target = tempDir.resolve("install/jars/paimon-spark-3.5-1.2.0.jar");
         Files.createDirectories(target.getParent());
         Files.write(target, oldContent);
-        String expectedMd5 = DigestUtil.md5Hex("expected-content");
+        String expectedMd5 = Md5Utils.md5Hex("expected-content");
         HookContext context = newContext("plugins/paimon-spark-3.5-1.2.0.jar", "jars/paimon-spark-3.5-1.2.0.jar", expectedMd5);
         PackageStorage storage = storageReturning("plugins/paimon-spark-3.5-1.2.0.jar", CONTENT);
 

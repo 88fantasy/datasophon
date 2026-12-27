@@ -127,6 +127,21 @@ class NexusHttpClientTest {
     }
 
     @Test
+    void skipsRawUploadWhenRemoteChecksumMatches(@TempDir Path dir) throws Exception {
+        Path file = Files.writeString(dir.resolve("artifact"), "abc");
+        var calls = new CopyOnWriteArrayList<String>();
+        server.createContext("/", exchange -> {
+            calls.add(exchange.getRequestMethod());
+            reply(exchange, 200, """
+                    {"items":[{"id":"existing","checksum":{"md5":"900150983cd24fb0d6963f7d28e17f72"}}]}""");
+        });
+
+        var result = new RawRepoClient("raw").uploadFileToRawRepo("packages/", file.toFile());
+        assertTrue(result.isSuccess());
+        assertEquals(List.of("GET"), calls);
+    }
+
+    @Test
     void downloadKeepsStatusContractAndDiscardsErrorBodies() {
         server.createContext("/", exchange -> reply(exchange, Integer.parseInt(exchange.getRequestURI().getPath().substring(1)), uri.getPassword()));
         var client = new RawRepoClient("raw");

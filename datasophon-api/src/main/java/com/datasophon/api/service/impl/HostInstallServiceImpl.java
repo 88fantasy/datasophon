@@ -41,6 +41,7 @@ import com.datasophon.common.enums.InstallState;
 import com.datasophon.common.model.CheckResult;
 import com.datasophon.common.model.HostInfo;
 import com.datasophon.common.utils.HostUtils;
+import com.datasophon.common.utils.Md5Utils;
 import com.datasophon.common.utils.PlaceholderUtils;
 import com.datasophon.common.utils.PropertyUtils;
 import com.datasophon.common.utils.Result;
@@ -71,7 +72,6 @@ import cn.hutool.core.bean.BeanUtil;
 import cn.hutool.core.date.DateUnit;
 import cn.hutool.core.date.DateUtil;
 import cn.hutool.core.util.ObjectUtil;
-import cn.hutool.crypto.SecureUtil;
 import lombok.RequiredArgsConstructor;
 
 @Service("hostInstallService")
@@ -117,7 +117,7 @@ public class HostInstallServiceImpl implements HostInstallService {
         ServiceConfigUtils.generateClusterVariable(clusterId, null, SSHUSER, sshUser);
 
         hosts = hosts.replace(" ", "");
-        String md5 = SecureUtil.md5(hosts);
+        String md5 = Md5Utils.md5Hex(hosts);
         ClusterInfoEntity clusterInfo = clusterInfoService.getById(clusterId);
         String clusterCode = clusterInfo.getClusterCode();
         Map<String, HostInfo> map = new HashMap<>();
