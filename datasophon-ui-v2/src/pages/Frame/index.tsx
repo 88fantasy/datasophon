@@ -1,12 +1,9 @@
 import type { ProColumns } from '@ant-design/pro-components';
 import { PageContainer, ProTable } from '@ant-design/pro-components';
+import Editor from '@monaco-editor/react';
 import { useIntl, useRequest } from '@umijs/max';
-import { Empty, Modal, message, Popconfirm, Space, Spin, Tabs } from 'antd';
-import hljs from 'highlight.js/lib/core';
-import json from 'highlight.js/lib/languages/json';
-import 'highlight.js/styles/github.min.css';
+import { App, Empty, Modal, Popconfirm, Space, Spin, Tabs } from 'antd';
 import React, { useState } from 'react';
-import Editor from 'react-simple-code-editor';
 import {
   deleteFrameK8sService,
   deleteFrameService,
@@ -15,27 +12,22 @@ import {
   updateFrameServiceDdl,
 } from '@/services/frame';
 
-hljs.registerLanguage('json', json);
-
 interface DdlModalState {
-  open: boolean;
+  status: 'closed' | 'loading' | 'ready' | 'saving' | 'error';
   serviceId: number | null;
   serviceName: string;
   content: string;
-  loading: boolean;
-  saving: boolean;
 }
 
 const INITIAL_DDL_MODAL: DdlModalState = {
-  open: false,
+  status: 'closed',
   serviceId: null,
   serviceName: '',
   content: '',
-  loading: false,
-  saving: false,
 };
 
 const FrameManage: React.FC = () => {
+  const { message } = App.useApp();
   const intl = useIntl();
   const {
     data: frames = [],
@@ -50,43 +42,46 @@ const FrameManage: React.FC = () => {
   // ── DDL 编辑 ──────────────────────────────────────────────────────────
 
   const handleOpenDdl = async (record: DATASOPHON.FrameServiceItemResponse) => {
-    setDdlModal({
-      open: true,
+    const pending: DdlModalState = {
+      status: 'loading',
       serviceId: record.id,
       serviceName: [record.serviceName, record.serviceVersion]
         .filter(Boolean)
         .join(' '),
       content: '',
-      loading: true,
-      saving: false,
-    });
+    };
+    setDdlModal(pending);
+    // 弹窗关闭或重新打开后，旧请求不能覆盖新一轮编辑。
     try {
       const result = await getFrameServiceDdl(record.id);
-      setDdlModal((prev) => ({
-        ...prev,
-        content: result?.data ?? '',
-        loading: false,
-      }));
+      setDdlModal((prev) =>
+        prev === pending
+          ? { ...prev, status: 'ready', content: result?.data ?? '' }
+          : prev,
+      );
     } catch {
-      setDdlModal((prev) => ({ ...prev, loading: false }));
+      setDdlModal((prev) =>
+        prev === pending ? { ...prev, status: 'error' } : prev,
+      );
     }
   };
 
   const handleSaveDdl = async () => {
-    if (!ddlModal.serviceId) return;
+    if (!ddlModal.serviceId || ddlModal.status !== 'ready') return;
     try {
       JSON.parse(ddlModal.content);
     } catch {
       message.error('JSON 格式错误，请检查后重试');
       return;
     }
-    setDdlModal((prev) => ({ ...prev, saving: true }));
+    const pending: DdlModalState = { ...ddlModal, status: 'saving' };
+    setDdlModal(pending);
     try {
       await updateFrameServiceDdl(ddlModal.serviceId, ddlModal.content);
       message.success('DDL 已更新');
-      setDdlModal(INITIAL_DDL_MODAL);
+      setDdlModal((prev) => (prev === pending ? INITIAL_DDL_MODAL : prev));
     } catch {
-      setDdlModal((prev) => ({ ...prev, saving: false }));
+      setDdlModal((prev) => (prev === pending ? ddlModal : prev));
     }
   };
 
@@ -209,41 +204,53 @@ const FrameManage: React.FC = () => {
 
       <Modal
         title={`编辑 DDL — ${ddlModal.serviceName}`}
-        open={ddlModal.open}
+        open={ddlModal.status !== 'closed'}
+        destroyOnHidden
         width={800}
         onOk={handleSaveDdl}
         onCancel={() => setDdlModal(INITIAL_DDL_MODAL)}
-        confirmLoading={ddlModal.saving}
+        confirmLoading={ddlModal.status === 'saving'}
+        okButtonProps={{ disabled: ddlModal.status !== 'ready' }}
         okText="保存"
         cancelText="取消"
       >
-        {ddlModal.loading ? (
+        {ddlModal.status === 'loading' ? (
           <Spin />
-        ) : (
+        ) : ddlModal.status === 'error' ? (
+          <Empty description="DDL 加载失败，请关闭后重试" />
+        ) : ddlModal.status !== 'closed' ? (
           <div
             style={{
               border: '1px solid #d9d9d9',
               borderRadius: 6,
-              overflow: 'auto',
-              maxHeight: 480,
-              fontFamily: '"Fira Code", "Fira Mono", Consolas, monospace',
-              fontSize: 13,
+              overflow: 'hidden',
             }}
           >
             <Editor
+              height="clamp(200px, 60vh, 480px)"
+              language="json"
+              loading={<Spin />}
               value={ddlModal.content}
-              onValueChange={(content) =>
-                setDdlModal((prev) => ({ ...prev, content }))
+              onChange={(value) =>
+                setDdlModal((prev) =>
+                  prev.status === 'ready'
+                    ? { ...prev, content: value ?? '' }
+                    : prev,
+                )
               }
-              highlight={(code) =>
-                hljs.highlight(code, { language: 'json', ignoreIllegals: true })
-                  .value
-              }
-              padding={12}
-              style={{ minHeight: 200 }}
+              options={{
+                ariaLabel: '服务 DDL JSON',
+                automaticLayout: true,
+                readOnly: ddlModal.status === 'saving',
+                minimap: { enabled: false },
+                scrollBeyondLastLine: false,
+                wordWrap: 'on',
+                fontFamily: '"Fira Code", "Fira Mono", Consolas, monospace',
+                fontSize: 13,
+              }}
             />
           </div>
-        )}
+        ) : null}
       </Modal>
     </PageContainer>
   );

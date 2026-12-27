@@ -382,7 +382,7 @@ describe('requestErrorConfig', () => {
       headers?: Record<string, string>;
     }) => { headers?: Record<string, string> };
 
-    // 用 spy 控制 document.cookie 读取，避免 jsdom cookie 在用例间泄漏
+    // 用 spy 控制 document.cookie 读取，避免 cookie 在用例间泄漏
     function mockCookie(value: string) {
       vi.spyOn(document, 'cookie', 'get').mockReturnValue(value);
     }

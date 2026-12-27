@@ -17,7 +17,7 @@ vi.mock('@/services/cluster', () => ({
 }));
 
 /**
- * ModalForm 与 ProForm* 组件在 jsdom 下渲染成本高，这里替换成能暴露
+ * ModalForm 与 ProForm* 组件在模拟 DOM 下渲染成本高，这里替换成能暴露
  * 「字段名 → 当前值」与 onFinish 的最小实现，专注验证接管模式的表单逻辑。
  */
 vi.mock('@ant-design/pro-components', () => {
