@@ -108,6 +108,7 @@ import cn.hutool.core.io.FileUtil;
 import cn.hutool.core.util.ServiceLoaderUtil;
 import cn.hutool.core.util.StrUtil;
 import io.grpc.Context;
+import io.grpc.Status;
 import io.grpc.stub.StreamObserver;
 
 /**
@@ -130,8 +131,7 @@ import io.grpc.stub.StreamObserver;
  *   <li>{@code ServiceStatusActor}    → {@link #serviceRoleStatus}</li>
  * </ul>
  *
- * <p>Worker 无 Spring 容器，此类作为普通 Java 对象由 {@link WorkerGrpcServer} 注册到
- * {@code ServerBuilder}。</p>
+ * <p>Worker 无 Spring 容器，此类作为普通 Java 对象经 {@link WorkerAdmission} 准入后执行。</p>
  */
 public class WorkerCommandGrpcService extends WorkerCommandServiceGrpc.WorkerCommandServiceImplBase {
 
@@ -609,7 +609,13 @@ public class WorkerCommandGrpcService extends WorkerCommandServiceGrpc.WorkerCom
         if (request.getOperation() == ServiceUpgradeOperation.MIGRATE_SCHEMA
                 || request.getOperation() == ServiceUpgradeOperation.INITIALIZE_SCHEMA) {
             try {
-                schemaMutationExecutor.execute(context.wrap(() -> replyToServiceUpgrade(request, obs, context)));
+                schemaMutationExecutor.execute(context.wrap(() -> {
+                    if (context.isCancelled() || (context.getDeadline() != null && context.getDeadline().isExpired())) {
+                        obs.onError(Status.CANCELLED.asRuntimeException());
+                        return;
+                    }
+                    replyToServiceUpgrade(request, obs, context);
+                }));
             } catch (RejectedExecutionException e) {
                 obs.onNext(ServiceUpgradeReply.newBuilder().setUpgradeId(request.getUpgradeId()).setCommandId(request.getCommandId())
                         .setTargetPackageSha256(request.getTargetPackageSha256())

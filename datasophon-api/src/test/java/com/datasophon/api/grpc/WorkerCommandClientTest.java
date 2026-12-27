@@ -30,6 +30,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.datasophon.common.command.FileOperateCommand;
@@ -131,6 +132,7 @@ class WorkerCommandClientTest {
     private ManagedChannel inProcessChannel;
     private WorkerCommandClient client;
     private WorkerRegistry registry;
+    private CommandDispatchStore store;
 
     @BeforeEach
     void setUp() throws IOException {
@@ -147,7 +149,7 @@ class WorkerCommandClientTest {
         registry = mock(WorkerRegistry.class);
         when(registry.getEndpoint(HOSTNAME)).thenReturn(Optional.of(registeredEndpoint));
 
-        CommandDispatchStore store = mock(CommandDispatchStore.class);
+        store = mock(CommandDispatchStore.class);
         when(store.prepare(any(), any())).thenAnswer(invocation -> new CommandDispatchStore.Pending(
                 new CommandDispatchStore.Attempt(UUID.randomUUID().toString(), UUID.randomUUID().toString()), invocation.getArgument(0)));
         when(store.claim(any())).thenReturn(true);
@@ -256,6 +258,56 @@ class WorkerCommandClientTest {
         assertThat(stopped.probe()).isEqualTo(ProbeOutcome.STOPPED);
         assertThat(stopped.response().getExitCode()).isEqualTo(3);
         assertThat(callWith(otelExit(0, ProbeStatus.RUNNING)).probe()).isEqualTo(ProbeOutcome.RUNNING);
+    }
+
+    @Test
+    void onlyAnExplicitConsistentOverloadReplyProvesNonExecution() {
+        var overload = failure(ExecutionStatus.REJECTED, ReasonCode.WORKER_OVERLOADED);
+        var rejected = callWith(overload);
+        assertThat(rejected.state()).isEqualTo(RpcCallOutcome.State.REJECTED);
+        assertThat(rejected.probe()).isEqualTo(ProbeOutcome.UNKNOWN);
+        assertThat(rejected.response().hasExitCode()).isFalse();
+        for (var contradictory : List.of(overload.toBuilder().setExitCode(0).build(),
+                overload.toBuilder().setExecResult(true).build(), overload.toBuilder().setProbeStatus(ProbeStatus.STOPPED).build(),
+                overload.toBuilder().clearReasonCode().build(), overload.toBuilder().setExecutionStatus(ExecutionStatus.TIMED_OUT).build())) {
+            assertThat(callWith(contradictory).state()).isEqualTo(RpcCallOutcome.State.UNKNOWN);
+        }
+        fakeService.commandHandler = observer -> observer.onError(Status.UNAVAILABLE.withDescription("WORKER_OVERLOADED").asRuntimeException());
+        assertThat(client.executeCmdOutcome(HOSTNAME, OTEL_STATUS, 5).state()).isEqualTo(RpcCallOutcome.State.UNKNOWN);
+        assertThat(fakeService.commandCalls).isEqualTo(7);
+    }
+
+    @Test
+    void deadlineAfterDispatchLeavesOneUnconfirmedExecution() {
+        var started = new AtomicInteger();
+        fakeService.commandHandler = observer -> started.incrementAndGet();
+        var result = client.executeCmdOutcome(HOSTNAME, OTEL_STATUS, 1);
+        assertThat(result.state()).isEqualTo(RpcCallOutcome.State.UNKNOWN);
+        assertThat(result.transportCode()).isEqualTo(Status.Code.DEADLINE_EXCEEDED);
+        assertThat(result.response()).isNull();
+        assertThat(started).hasValue(1);
+    }
+
+    @Test
+    void configurationOverloadAndLostReplyFinishDifferentAttemptsWithoutReplay() {
+        var command = new GenerateServiceConfigCommand();
+        command.setServiceName("FIXTURE");
+        command.setServiceRoleName("FixtureRole");
+        command.setClusterId(5);
+        command.setServiceInstanceId(17);
+        command.setCofigFileMap(sampleConfig());
+        fakeService.serviceRoleResponse = failure(ExecutionStatus.REJECTED, ReasonCode.WORKER_OVERLOADED);
+        assertThat(client.configureServiceRole(HOSTNAME, command).getExecResult()).isFalse();
+        verify(store).finish(lastAttempt(), CommandDispatchStore.Outcome.REJECTED);
+        fakeService.failNextServiceRoleCall = true;
+        assertThat(client.configureServiceRole(HOSTNAME, command).getExecResult()).isFalse();
+        verify(store).finish(lastAttempt(), CommandDispatchStore.Outcome.UNKNOWN);
+        assertThat(fakeService.serviceRoleRequests).hasSize(2);
+    }
+
+    private CommandDispatchStore.Attempt lastAttempt() {
+        var request = fakeService.lastServiceRoleRequest;
+        return new CommandDispatchStore.Attempt(request.getLogicalCommandId(), request.getAttemptId());
     }
 
     @Test

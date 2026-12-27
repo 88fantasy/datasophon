@@ -124,6 +124,7 @@ import io.grpc.ManagedChannel;
 import io.grpc.Server;
 import io.grpc.inprocess.InProcessChannelBuilder;
 import io.grpc.inprocess.InProcessServerBuilder;
+import io.grpc.stub.StreamObserver;
 
 /**
  * WorkerCommandGrpcService 单元测试。
@@ -1315,6 +1316,51 @@ class WorkerCommandGrpcServiceTest {
         assertThat(result.getExitCode()).isEqualTo(3);
         assertThat(result.getReasonCode()).isEqualTo(ReasonCode.NO_CONTRACT);
         assertThat(result.getProbeStatus()).isEqualTo(ProbeStatus.PROBE_UNKNOWN);
+    }
+
+    @Test
+    void admissionRepliesOnceEvenIfTheHandlerFailsOrTheTransportCloses() throws Exception {
+        var pool = new WorkerCommandPool("worker-reply-test-", 1, 1);
+        var terminal = new CountDownLatch(2);
+        class Observer implements StreamObserver<ExecResultPb> {
+            final List<String> callbacks = new ArrayList<>();
+
+            @Override
+            public void onNext(ExecResultPb value) {
+                callbacks.add("next");
+            }
+
+            @Override
+            public void onError(Throwable error) {
+                callbacks.add("error");
+                terminal.countDown();
+            }
+
+            @Override
+            public void onCompleted() {
+                callbacks.add("completed");
+                terminal.countDown();
+                throw new IllegalStateException("client closed");
+            }
+        }
+        var closed = new Observer();
+        var failed = new Observer();
+        try {
+            pool.submit(closed, ExecResultPb.getDefaultInstance(), reply -> {
+                reply.onNext(ExecResultPb.getDefaultInstance());
+                reply.onCompleted();
+            });
+            pool.submit(failed, ExecResultPb.getDefaultInstance(), reply -> {
+                throw new IllegalStateException("handler failed");
+            });
+            assertThat(terminal.await(5, TimeUnit.SECONDS)).isTrue();
+        } finally {
+            pool.shutdown();
+        }
+        assertThat(closed.callbacks).containsExactly("next", "completed");
+        assertThat(failed.callbacks).containsExactly("error");
+        assertThat(pool.snapshot().completed()).isEqualTo(2);
+        assertThat(pool.snapshot().inFlight()).isZero();
     }
 
     @Test
