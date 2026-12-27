@@ -118,6 +118,7 @@ public class OtelCollectorConfigService {
 
         GenerateServiceConfigCommand cmd = new GenerateServiceConfigCommand();
         cmd.setClusterId(clusterId);
+        cmd.setServiceInstanceId(instance == null ? null : instance.getId());
         cmd.setServiceName(SERVICE_NAME);
         cmd.setFrameCode(OtelSchema.FRAMEWORK);
         cmd.setServiceRoleName(ROLE_NAME);

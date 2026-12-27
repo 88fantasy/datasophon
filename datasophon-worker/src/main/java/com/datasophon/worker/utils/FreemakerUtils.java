@@ -44,7 +44,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
-import java.util.regex.Pattern;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -74,14 +73,6 @@ import freemarker.template.TemplateException;
 public class FreemakerUtils {
 
     private static final Logger logger = LoggerFactory.getLogger(FreemakerUtils.class);
-
-    // 匹配含 PASSWORD / SECRET / ACCESS_KEY / TOKEN 的 properties 或 YAML 行，日志脱敏用
-    private static final Pattern CREDENTIAL_LINE =
-            Pattern.compile("(?im)^([^=:\n]*(?:PASSWORD|SECRET|ACCESS[._-]?KEY|TOKEN)[^=:\n]*[:=]\\s*)(.+)$");
-
-    static String redactSecrets(String content) {
-        return CREDENTIAL_LINE.matcher(content).replaceAll("$1<redacted>");
-    }
 
     private static final NacosRestTemplate nacosRestTemplate = NamingHttpClientManager.getInstance().getNacosRestTemplate();
 
@@ -118,10 +109,6 @@ public class FreemakerUtils {
         }
 
         String content = renderTemplate(generators, template, configs);
-        if (logger.isDebugEnabled()) {
-            logger.debug("generate config file from tpl {}, content is: {}", tplName, redactSecrets(content));
-        }
-
         writeContent(generators, configs, serviceInstallHome, content);
 
     }
@@ -129,6 +116,8 @@ public class FreemakerUtils {
     private static Configuration initConfiguration(String extPath, String frameCode, String serviceName, String metaPath, boolean versioned) throws IOException {
         // 创建核心配置对象
         Configuration config = new Configuration(Configuration.getVersion());
+        // The caller reports the template location without rendering exception text or configuration values.
+        config.setLogTemplateExceptions(false);
         List<TemplateLoader> loaderList = new ArrayList<>();
 
         String masterHost = PropertyUtils.getString(Constants.MASTER_HOST);
@@ -284,7 +273,7 @@ public class FreemakerUtils {
                 FileUtil.mkParentDirs(file);
             }
             FileUtil.writeString(content, file, StandardCharsets.UTF_8);
-            logger.info("成功生成配置文件{}，写入位置为{}", generators.getFilename(), file.getAbsolutePath());
+            logger.info("成功生成配置文件{}", generators.getFilename());
 
             if (generators.getFilename().endsWith(SH) && !file.canExecute()) {
                 file.setExecutable(true);
@@ -315,7 +304,6 @@ public class FreemakerUtils {
         String port = parseValue(data, split[3]);
         String profile = parseValue(data, split[4]);
         String group = parseValue(data, split[5]);
-        logger.info("解析nacos配置参数outputDirectory, host:{},port:{}, namespace: {}, group: {}", host, port, profile, group);
         Properties properties = new Properties();
         properties.put(PropertyKeyConst.SERVER_ADDR, host);
         properties.put(PropertyKeyConst.ENDPOINT_PORT, port);
@@ -336,7 +324,7 @@ public class FreemakerUtils {
         }
 
         publishConfig(properties, content, group, filename, dataType);
-        logger.info("成功生成配置文件{}，写入nacos: url:{}:{}, namespace {}, group: {} 成功", generators.getFilename(), host, port, profile, group);
+        logger.info("配置文件{}写入nacos成功", generators.getFilename());
     }
 
     public static String parseValue(Map<String, Object> data, String str) {
@@ -362,7 +350,7 @@ public class FreemakerUtils {
             if (result.getCode() == 200) {
                 logger.info("检查命名空间");
                 if (!NacosNamespaces.contains(result.getData(), profile)) {
-                    logger.info("创建命名空间:{}", profile);
+                    logger.info("创建命名空间");
                     Map<String, String> params = new HashMap<>();
                     params.put("customNamespaceId", profile);
                     params.put("namespaceName", profile);
@@ -373,14 +361,14 @@ public class FreemakerUtils {
                     params.put(PropertyKeyConst.PASSWORD, properties.get(PropertyKeyConst.PASSWORD).toString());
                     HttpRestResult<Object> postForm = nacosRestTemplate.postForm(url + namespacesUrl, header, params, String.class);
                     if (postForm.getCode() != 200) {
-                        logger.error("创建命名空间{}失败", profile);
+                        logger.error("创建命名空间失败");
                     }
                 }
             } else {
-                logger.error("检查命名空间{}失败", profile);
+                logger.error("检查命名空间失败");
             }
         } catch (Exception e) {
-            logger.error("检查命名空间失败:", e);
+            logger.error("检查命名空间失败 ({})", e.getClass().getSimpleName());
             throw new RuntimeException(e);
         }
     }
@@ -391,7 +379,7 @@ public class FreemakerUtils {
             ConfigService configService = NacosFactory.createConfigService(properties);
             configService.publishConfig(dataId, group, content, type);
         } catch (NacosException e) {
-            logger.error("写入nacos配置失败:", e);
+            logger.error("写入nacos配置失败 ({})", e.getClass().getSimpleName());
             throw new RuntimeException(e);
         }
     }

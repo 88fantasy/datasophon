@@ -41,10 +41,15 @@ import com.datasophon.common.Constants;
 import com.datasophon.common.command.InstallServiceRoleCommand;
 import com.datasophon.common.command.ServiceRoleOperateCommand;
 import com.datasophon.common.enums.CommandType;
+import com.datasophon.common.model.ConfigFileEntry;
 import com.datasophon.common.model.DsCommandIdentity;
+import com.datasophon.common.model.Generators;
+import com.datasophon.common.model.ServiceConfig;
 import com.datasophon.common.utils.ExecResult;
 import com.datasophon.common.utils.ProbeOutcome;
 import com.datasophon.common.utils.ShellUtils;
+import com.datasophon.grpc.api.CommandReceiptReply;
+import com.datasophon.grpc.api.CommandReceiptRequest;
 import com.datasophon.grpc.api.ExecResultPb;
 import com.datasophon.grpc.api.ExecResultPb.ExecutionStatus;
 import com.datasophon.grpc.api.ExecResultPb.ProbeStatus;
@@ -103,9 +108,12 @@ import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.MockedStatic;
 import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import cn.hutool.core.util.ServiceLoaderUtil;
 import io.grpc.ManagedChannel;
 import io.grpc.Server;
@@ -1628,6 +1636,66 @@ class WorkerCommandGrpcServiceTest {
             assertThat(result.getExecResult()).withFailMessage(result.getExecOut()).isTrue();
             verify(handler).install(any());
             verify(handler).createLink(any());
+        }
+    }
+
+    @Test
+    void commandReceiptsAreUnsupportedUntilTheWorkerHasADurableJournal() {
+        var query = CommandReceiptRequest.newBuilder().setLogicalCommandId("command").setAttemptId("attempt")
+                .setPayloadDigest("b".repeat(64)).build();
+        var reply = stub.queryCommandReceipt(query);
+        assertThat(reply.getStatus()).isEqualTo(CommandReceiptReply.Status.UNSUPPORTED);
+        assertThat(reply.hasSucceeded()).isFalse();
+    }
+
+    @Test
+    void malformedConfigIsRefusedWithoutEchoingItsContents() {
+        var reply = stub.configureServiceRole(ServiceRoleRequest.newBuilder()
+                .setJsonPayload("{\"serviceName\":\"FIXTURE\"}").setConfigMapJson("synthetic-malformed-value").build());
+        assertThat(reply.getExecResult()).isFalse();
+        assertThat(reply.getExecutionStatus()).isEqualTo(ExecutionStatus.REJECTED);
+        assertThat(reply.getExecOut()).doesNotContain("synthetic-malformed-value");
+    }
+
+    @Test
+    void oldAndIdentifiedCommandsWriteTheSameConfigurationWithoutLoggingValues(@TempDir Path target) throws Exception {
+        String passwordMarker = java.util.UUID.randomUUID().toString();
+        String opaqueMarker = java.util.UUID.randomUUID().toString();
+        var generator = new Generators();
+        generator.setFilename("config.yaml");
+        generator.setConfigFormat("yaml");
+        generator.setOutputDirectory(target.toString());
+        generator.setIncludeParams(List.of("password", "opaque"));
+        var password = new ServiceConfig();
+        password.setName("password");
+        password.setType(Constants.INPUT);
+        password.setValue(passwordMarker);
+        var opaque = new ServiceConfig();
+        opaque.setName("opaque");
+        opaque.setType(Constants.INPUT);
+        opaque.setValue(opaqueMarker);
+        var files = ConfigFileEntry.fromMap(Map.of(generator, List.of(password, opaque)));
+        var request = ServiceRoleRequest.newBuilder().setServiceName("FIXTURE").setServiceRoleName("FixtureRole")
+                .setJsonPayload("""
+                        {"clusterId":5,"serviceName":"FIXTURE","serviceRoleName":"FixtureRole","decompressPackageName":"fixture"}
+                        """).setConfigMapJson(new ObjectMapper().writeValueAsString(files)).build();
+        var tagged = request.toBuilder().setLogicalCommandId("command").setAttemptId("attempt").setPayloadDigest("b".repeat(64)).build();
+        var capture = new ListAppender<ILoggingEvent>();
+        capture.start();
+        var logger = (ch.qos.logback.classic.Logger) LoggerFactory.getLogger(Logger.ROOT_LOGGER_NAME);
+        logger.addAppender(capture);
+        try {
+            Path file = target.resolve("config.yaml");
+            assertThat(stub.configureServiceRole(request).getExecResult()).isTrue();
+            String legacy = Files.readString(file);
+            assertThat(legacy).contains(passwordMarker, opaqueMarker);
+            Files.delete(file);
+            assertThat(stub.configureServiceRole(tagged).getExecResult()).isTrue();
+            assertThat(Files.readString(file)).isEqualTo(legacy);
+            assertThat(capture.list).isNotEmpty().allSatisfy(event -> assertThat(event.getFormattedMessage()).doesNotContain(passwordMarker, opaqueMarker));
+        } finally {
+            logger.detachAppender(capture);
+            capture.stop();
         }
     }
 

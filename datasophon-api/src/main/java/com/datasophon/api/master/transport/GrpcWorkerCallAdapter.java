@@ -76,6 +76,12 @@ public class GrpcWorkerCallAdapter implements WorkerCallAdapter {
     }
 
     @Override
+    public ExecResult resendServiceRoleConfiguration(String hostname, GenerateServiceConfigCommand cmd, String commandId, String previousAttemptId) {
+        DsCommandDispatchContext.attach(cmd);
+        return client.resendServiceRoleConfiguration(hostname, cmd, commandId, previousAttemptId);
+    }
+
+    @Override
     public ExecResult startServiceRole(String hostname, ServiceRoleOperateCommand cmd) {
         DsCommandDispatchContext.attach(cmd);
         return client.startServiceRole(hostname, cmd);

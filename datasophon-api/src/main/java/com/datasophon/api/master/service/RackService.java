@@ -52,13 +52,13 @@ import com.baomidou.mybatisplus.core.toolkit.Constants;
  */
 @Service
 public class RackService {
-    
+
     private static final Logger logger = LoggerFactory.getLogger(RackService.class);
-    
+
     private final ClusterServiceRoleInstanceService roleInstanceService;
     private final ClusterHostService hostService;
     private final ClusterInfoService clusterInfoService;
-    
+
     public RackService(ClusterServiceRoleInstanceService roleInstanceService,
                        ClusterHostService hostService,
                        ClusterInfoService clusterInfoService) {
@@ -66,7 +66,7 @@ public class RackService {
         this.hostService = hostService;
         this.clusterInfoService = clusterInfoService;
     }
-    
+
     /**
      * 异步生成 rack.properties 并推送到所有 NameNode（替代 RackActor.tell(command)）。
      */
@@ -75,12 +75,12 @@ public class RackService {
         List<ClusterServiceRoleInstanceEntity> roleList = roleInstanceService
                 .getServiceRoleInstanceListByClusterIdAndRoleName(command.getClusterId(), "NameNode");
         ClusterInfoEntity clusterInfo = clusterInfoService.getById(command.getClusterId());
-        
+
         Generators generators = new Generators();
         generators.setFilename("rack.properties");
         generators.setOutputDirectory("etc/hadoop");
         generators.setConfigFormat("properties2");
-        
+
         ArrayList<ServiceConfig> serviceConfigs = new ArrayList<>();
         List<ClusterHostDO> hostList = hostService.list();
         for (ClusterHostDO host : hostList) {
@@ -88,10 +88,10 @@ public class RackService {
                     host.getIp(), Constants.SLASH + host.getRack(), "input");
             serviceConfigs.add(sc);
         }
-        
+
         HashMap<Generators, List<ServiceConfig>> configFileMap = new HashMap<>();
         configFileMap.put(generators, serviceConfigs);
-        
+
         for (ClusterServiceRoleInstanceEntity roleInstance : roleList) {
             ServiceRoleInfo serviceRoleInfo = new ServiceRoleInfo();
             serviceRoleInfo.setName("NameNode");
@@ -99,6 +99,8 @@ public class RackService {
             serviceRoleInfo.setFrameCode(clusterInfo.getClusterFrame());
             serviceRoleInfo.setConfigFileMap(configFileMap);
             serviceRoleInfo.setHostname(roleInstance.getHostname());
+            serviceRoleInfo.setClusterId(clusterInfo.getId());
+            serviceRoleInfo.setServiceInstanceId(roleInstance.getServiceId());
             try {
                 ExecResult result = new ServiceConfigureHandler().handlerRequest(serviceRoleInfo);
                 if (!result.getExecResult()) {

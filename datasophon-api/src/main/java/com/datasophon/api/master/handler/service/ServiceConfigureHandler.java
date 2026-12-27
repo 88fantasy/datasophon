@@ -45,6 +45,8 @@ public class ServiceConfigureHandler extends ServiceHandler {
         GenerateServiceConfigCommand cmd = new GenerateServiceConfigCommand();
         cmd.setPackageName(packageName);
         cmd.setClusterId(serviceRoleInfo.getClusterId());
+        cmd.setServiceInstanceId(serviceRoleInfo.getServiceInstanceId());
+        cmd.setHostCommandId(serviceRoleInfo.getHostCommandId());
         cmd.setServiceName(serviceRoleInfo.getParentName());
         cmd.setFrameCode(serviceRoleInfo.getFrameCode());
         cmd.setMetaPath(serviceRoleInfo.getMetaPath());

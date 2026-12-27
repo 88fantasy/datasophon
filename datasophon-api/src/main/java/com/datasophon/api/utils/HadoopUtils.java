@@ -48,6 +48,8 @@ public class HadoopUtils {
         serviceRoleInfo.setFrameCode(clusterInfo.getClusterFrame());
         serviceRoleInfo.setConfigFileMap(configFileMap);
         serviceRoleInfo.setHostname(roleInstanceEntity.getHostname());
+        serviceRoleInfo.setClusterId(clusterInfo.getId());
+        serviceRoleInfo.setServiceInstanceId(roleInstanceEntity.getServiceId());
         ServiceConfigureHandler configureHandler = new ServiceConfigureHandler();
         ExecResult execResult = configureHandler.handlerRequest(serviceRoleInfo);
         return execResult;

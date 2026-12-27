@@ -57,7 +57,7 @@ class RoleObservationMigration234Test {
         ReflectionTestUtils.setField(migration, "password", "");
         migration.migration();
         assertThat(jdbc.queryForList("SELECT version FROM migration_history WHERE success = 1 ORDER BY version", String.class))
-                .containsExactly("2.3.3", "2.3.4");
+                .containsExactly("2.3.3", "2.3.4", "2.3.5");
     }
 
     @Test
@@ -86,6 +86,7 @@ class RoleObservationMigration234Test {
         assertUnobserved();
         jdbc.update("UPDATE " + ROLES + " SET probe_seq=5, observation_seq=4, last_probe_status='UNKNOWN', "
                 + "last_probe_reason='PROCESS_TIMEOUT', last_reliable_time='2022-01-01 00:00:00.123'");
+        jdbc.update("DELETE FROM migration_history WHERE version > '2.3.4'");
         jdbc.update("UPDATE migration_history SET success=0 WHERE version='2.3.4'");
         start();
         start();

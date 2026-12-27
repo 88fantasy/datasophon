@@ -44,9 +44,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -61,7 +59,6 @@ import cn.hutool.core.io.FileUtil;
 import cn.hutool.core.util.IdUtil;
 import cn.hutool.core.util.StrUtil;
 import freemarker.template.TemplateException;
-import freemarker.template.TemplateNotFoundException;
 import lombok.Data;
 
 @Data
@@ -130,7 +127,7 @@ public class ConfigureServiceHandler {
                     if ("dataDir".equals(config.getName())) {
                         String dataDir = (String) config.getValue();
                         if (Objects.nonNull(command.getMyid()) && StringUtils.isNotBlank(dataDir)) {
-                            logger.info("write myid: {} to dataDir : {}", command.getMyid(), dataDir);
+                            logger.info("Writing myid");
                             FileUtil.writeUtf8String(command.getMyid() + "", dataDir + Constants.SLASH + "myid");
                         }
                     }
@@ -153,7 +150,7 @@ public class ConfigureServiceHandler {
                             logger.info("Add hive-site.xml link");
                             ExecResult result = ShellUtils.execShell("ln -s " + config.getValue() + "/conf/hive-site.xml " + targetPath);
                             if (!result.getExecResult()) {
-                                logger.warn("Add hive-site.xml link failed,msg: {}", result.getExecErrOut());
+                                logger.warn("Add hive-site.xml link failed");
                             }
                         }
                     }
@@ -192,16 +189,14 @@ public class ConfigureServiceHandler {
             }
             execResult.setExecResult(true);
         } catch (Exception e) {
-            execResult.setExecErrOut(e.getMessage());
-            if (e instanceof TemplateNotFoundException ex) {
-                logger.error("生成服务{} {}的配置失败, 模板{}不存在, 信息：{}", srvRoleResource.getServiceName(), srvRoleResource.getServiceRoleName(),
-                        ex.getTemplateName(), e.getMessage(), e);
-            } else if (e instanceof TemplateException ex) {
-                logger.error("生成服务{} {}的配置失败, \n\t模板名称{},\n\t出错行数{}， \n\t出错列数{}, \n\t原因:{}, \n\t出错细节：\n",
-                        srvRoleResource.getServiceName(), srvRoleResource.getServiceRoleName(),
-                        ex.getTemplateSourceName(), ex.getLineNumber(), ex.getColumnNumber(), ex.getMessage(), e);
+            // Exception messages (including template expressions and rejected numbers) can contain raw values.
+            execResult.setExecErrOut("Configuration failed: " + e.getClass().getSimpleName());
+            if (e instanceof TemplateException ex) {
+                logger.error("生成服务{} {}的配置失败，模板{}，行{}，列{}", srvRoleResource.getServiceName(),
+                        srvRoleResource.getServiceRoleName(), ex.getTemplateSourceName(), ex.getLineNumber(), ex.getColumnNumber());
             } else {
-                logger.error("生成服务{} {}的配置失败, {}", srvRoleResource.getServiceName(), srvRoleResource.getServiceRoleName(), e.getMessage(), e);
+                logger.error("生成服务{} {}的配置失败 ({})", srvRoleResource.getServiceName(), srvRoleResource.getServiceRoleName(),
+                        e.getClass().getSimpleName());
             }
         }
         return execResult;
@@ -240,7 +235,6 @@ public class ConfigureServiceHandler {
     }
 
     private void replacePlaceholder(ServiceConfig config, Map<String, String> paramMap) {
-        logger.info("handle config value, key: {}", config.getName());
         switch (config.getType()) {
             case Constants.INPUT:
                 Object tempVal = config.getValue();
@@ -297,52 +291,11 @@ public class ConfigureServiceHandler {
                     }
                 }
         }
-        logger.info("config {} set value to {}", config.getName(), loggedConfigValue(config));
+        logger.info("config {} set value to {}", config.getName(), "<redacted>");
         if (!"map".equals(config.getConfigType())) {
             String refName = StrUtil.isBlank(config.getKey()) ? config.getName() : config.getKey();
             logger.warn("配置项{}的configType不是‘map’，在模板中，需要通过key值为: itemList[$index].{} 使用", config.getName(), refName);
         }
-    }
-
-    private static Object loggedConfigValue(ServiceConfig config) {
-        if (redactConfigValue(config)) {
-            return "<redacted>";
-        }
-        return redactSensitiveValues(config.getValue());
-    }
-
-    private static boolean redactConfigValue(ServiceConfig config) {
-        if ("password".equals(config.getType())) {
-            return true;
-        }
-        return sensitiveConfigKey(config.getName());
-    }
-
-    private static boolean sensitiveConfigKey(String name) {
-        String normalized = name == null ? "" : name.toLowerCase(Locale.ROOT);
-        return normalized.contains("password") || normalized.contains("passwd") || normalized.contains("secret")
-                || normalized.contains("token") || normalized.contains("accesskey") || normalized.contains("access.key")
-                || normalized.contains("access_key") || normalized.contains("privatekey")
-                || normalized.contains("private_key") || normalized.contains("secret_key");
-    }
-
-    private static Object redactSensitiveValues(Object value) {
-        if (value instanceof Map<?, ?> map) {
-            Map<String, Object> redacted = new LinkedHashMap<>();
-            for (Map.Entry<?, ?> entry : map.entrySet()) {
-                String key = String.valueOf(entry.getKey());
-                redacted.put(key, sensitiveConfigKey(key) ? "<redacted>" : redactSensitiveValues(entry.getValue()));
-            }
-            return redacted;
-        }
-        if (value instanceof List<?> list) {
-            List<Object> redacted = new ArrayList<>(list.size());
-            for (Object item : list) {
-                redacted.add(redactSensitiveValues(item));
-            }
-            return redacted;
-        }
-        return value;
     }
 
     private void createPath(ServiceConfig config, RunAs runAs) {
@@ -368,7 +321,7 @@ public class ConfigureServiceHandler {
                 mkdir(newPath, runAs);
             }
             FileUtil.move(new File(oldPath), new File(newPath), false);
-            logger.info("move path {} to {}", oldPath, newPath);
+            logger.info("Moved configuration path");
         }
     }
 
@@ -418,7 +371,7 @@ public class ConfigureServiceHandler {
 
     private void mkdir(String path, RunAs runAs) {
         if (!FileUtil.exist(path)) {
-            logger.info("create file path {}", path);
+            logger.info("Creating configuration directory");
             FileUtil.mkdir(path);
             ShellUtils.addChmod(path, "775");
             if (Objects.nonNull(runAs)) {

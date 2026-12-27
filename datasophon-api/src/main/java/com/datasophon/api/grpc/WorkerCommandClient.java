@@ -22,7 +22,11 @@
 
 package com.datasophon.api.grpc;
 
+import com.datasophon.api.grpc.CommandDispatchStore.Attempt;
+import com.datasophon.api.grpc.CommandDispatchStore.Outcome;
+import com.datasophon.api.grpc.CommandDispatchStore.Pending;
 import com.datasophon.api.grpc.RpcCallOutcome.LocalFailure;
+import com.datasophon.api.master.transport.DsCommandDispatchContext;
 import com.datasophon.common.command.FileOperateCommand;
 import com.datasophon.common.command.GenerateServiceConfigCommand;
 import com.datasophon.common.command.InstallServiceRoleCommand;
@@ -33,6 +37,8 @@ import com.datasophon.common.command.remote.DelUnixGroupCommand;
 import com.datasophon.common.command.remote.DelUnixUserCommand;
 import com.datasophon.common.model.ConfigFileEntry;
 import com.datasophon.common.utils.ExecResult;
+import com.datasophon.grpc.api.CommandReceiptReply;
+import com.datasophon.grpc.api.CommandReceiptRequest;
 import com.datasophon.grpc.api.ExecResultPb;
 import com.datasophon.grpc.api.ExecuteCmdRequest;
 import com.datasophon.grpc.api.FileOperateRequest;
@@ -79,6 +85,7 @@ public class WorkerCommandClient {
     private static final Logger log = LoggerFactory.getLogger(WorkerCommandClient.class);
 
     private final WorkerRegistry workerRegistry;
+    private final CommandDispatchStore dispatchStore;
     private final ObjectMapper objectMapper;
     @Value("${datasophon.upgrade.install-timeout-seconds:900}")
     private long upgradeInstallTimeoutSeconds = 900;
@@ -88,7 +95,8 @@ public class WorkerCommandClient {
     private long initializeSchemaTimeoutSeconds = 900;
     private final ConcurrentHashMap<String, ManagedChannel> channelCache = new ConcurrentHashMap<>();
 
-    public WorkerCommandClient(WorkerRegistry workerRegistry, ObjectMapper objectMapper) {
+    public WorkerCommandClient(WorkerRegistry workerRegistry, ObjectMapper objectMapper, CommandDispatchStore dispatchStore) {
+        this.dispatchStore = dispatchStore;
         this.workerRegistry = workerRegistry;
         this.objectMapper = objectMapper;
     }
@@ -162,28 +170,96 @@ public class WorkerCommandClient {
         });
     }
 
-    /**
-     * 配置服务角色（对应 ConfigureServiceActor）。
-     *
-     * <p>安装和配置命令的 {@code cofigFileMap} 以 {@code Generators} 为键，按 {@link ConfigFileEntry}
-     * 列表单独写入 {@code config_map_json}。两种命令均用 {@code @JsonIgnore} 将该字段排除在
-     * {@code json_payload} 之外，无需清空调用方的配置。</p>
-     */
+    /** Freeze the request and persist only its identity, target and digest before dispatch. */
     public ExecResult configureServiceRole(String hostname, GenerateServiceConfigCommand cmd) {
-        return callWorker(hostname, "configureServiceRole", () -> {
-            String configMapJson = objectMapper.writeValueAsString(
-                    ConfigFileEntry.fromMap(cmd.getCofigFileMap()));
-            String jsonPayload = objectMapper.writeValueAsString(cmd);
-            ServiceRoleRequest req = ServiceRoleRequest.newBuilder()
-                    .setServiceName(nullToEmpty(cmd.getServiceName()))
-                    .setServiceRoleName(nullToEmpty(cmd.getServiceRoleName()))
-                    .setJsonPayload(jsonPayload)
-                    .setConfigMapJson(configMapJson)
-                    .build();
-            return getStub(hostname)
-                    .withDeadlineAfter(180, TimeUnit.SECONDS)
-                    .configureServiceRole(req);
-        });
+        return configureServiceRole(hostname, cmd, null);
+    }
+
+    public ExecResult resendServiceRoleConfiguration(String hostname, GenerateServiceConfigCommand cmd,
+                                                     String commandId, String previousAttemptId) {
+        var owner = cmd.getDsCommandIdentity();
+        if ((owner != null || cmd.getUpgradeId() != null) && (owner == null || !owner.equals(DsCommandDispatchContext.current()))) {
+            return ExecResult.error("Upgrade configuration resend requires its active DAG owner");
+        }
+        return configureServiceRole(hostname, cmd, new Attempt(commandId, previousAttemptId));
+    }
+
+    private ExecResult configureServiceRole(String hostname, GenerateServiceConfigCommand cmd, Attempt previous) {
+        Pending pending;
+        try {
+            pending = dispatchStore.prepare(ConfigurationCommand.snapshot(objectMapper, hostname, cmd), previous);
+        } catch (RuntimeException e) {
+            log.warn("Configuration preparation failed ({})", e.getClass().getSimpleName());
+            return ExecResult.error("Configuration was not persisted or is already pending");
+        }
+        return dispatchConfiguration(pending);
+    }
+
+    ExecResult dispatchConfiguration(Pending pending) {
+        Attempt attempt = pending.attempt();
+        try {
+            if (!dispatchStore.claim(attempt)) {
+                return ExecResult.error("Configuration attempt already claimed");
+            }
+        } catch (RuntimeException e) {
+            log.warn("Configuration claim failed for {} ({})", attempt, e.getClass().getSimpleName());
+            return ExecResult.error("Configuration claim could not be confirmed");
+        }
+
+        ConfigurationCommand command = pending.command();
+        String hostname = command.target().hostname();
+        ServiceRoleRequest request = command.request().toBuilder().setLogicalCommandId(attempt.commandId())
+                .setAttemptId(attempt.attemptId()).setPayloadDigest(command.target().digest()).build();
+        WorkerCommandServiceGrpc.WorkerCommandServiceBlockingStub stub;
+        try {
+            if (workerRegistry.getEndpoint(hostname).isEmpty()) {
+                return finish(attempt, Outcome.NOT_SENT, ExecResult.error("Worker not registered"));
+            }
+            stub = getStub(hostname).withDeadlineAfter(180, TimeUnit.SECONDS);
+        } catch (RuntimeException e) {
+            return finish(attempt, Outcome.NOT_SENT, ExecResult.error("Configuration client setup failed"));
+        }
+
+        ExecResultPb reply;
+        try {
+            reply = stub.configureServiceRole(request);
+        } catch (RuntimeException e) {
+            // After entering the RPC even a deadline or INVALID_ARGUMENT cannot establish non-execution.
+            Status.Code code = Status.fromThrowable(e).getCode();
+            log.warn("Configuration transport failed for {} ({})", attempt, code);
+            return finish(attempt, Outcome.UNKNOWN, ExecResult.error("Configuration result unknown: " + code));
+        }
+        // REJECTED is the only extended execution status defined for configuration. Fail closed on conflicting replies.
+        if (reply.hasExecutionStatus()) {
+            Outcome outcome = !reply.getExecResult() && reply.getExecutionStatus() == ExecResultPb.ExecutionStatus.REJECTED
+                    ? Outcome.REJECTED
+                    : Outcome.UNKNOWN;
+            return finish(attempt, outcome, ExecResult.error("Configuration " + outcome));
+        }
+        // Older Workers only report a boolean. Never forward arbitrary Worker output to task logs.
+        return reply.getExecResult()
+                ? finish(attempt, Outcome.SUCCEEDED, ExecResult.success("configured"))
+                : finish(attempt, Outcome.FAILED, ExecResult.error("Configuration failed"));
+    }
+
+    private ExecResult finish(Attempt attempt, Outcome outcome, ExecResult result) {
+        try {
+            dispatchStore.finish(attempt, outcome);
+            return result;
+        } catch (RuntimeException e) {
+            log.warn("Configuration outcome could not be committed for {} ({})", attempt, e.getClass().getSimpleName());
+            return ExecResult.error("Configuration outcome could not be confirmed");
+        }
+    }
+
+    public CommandReceiptReply queryCommandReceipt(String hostname, CommandReceiptRequest request) {
+        try {
+            return getStub(hostname).withDeadlineAfter(30, TimeUnit.SECONDS).queryCommandReceipt(request);
+        } catch (RuntimeException e) {
+            return CommandReceiptReply.newBuilder().setStatus(Status.fromThrowable(e).getCode() == Status.Code.UNIMPLEMENTED
+                    ? CommandReceiptReply.Status.UNSUPPORTED
+                    : CommandReceiptReply.Status.UNCONFIRMED).build();
+        }
     }
 
     /** 启动服务角色（对应 StartServiceActor）。 */

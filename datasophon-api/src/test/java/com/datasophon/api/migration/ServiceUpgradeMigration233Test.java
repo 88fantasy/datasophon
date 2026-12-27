@@ -80,7 +80,7 @@ class ServiceUpgradeMigration233Test {
         migration.migration();
 
         assertThat(jdbc.queryForList("SELECT version FROM migration_history WHERE success = 1 ORDER BY version", String.class))
-                .containsExactly("2.3.2", "2.3.3", "2.3.4");
+                .containsExactly("2.3.2", "2.3.3", "2.3.4", "2.3.5");
         assertThat(jdbc.queryForList("""
                 SELECT index_name FROM information_schema.indexes
                 WHERE table_name = 't_ddh_service_upgrade_attempt'
