@@ -69,7 +69,9 @@ public class NacosMasterHandlerStrategy extends AbstractHandlerStrategy implemen
             if (SqlUtils.getTableList(con).contains("config_info")) {
                 return;
             }
-            String encoded = BCryptUtils.hashpw(properties.getProperty("nacos.core.auth.server.identity.value"));
+            // Preserve the previous hashpw input conversion, including an absent property.
+            String identity = properties.getProperty("nacos.core.auth.server.identity.value");
+            String encoded = BCryptUtils.hashpw(String.valueOf(identity));
             SqlUtils.executeBatch(con, FileUtils.loadFileSQL(sqlPath));
             try (PreparedStatement insert = con.prepareStatement("INSERT INTO users (username, password, enabled) VALUES (?, ?, 1)")) {
                 insert.setString(1, "nacos");

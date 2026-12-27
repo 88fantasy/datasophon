@@ -22,15 +22,22 @@ import java.util.UUID;
 import org.bouncycastle.crypto.generators.OpenBSDBCrypt;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class DatabaseInitializationTest {
 
     @TempDir
     Path dir;
 
-    @Test
-    void nacosSeedsOneAdminAndSkipsInitializedSchema() throws Exception {
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void nacosSeedsOneAdminAndSkipsInitializedSchema(boolean withIdentity) throws Exception {
         Properties properties = nacosProperties();
+        String identityKey = "nacos.core.auth.server.identity.value";
+        if (!withIdentity) {
+            properties.remove(identityKey);
+        }
         String sql = Files.writeString(dir.resolve("schema.sql"), """
                 CREATE TABLE config_info (id INT);
                 CREATE TABLE users (username VARCHAR PRIMARY KEY, password VARCHAR, enabled INT);
@@ -49,7 +56,7 @@ class DatabaseInitializationTest {
                 String hash = rows.getString(2);
                 assertEquals(60, hash.length());
                 assertTrue(hash.startsWith("$2a$10$"));
-                assertTrue(OpenBSDBCrypt.checkPassword(hash, properties.getProperty("nacos.core.auth.server.identity.value").toCharArray()));
+                assertTrue(OpenBSDBCrypt.checkPassword(hash, String.valueOf(properties.getProperty(identityKey)).toCharArray()));
                 assertFalse(OpenBSDBCrypt.checkPassword(hash, "different".toCharArray()));
                 assertEquals(1, rows.getInt(3));
                 assertEquals("ROLE_ADMIN", rows.getString(4));
