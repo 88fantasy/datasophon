@@ -23,6 +23,7 @@
 package com.datasophon.api.grpc;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -35,6 +36,7 @@ import com.datasophon.common.command.remote.CreateUnixUserCommand;
 import com.datasophon.common.command.remote.DelUnixGroupCommand;
 import com.datasophon.common.command.remote.DelUnixUserCommand;
 import com.datasophon.common.model.ConfigFileEntry;
+import com.datasophon.common.model.DsCommandIdentity;
 import com.datasophon.common.model.Generators;
 import com.datasophon.common.model.ServiceConfig;
 import com.datasophon.common.utils.ExecResult;
@@ -54,20 +56,30 @@ import com.datasophon.grpc.api.UnixUserRequest;
 import com.datasophon.grpc.api.WorkerCommandServiceGrpc;
 
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.NullSource;
 
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import io.grpc.ManagedChannel;
 import io.grpc.Server;
+import io.grpc.Status;
 import io.grpc.inprocess.InProcessChannelBuilder;
 import io.grpc.inprocess.InProcessServerBuilder;
 import io.grpc.stub.StreamObserver;
@@ -91,9 +103,12 @@ class WorkerCommandClientTest {
 
     private static final String SERVER_NAME = "test-worker-client";
     private static final String HOSTNAME = "worker-host";
+    private static final DsCommandIdentity IDENTITY = new DsCommandIdentity(5, 17, "sample-upgrade", "sample-command");
+    private static final String PACKAGE_SHA256 = "a".repeat(64);
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
+    private final WorkerEndpoint registeredEndpoint = new WorkerEndpoint(HOSTNAME, "10.0.0.1", 18082, "x86_64", 1);
     private FakeWorkerCommandService fakeService;
     private Server inProcessServer;
     private ManagedChannel inProcessChannel;
@@ -113,8 +128,7 @@ class WorkerCommandClientTest {
                 .build();
 
         registry = mock(WorkerRegistry.class);
-        WorkerEndpoint endpoint = new WorkerEndpoint(HOSTNAME, "10.0.0.1", 18082, "x86_64", 1);
-        when(registry.getEndpoint(HOSTNAME)).thenReturn(Optional.of(endpoint));
+        when(registry.getEndpoint(HOSTNAME)).thenReturn(Optional.of(registeredEndpoint));
 
         client = new TestableWorkerCommandClient(registry, MAPPER, inProcessChannel);
     }
@@ -204,6 +218,140 @@ class WorkerCommandClientTest {
                 .isEqualTo("logs/hdfs/NameNode.log");
         assertThat(fakeService.lastGetLogRequest.getBaseDir())
                 .isEqualTo("/opt/datasophon/worker");
+    }
+
+    // ─── Phase 2: 重复发送安装和配置命令 ──────────────────────────────────────
+
+    private enum FirstCall {
+        SUCCESS, UNAVAILABLE, NOT_REGISTERED
+    }
+
+    @ParameterizedTest
+    @EnumSource(FirstCall.class)
+    void installServiceRole_preservesConfigAcrossRepeatedCalls(FirstCall first) throws IOException {
+        org.springframework.test.util.ReflectionTestUtils.setField(client, "upgradeInstallTimeoutSeconds", 1200L);
+        InstallServiceRoleCommand cmd = new InstallServiceRoleCommand();
+        cmd.setServiceName("DS");
+        cmd.setServiceRoleName("MasterServer");
+        cmd.setClusterId(IDENTITY.clusterId());
+        cmd.setUpgradeId(IDENTITY.upgradeId());
+        cmd.setExpectedPackageSha256(PACKAGE_SHA256);
+        cmd.setDsCommandIdentity(IDENTITY);
+        cmd.setCofigFileMap(sampleConfig());
+        assertRepeatedCalls(first, () -> client.installServiceRole(HOSTNAME, cmd), cmd::getCofigFileMap, 1200L);
+    }
+
+    @ParameterizedTest
+    @EnumSource(FirstCall.class)
+    void configureServiceRole_preservesConfigAcrossRepeatedCalls(FirstCall first) throws IOException {
+        GenerateServiceConfigCommand cmd = new GenerateServiceConfigCommand();
+        cmd.setServiceName("DS");
+        cmd.setServiceRoleName("MasterServer");
+        cmd.setClusterId(IDENTITY.clusterId());
+        cmd.setUpgradeId(IDENTITY.upgradeId());
+        cmd.setExpectedPackageSha256(PACKAGE_SHA256);
+        cmd.setDsCommandIdentity(IDENTITY);
+        cmd.setCofigFileMap(sampleConfig());
+        assertRepeatedCalls(first, () -> client.configureServiceRole(HOSTNAME, cmd), cmd::getCofigFileMap, 180L);
+    }
+
+    private static Map<Generators, List<ServiceConfig>> sampleConfig() {
+        Generators generator = new Generators();
+        generator.setFilename("sample.properties");
+        generator.setOutputDirectory("sample-conf");
+        ServiceConfig config = new ServiceConfig();
+        config.setName("sample.key");
+        config.setValue("sample-value");
+        return Map.of(generator, List.of(config));
+    }
+
+    // Generators.equals 只比较文件名，用独立的 JSON 树保留配置和生成器的全部字段。
+    private static JsonNode configSnapshot(Map<Generators, List<ServiceConfig>> config) {
+        return MAPPER.valueToTree(ConfigFileEntry.fromMap(config));
+    }
+
+    private void assertRepeatedCalls(FirstCall first, Supplier<ExecResult> send,
+                                     Supplier<Map<Generators, List<ServiceConfig>>> config, long timeoutSeconds) throws IOException {
+        fakeService.serviceRoleResponse = ExecResultPb.newBuilder().setExecResult(true).build();
+        fakeService.failNextServiceRoleCall = first == FirstCall.UNAVAILABLE;
+        if (first == FirstCall.NOT_REGISTERED) {
+            when(registry.getEndpoint(HOSTNAME)).thenReturn(Optional.empty()).thenReturn(Optional.of(registeredEndpoint));
+        }
+        var requests = fakeService.serviceRoleRequests;
+        var original = config.get();
+        JsonNode expected = configSnapshot(original);
+
+        ExecResult result = send.get();
+        assertThat(result.getExecResult()).isEqualTo(first == FirstCall.SUCCESS);
+        if (first != FirstCall.SUCCESS) {
+            assertThat(result.getExecOut()).contains(first == FirstCall.UNAVAILABLE ? "UNAVAILABLE" : "not registered");
+        }
+        int firstRequestCount = first == FirstCall.NOT_REGISTERED ? 0 : 1;
+        assertThat(requests).hasSize(firstRequestCount);
+        if (!requests.isEmpty()) {
+            assertThat(fakeService.lastDeadlineSeconds).isBetween(timeoutSeconds - 5, timeoutSeconds);
+            assertRequestConfig(requests.getFirst(), expected);
+        }
+        var afterFirst = config.get();
+        JsonNode firstSnapshot = configSnapshot(afterFirst);
+
+        assertThat(send.get().getExecResult()).isTrue();
+        assertThat(requests).hasSize(firstRequestCount + 1);
+        assertThat(fakeService.lastDeadlineSeconds).isBetween(timeoutSeconds - 5, timeoutSeconds);
+
+        assertAll(
+                () -> assertThat(afterFirst).as("首次发送后的原配置").isSameAs(original),
+                () -> assertThat(firstSnapshot).isEqualTo(expected),
+                () -> assertThat(config.get()).as("第二次发送后的原配置").isSameAs(original),
+                () -> assertThat(configSnapshot(config.get())).isEqualTo(expected),
+                () -> assertRequestConfig(requests.getLast(), expected));
+        if (firstRequestCount == 1) {
+            assertThat(requests.getLast()).isEqualTo(requests.getFirst());
+        }
+    }
+
+    private static void assertRequestConfig(ServiceRoleRequest request, JsonNode expected) throws IOException {
+        assertThat(request.getJsonPayload()).doesNotContain("cofigFileMap", "sample.properties", "sample-conf", "sample.key", "sample-value");
+        JsonNode payload = MAPPER.readTree(request.getJsonPayload());
+        assertThat(payload.path("upgradeId").asText()).isEqualTo(IDENTITY.upgradeId());
+        assertThat(payload.path("expectedPackageSha256").asText()).isEqualTo(PACKAGE_SHA256);
+        assertThat(MAPPER.treeToValue(payload.get("dsCommandIdentity"), DsCommandIdentity.class)).isEqualTo(IDENTITY);
+        var decoded = decodeConfig(request);
+        assertThat(decoded).as("Worker 解码 %s", request.getConfigMapJson()).hasSize(1);
+        assertThat(configSnapshot(decoded)).isEqualTo(expected);
+    }
+
+    private static Map<Generators, List<ServiceConfig>> decodeConfig(ServiceRoleRequest request) throws IOException {
+        List<ConfigFileEntry> entries = MAPPER.readValue(request.getConfigMapJson(), new TypeReference<>() {
+        });
+        return ConfigFileEntry.toMap(entries);
+    }
+
+    private static List<Map<Generators, List<ServiceConfig>>> emptyConfigMaps() {
+        return List.of(Map.of(), new LinkedHashMap<>());
+    }
+
+    @ParameterizedTest
+    @NullSource
+    @MethodSource("emptyConfigMaps")
+    void nullOrEmptyConfigKeepsItsOriginalForm(Map<Generators, List<ServiceConfig>> config) throws IOException {
+        fakeService.serviceRoleResponse = ExecResultPb.newBuilder().setExecResult(true).build();
+        InstallServiceRoleCommand install = new InstallServiceRoleCommand();
+        install.setCofigFileMap(config);
+        GenerateServiceConfigCommand configure = new GenerateServiceConfigCommand();
+        configure.setCofigFileMap(config);
+
+        assertThat(client.installServiceRole(HOSTNAME, install).getExecResult()).isTrue();
+        assertThat(install.getCofigFileMap()).isSameAs(config);
+        assertThat(client.configureServiceRole(HOSTNAME, configure).getExecResult()).isTrue();
+        assertThat(configure.getCofigFileMap()).isSameAs(config);
+        assertThat(config).isNullOrEmpty();
+        assertThat(fakeService.serviceRoleRequests).hasSize(2);
+        for (ServiceRoleRequest request : fakeService.serviceRoleRequests) {
+            assertThat(request.getJsonPayload()).doesNotContain("cofigFileMap");
+            assertThat(request.getConfigMapJson()).isEqualTo("[]");
+            assertThat(decodeConfig(request)).isEmpty();
+        }
     }
 
     // ─── Phase 2: installServiceRole ─────────────────────────────────────────
@@ -407,7 +555,7 @@ class WorkerCommandClientTest {
     // ─── Phase 2: configureServiceRole ───────────────────────────────────────
 
     @Test
-    @DisplayName("configureServiceRole: cofigFileMap 序列化为 config_map_json，json_payload 中 map 为 null")
+    @DisplayName("configureServiceRole: 空配置通过 config_map_json 传输，json_payload 省略 cofigFileMap")
     void configureServiceRole_cofigFileMapSerializedSeparately() throws Exception {
         fakeService.serviceRoleResponse = ExecResultPb.newBuilder()
                 .setExecResult(true).setExecOut("configured").build();
@@ -429,11 +577,8 @@ class WorkerCommandClientTest {
 
         // json_payload 应包含 serviceName
         assertThat(req.getJsonPayload()).contains("HDFS");
-        // cofigFileMap=null → config_map_json 应为 "null" 或空数组，反序列化后为 null/empty
-        List<ConfigFileEntry> entries = MAPPER.readValue(req.getConfigMapJson(),
-                new TypeReference<List<ConfigFileEntry>>() {
-                });
-        assertThat(entries).isNullOrEmpty();
+        assertThat(req.getJsonPayload()).doesNotContain("cofigFileMap");
+        assertThat(decodeConfig(req)).isEmpty();
     }
 
     @Test
@@ -728,6 +873,8 @@ class WorkerCommandClientTest {
 
         ExecuteCmdRequest lastExecuteCmdRequest;
         GetLogRequest lastGetLogRequest;
+        final List<ServiceRoleRequest> serviceRoleRequests = new ArrayList<>();
+        boolean failNextServiceRoleCall;
         ServiceRoleRequest lastServiceRoleRequest;
         UnixGroupRequest lastUnixGroupRequest;
         UnixUserRequest lastUnixUserRequest;
@@ -757,15 +904,23 @@ class WorkerCommandClientTest {
 
         @Override
         public void installServiceRole(ServiceRoleRequest request, StreamObserver<ExecResultPb> obs) {
-            lastDeadlineSeconds = io.grpc.Context.current().getDeadline().timeRemaining(TimeUnit.SECONDS);
-            lastServiceRoleRequest = request;
-            obs.onNext(serviceRoleResponse != null ? serviceRoleResponse : ExecResultPb.getDefaultInstance());
-            obs.onCompleted();
+            respondToServiceRole(request, obs);
         }
 
         @Override
         public void configureServiceRole(ServiceRoleRequest request, StreamObserver<ExecResultPb> obs) {
+            respondToServiceRole(request, obs);
+        }
+
+        private void respondToServiceRole(ServiceRoleRequest request, StreamObserver<ExecResultPb> obs) {
+            lastDeadlineSeconds = io.grpc.Context.current().getDeadline().timeRemaining(TimeUnit.SECONDS);
+            serviceRoleRequests.add(request);
             lastServiceRoleRequest = request;
+            if (failNextServiceRoleCall) {
+                failNextServiceRoleCall = false;
+                obs.onError(Status.UNAVAILABLE.asRuntimeException());
+                return;
+            }
             obs.onNext(serviceRoleResponse != null ? serviceRoleResponse : ExecResultPb.getDefaultInstance());
             obs.onCompleted();
         }
