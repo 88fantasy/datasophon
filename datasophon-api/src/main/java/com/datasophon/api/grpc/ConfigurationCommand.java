@@ -25,21 +25,13 @@ package com.datasophon.api.grpc;
 import com.datasophon.common.command.GenerateServiceConfigCommand;
 import com.datasophon.common.model.ConfigFileEntry;
 import com.datasophon.common.model.DsCommandIdentity;
+import com.datasophon.common.utils.ConfigurationPayloadDigest;
 import com.datasophon.grpc.api.ServiceRoleRequest;
 
 import java.io.IOException;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
-import java.util.Comparator;
-import java.util.HexFormat;
-import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.SerializationFeature;
 
 /** The digest and the RPC use one immutable wire snapshot, even if the caller later edits the maps. */
 record ConfigurationCommand(Target target, ServiceRoleRequest request) {
@@ -76,29 +68,14 @@ record ConfigurationCommand(Target target, ServiceRoleRequest request) {
             Target target = new Target(command.getClusterId(), instanceId, request.getServiceName(), request.getServiceRoleName(),
                     hostname, command.getHostCommandId(), upgradeId, owner == null ? null : owner.commandId(), digest(request));
             return new ConfigurationCommand(target, request);
-        } catch (IOException | NoSuchAlgorithmException e) {
+        } catch (IOException e) {
             // Serialization errors can include the offending configuration value.
             throw new IllegalArgumentException("Cannot encode configuration");
         }
     }
 
-    private static final ObjectMapper CANONICAL = new ObjectMapper()
-            .enable(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS)
-            .enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS);
-
-    static String digest(ServiceRoleRequest request) throws IOException, NoSuchAlgorithmException {
-        Map<String, Object> payload = CANONICAL.readValue(request.getJsonPayload(), new TypeReference<>() {});
-        List<Map<String, Object>> files = CANONICAL.readValue(request.getConfigMapJson(), new TypeReference<>() {});
-        files.sort(Comparator.comparing(file -> (String) ((Map<?, ?>) file.get("generators")).get("filename")));
-        for (var file : files) {
-            if (file.get("configs") instanceof List<?> configs) {
-                // Preserve the relative order of duplicate keys and the order of arrays inside each value.
-                configs.sort(Comparator.comparing(item -> Objects.toString(((Map<?, ?>) item).get("name"), ""))
-                        .thenComparing(item -> Objects.toString(((Map<?, ?>) item).get("key"), "")));
-            }
-        }
-        byte[] bytes = CANONICAL.writeValueAsBytes(List.of(payload, files));
-        return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
+    static String digest(ServiceRoleRequest request) throws IOException {
+        return ConfigurationPayloadDigest.sha256(request.getJsonPayload(), request.getConfigMapJson());
     }
 
     @Override
