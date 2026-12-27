@@ -23,6 +23,7 @@
 package com.datasophon.api.master.service;
 
 import com.datasophon.api.grpc.WorkerCommandClient;
+import com.datasophon.api.master.InspectionDispatcher;
 import com.datasophon.api.observability.OtelMetricsQueryService;
 import com.datasophon.api.observability.PrometheusVectorResult;
 import com.datasophon.api.service.ClusterInfoService;
@@ -38,15 +39,13 @@ import com.datasophon.domain.host.enums.MANAGED;
 import org.apache.commons.lang3.StringUtils;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Date;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.Executor;
-import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
-import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
 
 import lombok.extern.slf4j.Slf4j;
@@ -60,30 +59,30 @@ import lombok.extern.slf4j.Slf4j;
 @Slf4j
 @Service
 public class HostCheckService {
-    
+
     private static final Map<String, String> FILESYSTEM_FILTERS = Map.of("type", "ext.*|xfs");
     private static final Map<String, String> FILESYSTEM_FILTERS_NE = Map.of("mountpoint", ".*pod.*");
     private static final Map<String, String> DISK_USED_FILTERS = Map.of("type", "ext.*|xfs", "state", "used");
     private static final Map<String, String> MEMORY_USED_FILTERS = Map.of("state", "used");
-    
+
     private final ClusterInfoService clusterInfoService;
     private final ClusterHostService clusterHostService;
     private final WorkerCommandClient workerCommandClient;
     private final OtelMetricsQueryService metricsQueryService;
-    private final Executor masterExecutor;
-    
+    private final InspectionDispatcher inspections;
+
     public HostCheckService(ClusterInfoService clusterInfoService,
                             ClusterHostService clusterHostService,
                             WorkerCommandClient workerCommandClient,
                             OtelMetricsQueryService metricsQueryService,
-                            @Qualifier("masterExecutor") Executor masterExecutor) {
+                            InspectionDispatcher inspections) {
         this.clusterInfoService = clusterInfoService;
         this.clusterHostService = clusterHostService;
         this.workerCommandClient = workerCommandClient;
         this.metricsQueryService = metricsQueryService;
-        this.masterExecutor = masterExecutor;
+        this.inspections = inspections;
     }
-    
+
     /**
      * 检测所有集群主机的在线状态和资源使用情况。
      *
@@ -91,33 +90,31 @@ public class HostCheckService {
      */
     public void checkHosts(HostInfo hostInfo) {
         log.info("start to check host info");
-        List<ClusterInfoEntity> clusterList = clusterInfoService.getReadyClusterList();
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60);
+        List<ClusterInfoEntity> clusterList = new ArrayList<>(clusterInfoService.getReadyClusterList());
+        // Avoid repeatedly rejecting the same tail of an ordered host/cluster query under load.
+        Collections.shuffle(clusterList);
         for (ClusterInfoEntity cluster : clusterList) {
             if (ClusterArchType.physical.equals(cluster.getArchType()) || ClusterArchType.k8s.equals(cluster.getArchType())) {
                 try {
-                    checkCluster(cluster, hostInfo, ClusterArchType.physical.equals(cluster.getArchType()));
+                    checkCluster(cluster, hostInfo, ClusterArchType.physical.equals(cluster.getArchType()), deadline);
                 } catch (Exception ex) {
                     log.error("检查集群{}状态失败，{}", cluster.getClusterName(), ex.getMessage(), ex);
                 }
             }
         }
     }
-    
-    private void checkCluster(ClusterInfoEntity cluster, HostInfo hostInfo, boolean checkWorker) {
-        List<ClusterHostDO> list = clusterHostService.getHostListByClusterId(cluster.getId());
-        List<ClusterHostDO> updates = new ArrayList<>();
+
+    private void checkCluster(ClusterInfoEntity cluster, HostInfo hostInfo, boolean checkWorker, long deadline) {
+        List<ClusterHostDO> list = new ArrayList<>(clusterHostService.getHostListByClusterId(cluster.getId()));
+        if (hostInfo == null) {
+            Collections.shuffle(list);
+        }
         for (ClusterHostDO host : list) {
             if (hostInfo != null && !StringUtils.equals(host.getHostname(), hostInfo.getHostname())) {
                 continue;
             }
-            updates.add(host);
-        }
-        
-        // 阻塞的 ping/OTel 查询调用按主机 fan-out 到 masterExecutor，
-        // 避免在 5 线程的调度池里串行累积（单轮耗时 ≈ 最慢主机而非 Σ 所有主机）。
-        List<CompletableFuture<Void>> futures = new ArrayList<>(updates.size());
-        for (ClusterHostDO host : updates) {
-            Runnable task = () -> {
+            inspections.submit(host.getHostname(), deadline, () -> {
                 if (checkWorker) {
                     checkHostByPingPong(host);
                 } else {
@@ -126,21 +123,15 @@ public class HostCheckService {
                 if (!checkWorker || !HostState.OFFLINE.equals(host.getHostState())) {
                     checkHostByOtel(cluster.getId(), host);
                 }
-            };
-            try {
-                futures.add(CompletableFuture.runAsync(task, masterExecutor));
-            } catch (RejectedExecutionException e) {
-                // 池满时退化为调用线程串行执行，等价旧行为
-                task.run();
-            }
-        }
-        CompletableFuture.allOf(futures.toArray(new CompletableFuture[0])).join();
-        
-        if (!updates.isEmpty()) {
-            clusterHostService.updateBatchById(updates);
+                // Write under the same host permit. Never flush a skipped or stale snapshot
+                // after a more recent delayed check has completed.
+                if (!clusterHostService.updateById(host)) {
+                    throw new IllegalStateException("Host update failed for " + host.getHostname());
+                }
+            });
         }
     }
-    
+
     private void checkHostByPingPong(ClusterHostDO host) {
         host.setCheckTime(new Date());
         try {
@@ -163,7 +154,7 @@ public class HostCheckService {
             host.setHostState(HostState.OFFLINE);
         }
     }
-    
+
     private void checkHostByOtel(Integer clusterId, ClusterHostDO host) {
         try {
             String instance = host.getHostname();
@@ -196,11 +187,11 @@ public class HostCheckService {
             log.warn("check host {} metrics from otel error, cause: {}", host.getHostname(), e.getMessage());
         }
     }
-    
+
     private Double queryOtelMetric(Integer clusterId, String metric, String agg, String instance, String table) {
         return queryOtelMetric(clusterId, metric, agg, instance, Map.of(), Map.of(), table);
     }
-    
+
     private Double queryOtelMetric(Integer clusterId, String metric, String agg, String instance,
                                    Map<String, String> filters, Map<String, String> filtersNe, String table) {
         PrometheusVectorResult result = metricsQueryService.queryInstant(clusterId, metric, agg, 1.0d,
@@ -211,7 +202,7 @@ public class HostCheckService {
         Object value = result.result().get(0).value()[1];
         return value == null ? null : Double.valueOf(String.valueOf(value));
     }
-    
+
     private static int bytesToGiB(Double bytes) {
         return Double.valueOf(bytes / 1024 / 1024 / 1024).intValue();
     }

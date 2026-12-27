@@ -32,19 +32,19 @@ import com.datasophon.api.strategy.ServiceRoleStrategyContext;
 import com.datasophon.common.model.HostInfo;
 import com.datasophon.dao.entity.ClusterServiceRoleInstanceEntity;
 
+import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.Executor;
-import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.annotation.Lazy;
-import org.springframework.scheduling.annotation.Async;
+import org.springframework.scheduling.TaskScheduler;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
@@ -58,7 +58,7 @@ import lombok.extern.slf4j.Slf4j;
  *
  *
  * <ul>
- *   <li>节点检测：初始延迟 30s，间隔 300s（5 分钟）</li>
+ *   <li>节点检测：初始延迟 30s，间隔 60s（1 分钟）</li>
  *   <li>服务角色检测：初始延迟 15s，间隔 30s</li>
  *   <li>集群状态检测：初始延迟 30s，间隔 60s（1 分钟）</li>
  * </ul>
@@ -71,20 +71,23 @@ public class MasterScheduledService {
     private final ClusterStatusService clusterStatusService;
     private final ClusterServiceRoleInstanceService roleInstanceService;
     private final ServiceRoleStatusCheckService serviceRoleStatusCheckService;
-    private final Executor masterExecutor;
+    private final InspectionDispatcher inspections;
+    private final TaskScheduler taskScheduler;
     private final ServiceUpgradeAttemptStore upgradeAttemptStore;
 
     public MasterScheduledService(HostCheckService hostCheckService,
                                   ClusterStatusService clusterStatusService,
                                   @Lazy ClusterServiceRoleInstanceService roleInstanceService,
                                   ServiceRoleStatusCheckService serviceRoleStatusCheckService,
-                                  @Qualifier("masterExecutor") Executor masterExecutor,
+                                  InspectionDispatcher inspections,
+                                  @Qualifier("taskScheduler") TaskScheduler taskScheduler,
                                   ServiceUpgradeAttemptStore upgradeAttemptStore) {
         this.hostCheckService = hostCheckService;
         this.clusterStatusService = clusterStatusService;
         this.roleInstanceService = roleInstanceService;
         this.serviceRoleStatusCheckService = serviceRoleStatusCheckService;
-        this.masterExecutor = masterExecutor;
+        this.inspections = inspections;
+        this.taskScheduler = taskScheduler;
         this.upgradeAttemptStore = upgradeAttemptStore;
     }
 
@@ -111,15 +114,16 @@ public class MasterScheduledService {
      */
     @Scheduled(initialDelayString = "15000", fixedDelayString = "30000")
     public void checkServiceRoles() {
-        log.debug("Scheduled: start service role check");
+        log.debug("Scheduled: start service role check, cumulative inspections: {}", inspections.counts());
         try {
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
             Set<Integer> upgradingIds = upgradeAttemptStore.findActiveServiceInstanceIds();
             List<ClusterServiceRoleInstanceEntity> list =
                     roleInstanceService.list(new QueryWrapper<>()).stream()
                             .filter(role -> role.getServiceId() == null
                                     || upgradingIds == null
                                     || !upgradingIds.contains(role.getServiceId()))
-                            .toList();
+                            .collect(Collectors.toCollection(ArrayList::new));
             // Custom strategies mutate sibling hosts through this map. Drop upgrading
             // instances here so a check of another service cannot write them as a side effect.
             Map<String, ClusterServiceRoleInstanceEntity> map = list.stream()
@@ -127,33 +131,24 @@ public class MasterScheduledService {
                             e -> e.getHostname() + e.getServiceRoleName(),
                             e -> e,
                             (v1, v2) -> v1));
-            // 单角色检测内部含阻塞 gRPC 调用，fan-out 到 masterExecutor 并发执行，
-            // 避免慢 Worker 在 5 线程调度池里串行拖垮整轮巡检。
-            List<CompletableFuture<Void>> futures = new ArrayList<>(list.size());
-            for (ClusterServiceRoleInstanceEntity roleInstanceEntity : list) {
-                Runnable task = () -> {
-                    try {
-                        ServiceRoleStrategy handler = ServiceRoleStrategyContext.getServiceRoleHandler(
-                                roleInstanceEntity.getServiceRoleName());
-                        if (Objects.nonNull(handler) && handler.hasCustomRoleCheck()) {
-                            handler.handlerServiceRoleCheck(roleInstanceEntity, map);
-                        } else {
-                            serviceRoleStatusCheckService.checkStatusRunner(roleInstanceEntity);
-                        }
-                    } catch (Throwable t) {
-                        log.error("Service role check failed for {} on {}: {}",
-                                roleInstanceEntity.getServiceRoleName(),
-                                roleInstanceEntity.getHostname(), t.getMessage(), t);
+            // Shuffle only the dispatch order. A consistently slow first role must not
+            // consume every round's deadline before the same siblings get a turn.
+            Collections.shuffle(list);
+            Map<String, List<Runnable>> batches = new LinkedHashMap<>();
+            for (ClusterServiceRoleInstanceEntity role : list) {
+                String host = InspectionDispatcher.hostKey(role.getHostname());
+                batches.computeIfAbsent(host, ignored -> new ArrayList<>()).add(() -> {
+                    ServiceRoleStrategy handler = ServiceRoleStrategyContext.getServiceRoleHandler(role.getServiceRoleName());
+                    if (handler != null && handler.hasCustomRoleCheck()) {
+                        // Missing siblings can stop the BE traversal. Keep even the skipped
+                        // siblings in the shared non-upgrading map for an admitted check.
+                        handler.handlerServiceRoleCheck(role, map);
+                    } else {
+                        serviceRoleStatusCheckService.checkStatusRunner(role);
                     }
-                };
-                try {
-                    futures.add(CompletableFuture.runAsync(task, masterExecutor));
-                } catch (RejectedExecutionException e) {
-                    // 池满时退化为调用线程串行执行，等价旧行为
-                    task.run();
-                }
+                });
             }
-            CompletableFuture.allOf(futures.toArray(new CompletableFuture[0])).join();
+            batches.forEach((host, checks) -> inspections.submit(host, deadline, checks));
         } catch (Throwable e) {
             log.error("Scheduled service role check failed: {}", e.getMessage(), e);
         }
@@ -167,7 +162,9 @@ public class MasterScheduledService {
     public void checkClusterStatus() {
         log.debug("Scheduled: start cluster status check");
         try {
-            clusterStatusService.checkClusterStatus(null);
+            // K8s state lookup also performs blocking I/O. It has no individual host.
+            inspections.submit("#cluster-status", System.nanoTime() + TimeUnit.SECONDS.toNanos(60),
+                    () -> clusterStatusService.checkClusterStatus(null));
         } catch (Throwable e) {
             log.error("Scheduled cluster status check failed: {}", e.getMessage(), e);
         }
@@ -180,19 +177,13 @@ public class MasterScheduledService {
      * @param hostInfo     要检测的主机信息
      * @param delaySeconds 延迟秒数
      */
-    @Async("masterExecutor")
     public void checkHostWithDelay(HostInfo hostInfo, long delaySeconds) {
-        try {
-            if (delaySeconds > 0) {
-                Thread.sleep(delaySeconds * 1000L);
+        taskScheduler.schedule(() -> {
+            try {
+                hostCheckService.checkHosts(hostInfo);
+            } catch (Throwable e) {
+                log.warn("Delayed host check for {} failed: {}", hostInfo.getHostname(), e.getMessage(), e);
             }
-        } catch (InterruptedException ie) {
-            Thread.currentThread().interrupt();
-        }
-        try {
-            hostCheckService.checkHosts(hostInfo);
-        } catch (Throwable e) {
-            log.warn("Delayed host check for {} failed: {}", hostInfo.getHostname(), e.getMessage(), e);
-        }
+        }, Instant.now().plusSeconds(Math.max(0, delaySeconds)));
     }
 }

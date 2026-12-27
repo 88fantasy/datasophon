@@ -51,9 +51,9 @@ python3 docs/inspection-baseline/compare.py datasophon-api/target/inspection-bas
 
 这些入口没有统一的业务重试或通用执行回执。RepoDAG 记录 dagId、节点、状态、起止时间与执行结果。#54 的 ServiceUpgradeAttemptStore 可按 upgradeId 或 commandId 查升级尝试，但两种记录都不能单独证明通用 Worker 已执行某次操作。
 
-## 固定负载与复测边界
+## AO-01 归档负载与复测边界
 
-[InspectionLoad](../../datasophon-api/src/test/java/com/datasophon/api/grpc/InspectionLoad.java) 复用 MasterAsyncConfig.masterExecutor（核心 10、上限 50、队列 200）。一轮先提交 40 个逻辑主机各一个巡检任务（Java Random 种子 57），随即提交主机 10–29 各一个运维任务。逻辑主机共用一个回环 gRPC 通道。正常耗时注入 5 ms，慢组主机 0–9 注入 100 ms，RPC 时限 30 秒。预热一轮，随后交错执行正常和慢组各三轮，每轮等待上限 35 秒。
+[InspectionLoad](../../datasophon-api/src/test/java/com/datasophon/api/grpc/InspectionLoad.java) 在 AO-01 归档版本中复用 MasterAsyncConfig.masterExecutor（核心 10、上限 50、队列 200）。一轮先提交 40 个逻辑主机各一个巡检任务（Java Random 种子 57），随即提交主机 10–29 各一个运维任务。逻辑主机共用一个回环 gRPC 通道。正常耗时注入 5 ms，慢组主机 0–9 注入 100 ms，RPC 时限 30 秒。预热一轮，随后交错执行正常和慢组各三轮，每轮等待上限 35 秒。
 
 [samples.csv](samples.csv) 每行一个请求。queue_us 从提交前计至任务方法开始。round_us 包含整轮 60 个请求。queue_peak 是提交后采样的队列最大值，worker_heap_bytes 取假 Worker 应答时的已用堆，均可能低于瞬时峰值。拒绝、未完成、失败或缺少样本的轮次不得纳入结论。比较脚本核对任务集合、顺序、慢主机、计数和时长，健康运维 P95 为 20 条运维请求从小到大的第 19 条。
 
@@ -67,3 +67,24 @@ python3 docs/inspection-baseline/compare.py datasophon-api/target/inspection-bas
 另外两份独立副本的角色观察及事件记录与归档逐字节一致。两份副本并行构建期间，main 的正常与慢组 P95 中位数为 213107 和 291544 μs，#54 为 228502 和 250054 μs。机器负载变化显著，不能将差异解释为分支带来的性能变化。
 
 AO-09 在同等负载下比较同一次运行内慢组与正常组 P95 中位数之差（归档基线 92019 μs）是否缩小，脚本输出 `slow_minus_normal_delta_us`，负值表示慢节点对健康运维的拖累减少。绝对中位数随机器负载整体漂移，同一代码复跑可偏差 20 ms 以上，不单独用于判断。脚本只输出对照，性能门槛应在稳定隔离环境中复核。AO-10 可复用相同请求顺序及计数。实际部署 DAG、生产 Worker 策略及多机网络未接入该负载，数据库查询量、真实 Worker 内存和现场慢节点表现仍待实测。
+
+## AO-09 隔离后复测
+
+复测命令不变。当前 `InspectionLoad` 通过 Spring 装配两个生产线程池，40 个巡检请求按原种子和顺序提交给 `InspectionDispatcher`，20 个运维请求仍提交给 `masterExecutor`。两类请求继续共用同一回环 gRPC 通道。每个回复都核对操作号和成功状态，巡检未启动、异常、缺样或拒绝都会使该轮失败。
+
+`queue_peak` 记录每次提交后两个队列长度之和的最大采样值。`inspection_peak`、`master_peak` 分别记录巡检和业务队列峰值，两者可能出现在不同采样点。分位数按升序取第 ⌈p × n⌉ 项，健康运维 P50、P95 分别取第 10、19 项。
+
+[隔离后单机回环样本](ao-09-samples.csv) 使用 JDK 21.0.7、默认池参数和独立 Worker 进程。六轮共完成 240 个巡检和 120 个运维请求，拒绝、未完成均为 0。正常组和慢节点组运维 P95 中位数分别为 14,482 和 12,943 μs。组间差 −1,539 μs 接近零，不能据此推断慢节点能加速运维。可直接核对归档。
+
+~~~bash
+python3 docs/inspection-baseline/compare.py docs/inspection-baseline/ao-09-samples.csv \
+  --baseline docs/inspection-baseline/samples.csv
+~~~
+
+### 运行配置与回退
+
+- 在 `datasophon.inspection` 下配置 `core-size`、`max-size`、`queue-capacity`，默认分别为 10、20、200。核心线程数、队列容量须为正数，最大线程数不得低于核心线程数。业务池仍为 10、50、200。
+- 每个 Master 对每个主机名最多保留一批排队或执行中的巡检。同批角色串行检查。角色和主机从本轮开始分别有 30 秒和 60 秒的启动窗口。跳过、拒绝的任务本身不写状态和告警。已准入的自定义策略仍能根据独立查询结果更新同轮非升级兄弟角色。
+- 查看 `InspectionDispatcher.counts()` 或 `MasterScheduledService` 的 DEBUG 快照。排空后，提交的检查数等于已开始、在途跳过、过期跳过、拒绝和启动前取消之和。执行异常计入已开始。计数在进程重启后清零。
+
+回退时先停止扩量，停止新增巡检并确认排空，再恢复原配置或移除覆盖项并重启。关闭等待上限为 60 秒，超时仍需核查在途 RPC。移除覆盖项后仍使用独立池，回到共享池需要回退版本。

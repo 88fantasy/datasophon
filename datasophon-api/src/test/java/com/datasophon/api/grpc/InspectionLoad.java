@@ -25,6 +25,7 @@ package com.datasophon.api.grpc;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.datasophon.api.configuration.MasterAsyncConfig;
+import com.datasophon.api.master.InspectionDispatcher;
 import com.datasophon.common.utils.ExecResult;
 
 import java.nio.file.Files;
@@ -33,41 +34,52 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Random;
-import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Future;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.stream.IntStream;
 
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 
 /** 固定顺序的巡检突发，随后提交同一批健康主机运维请求。 */
 final class InspectionLoad {
 
-    private InspectionLoad() {
-    }
-
     static void measure(WorkerCommandClient client, Path output) throws Exception {
         List<Integer> hosts = new ArrayList<>(IntStream.range(0, 40).boxed().toList());
         Collections.shuffle(hosts, new Random(57));
-        ThreadPoolTaskExecutor pool = (ThreadPoolTaskExecutor) new MasterAsyncConfig().masterExecutor();
-        try {
+        try (var context = new AnnotationConfigApplicationContext(MasterAsyncConfig.class, InspectionDispatcher.class)) {
+            var load = new InspectionLoad(client, context);
             List<String> samples = new ArrayList<>();
-            samples.add("group,round,host,task,delay,queue_us,worker_heap_bytes,round_us,queue_peak,rejected,pending");
-            run(client, pool, hosts, "warmup", 0);
+            samples.add("group,round,host,task,delay,queue_us,worker_heap_bytes,round_us,queue_peak,rejected,pending,inspection_peak,master_peak");
+            load.run(hosts, "warmup", 0);
             for (int round = 1; round <= 3; round++) {
-                samples.addAll(run(client, pool, hosts, "normal", round));
-                samples.addAll(run(client, pool, hosts, "slow", round));
+                samples.addAll(load.run(hosts, "normal", round));
+                samples.addAll(load.run(hosts, "slow", round));
             }
             Files.write(output.resolve("samples.csv"), samples);
-        } finally {
-            pool.shutdown();
         }
     }
 
-    private static List<String> run(WorkerCommandClient client, ThreadPoolTaskExecutor pool, List<Integer> hosts,
-                                    String group, int round) throws Exception {
-        List<CompletableFuture<String>> requests = new ArrayList<>();
+    private final WorkerCommandClient client;
+    private final ThreadPoolTaskExecutor master;
+    private final ThreadPoolTaskExecutor inspectionPool;
+    private final InspectionDispatcher inspections;
+
+    private InspectionLoad(WorkerCommandClient client, AnnotationConfigApplicationContext context) {
+        this.client = client;
+        master = context.getBean("masterExecutor", ThreadPoolTaskExecutor.class);
+        inspectionPool = context.getBean("inspectionExecutor", ThreadPoolTaskExecutor.class);
+        inspections = context.getBean(InspectionDispatcher.class);
+    }
+
+    private List<String> run(List<Integer> hosts, String group, int round) throws Exception {
+        List<Future<?>> requests = new ArrayList<>();
+        String[] samples = new String[60];
+        int inspectionPeak = 0;
+        int masterPeak = 0;
+        var before = inspections.counts();
         int rejected = 0;
         int peak = 0;
         long start = System.nanoTime();
@@ -76,9 +88,10 @@ final class InspectionLoad {
             int host = inspection ? hosts.get(i) : i - hosts.size() + 10;
             String delay = "slow".equals(group) && host < 10 ? "slow" : "normal";
             String key = group + "," + round + "," + host + "," + (inspection ? "inspect" : "operate") + "," + delay;
+            int index = i;
             long submitted = System.nanoTime();
             try {
-                requests.add(CompletableFuture.supplyAsync(() -> {
+                Runnable request = () -> {
                     long queue = TimeUnit.NANOSECONDS.toMicros(System.nanoTime() - submitted);
                     String id = key.replace(',', '-');
                     ExecResult response = client.executeCmd("local", List.of("load", id, delay), 30);
@@ -87,25 +100,41 @@ final class InspectionLoad {
                     assertThat(values[0]).isEqualTo(id);
                     long heap = Long.parseLong(values[1]);
                     assertThat(heap).isPositive();
-                    return key + "," + queue + "," + heap;
-                }, pool));
-                peak = Math.max(peak, pool.getQueueSize());
+                    samples[index] = key + "," + queue + "," + heap;
+                };
+                requests.add(inspection
+                        ? inspections.submit(String.valueOf(host), start + TimeUnit.SECONDS.toNanos(30), request)
+                        : master.submit(request));
+                int queuedInspections = inspectionPool.getQueueSize();
+                int queuedOperations = master.getQueueSize();
+                peak = Math.max(peak, queuedInspections + queuedOperations);
+                inspectionPeak = Math.max(inspectionPeak, queuedInspections);
+                masterPeak = Math.max(masterPeak, queuedOperations);
             } catch (RejectedExecutionException e) {
                 rejected++;
             }
         }
         try {
-            CompletableFuture.allOf(requests.toArray(CompletableFuture[]::new)).get(35, TimeUnit.SECONDS);
+            long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(35);
+            for (Future<?> request : requests) {
+                request.get(end - System.nanoTime(), TimeUnit.NANOSECONDS);
+            }
         } catch (TimeoutException e) {
             long pending = requests.stream().filter(request -> !request.isDone()).count();
             throw new AssertionError(group + " rejected=" + rejected + " pending=" + pending, e);
         }
         long elapsed = TimeUnit.NANOSECONDS.toMicros(System.nanoTime() - start);
+        var after = inspections.counts();
+        rejected += Math.toIntExact(after.rejected() - before.rejected());
         assertThat(rejected).as(group + " rejected").isZero();
+        assertThat(after.started() - before.started()).isEqualTo(40);
+        assertThat(after.failed()).isEqualTo(before.failed());
+        assertThat(samples).doesNotContainNull();
         assertThat(requests).hasSize(60);
         long pending = requests.stream().filter(request -> !request.isDone()).count();
         assertThat(pending).as(group + " pending").isZero();
         String summary = "," + elapsed + "," + peak + "," + rejected + "," + pending;
-        return requests.stream().map(request -> request.join() + summary).toList();
+        String peaks = "," + inspectionPeak + "," + masterPeak;
+        return List.of(samples).stream().map(sample -> sample + summary + peaks).toList();
     }
 }
