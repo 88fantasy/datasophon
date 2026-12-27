@@ -36,6 +36,7 @@ import com.datasophon.api.dto.v2.ServiceRoleInstanceResponse;
 import com.datasophon.api.grpc.CommandReplyFixtures;
 import com.datasophon.api.grpc.RpcCallOutcome;
 import com.datasophon.api.grpc.WorkerCommandClient;
+import com.datasophon.api.master.InspectionDispatcher;
 import com.datasophon.api.service.ClusterAlertHistoryService;
 import com.datasophon.api.service.ClusterServiceInstanceService;
 import com.datasophon.api.service.frame.ServiceDefinitionResolver;
@@ -373,6 +374,23 @@ class RoleObservationConcurrencyTest {
         jdbc.execute("ALTER TABLE t_ddh_cluster_alert_history DROP CONSTRAINT reject_recovery");
         inspect(UP);
         assertAlerts(1, 0);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void skippedInspectionsCannotWriteAnObservationOrOpenOrCloseASurvivalAlert(boolean running) {
+        inspect(running ? UP : DOWN);
+        var before = roles.selectById(17);
+        var dispatcher = new InspectionDispatcher(task -> {
+            throw new java.util.concurrent.RejectedExecutionException();
+        });
+        Runnable changeState = () -> inspect(running ? DOWN : UP);
+        dispatcher.submit("node-a", System.nanoTime() + TimeUnit.SECONDS.toNanos(30), changeState);
+        dispatcher.submit("node-a", System.nanoTime(), changeState);
+        assertThat(dispatcher.counts()).isEqualTo(new InspectionDispatcher.Counts(0, 0, 1, 1, 0, 0));
+        assertThat(roles.selectById(17)).isEqualTo(before);
+        int alerts = running ? 0 : 1;
+        assertAlerts(alerts, alerts);
     }
 
     @Test

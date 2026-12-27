@@ -23,7 +23,9 @@
 package com.datasophon.api.configuration;
 
 import java.util.concurrent.Executor;
+import java.util.concurrent.ThreadPoolExecutor;
 
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.scheduling.TaskScheduler;
@@ -34,6 +36,7 @@ import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
  * 为 Master 端本地 Actor 收敛后的异步执行配置：
  * <ul>
  *   <li>{@code masterExecutor} — 通用 @Async 线程池（替代 Pekka fork-join dispatcher）</li>
+ *   <li>{@code inspectionExecutor} — 巡检专用有界线程池</li>
  *   <li>{@code dsMetricsExecutor} — DS DAG 节点指标查询专用有界线程池</li>
  *   <li>{@code serviceHookExecutor} — 服务安装后 hook 的隔离线程池</li>
  *   <li>{@code physicalInitializationExecutor} — 物理集群节点状态并行探测线程池</li>
@@ -57,6 +60,26 @@ public class MasterAsyncConfig {
         executor.setWaitForTasksToCompleteOnShutdown(true);
         executor.setAwaitTerminationSeconds(60);
         executor.initialize();
+        return executor;
+    }
+
+    /** Spring 初始化并在关闭时排空。拒绝由 InspectionDispatcher 计数，调度线程不执行巡检。 */
+    @Bean("inspectionExecutor")
+    public ThreadPoolTaskExecutor inspectionExecutor(
+                                                     @Value("${datasophon.inspection.core-size:10}") int core,
+                                                     @Value("${datasophon.inspection.max-size:20}") int max,
+                                                     @Value("${datasophon.inspection.queue-capacity:200}") int capacity) {
+        if (core <= 0 || max < core || capacity <= 0) {
+            throw new IllegalArgumentException("Invalid datasophon.inspection pool: require 0 < core-size <= max-size and queue-capacity > 0");
+        }
+        ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
+        executor.setCorePoolSize(core);
+        executor.setMaxPoolSize(max);
+        executor.setQueueCapacity(capacity);
+        executor.setThreadNamePrefix("master-inspection-");
+        executor.setRejectedExecutionHandler(new ThreadPoolExecutor.AbortPolicy());
+        executor.setWaitForTasksToCompleteOnShutdown(true);
+        executor.setAwaitTerminationSeconds(60);
         return executor;
     }
 

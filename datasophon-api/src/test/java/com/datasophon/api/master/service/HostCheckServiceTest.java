@@ -25,6 +25,7 @@ package com.datasophon.api.master.service;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.datasophon.api.grpc.WorkerCommandClient;
+import com.datasophon.api.master.InspectionDispatcher;
 import com.datasophon.api.observability.OtelMetricsQueryService;
 import com.datasophon.api.observability.PrometheusVectorResult;
 import com.datasophon.api.service.ClusterInfoService;
@@ -66,7 +67,7 @@ class HostCheckServiceTest {
         CapturingMetricsQueryService metricsQueryService = new CapturingMetricsQueryService();
 
         HostCheckService service = new HostCheckService(clusterInfoService, clusterHostService,
-                workerCommandClient, metricsQueryService, Runnable::run);
+                workerCommandClient, metricsQueryService, new InspectionDispatcher(Runnable::run));
         service.checkHosts(null);
 
         ClusterHostDO updated = hostServiceHandler.updatedHosts.get(0);
@@ -100,7 +101,7 @@ class HostCheckServiceTest {
             }
         };
         HostCheckService service = new HostCheckService(clusterInfoService, clusterHostService,
-                workerCommandClient, new CapturingMetricsQueryService(), Runnable::run);
+                workerCommandClient, new CapturingMetricsQueryService(), new InspectionDispatcher(Runnable::run));
 
         service.checkHosts(null);
 
@@ -125,7 +126,7 @@ class HostCheckServiceTest {
 
     private static class CapturingHostService implements java.lang.reflect.InvocationHandler {
         private final ClusterHostDO host;
-        private List<ClusterHostDO> updatedHosts = List.of();
+        private final List<ClusterHostDO> updatedHosts = new ArrayList<>();
 
         CapturingHostService(ClusterHostDO host) {
             this.host = host;
@@ -136,8 +137,8 @@ class HostCheckServiceTest {
             if ("getHostListByClusterId".equals(method.getName())) {
                 return List.of(host);
             }
-            if ("updateBatchById".equals(method.getName())) {
-                updatedHosts = (List<ClusterHostDO>) args[0];
+            if ("updateById".equals(method.getName())) {
+                updatedHosts.add((ClusterHostDO) args[0]);
                 return true;
             }
             return null;

@@ -77,10 +77,11 @@ import com.datasophon.grpc.api.ExecResultPb.ProbeStatus;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
 
 import java.io.Serializable;
+import java.util.ArrayDeque;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.Executor;
+import java.util.concurrent.TimeUnit;
 
 import javax.sql.DataSource;
 
@@ -90,6 +91,7 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.ApplicationContext;
+import org.springframework.scheduling.TaskScheduler;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.PlatformTransactionManager;
 
@@ -303,25 +305,37 @@ class MasterScheduledServiceUpgradeGuardTest {
         ClusterServiceRoleInstanceEntity upgrading = role("host-a", "DorisFE", 10);
         ClusterServiceRoleInstanceEntity sibling = role("host-b", "DorisFE", 11);
         ClusterServiceRoleInstanceEntity plain = role("host-c", "WorkerServer", 12);
-        when(roles.list(any(Wrapper.class))).thenReturn(List.of(upgrading, sibling, plain));
+        var skipped = role("host-d", "DorisFE", 11);
+        var sameHost = role("host-c", "MasterServer", 12);
+        when(roles.list(any(Wrapper.class))).thenReturn(List.of(upgrading, sibling, plain, skipped, sameHost));
         ServiceRoleStrategy custom = mock(ServiceRoleStrategy.class);
         when(custom.hasCustomRoleCheck()).thenReturn(true);
-        Executor direct = Runnable::run;
+        var queue = new ArrayDeque<Runnable>();
+        InspectionDispatcher inspections = new InspectionDispatcher(queue::add);
+        inspections.submit("host-d", System.nanoTime() + TimeUnit.SECONDS.toNanos(30), () -> {
+            // Hold this host's permit through dispatch.
+        });
         MasterScheduledService scheduled = new MasterScheduledService(
-                mock(HostCheckService.class), mock(ClusterStatusService.class), roles, checks, direct, attempts);
+                mock(HostCheckService.class), mock(ClusterStatusService.class), roles, checks, inspections, mock(TaskScheduler.class), attempts);
 
         try (MockedStatic<ServiceRoleStrategyContext> strategies = mockStatic(ServiceRoleStrategyContext.class)) {
             strategies.when(() -> ServiceRoleStrategyContext.getServiceRoleHandler("DorisFE")).thenReturn(custom);
             strategies.when(() -> ServiceRoleStrategyContext.getServiceRoleHandler("WorkerServer")).thenReturn(null);
             scheduled.checkServiceRoles();
+            assertThat(queue).hasSize(3);
+            queue.forEach(Runnable::run);
         }
 
+        assertThat(inspections.counts().skippedInFlight()).isOne();
+        verify(custom, never()).handlerServiceRoleCheck(eq(skipped), any());
+        verify(checks, never()).checkStatusRunner(skipped);
+        verify(checks).checkStatusRunner(sameHost);
         verify(checks, never()).checkStatusRunner(upgrading);
         verify(checks).checkStatusRunner(plain);
         @SuppressWarnings("unchecked")
         ArgumentCaptor<Map<String, ClusterServiceRoleInstanceEntity>> mapCaptor = ArgumentCaptor.forClass(Map.class);
         verify(custom).handlerServiceRoleCheck(eq(sibling), mapCaptor.capture());
-        assertThat(mapCaptor.getValue()).containsKey("host-bDorisFE");
+        assertThat(mapCaptor.getValue()).containsEntry("host-bDorisFE", sibling).containsEntry("host-dDorisFE", skipped);
         assertThat(mapCaptor.getValue()).doesNotContainKey("host-aDorisFE");
     }
 
