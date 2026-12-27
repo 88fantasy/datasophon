@@ -65,6 +65,7 @@ class ServiceUpgradeMigration233Test {
                     execute_date TIMESTAMP, success TINYINT
                 )
                 """);
+        jdbc.execute("CREATE TABLE t_ddh_cluster_service_role_instance (id INT PRIMARY KEY, service_role_state INT)");
         jdbc.update("INSERT INTO migration_history VALUES ('2.3.2', 'admin', CURRENT_TIMESTAMP, 1)");
         jdbc.update("INSERT INTO t_ddh_frame_service VALUES (21, 1, 'DS', '3.4.1')");
 
@@ -79,7 +80,7 @@ class ServiceUpgradeMigration233Test {
         migration.migration();
 
         assertThat(jdbc.queryForList("SELECT version FROM migration_history WHERE success = 1 ORDER BY version", String.class))
-                .containsExactly("2.3.2", "2.3.3");
+                .containsExactly("2.3.2", "2.3.3", "2.3.4");
         assertThat(jdbc.queryForList("""
                 SELECT index_name FROM information_schema.indexes
                 WHERE table_name = 't_ddh_service_upgrade_attempt'

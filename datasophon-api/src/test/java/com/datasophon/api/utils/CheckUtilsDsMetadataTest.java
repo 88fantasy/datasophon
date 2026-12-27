@@ -1,5 +1,8 @@
 package com.datasophon.api.utils;
 
+import static com.datasophon.api.grpc.CommandReplyFixtures.noContractExit;
+import static com.datasophon.api.grpc.CommandReplyFixtures.statusOutcome;
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -14,14 +17,12 @@ import com.datasophon.api.master.service.ServiceRoleStatusCheckService;
 import com.datasophon.api.service.ClusterAlertHistoryService;
 import com.datasophon.api.service.ClusterInfoService;
 import com.datasophon.api.service.ClusterServiceInstanceService;
-import com.datasophon.api.service.ClusterServiceRoleInstanceService;
 import com.datasophon.api.service.FrameServiceRoleService;
 import com.datasophon.api.service.FrameServiceService;
 import com.datasophon.api.service.frame.ServiceDefinitionResolver;
 import com.datasophon.api.service.frame.impl.ServiceDefinitionResolverImpl;
 import com.datasophon.api.service.upgrade.ServiceUpgradeAttemptStore;
 import com.datasophon.common.model.ServiceRoleInfo;
-import com.datasophon.common.utils.ExecResult;
 import com.datasophon.dao.entity.ClusterInfoEntity;
 import com.datasophon.dao.entity.ClusterServiceInstanceEntity;
 import com.datasophon.dao.entity.ClusterServiceRoleInstanceEntity;
@@ -29,12 +30,14 @@ import com.datasophon.dao.entity.FrameServiceEntity;
 import com.datasophon.dao.entity.FrameServiceRoleEntity;
 import com.datasophon.dao.entity.ServiceUpgradeAttemptEntity;
 import com.datasophon.dao.enums.ServiceRoleState;
+import com.datasophon.dao.mapper.ClusterServiceRoleInstanceMapper;
 
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
 import org.mockito.MockedStatic;
 import org.mockito.Mockito;
+import org.springframework.transaction.PlatformTransactionManager;
 
 import com.alibaba.fastjson2.JSON;
 
@@ -43,7 +46,7 @@ class CheckUtilsDsMetadataTest {
     @Test
     void statusCheckUsesInstalledBoundDefinitionInsteadOfLatestCachedRunner() {
         Fixture fixture = new Fixture();
-        when(fixture.worker.executeCmd(anyString(), any(), anyLong())).thenReturn(ExecResult.success("running"));
+        when(fixture.worker.executeCmdOutcome(anyString(), any(), anyLong())).thenReturn(statusOutcome(noContractExit(0)));
         try (MockedStatic<ServiceRoleMap> latestCache = Mockito.mockStatic(ServiceRoleMap.class)) {
             latestCache.when(() -> ServiceRoleMap.get("datacluster-physical_DS_MasterServer"))
                     .thenReturn(JSON.parseObject(
@@ -52,8 +55,12 @@ class CheckUtilsDsMetadataTest {
 
             fixture.checker.checkStatusRunner(fixture.role);
 
-            verify(fixture.worker).executeCmd("old-master", List.of("ds/old-status.sh", "master"), 30L);
-            verify(fixture.roleInstances).updateById(fixture.role);
+            verify(fixture.worker).executeCmdOutcome("old-master", List.of("ds/old-status.sh", "master"), 30L);
+            verify(fixture.roleInstances).recordObservation(any());
+            assertThat(fixture.role.getServiceRoleState()).isEqualTo(ServiceRoleState.RUNNING);
+            assertThat(fixture.role.getServiceRoleStateCode()).isEqualTo(1);
+            assertThat(fixture.role.getLastProbeReason()).isEqualTo("NO_CONTRACT_EXIT_ZERO");
+            assertThat(fixture.role.getLastReliableTime()).isNotNull();
         }
     }
 
@@ -64,7 +71,7 @@ class CheckUtilsDsMetadataTest {
 
         fixture.checker.checkStatusRunner(fixture.role);
 
-        verify(fixture.worker, never()).executeCmd(anyString(), any(), anyLong());
+        verify(fixture.worker, never()).executeCmdOutcome(anyString(), any(), anyLong());
     }
 
     private static class Fixture {
@@ -74,12 +81,13 @@ class CheckUtilsDsMetadataTest {
         private final ClusterServiceInstanceService instances = mock(ClusterServiceInstanceService.class);
         private final FrameServiceService frameServices = mock(FrameServiceService.class);
         private final FrameServiceRoleService definitions = mock(FrameServiceRoleService.class);
-        private final ClusterServiceRoleInstanceService roleInstances = mock(ClusterServiceRoleInstanceService.class);
+        private final ClusterServiceRoleInstanceMapper roleInstances = mock(ClusterServiceRoleInstanceMapper.class);
         private final ClusterAlertHistoryService alertHistories = mock(ClusterAlertHistoryService.class);
         private final ServiceRoleStatusCheckService checker;
         private final ClusterServiceRoleInstanceEntity role = new ClusterServiceRoleInstanceEntity();
 
         private Fixture() {
+            role.setId(17);
             role.setClusterId(5);
             role.setServiceId(29);
             role.setServiceName("DS");
@@ -97,7 +105,13 @@ class CheckUtilsDsMetadataTest {
             instance.setClusterId(5);
             instance.setServiceName("DS");
             instance.setFrameServiceId(4);
-            when(instances.getById(29)).thenReturn(instance);
+            when(attempts.lockServiceInstance(29)).thenReturn(instance);
+            when(roleInstances.reserveProbe(role)).thenReturn(1);
+            when(roleInstances.probeSequence(17)).thenReturn(1L);
+            when(roleInstances.recordObservation(any())).thenReturn(1);
+            when(roleInstances.selectById(17)).thenReturn(role);
+            when(instances.updateById(any())).thenReturn(true);
+            when(alertHistories.save(any())).thenReturn(true);
 
             FrameServiceEntity bound = new FrameServiceEntity();
             bound.setId(4);
@@ -113,7 +127,7 @@ class CheckUtilsDsMetadataTest {
             ServiceDefinitionResolver resolver = new ServiceDefinitionResolverImpl(
                     clusters, instances, frameServices, definitions);
             checker = new ServiceRoleStatusCheckService(
-                    resolver, instances, attempts, worker, roleInstances, alertHistories);
+                    resolver, instances, attempts, worker, roleInstances, alertHistories, mock(PlatformTransactionManager.class));
         }
     }
 }

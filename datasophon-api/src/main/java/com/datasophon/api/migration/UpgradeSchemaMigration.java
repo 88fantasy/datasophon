@@ -33,6 +33,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Types;
 import java.util.List;
+import java.util.Locale;
 import java.util.stream.Collectors;
 
 /** Verifies committed DDL before resuming the upgrade migration. */
@@ -40,6 +41,7 @@ final class UpgradeSchemaMigration {
 
     private static final String FRAME_TABLE = "t_ddh_frame_service";
     private static final String ATTEMPT_TABLE = "t_ddh_service_upgrade_attempt";
+    private static final String ROLE_TABLE = "t_ddh_cluster_service_role_instance";
     private static final String VERSION_INDEX = "uk_frame_service_version";
     private static final List<String> VERSION_INDEX_COLUMNS = List.of("frame_id", "service_name", "service_version");
 
@@ -47,7 +49,7 @@ final class UpgradeSchemaMigration {
     }
 
     static void runDdlOrScript(String filename, Connection connection, ScriptRunner runner, Reader reader) throws SQLException {
-        if (!"V2.3.3__DDL.sql".equals(filename)) {
+        if (!"V2.3.3__DDL.sql".equals(filename) && !"V2.3.4__DDL.sql".equals(filename)) {
             runner.runScript(reader);
             return;
         }
@@ -61,6 +63,15 @@ final class UpgradeSchemaMigration {
             throw new SQLException("Expected five DDL statements in " + filename);
         }
 
+        if ("V2.3.4__DDL.sql".equals(filename)) {
+            ensureRoleColumn(connection, runner, statements[0], "last_reliable_time", Types.TIMESTAMP, 3);
+            ensureRoleColumn(connection, runner, statements[1], "last_probe_status", Types.VARCHAR, 16);
+            ensureRoleColumn(connection, runner, statements[2], "last_probe_reason", Types.VARCHAR, 64);
+            ensureRoleColumn(connection, runner, statements[3], "probe_seq", Types.BIGINT, 0);
+            ensureRoleColumn(connection, runner, statements[4], "observation_seq", Types.BIGINT, 0);
+            return;
+        }
+
         runner.runScript(new StringReader(statements[0] + ";"));
         // MySQL commits each ALTER independently, so resume only the missing changes.
         ensureIndex(connection, runner, statements[1], FRAME_TABLE, VERSION_INDEX, true, VERSION_INDEX_COLUMNS);
@@ -72,6 +83,44 @@ final class UpgradeSchemaMigration {
         }
         ensureIndex(connection, runner, statements[3], ATTEMPT_TABLE, "idx_srv_upgrade_command", false, List.of("command_id"));
         ensureIndex(connection, runner, statements[4], ATTEMPT_TABLE, "idx_srv_upgrade_operator_stop", false, List.of("operator_stop_command_id"));
+    }
+
+    private static void ensureRoleColumn(Connection connection, ScriptRunner runner, String sql,
+                                         String name, int type, int size) throws SQLException {
+        if (!hasRoleColumn(connection, name, type, size)) {
+            runner.runScript(new StringReader(sql + ";"));
+            if (!hasRoleColumn(connection, name, type, size)) {
+                throw new SQLException("Missing column " + ROLE_TABLE + "." + name + " after migration");
+            }
+        }
+    }
+
+    private static boolean hasRoleColumn(Connection connection, String name, int type, int size) throws SQLException {
+        DatabaseMetaData metadata = connection.getMetaData();
+        boolean upper = metadata.storesUpperCaseIdentifiers();
+        String table = upper ? ROLE_TABLE.toUpperCase(Locale.ROOT) : ROLE_TABLE;
+        String column = upper ? name.toUpperCase(Locale.ROOT) : name;
+        try (ResultSet columns = metadata.getColumns(connection.getCatalog(), null, table, column)) {
+            while (columns.next()) {
+                if (table.equals(columns.getString("TABLE_NAME")) && column.equals(columns.getString("COLUMN_NAME"))) {
+                    if (columns.getInt("DATA_TYPE") != type
+                            || columns.getInt("NULLABLE") != DatabaseMetaData.columnNullable
+                            || columns.getString("COLUMN_DEF") != null
+                            || (type == Types.TIMESTAMP && !hasTimestampPrecision(columns, size))
+                            || (type == Types.VARCHAR && columns.getInt("COLUMN_SIZE") != size)) {
+                        throw incompatible(ROLE_TABLE, name);
+                    }
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static boolean hasTimestampPrecision(ResultSet columns, int precision) throws SQLException {
+        int digits = columns.getInt("DECIMAL_DIGITS");
+        // Connector/J may report only the display width (yyyy-MM-dd HH:mm:ss.SSS) for DATETIME.
+        return columns.wasNull() ? columns.getInt("COLUMN_SIZE") == 20 + precision : digits == precision;
     }
 
     private static void ensureIndex(Connection connection, ScriptRunner runner, String sql, String table,

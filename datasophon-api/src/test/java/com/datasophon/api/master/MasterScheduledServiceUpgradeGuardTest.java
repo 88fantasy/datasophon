@@ -22,6 +22,8 @@
 
 package com.datasophon.api.master;
 
+import static com.datasophon.api.grpc.CommandReplyFixtures.otelExit;
+import static com.datasophon.api.grpc.CommandReplyFixtures.statusOutcome;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -37,6 +39,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.datasophon.api.exceptions.BusinessException;
+import com.datasophon.api.grpc.CommandReplyFixtures;
 import com.datasophon.api.grpc.WorkerCommandClient;
 import com.datasophon.api.load.Application;
 import com.datasophon.api.master.service.ClusterStatusService;
@@ -57,6 +60,7 @@ import com.datasophon.api.strategy.ServiceRoleStrategyContext;
 import com.datasophon.common.model.ServiceRoleInfo;
 import com.datasophon.common.model.ServiceRoleRunner;
 import com.datasophon.common.utils.ExecResult;
+import com.datasophon.common.utils.ProbeOutcome;
 import com.datasophon.common.utils.Result;
 import com.datasophon.dao.entity.ClusterServiceInstanceEntity;
 import com.datasophon.dao.entity.ClusterServiceRoleInstanceEntity;
@@ -68,6 +72,7 @@ import com.datasophon.dao.mapper.ClusterServiceRoleInstanceMapper;
 import com.datasophon.dao.mapper.FrameServiceMapper;
 import com.datasophon.dao.mapper.ServiceUpgradeAttemptMapper;
 import com.datasophon.dao.mapper.cmd.ClusterServiceCommandMapper;
+import com.datasophon.grpc.api.ExecResultPb.ProbeStatus;
 
 import org.apache.ibatis.builder.MapperBuilderAssistant;
 
@@ -86,6 +91,7 @@ import org.mockito.MockedStatic;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.ApplicationContext;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.transaction.PlatformTransactionManager;
 
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.conditions.AbstractWrapper;
@@ -111,18 +117,19 @@ class MasterScheduledServiceUpgradeGuardTest {
     @Test
     void statusWriteIsAbandonedWhenUpgradeStartsDuringTheProbe() {
         Fixture fixture = new Fixture();
+        fixture.role.setServiceRoleStateCode(null);
         ServiceUpgradeAttemptEntity started = new ServiceUpgradeAttemptEntity();
         started.setUpgradeId("upg-late");
         started.setPhase("INSTALLING_TARGET");
         started.setActiveServiceInstanceId(29);
         when(fixture.attempts.findActive(29)).thenReturn(null, started);
-        when(fixture.worker.executeCmd(anyString(), any(), anyLong())).thenReturn(ExecResult.success("running"));
+        when(fixture.worker.executeCmdOutcome(anyString(), any(), anyLong())).thenReturn(statusOutcome(otelExit(0, ProbeStatus.RUNNING)));
 
         fixture.checker.checkStatusRunner(fixture.role);
 
         assertThat(fixture.role.getServiceRoleState()).isEqualTo(ServiceRoleState.STOP);
         assertThat(fixture.role.getServiceRoleStateCode()).isNull();
-        verify(fixture.roleInstances, never()).updateById(any());
+        verify(fixture.roleInstances, never()).recordObservation(any());
         verify(fixture.alertHistories, never()).save(any());
         verify(fixture.alertHistories, never()).updateById(any());
         verify(fixture.instances, never()).updateById(any());
@@ -133,11 +140,11 @@ class MasterScheduledServiceUpgradeGuardTest {
         Fixture fixture = new Fixture();
         var busy = ExecResult.error("检查服务状态失败: 节点有操作正在执行，请稍后重试");
         when(fixture.worker.serviceRoleStatus(anyString(), any())).thenReturn(busy);
-        when(fixture.worker.executeCmd(anyString(), any(), anyLong())).thenReturn(ExecResult.success("running"));
+        when(fixture.worker.executeCmdOutcome(anyString(), any(), anyLong())).thenReturn(statusOutcome(otelExit(0, ProbeStatus.RUNNING)));
 
         fixture.checker.checkStatusRunner(fixture.role);
 
-        verify(fixture.worker).executeCmd("old-master", List.of("ds/old-status.sh", "master"), 30L);
+        verify(fixture.worker).executeCmdOutcome("old-master", List.of("ds/old-status.sh", "master"), 30L);
         verify(fixture.worker, never()).serviceRoleStatus(anyString(), any());
         verify(fixture.alertHistories, never()).save(any());
         assertThat(fixture.role.getServiceRoleState()).isEqualTo(ServiceRoleState.RUNNING);
@@ -152,14 +159,14 @@ class MasterScheduledServiceUpgradeGuardTest {
         started.setPhase("INSTALLING_TARGET");
         started.setActiveServiceInstanceId(29);
         when(fixture.attempts.findActive(29)).thenReturn(null, started);
-        when(fixture.worker.executeCmd(anyString(), any(), anyLong())).thenReturn(ExecResult.error("unavailable"));
+        when(fixture.worker.executeCmdOutcome(anyString(), any(), anyLong())).thenReturn(statusOutcome(otelExit(3, ProbeStatus.STOPPED)));
         fixture.role.setServiceRoleState(ServiceRoleState.RUNNING);
 
         fixture.checker.checkStatusRunner(fixture.role);
 
-        verify(fixture.worker).executeCmd("old-master", List.of("ds/old-status.sh", "master"), 30L);
+        verify(fixture.worker).executeCmdOutcome("old-master", List.of("ds/old-status.sh", "master"), 30L);
         verify(fixture.alertHistories, never()).save(any());
-        verify(fixture.roleInstances, never()).updateById(any());
+        verify(fixture.roleInstances, never()).recordObservation(any());
         verify(fixture.instances, never()).updateById(any());
         assertThat(fixture.role.getServiceRoleState()).isEqualTo(ServiceRoleState.RUNNING);
     }
@@ -167,22 +174,41 @@ class MasterScheduledServiceUpgradeGuardTest {
     @Test
     void recoveryPersistsRoleStateCodeAlongsideTheEnum() {
         Fixture fixture = new Fixture();
-        when(fixture.worker.executeCmd(anyString(), any(), anyLong())).thenReturn(ExecResult.success("running"));
+        when(fixture.worker.executeCmdOutcome(anyString(), any(), anyLong())).thenReturn(statusOutcome(otelExit(0, ProbeStatus.RUNNING)));
 
         fixture.checker.checkStatusRunner(fixture.role);
 
         assertThat(fixture.role.getServiceRoleState()).isEqualTo(ServiceRoleState.RUNNING);
         assertThat(fixture.role.getServiceRoleStateCode()).isEqualTo(ServiceRoleState.RUNNING.getValue());
-        verify(fixture.roleInstances).updateById(fixture.role);
+        verify(fixture.roleInstances).recordObservation(any());
     }
 
     @Test
-    void failurePersistsStopStateCodeAlongsideTheEnum() {
+    void ambiguousFailurePreservesRunningAndDoesNotRaiseDowntime() throws Exception {
         Fixture fixture = new Fixture();
         fixture.role.setServiceRoleState(ServiceRoleState.RUNNING);
         fixture.role.setServiceRoleStateCode(ServiceRoleState.RUNNING.getValue());
-        when(fixture.worker.executeCmd(anyString(), any(), anyLong())).thenReturn(ExecResult.error("down"));
-        when(fixture.instances.getById(29)).thenReturn(fixture.instance);
+        when(fixture.worker.executeCmdOutcome(anyString(), any(), anyLong())).thenReturn(statusOutcome(CommandReplyFixtures.legacy(false, "", "down")));
+
+        fixture.checker.checkStatusRunner(fixture.role);
+
+        assertThat(fixture.role.getServiceRoleState()).isEqualTo(ServiceRoleState.RUNNING);
+        assertThat(fixture.role.getServiceRoleStateCode()).isEqualTo(ServiceRoleState.RUNNING.getValue());
+        assertThat(fixture.role.getLastProbeStatus()).isEqualTo(ProbeOutcome.UNKNOWN);
+        assertThat(fixture.role.getLastProbeReason()).isEqualTo("MISSING_CONTRACT_FIELDS");
+        assertThat(fixture.role.getLastReliableTime()).isNull();
+        assertThat(fixture.role.getObservationSeq()).isEqualTo(1L);
+        assertThat(fixture.instance.getServiceState()).isEqualTo(ServiceState.RUNNING);
+        verify(fixture.alertHistories, never()).save(any());
+        verify(fixture.alertHistories, never()).updateById(any());
+    }
+
+    @Test
+    void confirmedStopPersistsStopStateCodeAlongsideTheEnum() {
+        Fixture fixture = new Fixture();
+        fixture.role.setServiceRoleState(ServiceRoleState.RUNNING);
+        fixture.role.setServiceRoleStateCode(ServiceRoleState.RUNNING.getValue());
+        when(fixture.worker.executeCmdOutcome(anyString(), any(), anyLong())).thenReturn(statusOutcome(otelExit(3, ProbeStatus.STOPPED)));
 
         fixture.checker.checkStatusRunner(fixture.role);
 
@@ -195,19 +221,51 @@ class MasterScheduledServiceUpgradeGuardTest {
     }
 
     @Test
+    void ordinaryNonZeroExitStillRaisesDowntime() {
+        Fixture fixture = new Fixture();
+        fixture.role.setServiceRoleState(ServiceRoleState.RUNNING);
+        when(fixture.worker.executeCmdOutcome(anyString(), any(), anyLong()))
+                .thenReturn(statusOutcome(CommandReplyFixtures.noContractExit(4)));
+
+        fixture.checker.checkStatusRunner(fixture.role);
+
+        assertThat(fixture.role.getServiceRoleState()).isEqualTo(ServiceRoleState.STOP);
+        assertThat(fixture.role.getServiceRoleStateCode()).isEqualTo(2);
+        assertThat(fixture.role.getLastProbeStatus()).isEqualTo(ProbeOutcome.STOPPED);
+        assertThat(fixture.role.getLastProbeReason()).isEqualTo("NO_CONTRACT_EXIT_NONZERO");
+        assertThat(fixture.role.getLastReliableTime()).isNotNull();
+        assertThat(fixture.instance.getServiceState()).isEqualTo(ServiceState.EXISTS_EXCEPTION);
+        verify(fixture.alertHistories).save(any());
+    }
+
+    @Test
+    void registeredContractUnknownNeverFallsBackToExitCode() {
+        Fixture fixture = new Fixture();
+        fixture.role.setServiceRoleState(ServiceRoleState.RUNNING);
+        when(fixture.worker.executeCmdOutcome(anyString(), any(), anyLong()))
+                .thenReturn(statusOutcome(otelExit(4, ProbeStatus.PROBE_UNKNOWN)));
+
+        fixture.checker.checkStatusRunner(fixture.role);
+
+        assertThat(fixture.role.getServiceRoleState()).isEqualTo(ServiceRoleState.RUNNING);
+        verify(fixture.alertHistories, never()).save(any());
+        verify(fixture.alertHistories, never()).updateById(any());
+    }
+
+    @Test
     void probeFailureDoesNotSaveAlertWhenUpgradeStartsDuringTheCall() {
         Fixture fixture = new Fixture();
         ServiceUpgradeAttemptEntity started = new ServiceUpgradeAttemptEntity();
         started.setUpgradeId("upg-late");
         started.setPhase("INSTALLING_TARGET");
         when(fixture.attempts.findActive(29)).thenReturn(null, started);
-        when(fixture.worker.executeCmd(anyString(), any(), anyLong())).thenThrow(new IllegalStateException("grpc down"));
+        when(fixture.worker.executeCmdOutcome(anyString(), any(), anyLong())).thenThrow(new IllegalStateException("grpc down"));
 
         fixture.checker.checkStatusRunner(fixture.role);
 
         assertThat(fixture.role.getServiceRoleState()).isEqualTo(ServiceRoleState.STOP);
         verify(fixture.alertHistories, never()).save(any());
-        verify(fixture.roleInstances, never()).updateById(any());
+        verify(fixture.roleInstances, never()).recordObservation(any());
     }
 
     @Test
@@ -230,7 +288,7 @@ class MasterScheduledServiceUpgradeGuardTest {
             logger.setLevel(previous);
         }
 
-        verify(fixture.worker, never()).executeCmd(anyString(), any(), anyLong());
+        verify(fixture.worker, never()).executeCmdOutcome(anyString(), any(), anyLong());
         assertThat(appender.list).anyMatch(event -> event.getLevel() == Level.DEBUG
                 && event.getFormattedMessage().contains("活动升级尝试 upg-active"));
         assertThat(appender.list).noneMatch(event -> event.getLevel() == Level.INFO);
@@ -357,7 +415,7 @@ class MasterScheduledServiceUpgradeGuardTest {
         private final WorkerCommandClient worker = mock(WorkerCommandClient.class);
         private final ServiceUpgradeAttemptStore attempts = mock(ServiceUpgradeAttemptStore.class);
         private final ClusterServiceInstanceService instances = mock(ClusterServiceInstanceService.class);
-        private final ClusterServiceRoleInstanceService roleInstances = mock(ClusterServiceRoleInstanceService.class);
+        private final ClusterServiceRoleInstanceMapper roleInstances = mock(ClusterServiceRoleInstanceMapper.class);
         private final ClusterAlertHistoryService alertHistories = mock(ClusterAlertHistoryService.class);
         private final ServiceDefinitionResolver resolver = mock(ServiceDefinitionResolver.class);
         private final ServiceRoleStatusCheckService checker;
@@ -365,6 +423,7 @@ class MasterScheduledServiceUpgradeGuardTest {
         private final ClusterServiceInstanceEntity instance = new ClusterServiceInstanceEntity();
 
         private Fixture() {
+            role.setId(17);
             role.setClusterId(5);
             role.setServiceId(29);
             role.setServiceName("DS");
@@ -376,7 +435,13 @@ class MasterScheduledServiceUpgradeGuardTest {
             instance.setClusterId(5);
             instance.setServiceName("DS");
             instance.setServiceState(ServiceState.RUNNING);
-            when(instances.getById(29)).thenReturn(instance);
+            when(attempts.lockServiceInstance(29)).thenReturn(instance);
+            when(roleInstances.reserveProbe(role)).thenReturn(1);
+            when(roleInstances.probeSequence(17)).thenReturn(1L);
+            when(roleInstances.recordObservation(any())).thenReturn(1);
+            when(roleInstances.selectById(17)).thenReturn(role);
+            when(instances.updateById(any())).thenReturn(true);
+            when(alertHistories.save(any())).thenReturn(true);
 
             ServiceRoleRunner runner = new ServiceRoleRunner();
             runner.setProgram("old-status.sh");
@@ -387,7 +452,7 @@ class MasterScheduledServiceUpgradeGuardTest {
             when(resolver.resolveRoleInfoForInstance(instance, "MasterServer")).thenReturn(info);
 
             checker = new ServiceRoleStatusCheckService(
-                    resolver, instances, attempts, worker, roleInstances, alertHistories);
+                    resolver, instances, attempts, worker, roleInstances, alertHistories, mock(PlatformTransactionManager.class));
         }
     }
 }
