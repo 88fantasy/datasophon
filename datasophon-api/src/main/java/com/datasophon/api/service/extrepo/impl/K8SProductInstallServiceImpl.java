@@ -29,6 +29,7 @@ import com.datasophon.common.command.dag.DAGExecCommand;
 import com.datasophon.common.enums.CommandType;
 import com.datasophon.common.model.DAG;
 import com.datasophon.common.model.k8s.K8sServiceNode;
+import com.datasophon.common.utils.JacksonUtils;
 import com.datasophon.common.utils.PropertyUtils;
 import com.datasophon.dao.entity.ClusterInfoEntity;
 import com.datasophon.dao.entity.cluster.K8sClusterNamespace;
@@ -60,10 +61,6 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
-
-import com.alibaba.fastjson2.JSON;
-import com.alibaba.fastjson2.JSONObject;
-import com.alibaba.fastjson2.JSONWriter;
 
 import cn.hutool.core.collection.CollectionUtil;
 import cn.hutool.core.date.DatePattern;
@@ -144,7 +141,7 @@ public class K8SProductInstallServiceImpl extends ProductDeployHandlerSupport im
     @Override
     public InstallResult deploy(DeploymentDTO dto) {
         DeploymentModel model = doParseDeploymentFile(dto);
-        log.debug("解析到配置\n：{}", JSON.toJSONString(model, JSONWriter.Feature.PrettyFormat));
+        log.debug("解析到配置\n：{}", JacksonUtils.pretty(model));
         List<DeploySrvModel> apps = getTargetApps(model);
         log.info("完成解析部署文件，总共需要部署{}个应用", apps.size());
 
@@ -223,11 +220,11 @@ public class K8SProductInstallServiceImpl extends ProductDeployHandlerSupport im
         List<NodeDefinition> nodes = dagService.getNodesByDagId(dto.getDagId(), true);
         List<String> commandIds = new ArrayList<>();
 
-        K8sServiceNode srvNd = JSONObject.parseObject((String) nodes.get(0).getNodeConfig(), K8sServiceNode.class);
+        K8sServiceNode srvNd = JacksonUtils.read((String) nodes.get(0).getNodeConfig(), K8sServiceNode.class);
         if (Arrays.asList(CommandType.INSTALL_SERVICE, CommandType.UPGRADE_SERVICE).contains(srvNd.getCommandType())) {
             for (NodeDefinition node : nodes) {
                 if (dto.isRestart() && !NodeStatus.SUCCESS.equals(node.getStatus())) {
-                    K8sServiceNode serviceNode = JSONObject.parseObject((String) node.getNodeConfig(), K8sServiceNode.class);
+                    K8sServiceNode serviceNode = JacksonUtils.read((String) node.getNodeConfig(), K8sServiceNode.class);
                     if (CacheUtils.containsKey(getValueCacheKey(serviceNode.getServiceName()))) {
                         throw new BusinessHintException("系统已经重启，内存缓存数据已经丢失，当前任务无法恢复，请重新上传部署制品清单安装");
                     }
@@ -241,7 +238,7 @@ public class K8SProductInstallServiceImpl extends ProductDeployHandlerSupport im
         }
 
         for (NodeDefinition node : nodes) {
-            K8sServiceNode serviceNode = JSONObject.parseObject((String) node.getNodeConfig(), K8sServiceNode.class);
+            K8sServiceNode serviceNode = JacksonUtils.read((String) node.getNodeConfig(), K8sServiceNode.class);
             commandIds.add(serviceNode.getCommandId());
         }
 
@@ -250,10 +247,10 @@ public class K8SProductInstallServiceImpl extends ProductDeployHandlerSupport im
     }
 
     private void updateNode(NodeDefinition node) {
-        K8sServiceNode serviceNode = JSONObject.parseObject((String) node.getNodeConfig(), K8sServiceNode.class);
+        K8sServiceNode serviceNode = JacksonUtils.read((String) node.getNodeConfig(), K8sServiceNode.class);
         serviceNode.setValueId(CacheUtils.getInteger(getValueCacheKey(serviceNode.getServiceName())));
         node.setStatus(NodeStatus.PENDING);
-        node.setNodeConfig(JSONObject.toJSONString(serviceNode));
+        node.setNodeConfig(JacksonUtils.write(serviceNode));
         dagService.updateNode(node);
     }
 
@@ -489,7 +486,7 @@ public class K8SProductInstallServiceImpl extends ProductDeployHandlerSupport im
         }
         node.setValueId(info.getValueId());
 
-        return JSONObject.toJSONString(node);
+        return JacksonUtils.write(node);
     }
 
     /**

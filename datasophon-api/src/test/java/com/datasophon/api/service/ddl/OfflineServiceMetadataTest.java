@@ -27,6 +27,8 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.datasophon.common.utils.JacksonUtils;
+
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.PrintStream;
@@ -41,8 +43,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
-import com.alibaba.fastjson2.JSON;
-import com.alibaba.fastjson2.JSONWriter;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 
 class OfflineServiceMetadataTest {
 
@@ -81,7 +82,7 @@ class OfflineServiceMetadataTest {
         assertEquals(List.of("1", "2"), result.stream().map(OfflineServiceMetadata.Entry::version).toList());
         assertTrue(result.stream().allMatch(entry -> entry.findings().isEmpty()));
         assertEquals(List.of("A.Server.__host__", "ROOT.Port"), result.getFirst().runtimeVariables());
-        assertEquals(JSON.toJSONString(result), JSON.toJSONString(scan()));
+        assertEquals(JacksonUtils.write(result), JacksonUtils.write(scan()));
         Files.delete(root.resolve("A/2/templates/conf.ftl"));
         assertEquals("MISSING_TEMPLATE", scan().getLast().findings().getFirst().rule());
         assertTrue(scan().getFirst().findings().isEmpty());
@@ -117,10 +118,10 @@ class OfflineServiceMetadataTest {
 
     @Test
     void allowsOmittedProbesAndExitCodeDescriptions() throws IOException {
-        var json = JSON.parseObject(DDL);
-        var role = json.getJSONArray("roles").getJSONObject(0);
+        var json = JacksonUtils.getInstance().readTree(DDL);
+        var role = (ObjectNode) json.at("/roles/0");
         role.remove("statusRunner");
-        write("A", json.toJSONString());
+        write("A", json.toString());
         write("B", dependent("B", "A").replace("\"timeout\"", "\"exitCodeDescription\":\"ok\",\"timeout\""));
         assertTrue(scan().stream().allMatch(entry -> entry.findings().isEmpty()));
     }
@@ -128,9 +129,9 @@ class OfflineServiceMetadataTest {
     @ParameterizedTest
     @ValueSource(strings = {"[]", "[{}]", "true", "null", "\"{}\"", "\"not-json\""})
     void rejectsNonObjectProbesWithoutLosingOtherDefinitions(String value) throws IOException {
-        var json = JSON.parseObject(DDL);
-        json.getJSONArray("roles").getJSONObject(0).put("statusRunner", JSON.parse(value));
-        write("A", JSON.toJSONString(json, JSONWriter.Feature.WriteNulls));
+        var json = JacksonUtils.getInstance().readTree(DDL);
+        ((ObjectNode) json.at("/roles/0")).set("statusRunner", JacksonUtils.getInstance().readTree(value));
+        write("A", json.toString());
         write("B", dependent("B", "A"));
         var entries = scan();
         assertEquals(2, entries.size());
@@ -150,9 +151,9 @@ class OfflineServiceMetadataTest {
             "args|[null]|STATUS_ARGS"
     })
     void checksProbeTypesBeforeCoercion(String key, String value, String rule) throws IOException {
-        var json = JSON.parseObject(DDL);
-        json.getJSONArray("roles").getJSONObject(0).getJSONObject("statusRunner").put(key, JSON.parse(value));
-        write("A", json.toJSONString());
+        var json = JacksonUtils.getInstance().readTree(DDL);
+        ((ObjectNode) json.at("/roles/0/statusRunner")).set(key, JacksonUtils.getInstance().readTree(value));
+        write("A", json.toString());
         assertEquals(List.of(new OfflineServiceMetadata.Finding("ERROR", rule, "roles[0].statusRunner." + key)),
                 scan().getFirst().findings());
     }
@@ -235,14 +236,14 @@ class OfflineServiceMetadataTest {
         assertEquals(List.of("Other.Server.__host__", "ROOT.Port", "ROOT.Service.port"), result.getFirst().runtimeVariables());
         assertEquals("ROLE_TARGET", result.getFirst().findings().getFirst().rule());
         assertEquals(0, OfflineServiceMetadata.exitCode(result, true));
-        assertFalse(JSON.toJSONString(result).contains("sensitive-literal"));
+        assertFalse(JacksonUtils.write(result).contains("sensitive-literal"));
     }
 
     @Test
     void cliPrintsTheCompleteReportEvenForMalformedProbes() throws IOException {
-        var json = JSON.parseObject(DDL);
-        json.getJSONArray("roles").getJSONObject(0).put("statusRunner", List.of());
-        write("A", json.toJSONString());
+        var json = JacksonUtils.getInstance().readTree(DDL);
+        ((ObjectNode) json.at("/roles/0")).putArray("statusRunner");
+        write("A", json.toString());
         write("B", dependent("B", "A"));
 
         var report = run("report", "test", root.toString());
@@ -252,14 +253,14 @@ class OfflineServiceMetadataTest {
         assertEquals("", report.err());
         assertEquals("", strict.err());
         assertEquals(report.out(), strict.out());
-        var entries = JSON.parseArray(report.out());
+        var entries = JacksonUtils.getInstance().readTree(report.out());
         assertEquals(2, entries.size());
-        assertEquals("A/service_ddl.json", entries.getJSONObject(0).getString("file"));
-        var finding = entries.getJSONObject(0).getJSONArray("findings").getJSONObject(0);
-        assertEquals("STATUS_RUNNER", finding.getString("rule"));
-        assertEquals("roles[0].statusRunner", finding.getString("field"));
-        assertEquals("B/service_ddl.json", entries.getJSONObject(1).getString("file"));
-        assertTrue(entries.getJSONObject(1).getJSONArray("findings").isEmpty());
+        assertEquals("A/service_ddl.json", entries.get(0).get("file").asText());
+        var finding = entries.get(0).get("findings").get(0);
+        assertEquals("STATUS_RUNNER", finding.get("rule").asText());
+        assertEquals("roles[0].statusRunner", finding.get("field").asText());
+        assertEquals("B/service_ddl.json", entries.get(1).get("file").asText());
+        assertTrue(entries.get(1).get("findings").isEmpty());
     }
 
     @Test
@@ -276,7 +277,7 @@ class OfflineServiceMetadataTest {
         var valid = run("strict", "test", dir);
         assertEquals(0, valid.code());
         assertEquals("", valid.err());
-        assertEquals(JSON.toJSONString(scan()), valid.out().strip());
+        assertEquals(JacksonUtils.write(scan()), valid.out().strip());
     }
 
     private record Result(int code, String out, String err) {

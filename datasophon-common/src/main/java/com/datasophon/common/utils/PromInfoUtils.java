@@ -36,8 +36,6 @@ import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import com.alibaba.fastjson2.JSON;
-
 /**
  * @Description:
  */
@@ -51,7 +49,7 @@ public class PromInfoUtils {
         String url = promURL + separator + Constants.QUERY + "=" + URLEncoder.encode(promQL, StandardCharsets.UTF_8);
         try (var response = JdkHttpClients.send(JdkHttpClients.request(url, 10_000).GET().build(), 10_000)) {
             response.requireSuccess();
-            PromResponceInfo result = JSON.parseObject(response.text(), PromResponceInfo.class);
+            PromResponceInfo result = JacksonUtils.read(response.text(), PromResponceInfo.class);
             if (result == null || !Constants.SUCCESS.equals(result.getStatus()) || result.getData() == null) {
                 return null;
             }

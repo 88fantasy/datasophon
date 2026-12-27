@@ -3,11 +3,11 @@ package com.datasophon.common.model.k8s;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
+import com.datasophon.common.utils.JacksonUtils;
+
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
-
-import com.alibaba.fastjson2.JSONObject;
 
 /**
  * K8sArtifact / K8sOperatorArtifact 序列化往返与 kind 推断规则测试。
@@ -17,7 +17,7 @@ class K8sArtifactTest {
     @Test
     void parseObject_helmOnly_effectiveKindIsHelm() {
         String json = "{\"helm\":\"apisix-2.12.5.tgz\"}";
-        K8sArtifact artifact = JSONObject.parseObject(json, K8sArtifact.class);
+        K8sArtifact artifact = JacksonUtils.read(json, K8sArtifact.class);
         assertNull(artifact.getKind());
         assertEquals("apisix-2.12.5.tgz", artifact.getHelm());
         assertEquals(K8sArtifact.KIND_HELM, artifact.effectiveKind());
@@ -26,7 +26,7 @@ class K8sArtifactTest {
     @Test
     void parseObject_yamlOnly_effectiveKindIsYaml() {
         String json = "{\"yaml\":\"easyflow.yaml\"}";
-        K8sArtifact artifact = JSONObject.parseObject(json, K8sArtifact.class);
+        K8sArtifact artifact = JacksonUtils.read(json, K8sArtifact.class);
         assertNull(artifact.getKind());
         assertEquals("easyflow.yaml", artifact.getYaml());
         assertEquals(K8sArtifact.KIND_YAML, artifact.effectiveKind());
@@ -46,7 +46,7 @@ class K8sArtifactTest {
                 + "  \"roles\":[{\"name\":\"fe\",\"jobPattern\":\"-fe$\"},"
                 + "             {\"name\":\"compute\",\"jobPattern\":\"-cg\\\\d+$\"}]"
                 + "}}";
-        K8sArtifact artifact = JSONObject.parseObject(json, K8sArtifact.class);
+        K8sArtifact artifact = JacksonUtils.read(json, K8sArtifact.class);
 
         assertEquals(K8sArtifact.KIND_OPERATOR, artifact.getKind());
         assertEquals(K8sArtifact.KIND_OPERATOR, artifact.effectiveKind());
@@ -66,8 +66,8 @@ class K8sArtifactTest {
         assertEquals("-cg\\d+$", roles.get(1).getJobPattern());
 
         // 往返：序列化回 JSON 再解析一次，字段应保持一致
-        String serialized = JSONObject.toJSONString(artifact);
-        K8sArtifact roundTripped = JSONObject.parseObject(serialized, K8sArtifact.class);
+        String serialized = JacksonUtils.write(artifact);
+        K8sArtifact roundTripped = JacksonUtils.read(serialized, K8sArtifact.class);
         assertEquals(artifact.getKind(), roundTripped.getKind());
         assertEquals(artifact.getOperator().getPlural(), roundTripped.getOperator().getPlural());
         assertEquals(artifact.getOperator().getRoles().size(), roundTripped.getOperator().getRoles().size());

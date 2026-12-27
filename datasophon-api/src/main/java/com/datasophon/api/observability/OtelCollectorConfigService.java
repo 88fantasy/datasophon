@@ -38,6 +38,7 @@ import com.datasophon.common.model.Generators;
 import com.datasophon.common.model.ServiceConfig;
 import com.datasophon.common.model.ServiceRoleRunner;
 import com.datasophon.common.utils.ExecResult;
+import com.datasophon.common.utils.JacksonUtils;
 import com.datasophon.dao.entity.ClusterServiceInstanceEntity;
 import com.datasophon.dao.entity.ClusterServiceInstanceRoleGroup;
 import com.datasophon.dao.entity.ClusterServiceRoleGroupConfig;
@@ -54,9 +55,6 @@ import java.util.Objects;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
-
-import com.alibaba.fastjson2.JSONArray;
-import com.alibaba.fastjson2.JSONObject;
 
 import cn.hutool.crypto.SecureUtil;
 
@@ -221,7 +219,7 @@ public class OtelCollectorConfigService {
         if (config == null) {
             return;
         }
-        List<ServiceConfig> configs = JSONArray.parseArray(config.getConfigJson(), ServiceConfig.class);
+        List<ServiceConfig> configs = JacksonUtils.readList(config.getConfigJson(), ServiceConfig.class);
         Map<String, ServiceConfig> byName = new HashMap<>();
         for (ServiceConfig existing : configs) {
             byName.put(existing.getName(), existing);
@@ -238,7 +236,7 @@ public class OtelCollectorConfigService {
                 configs.add(created);
             }
         }
-        String configJson = JSONObject.toJSONString(configs);
+        String configJson = JacksonUtils.write(configs);
         config.setConfigJson(configJson);
         config.setConfigJsonMd5(SecureUtil.md5(configJson));
         roleGroupConfigService.updateById(config);

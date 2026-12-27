@@ -76,6 +76,7 @@ import com.datasophon.common.model.ServiceConfig;
 import com.datasophon.common.model.ServiceNode;
 import com.datasophon.common.model.ServiceRoleInfo;
 import com.datasophon.common.utils.ExecResult;
+import com.datasophon.common.utils.JacksonUtils;
 import com.datasophon.dao.entity.ClusterHostDO;
 import com.datasophon.dao.entity.ClusterServiceRoleGroupConfig;
 import com.datasophon.dao.entity.ClusterServiceRoleInstanceEntity;
@@ -96,8 +97,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
-
-import com.alibaba.fastjson2.JSON;
 
 import cn.hutool.crypto.SecureUtil;
 
@@ -221,14 +220,14 @@ class DsTargetConfigurationLifecycleTest {
             target.setServiceJson("{\"name\":\"DS\",\"version\":\"3.4.3\"}");
             ServiceConfig added = config("added", null);
             added.setDefaultValue("${target.default}");
-            target.setConfigFileJson(JSON.toJSONString(Map.of(generator("target.conf", "${target.conf}"), List.of(
+            target.setConfigFileJson(JacksonUtils.write(Map.of(generator("target.conf", "${target.conf}"), List.of(
                     config("database", "target-default"), config("savedOnly", "target-extra"), added,
                     config("disabled", true), config("empty", "target-empty")))));
             when(definitions.getById(8)).thenReturn(target);
             saved.setClusterId(CLUSTER_ID);
             saved.setServiceName("DS");
             saved.setRoleGroupId(ROLE_GROUP_ID);
-            saved.setConfigJson(JSON.toJSONString(List.of(config("database", "live-db"),
+            saved.setConfigJson(JacksonUtils.write(List.of(config("database", "live-db"),
                     config("savedOnly", "saved-extra"), config("disabled", false), config("empty", ""))));
             saved.setConfigFileJson(ServiceConfigUtils.serializeConfigFileMap(
                     Map.of(generator("source.conf", "conf"), List.of(config("database", "live-db")))));

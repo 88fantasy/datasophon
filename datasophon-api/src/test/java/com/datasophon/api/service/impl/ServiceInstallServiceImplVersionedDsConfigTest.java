@@ -73,6 +73,7 @@ import com.datasophon.common.model.ServiceConfig;
 import com.datasophon.common.model.ServiceNode;
 import com.datasophon.common.model.ServiceRoleHostMapping;
 import com.datasophon.common.model.ServiceRoleInfo;
+import com.datasophon.common.utils.JacksonUtils;
 import com.datasophon.dao.entity.ClusterInfoEntity;
 import com.datasophon.dao.entity.ClusterServiceInstanceEntity;
 import com.datasophon.dao.entity.ClusterServiceInstanceRoleGroup;
@@ -102,7 +103,6 @@ import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
-import com.alibaba.fastjson2.JSON;
 import com.baomidou.mybatisplus.core.conditions.Wrapper;
 import com.baomidou.mybatisplus.extension.conditions.query.LambdaQueryChainWrapper;
 
@@ -172,7 +172,7 @@ class ServiceInstallServiceImplVersionedDsConfigTest {
                 fixture.instance.setNeedRestart(NeedRestart.NO);
                 ClusterServiceRoleGroupConfig saved = new ClusterServiceRoleGroupConfig();
                 saved.setConfigVersion(3);
-                saved.setConfigJson(JSON.toJSONString(List.of(config("production-custom"))));
+                saved.setConfigJson(JacksonUtils.write(List.of(config("production-custom"))));
                 saved.setConfigFileJson("production-file-custom");
                 when(fixture.configs.getOne(any())).thenReturn(saved);
                 when(fixture.configs.getConfigByRoleGroupId(40)).thenReturn(saved);
@@ -216,8 +216,8 @@ class ServiceInstallServiceImplVersionedDsConfigTest {
         when(fixture.mutationGuard.lockDeploymentWrite(1, 29, selected, "修改部署配置")).thenReturn(fixture.instance);
         ClusterServiceRoleGroupConfig saved = new ClusterServiceRoleGroupConfig();
         saved.setConfigVersion(7);
-        saved.setConfigJson(JSON.toJSONString(List.of(config("production-custom"))));
-        saved.setConfigFileJson(JSON.toJSONString(Map.of(generator("source.conf"), List.of(config("production-custom")))));
+        saved.setConfigJson(JacksonUtils.write(List.of(config("production-custom"))));
+        saved.setConfigFileJson(JacksonUtils.write(Map.of(generator("source.conf"), List.of(config("production-custom")))));
         AtomicReference<ClusterServiceRoleGroupConfig> current = new AtomicReference<>(saved);
         when(fixture.configs.getOne(any())).thenAnswer(call -> current.get());
         when(fixture.configs.getConfigByRoleGroupId(40)).thenAnswer(call -> current.get());
@@ -272,7 +272,7 @@ class ServiceInstallServiceImplVersionedDsConfigTest {
 
             ArgumentCaptor<List<NodeDefinitionEntity>> nodes = ArgumentCaptor.forClass(List.class);
             verify(dag).saveNodes(eq("dag-add-node"), nodes.capture());
-            ServiceNode node = JSON.parseObject(nodes.getValue().getFirst().getNodeConfig(), ServiceNode.class);
+            ServiceNode node = JacksonUtils.read(nodes.getValue().getFirst().getNodeConfig(), ServiceNode.class);
             assertThat(node.getMasterRoles()).singleElement().satisfies(info -> {
                 assertThat(info.getHostname()).isEqualTo("new-node");
                 assertThat(info.getFrameServiceId()).isEqualTo(4);
@@ -484,7 +484,7 @@ class ServiceInstallServiceImplVersionedDsConfigTest {
             verify(upgrade).assertDeploymentAdmission(created.get(), selected, com.datasophon.common.enums.CommandType.INSTALL_SERVICE);
             ArgumentCaptor<List<NodeDefinitionEntity>> data = ArgumentCaptor.forClass(List.class);
             verify(dag).saveNodes(eq("dag-fixture"), data.capture());
-            ServiceNode node = JSON.parseObject(data.getValue().getFirst().getNodeConfig(), ServiceNode.class);
+            ServiceNode node = JacksonUtils.read(data.getValue().getFirst().getNodeConfig(), ServiceNode.class);
             assertThat(node.getMasterRoles()).singleElement()
                     .satisfies(info -> assertAll(
                             () -> assertThat(info.getFrameServiceId()).isEqualTo(4),
@@ -517,7 +517,7 @@ class ServiceInstallServiceImplVersionedDsConfigTest {
 
         ArgumentCaptor<NodeDefinition> saved = ArgumentCaptor.forClass(NodeDefinition.class);
         verify(fixture.dag).updateNode(saved.capture());
-        ServiceRoleInfo role = JSON.parseObject((String) saved.getValue().getNodeConfig(), ServiceNode.class)
+        ServiceRoleInfo role = JacksonUtils.read((String) saved.getValue().getNodeConfig(), ServiceNode.class)
                 .getMasterRoles().get(0);
         assertThat(role.getFrameServiceId()).isEqualTo(156);
         assertThat(role.getMetaPath()).isEqualTo("0.156.0");
@@ -544,7 +544,7 @@ class ServiceInstallServiceImplVersionedDsConfigTest {
         verify(fixture.dag, never()).updateNode(any());
         verify(fixture.definitions, never()).getById(any());
         verify(fixture.definitions, never()).getNewestDefByName(any(), any());
-        ServiceRoleInfo role = JSON.parseObject((String) node.getNodeConfig(), ServiceNode.class).getMasterRoles().get(0);
+        ServiceRoleInfo role = JacksonUtils.read((String) node.getNodeConfig(), ServiceNode.class).getMasterRoles().get(0);
         assertThat(role.getFrameServiceId()).isEqualTo(156);
         assertThat(node.getStatus()).isEqualTo(NodeStatus.FAILED);
     }
@@ -578,9 +578,9 @@ class ServiceInstallServiceImplVersionedDsConfigTest {
         RedeployFixture fixture = new RedeployFixture();
         when(fixture.upgrade.findByCommandId("cmd-otel")).thenReturn(null);
         NodeDefinition node = fixture.failedNode(156);
-        ServiceNode serviceNode = JSON.parseObject((String) node.getNodeConfig(), ServiceNode.class);
+        ServiceNode serviceNode = JacksonUtils.read((String) node.getNodeConfig(), ServiceNode.class);
         serviceNode.setMasterRoles(null);
-        node.setNodeConfig(JSON.toJSONString(serviceNode));
+        node.setNodeConfig(JacksonUtils.write(serviceNode));
         TransactionSynchronizationManager.initSynchronization();
         try {
             fixture.install.redeploy(fixture.request());
@@ -596,12 +596,12 @@ class ServiceInstallServiceImplVersionedDsConfigTest {
         RedeployFixture fixture = new RedeployFixture();
         when(fixture.upgrade.findByCommandId("cmd-otel")).thenReturn(null);
         NodeDefinition node = fixture.failedNode(156);
-        ServiceNode serviceNode = JSON.parseObject((String) node.getNodeConfig(), ServiceNode.class);
-        ServiceRoleInfo other = JSON.parseObject(JSON.toJSONString(serviceNode.getMasterRoles().get(0)), ServiceRoleInfo.class);
+        ServiceNode serviceNode = JacksonUtils.read((String) node.getNodeConfig(), ServiceNode.class);
+        ServiceRoleInfo other = JacksonUtils.read(JacksonUtils.write(serviceNode.getMasterRoles().get(0)), ServiceRoleInfo.class);
         other.setFrameServiceId(157);
         other.setName("OtelCollectorExtra");
         serviceNode.setMasterRoles(List.of(serviceNode.getMasterRoles().get(0), other));
-        node.setNodeConfig(JSON.toJSONString(serviceNode));
+        node.setNodeConfig(JacksonUtils.write(serviceNode));
         CacheUtils.put("UseRoleGroup_29", 40);
         TransactionSynchronizationManager.initSynchronization();
         try {
@@ -693,8 +693,8 @@ class ServiceInstallServiceImplVersionedDsConfigTest {
         private static FrameServiceEntity definition(int id, String serviceName, String version, String marker) {
             return new FrameServiceEntity().setId(id).setServiceName(serviceName).setServiceVersion(version)
                     .setLabel(serviceName + " " + version).setFrameCode(FRAME)
-                    .setServiceConfig(JSON.toJSONString(List.of(config(marker + "-default"))))
-                    .setConfigFileJson(JSON.toJSONString(Map.of(generator(marker + ".conf"), List.of(config(marker + "-default")))));
+                    .setServiceConfig(JacksonUtils.write(List.of(config(marker + "-default"))))
+                    .setConfigFileJson(JacksonUtils.write(Map.of(generator(marker + ".conf"), List.of(config(marker + "-default")))));
         }
     }
 
@@ -761,7 +761,7 @@ class ServiceInstallServiceImplVersionedDsConfigTest {
             NodeDefinition node = new NodeDefinition();
             node.setId("node-otel");
             node.setStatus(NodeStatus.FAILED);
-            node.setNodeConfig(JSON.toJSONString(serviceNode));
+            node.setNodeConfig(JacksonUtils.write(serviceNode));
             when(dag.getNodesByDagId("dag-otel", true)).thenReturn(List.of(node));
             return node;
         }

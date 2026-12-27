@@ -27,18 +27,19 @@ import com.datasophon.common.Constants;
 import com.datasophon.common.enums.ServiceRoleType;
 import com.datasophon.common.model.Generators;
 import com.datasophon.common.model.ServiceInfo;
+import com.datasophon.common.utils.JacksonUtils;
 
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
-
-import com.alibaba.fastjson2.JSONArray;
-import com.alibaba.fastjson2.JSONObject;
 
 /** Static rules for one service version. Never execute runners or render templates. */
 final class PhysicalDdlChecks {
@@ -64,20 +65,20 @@ final class PhysicalDdlChecks {
         return text == null || text.isBlank();
     }
 
-    // fastjson can coerce malformed runners or reject the entire model. Bind the other fields
+    // Model binding can coerce malformed runners or reject the entire model. Bind the other fields
     // separately so the original probe and its variables remain available for field-level checks.
-    static ServiceInfo bindServiceInfo(JSONObject raw) {
+    static ServiceInfo bindServiceInfo(Map<String, Object> raw) {
         if (raw.get("roles") == null) {
-            return raw.toJavaObject(ServiceInfo.class);
+            return JacksonUtils.getInstance().convertValue(raw, ServiceInfo.class);
         }
-        if (!(raw.get("roles") instanceof JSONArray roles)) {
+        if (!(raw.get("roles") instanceof List<?> roles)) {
             throw new IllegalArgumentException("Expected a roles array");
         }
-        var model = new JSONObject(raw);
-        var copies = new JSONArray(roles.size());
+        var model = new LinkedHashMap<>(raw);
+        var copies = new ArrayList<>(roles.size());
         for (Object item : roles) {
-            if (item instanceof JSONObject role && role.containsKey("statusRunner")) {
-                var copy = new JSONObject(role);
+            if (item instanceof Map<?, ?> role && role.containsKey("statusRunner")) {
+                var copy = new LinkedHashMap<>(role);
                 copy.remove("statusRunner");
                 copies.add(copy);
             } else {
@@ -85,7 +86,7 @@ final class PhysicalDdlChecks {
             }
         }
         model.put("roles", copies);
-        return model.toJavaObject(ServiceInfo.class);
+        return JacksonUtils.getInstance().convertValue(model, ServiceInfo.class);
     }
 
     enum Template {
@@ -101,7 +102,7 @@ final class PhysicalDdlChecks {
         };
     }
 
-    void check(Function<String, Template> templates, ServiceInfo info, JSONObject raw) {
+    void check(Function<String, Template> templates, ServiceInfo info, Map<String, Object> raw) {
         if (blank(info.getName())) {
             error("REQUIRED", "name");
         }
@@ -170,7 +171,7 @@ final class PhysicalDdlChecks {
         };
     }
 
-    private void checkRoles(ServiceInfo info, JSONObject raw) {
+    private void checkRoles(ServiceInfo info, Map<String, Object> raw) {
         if (info.getRoles() == null || info.getRoles().isEmpty()) {
             error("REQUIRED", "roles");
             return;
@@ -196,14 +197,14 @@ final class PhysicalDdlChecks {
                     }
                 }
             }
-            if (raw.getJSONArray("roles").get(i) instanceof JSONObject definition && definition.containsKey("statusRunner")) {
+            if (((List<?>) raw.get("roles")).get(i) instanceof Map<?, ?> definition && definition.containsKey("statusRunner")) {
                 checkRunner(role.getRoleType(), definition.get("statusRunner"), field + ".statusRunner");
             }
         }
     }
 
     private void checkRunner(ServiceRoleType roleType, Object value, String field) {
-        if (!(value instanceof JSONObject raw)) {
+        if (!(value instanceof Map<?, ?> raw)) {
             error("STATUS_RUNNER", field);
             return;
         }
@@ -228,8 +229,8 @@ final class PhysicalDdlChecks {
             error("STATUS_ARGS", field + ".args");
         }
         // ServiceRoleRunner has no exit-code mapping. ShellUtils accepts only exit 0.
-        for (String key : raw.keySet()) {
-            if (EXIT_CODE_KEYS.contains(key.replace("_", "").replace("-", "").toLowerCase(Locale.ROOT))) {
+        for (Object key : raw.keySet()) {
+            if (EXIT_CODE_KEYS.contains(key.toString().replace("_", "").replace("-", "").toLowerCase(Locale.ROOT))) {
                 error("UNSUPPORTED_EXIT_CODE", field + "." + key);
             }
         }

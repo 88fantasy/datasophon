@@ -33,6 +33,7 @@ import com.datasophon.api.service.frame.ServiceDefinitionResolver;
 import com.datasophon.common.Constants;
 import com.datasophon.common.model.ServiceInfo;
 import com.datasophon.common.model.ServiceRoleInfo;
+import com.datasophon.common.utils.JacksonUtils;
 import com.datasophon.dao.entity.ClusterInfoEntity;
 import com.datasophon.dao.entity.ClusterServiceInstanceEntity;
 import com.datasophon.dao.entity.FrameServiceEntity;
@@ -47,8 +48,6 @@ import java.util.Objects;
 
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
-
-import com.alibaba.fastjson2.JSON;
 
 @Service("serviceDefinitionResolver")
 public class ServiceDefinitionResolverImpl implements ServiceDefinitionResolver {
@@ -138,7 +137,7 @@ public class ServiceDefinitionResolverImpl implements ServiceDefinitionResolver 
     public ServiceInfo resolveServiceInfoForInstance(ClusterServiceInstanceEntity instance) {
         FrameServiceEntity definition = resolveForInstance(instance);
         if (StringUtils.isNotBlank(definition.getServiceJson())) {
-            ServiceInfo parsed = JSON.parseObject(definition.getServiceJson(), ServiceInfo.class);
+            ServiceInfo parsed = JacksonUtils.read(definition.getServiceJson(), ServiceInfo.class);
             if (parsed != null) {
                 return parsed;
             }
@@ -173,7 +172,7 @@ public class ServiceDefinitionResolverImpl implements ServiceDefinitionResolver 
         FrameServiceRoleEntity role = resolveRoleForInstance(instance, roleName);
         ServiceRoleInfo roleInfo = StringUtils.isBlank(role.getServiceRoleJson())
                 ? null
-                : JSON.parseObject(role.getServiceRoleJson(), ServiceRoleInfo.class);
+                : JacksonUtils.read(role.getServiceRoleJson(), ServiceRoleInfo.class);
         if (roleInfo == null && instance.getFrameServiceId() == null && StringUtils.isNotBlank(role.getFrameCode())) {
             roleInfo = ServiceRoleMap.get(
                     role.getFrameCode() + Constants.UNDERLINE + instance.getServiceName() + Constants.UNDERLINE + roleName);

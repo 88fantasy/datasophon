@@ -32,8 +32,6 @@ import com.datasophon.common.utils.JacksonUtils;
 
 import org.junit.jupiter.api.Test;
 
-import com.alibaba.fastjson2.JSON;
-
 class ServiceUpgradePolicyTest {
 
     @Test
@@ -55,7 +53,7 @@ class ServiceUpgradePolicyTest {
                   }
                 }
                 """;
-        ServiceInfo info = JSON.parseObject(json, ServiceInfo.class);
+        ServiceInfo info = JacksonUtils.read(json, ServiceInfo.class);
         ServiceUpgradePolicy policy = info.resolveUpgradePolicy();
         assertNotNull(policy);
         assertEquals(ServiceUpgradePolicy.UpgradeMode.STATELESS_DIRECT, policy.getMode());
@@ -100,7 +98,7 @@ class ServiceUpgradePolicyTest {
                   }
                 }
                 """;
-        ServiceInfo info = JSON.parseObject(json, ServiceInfo.class);
+        ServiceInfo info = JacksonUtils.read(json, ServiceInfo.class);
         assertNull(info.getUpgradePolicy());
         ServiceUpgradePolicy policy = info.resolveUpgradePolicy();
         assertNotNull(policy);

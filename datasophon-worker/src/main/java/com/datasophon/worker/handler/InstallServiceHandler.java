@@ -27,6 +27,7 @@ import com.datasophon.common.command.InstallServiceRoleCommand;
 import com.datasophon.common.storage.StorageUtils;
 import com.datasophon.common.storage.vo.DownloadResult;
 import com.datasophon.common.utils.ExecResult;
+import com.datasophon.common.utils.JacksonUtils;
 import com.datasophon.common.utils.PkgInstallPathUtils;
 import com.datasophon.common.utils.Sha256Utils;
 import com.datasophon.common.utils.ZipUtils;
@@ -51,8 +52,6 @@ import java.util.concurrent.TimeUnit;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-
-import com.alibaba.fastjson2.JSONObject;
 
 import cn.hutool.core.io.FileUtil;
 import cn.hutool.core.util.BooleanUtil;
@@ -386,7 +385,7 @@ public class InstallServiceHandler {
     protected String getInstallMetaSign(DownloadResult result, InstallServiceRoleCommand command) {
         // mete表示会影响解压文件内容的配置项
         PackageMeta meta = new PackageMeta(result, command);
-        return MD5.create().digestHex(JSONObject.toJSONString(meta), StandardCharsets.UTF_8);
+        return MD5.create().digestHex(JacksonUtils.write(meta), StandardCharsets.UTF_8);
     }
 
     private static final class ReservedMarkerException extends IllegalArgumentException {

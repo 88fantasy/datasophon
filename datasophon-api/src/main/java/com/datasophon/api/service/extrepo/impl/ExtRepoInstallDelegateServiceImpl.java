@@ -23,6 +23,7 @@ import com.datasophon.common.function.ThrowableMapper;
 import com.datasophon.common.model.ServiceNode;
 import com.datasophon.common.model.ServiceRoleInfo;
 import com.datasophon.common.model.k8s.K8sServiceNode;
+import com.datasophon.common.utils.JacksonUtils;
 import com.datasophon.common.utils.YamlUtils;
 import com.datasophon.dao.entity.ClusterInfoEntity;
 import com.datasophon.dao.entity.cmd.ClusterK8sServiceCommandEntity;
@@ -47,8 +48,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-
-import com.alibaba.fastjson2.JSONObject;
 
 import cn.hutool.core.bean.BeanUtil;
 import cn.hutool.core.bean.copier.CopyOptions;
@@ -163,7 +162,7 @@ public class ExtRepoInstallDelegateServiceImpl implements ExtRepoInstallDelegate
         if (ClusterArchType.physical.equals(cluster.getArchType())) {
             for (NodeDefinition node : nodes) {
                 InstallProgressDAG.Node resultNode = BeanUtil.toBean(node, InstallProgressDAG.Node.class);
-                ServiceNode serviceNode = JSONObject.parseObject((String) node.getNodeConfig(), ServiceNode.class);
+                ServiceNode serviceNode = JacksonUtils.read((String) node.getNodeConfig(), ServiceNode.class);
 
                 String cmdId = serviceNode.getCommandId();
                 resultNode.setCommandId(cmdId);
@@ -175,7 +174,7 @@ public class ExtRepoInstallDelegateServiceImpl implements ExtRepoInstallDelegate
             List<String> commandIds = new ArrayList<>();
             for (NodeDefinition node : nodes) {
                 InstallProgressDAG.Node resultNode = BeanUtil.toBean(node, InstallProgressDAG.Node.class);
-                K8sServiceNode serviceNode = JSONObject.parseObject((String) node.getNodeConfig(), K8sServiceNode.class);
+                K8sServiceNode serviceNode = JacksonUtils.read((String) node.getNodeConfig(), K8sServiceNode.class);
 
                 String cmdId = serviceNode.getCommandId();
                 commandIds.add(cmdId);

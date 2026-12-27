@@ -50,7 +50,6 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.springframework.web.server.ResponseStatusException;
 
-import com.alibaba.fastjson2.JSONObject;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpHandler;
 import com.sun.net.httpserver.HttpServer;
@@ -64,9 +63,9 @@ class SeaTunnelJobServiceTest {
             Fixture fixture = fixture(List.of(master(1, "127.0.0.1"), master(2, "127.0.0.1")),
                     Map.of(1, refusedPort, 2, second.port()));
 
-            JSONObject result = (JSONObject) fixture.service.overview(7, 8);
+            var result = (Map<?, ?>) fixture.service.overview(7, 8);
 
-            assertThat(result.getString("source")).isEqualTo("second");
+            assertThat(result.get("source")).isEqualTo("second");
         }
     }
 
@@ -81,10 +80,10 @@ class SeaTunnelJobServiceTest {
             Fixture fixture = fixture(List.of(master(1, "127.0.0.1"), master(2, "127.0.0.1")),
                     Map.of(1, first.port(), 2, second.port()));
 
-            JSONObject result = (JSONObject) fixture.service.overview(7, 8);
+            var result = (Map<?, ?>) fixture.service.overview(7, 8);
 
             assertThat(firstRequests).hasValue(1);
-            assertThat(result.getString("source")).isEqualTo("second");
+            assertThat(result.get("source")).isEqualTo("second");
         }
     }
 
@@ -112,15 +111,12 @@ class SeaTunnelJobServiceTest {
         try (TestServer server = new TestServer(responding(200, body))) {
             Fixture fixture = fixture(List.of(master(1, "127.0.0.1")), Map.of(1, server.port()));
 
-            JSONObject result = (JSONObject) fixture.service.overview(7, 8);
+            var result = (Map<?, ?>) fixture.service.overview(7, 8);
 
-            assertThat(result).containsEntry("projectVersion", "3.0.0")
-                    .containsEntry("gitCommitAbbrev", "abc123")
-                    .containsEntry("totalSlot", "8")
-                    .containsEntry("runningJobs", "2")
-                    .containsEntry("failedJobs", "1")
-                    .doesNotContainKey("unassignedSlot");
-            assertThat(result.getJSONArray("workers").getJSONObject(0).getString("usedSlots")).isEqualTo("2");
+            assertThat(result).isEqualTo(Map.of(
+                    "projectVersion", "3.0.0", "gitCommitAbbrev", "abc123", "totalSlot", "8",
+                    "runningJobs", "2", "failedJobs", "1",
+                    "workers", List.of(Map.of("address", "worker-1", "usedSlots", "2"))));
         }
     }
 

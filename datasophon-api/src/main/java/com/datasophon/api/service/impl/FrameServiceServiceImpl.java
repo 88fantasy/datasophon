@@ -36,6 +36,7 @@ import com.datasophon.common.storage.MetaStorage;
 import com.datasophon.common.storage.PackageStorage;
 import com.datasophon.common.storage.StorageUtils;
 import com.datasophon.common.storage.vo.ServiceMetaItem;
+import com.datasophon.common.utils.JacksonUtils;
 import com.datasophon.common.utils.Result;
 import com.datasophon.common.utils.SemanticVersionUtils;
 import com.datasophon.dao.entity.ClusterInfoEntity;
@@ -71,12 +72,10 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
-import com.alibaba.fastjson2.JSON;
-import com.alibaba.fastjson2.JSONException;
-import com.alibaba.fastjson2.TypeReference;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
+import com.fasterxml.jackson.core.type.TypeReference;
 
 import cn.hutool.core.collection.CollectionUtil;
 import lombok.extern.slf4j.Slf4j;
@@ -396,9 +395,9 @@ public class FrameServiceServiceImpl extends ServiceImpl<FrameServiceMapper, Fra
             if (StringUtils.isBlank(raw)) {
                 return null;
             }
-            var ddl = JSON.parseObject(raw);
-            return ddl == null ? null : ddl.getString("version");
-        } catch (FileNotFoundException | JSONException e) {
+            var ddl = JacksonUtils.readMap(raw);
+            return ddl == null ? null : Objects.toString(ddl.get("version"), null);
+        } catch (FileNotFoundException | IllegalArgumentException e) {
             return null;
         }
     }
@@ -437,7 +436,7 @@ public class FrameServiceServiceImpl extends ServiceImpl<FrameServiceMapper, Fra
             return Collections.emptySet();
         }
         try {
-            Map<String, ArchInfo> archMap = JSON.parseObject(archJson, new TypeReference<Map<String, ArchInfo>>() {
+            Map<String, ArchInfo> archMap = JacksonUtils.read(archJson, new TypeReference<Map<String, ArchInfo>>() {
             });
             if (archMap == null || archMap.isEmpty()) {
                 return Collections.emptySet();

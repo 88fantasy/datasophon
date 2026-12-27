@@ -13,6 +13,7 @@ import com.datasophon.common.model.uni.KafkaDatasource;
 import com.datasophon.common.model.uni.MysqlDatasource;
 import com.datasophon.common.model.uni.PaimonDatasource;
 import com.datasophon.common.utils.CollectionUtils;
+import com.datasophon.common.utils.JacksonUtils;
 import com.datasophon.common.utils.PasswordSupport;
 import com.datasophon.common.utils.PropertyUtils;
 import com.datasophon.common.utils.Result;
@@ -24,6 +25,7 @@ import com.datasophon.dao.entity.ClusterVariable;
 import org.apache.commons.lang3.StringUtils;
 
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -33,9 +35,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
-
-import com.alibaba.fastjson2.JSON;
-import com.alibaba.fastjson2.JSONObject;
 
 @Service("uniEngineService")
 public class UniEngineServiceImpl implements UniEngineService {
@@ -108,7 +107,7 @@ public class UniEngineServiceImpl implements UniEngineService {
         engineInfo.setDorisDatasource(getDorisDatasource(clusterId, hostMaps).orElse(null));
         engineInfo.setKafkaDatasource(getKafkaDatasource(clusterId).orElse(null));
 
-        String data = JSON.toJSONString(engineInfo);
+        String data = JacksonUtils.write(engineInfo);
         return Result.success().put(Constants.DATA, PasswordSupport.encryptDbPassword(data));
 
     }
@@ -119,7 +118,7 @@ public class UniEngineServiceImpl implements UniEngineService {
         mysqlDatasource.setPort(PropertyUtils.getString("mysql.port"));
         mysqlDatasource.setUserName(PropertyUtils.getString("mysql.username"));
         mysqlDatasource.setPassword(PropertyUtils.getString("mysql.password"));
-        JSONObject mysqlOther = new JSONObject();
+        Map<String, Object> mysqlOther = new LinkedHashMap<>();
         mysqlOther.put("allowPublicKeyRetrieval", true);
         mysqlOther.put("useSSL", false);
         mysqlDatasource.setOther(mysqlOther);
@@ -190,7 +189,7 @@ public class UniEngineServiceImpl implements UniEngineService {
         }
         String nn1 = haNodes.split(Constants.COMMA)[0];
         String nn2 = haNodes.split(Constants.COMMA)[1];
-        JSONObject hadoopConfigJson = new JSONObject();
+        Map<String, Object> hadoopConfigJson = new LinkedHashMap<>();
         hadoopConfigJson.put("dfs.nameservices", dfsNameservices);
         hadoopConfigJson.put(String.format("dfs.ha.namenodes.%s", dfsNameservices), haNodes);
         hadoopConfigJson.put(String.format("dfs.namenode.rpc-address.%s.%s", dfsNameservices, nn1),
@@ -198,7 +197,7 @@ public class UniEngineServiceImpl implements UniEngineService {
         hadoopConfigJson.put(String.format("dfs.namenode.rpc-address.%s.%s", dfsNameservices, nn2),
                 hdfsVars.getOrDefault(String.format("${HDFS.dfs.namenode.rpc-address.${HDFS.dfs.nameservices}.%s}", nn2), ""));
         hadoopConfigJson.put(String.format("dfs.client.failover.proxy.provider.%s", dfsNameservices), hdfsVars.getOrDefault("${HDFS.dfs.client.failover.proxy.provider.${HDFS.dfs.nameservices}}", ""));
-        return hadoopConfigJson.toJSONString();
+        return JacksonUtils.write(hadoopConfigJson);
 
     }
 

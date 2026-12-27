@@ -13,6 +13,7 @@ import com.datasophon.common.Constants;
 import com.datasophon.common.command.GetLogCommand;
 import com.datasophon.common.model.ServiceRoleInfo;
 import com.datasophon.common.utils.ExecResult;
+import com.datasophon.common.utils.JacksonUtils;
 import com.datasophon.common.utils.PkgInstallPathUtils;
 import com.datasophon.common.utils.PlaceholderUtils;
 import com.datasophon.dao.entity.ClusterInfoEntity;
@@ -27,8 +28,6 @@ import java.util.Map;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
-
-import com.alibaba.fastjson2.JSONObject;
 
 import cn.hutool.core.util.StrUtil;
 import lombok.extern.slf4j.Slf4j;
@@ -79,7 +78,7 @@ public class PhysicalProductServiceImpl implements PhysicalProductService {
             logFile = PlaceholderUtils.replacePlaceholders(logFile, globalVariables, Constants.REGEX_VARIABLE);
         }
 
-        ServiceRoleInfo serviceRoleInfo = JSONObject.parseObject(
+        ServiceRoleInfo serviceRoleInfo = JacksonUtils.read(
                 serviceRole.getServiceRoleJson(), ServiceRoleInfo.class);
         String user = serviceRoleInfo.getRunAs() != null ? serviceRoleInfo.getRunAs().getUser() : null;
         if (StrUtil.isBlank(user)) {

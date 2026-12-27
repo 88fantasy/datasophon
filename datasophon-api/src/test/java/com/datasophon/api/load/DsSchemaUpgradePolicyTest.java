@@ -25,10 +25,9 @@ package com.datasophon.api.load;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import com.datasophon.common.model.ServiceInfo;
+import com.datasophon.common.utils.JacksonUtils;
 
 import org.junit.jupiter.api.Test;
-
-import com.alibaba.fastjson2.JSON;
 
 class DsSchemaUpgradePolicyTest {
 
@@ -40,7 +39,7 @@ class DsSchemaUpgradePolicyTest {
                    "blockedSourceRanges":[{"minimumInclusive":"3.0.0","maximumExclusive":"3.2.0","reason":"resource center migration"}]}}
                 """.formatted("a".repeat(64));
 
-        ServiceInfo serviceInfo = JSON.parseObject(ddl, ServiceInfo.class);
+        ServiceInfo serviceInfo = JacksonUtils.read(ddl, ServiceInfo.class);
 
         assertEquals(1200, serviceInfo.getSchemaUpgrade().getMigrationTimeoutSeconds());
         assertEquals(1200, serviceInfo.resolveUpgradePolicy().getMigrationTimeoutSeconds());

@@ -26,6 +26,7 @@ import com.datasophon.api.master.service.AlertService;
 import com.datasophon.api.observability.OtelCollectorConfigService;
 import com.datasophon.api.service.ClusterAlertHistoryService;
 import com.datasophon.common.Constants;
+import com.datasophon.common.utils.JacksonUtils;
 import com.datasophon.common.utils.Result;
 import com.datasophon.dao.entity.ClusterAlertHistory;
 import com.datasophon.dao.entity.ClusterServiceRoleInstanceEntity;
@@ -45,7 +46,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import com.alibaba.fastjson2.JSONObject;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
@@ -72,7 +72,7 @@ public class ClusterAlertHistoryServiceImpl extends ServiceImpl<ClusterAlertHist
     @Override
     public void saveAlertHistory(String alertMessage) {
         logger.warn("Receive Alert Message : {}", alertMessage);
-        AlertMessage message = JSONObject.parseObject(alertMessage, AlertMessage.class);
+        AlertMessage message = JacksonUtils.read(alertMessage, AlertMessage.class);
         alertService.handleAlertMessage(message);
     }
 

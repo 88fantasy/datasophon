@@ -64,6 +64,7 @@ import com.datasophon.api.service.upgrade.impl.ServiceUpgradeAdmissionServiceImp
 import com.datasophon.api.utils.ServiceCommandUtils;
 import com.datasophon.common.enums.CommandType;
 import com.datasophon.common.model.ServiceNode;
+import com.datasophon.common.utils.JacksonUtils;
 import com.datasophon.dao.entity.ClusterHostDO;
 import com.datasophon.dao.entity.ClusterServiceInstanceEntity;
 import com.datasophon.dao.entity.ClusterServiceInstanceRoleGroup;
@@ -96,8 +97,6 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionStatus;
-
-import com.alibaba.fastjson2.JSONObject;
 
 @ExtendWith(MockitoExtension.class)
 class ServiceUpgradeExecuteTest {
@@ -278,7 +277,7 @@ class ServiceUpgradeExecuteTest {
 
         ArgumentCaptor<List<NodeDefinitionEntity>> nodesCaptor = ArgumentCaptor.forClass(List.class);
         verify(dagService).saveNodes(eq("dag-1"), nodesCaptor.capture());
-        ServiceNode savedNode = JSONObject.parseObject(nodesCaptor.getValue().get(0).getNodeConfig(), ServiceNode.class);
+        ServiceNode savedNode = JacksonUtils.read(nodesCaptor.getValue().get(0).getNodeConfig(), ServiceNode.class);
         assertThat(savedNode.getWorkerRoles()).hasSize(1);
         assertThat(savedNode.getWorkerRoles().get(0).getCreateDecompressDir()).isTrue();
         assertThat(savedNode.getWorkerRoles().get(0).getMetaPath()).isEqualTo("0.157.0");

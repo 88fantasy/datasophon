@@ -25,6 +25,8 @@ package com.datasophon.api.load;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.datasophon.common.utils.JacksonUtils;
+
 import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -33,8 +35,7 @@ import java.util.Map;
 
 import org.junit.jupiter.api.Test;
 
-import com.alibaba.fastjson2.JSONArray;
-import com.alibaba.fastjson2.JSONObject;
+import com.fasterxml.jackson.databind.JsonNode;
 
 /**
  * 验证 SPARK3 service_ddl.json 的 OpenLineage 监听器配置（L2 开工新增）。
@@ -68,10 +69,10 @@ class Spark3DdlLoadTest {
         File ddl = locateDdl();
         assertTrue(ddl.exists(), "service_ddl.json 必须存在: " + ddl.getAbsolutePath());
         String content = new String(Files.readAllBytes(ddl.toPath()), StandardCharsets.UTF_8);
-        JSONObject json = JSONObject.parseObject(content);
+        JsonNode json = JacksonUtils.getInstance().readTree(content);
 
-        JSONObject sparkDefaults = findParameter(json.getJSONArray("parameters"), "custom.spark.defaults.conf");
-        Map<String, String> entries = flatten(sparkDefaults.getJSONArray("defaultValue"));
+        JsonNode sparkDefaults = findParameter(json.get("parameters"), "custom.spark.defaults.conf");
+        Map<String, String> entries = flatten(sparkDefaults.get("defaultValue"));
 
         assertEquals("io.openlineage.spark.agent.OpenLineageSparkListener", entries.get("spark.extraListeners"));
         assertEquals("http", entries.get("spark.openlineage.transport.type"));
@@ -86,23 +87,21 @@ class Spark3DdlLoadTest {
                 "真正的请求路径必须由 transport.endpoint 显式声明，不能指望 transport.url 里的路径生效");
     }
 
-    private static JSONObject findParameter(JSONArray parameters, String name) {
+    private static JsonNode findParameter(JsonNode parameters, String name) {
         for (int i = 0; i < parameters.size(); i++) {
-            JSONObject parameter = parameters.getJSONObject(i);
-            if (name.equals(parameter.getString("name"))) {
+            JsonNode parameter = parameters.get(i);
+            if (name.equals(parameter.path("name").asText(null))) {
                 return parameter;
             }
         }
         throw new AssertionError("parameter not found: " + name);
     }
 
-    private static Map<String, String> flatten(JSONArray multipleWithKeyEntries) {
+    private static Map<String, String> flatten(JsonNode multipleWithKeyEntries) {
         Map<String, String> flattened = new HashMap<>();
         for (int i = 0; i < multipleWithKeyEntries.size(); i++) {
-            JSONObject entry = multipleWithKeyEntries.getJSONObject(i);
-            for (String key : entry.keySet()) {
-                flattened.put(key, entry.getString(key));
-            }
+            JsonNode entry = multipleWithKeyEntries.get(i);
+            entry.properties().forEach(field -> flattened.put(field.getKey(), field.getValue().asText()));
         }
         return flattened;
     }

@@ -23,59 +23,34 @@
 package com.datasophon.api.service.upgrade;
 
 import com.datasophon.api.exceptions.BusinessException;
+import com.datasophon.common.jackson.GeneratorKeyModule;
 import com.datasophon.common.model.Generators;
 import com.datasophon.common.model.ServiceConfig;
 import com.datasophon.common.model.upgrade.NodePlanEntry;
+import com.datasophon.common.utils.JacksonUtils;
 
 import org.apache.commons.lang3.StringUtils;
 
-import java.io.IOException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-import com.fasterxml.jackson.core.JsonGenerator;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.DeserializationContext;
 import com.fasterxml.jackson.databind.DeserializationFeature;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.JsonSerializer;
-import com.fasterxml.jackson.databind.KeyDeserializer;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.SerializerProvider;
-import com.fasterxml.jackson.databind.module.SimpleModule;
 
 /** Shared Jackson codec for strongly-typed upgrade payloads and config JSON structures. */
 public final class UpgradeJson {
 
-    private static final ObjectMapper KEY_MAPPER = new ObjectMapper()
-            .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
-
     public static final ObjectMapper MAPPER = createMapper();
 
     private static ObjectMapper createMapper() {
-        SimpleModule module = new SimpleModule();
-        module.addKeySerializer(Generators.class, new JsonSerializer<>() {
-            @Override
-            public void serialize(Generators value, JsonGenerator gen, SerializerProvider serializers) throws IOException {
-                gen.writeFieldName(KEY_MAPPER.writeValueAsString(value));
-            }
-        });
-        module.addKeyDeserializer(Generators.class, new KeyDeserializer() {
-            @Override
-            public Object deserializeKey(String key, DeserializationContext ctxt) throws IOException {
-                if (StringUtils.isBlank(key)) {
-                    return null;
-                }
-                return KEY_MAPPER.readValue(key, Generators.class);
-            }
-        });
         return new ObjectMapper()
                 .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false)
-                .registerModule(module);
+                .registerModule(new GeneratorKeyModule());
     }
 
     private UpgradeJson() {
@@ -154,41 +129,36 @@ public final class UpgradeJson {
         }
         String trimmed = configFileJson.strip();
         try {
-            if (trimmed.startsWith("{{")) {
+            if (trimmed.startsWith("{") && trimmed.substring(1).stripLeading().startsWith("{")) {
                 return parseUnquotedObjectKeyConfigFileMap(trimmed);
             }
-            JsonNode root = MAPPER.readTree(trimmed);
-            if (root == null) {
-                return result;
-            }
-            if (root.isArray()) {
-                for (JsonNode entry : root) {
-                    Generators generator = MAPPER.treeToValue(entry.get("generator"), Generators.class);
-                    List<ServiceConfig> configs = MAPPER.convertValue(entry.get("configs"), new TypeReference<>() {
-                    });
-                    result.put(generator, configs == null ? List.of() : configs);
+            // Bind directly: an intermediate tree would normalize decimal scale and exponents.
+            if (trimmed.startsWith("[")) {
+                for (var entry : JacksonUtils.readList(trimmed, FileEntry.class)) {
+                    result.put(entry.generator(), entry.configs() == null ? List.of() : entry.configs());
                 }
                 return result;
             }
-            if (root.isObject()) {
-                var fields = root.fields();
-                while (fields.hasNext()) {
-                    var field = fields.next();
-                    Generators generator = MAPPER.readValue(field.getKey(), Generators.class);
-                    List<ServiceConfig> configs = MAPPER.convertValue(field.getValue(), new TypeReference<>() {
-                    });
-                    result.put(generator, configs == null ? List.of() : configs);
-                }
-                return result;
+            if (trimmed.startsWith("{")) {
+                Map<Generators, List<ServiceConfig>> files = JacksonUtils.read(trimmed, new TypeReference<>() {
+                });
+                files.replaceAll((generator, configs) -> configs == null ? List.of() : configs);
+                return files;
             }
             throw new BusinessException("配置文件 JSON 结构无效");
-        } catch (JsonProcessingException e) {
+        } catch (IllegalArgumentException e) {
             throw new BusinessException("配置文件 JSON 解析失败: " + e.getMessage());
         }
     }
 
-    private static Map<Generators, List<ServiceConfig>> parseUnquotedObjectKeyConfigFileMap(String json) throws JsonProcessingException {
+    private record FileEntry(Generators generator, List<ServiceConfig> configs) {
+    }
+
+    private static Map<Generators, List<ServiceConfig>> parseUnquotedObjectKeyConfigFileMap(String json) {
         Map<Generators, List<ServiceConfig>> result = new LinkedHashMap<>();
+        if (!json.endsWith("}")) {
+            throw new BusinessException("配置文件 JSON 括号未闭合");
+        }
         int index = 1;
         int length = json.length() - 1;
         while (index < length) {
@@ -221,10 +191,8 @@ public final class UpgradeJson {
             String valJson = json.substring(index, valEnd + 1);
             index = valEnd + 1;
 
-            Generators generator = MAPPER.readValue(keyJson, Generators.class);
-            List<ServiceConfig> configs = MAPPER.readValue(valJson, new TypeReference<>() {
-            });
-            result.put(generator, configs == null ? List.of() : configs);
+            Generators generator = JacksonUtils.read(keyJson, Generators.class);
+            result.put(generator, JacksonUtils.readList(valJson, ServiceConfig.class));
         }
         return result;
     }

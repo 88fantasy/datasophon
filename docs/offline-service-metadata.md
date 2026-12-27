@@ -4,15 +4,15 @@
 
 ## 编译和复验
 
-在仓库根目录使用 JDK 21。以下命令用本地 Maven 缓存编译、测试并准备 CLI 类路径。首次准备依赖时可去掉 `-o`。两个 Git 参数和文件过滤器允许在 linked worktree 中定向运行格式检查。
+在仓库根目录使用 JDK 21。以下命令用本地 Maven 缓存编译、测试并准备 CLI 类路径。首次准备依赖时可去掉 `-o`。在 linked worktree 中使用原生 Git，并将格式检查限定在元数据检查器相关文件。
 
 ```bash
-./mvnw -o -pl datasophon-common,datasophon-grpc-api,datasophon-ui-v2,datasophon-api \
-  -Dskip.installnodenpm -Dskip.npm -DskipTests=false \
-  -Dspotless.ratchetFrom= '-DspotlessFiles=.*(OfflineServiceMetadata(Test)?|PhysicalDdlChecks)\.java' \
+./mvnw -o -pl datasophon-api -am \
+  -DskipTests=false \
+  -Dspotless.ratchetFrom=NONE '-DspotlessFiles=.*(OfflineServiceMetadata(Test)?|PhysicalDdlChecks)\.java' \
   -Dmaven.gitcommitid.nativegit=true -DfailIfNoTests=false -Dsurefire.failIfNoSpecifiedTests=false \
   -Dtest=OfflineServiceMetadataTest,DdlMetaServiceImplTest test dependency:copy-dependencies \
-  -DincludeArtifactIds=fastjson2,jackson-annotations,jakarta.validation-api -DoutputDirectory=target/metadata-libs
+  -DincludeArtifactIds=jackson-core,jackson-annotations,jackson-databind,jackson-datatype-jsr310,jakarta.validation-api -DoutputDirectory=target/metadata-libs
 
 metadata_cp='datasophon-api/target/classes:datasophon-common/target/classes:datasophon-api/target/metadata-libs/*'
 metadata_cli=com.datasophon.api.service.ddl.OfflineServiceMetadata

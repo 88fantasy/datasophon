@@ -15,6 +15,7 @@ import com.datasophon.common.model.k8s.K8sArtifact;
 import com.datasophon.common.storage.MetaStorage;
 import com.datasophon.common.storage.StorageUtils;
 import com.datasophon.common.storage.vo.ServiceMetaItem;
+import com.datasophon.common.utils.JacksonUtils;
 import com.datasophon.dao.entity.cluster.K8sClusterNamespace;
 import com.datasophon.dao.entity.frame.FrameK8sServiceEntity;
 import com.datasophon.dao.entity.instance.K8sServiceInstance;
@@ -30,7 +31,6 @@ import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import com.alibaba.fastjson2.JSONObject;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 
 import cn.hutool.core.bean.BeanUtil;
@@ -76,7 +76,7 @@ public class K8sServiceInstanceValuesServiceImpl extends ServiceImpl<K8sServiceI
         // 1. 根据 serviceId 查询 FrameK8sServiceEntity 对象
         FrameK8sServiceEntity entity = frameK8sServiceService.getById(serviceId);
         // 2. 解析 artifact 字段
-        K8sArtifact artifact = JSONObject.parseObject(entity.getArtifact(), K8sArtifact.class);
+        K8sArtifact artifact = JacksonUtils.read(entity.getArtifact(), K8sArtifact.class);
         if (artifact == null) {
             throw new BusinessException("服务未配置 artifact 信息");
         }

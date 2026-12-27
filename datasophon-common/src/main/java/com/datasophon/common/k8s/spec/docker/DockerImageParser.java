@@ -2,6 +2,7 @@ package com.datasophon.common.k8s.spec.docker;
 
 import com.datasophon.common.k8s.exception.UnsupportedFormatException;
 import com.datasophon.common.k8s.vo.docker.ImageManifest;
+import com.datasophon.common.utils.JacksonUtils;
 import com.datasophon.common.utils.TarUtils;
 
 import java.io.File;
@@ -10,9 +11,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.List;
-
-import com.alibaba.fastjson2.JSON;
-import com.alibaba.fastjson2.JSONObject;
 
 import cn.hutool.core.collection.CollectionUtil;
 import cn.hutool.core.io.FileUtil;
@@ -95,13 +93,13 @@ public class DockerImageParser {
         String content = FileUtil.readString(oldFormat, StandardCharsets.UTF_8);
 
         // 解析为 DockerManifestEntry 列表
-        List<DockerManifestEntry> entries = JSON.parseArray(content, DockerManifestEntry.class);
+        List<DockerManifestEntry> entries = JacksonUtils.readList(content, DockerManifestEntry.class);
 
         for (DockerManifestEntry entry : entries) {
             // 读取配置文件（包含 OS 和架构信息）
             String configFile = entry.getConfig();
             String configContent = FileUtil.readString(Paths.get(unzipDir, configFile).toFile(), StandardCharsets.UTF_8);
-            ImageHostPlatform config = JSONObject.parseObject(configContent, ImageHostPlatform.class);
+            ImageHostPlatform config = JacksonUtils.read(configContent, ImageHostPlatform.class);
 
             // 为该镜像的每个 RepoTag 生成一个镜像清单条目
             for (String repoTag : entry.getRepoTags()) {
@@ -149,7 +147,7 @@ public class DockerImageParser {
     private List<ImageManifest> parseOciFormat(String unzipDir) {
         // 读取 index.json 索引文件
         String content = FileUtil.readString(new File(unzipDir, INDEX_FILE), StandardCharsets.UTF_8);
-        OciIndex index = JSONObject.parseObject(content, OciIndex.class);
+        OciIndex index = JacksonUtils.read(content, OciIndex.class);
 
         List<ImageManifest> result = new ArrayList<>();
         // 遍历所有镜像引用
@@ -225,13 +223,13 @@ public class DockerImageParser {
         if (content == null) {
             return null;
         }
-        OciManifest manifest = JSONObject.parseObject(content, OciManifest.class);
+        OciManifest manifest = JacksonUtils.read(content, OciManifest.class);
 
         // 从 config 配置文件中读取平台信息
         if (manifest.getConfig() != null) {
             String configDigestContent = readDigestFileContent(unzipDir, manifest.getConfig().getDigest());
             if (configDigestContent != null) {
-                return JSONObject.parseObject(configDigestContent, ImageHostPlatform.class);
+                return JacksonUtils.read(configDigestContent, ImageHostPlatform.class);
             }
         } else if (manifest.getMediaType() != null && manifest.getMediaType().contains("image.index")) {
             // 不支持的镜像索引类型
@@ -256,7 +254,7 @@ public class DockerImageParser {
         List<ImageHostPlatform> result = new ArrayList<>();
 
         // 解析镜像索引
-        OciIndex manifest = JSONObject.parseObject(content, OciIndex.class);
+        OciIndex manifest = JacksonUtils.read(content, OciIndex.class);
         for (OciManifestRef ref : manifest.getManifests()) {
             // 只有引用的层存在，才认为架构支持
             if (ref.getPlatform() != null && blobExist(unzipDir, ref.getDigest())) {

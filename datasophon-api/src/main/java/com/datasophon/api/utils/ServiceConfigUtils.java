@@ -27,16 +27,20 @@ import com.datasophon.api.load.Application;
 import com.datasophon.api.load.GlobalVariables;
 import com.datasophon.api.service.ClusterInfoService;
 import com.datasophon.api.service.ClusterVariableService;
+import com.datasophon.api.service.upgrade.UpgradeJson;
 import com.datasophon.common.Constants;
 import com.datasophon.common.model.Generators;
 import com.datasophon.common.model.ServiceConfig;
+import com.datasophon.common.utils.JacksonUtils;
 import com.datasophon.common.utils.PlaceholderUtils;
 import com.datasophon.dao.entity.ClusterInfoEntity;
 import com.datasophon.dao.entity.ClusterServiceRoleGroupConfig;
 import com.datasophon.dao.entity.ClusterVariable;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
@@ -48,11 +52,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
-
-import com.alibaba.fastjson2.JSON;
-import com.alibaba.fastjson2.JSONArray;
-import com.alibaba.fastjson2.JSONObject;
-import com.alibaba.fastjson2.TypeReference;
 
 /** 服务配置与集群变量工具:配置合并、占位符替换、变量落库(原 ProcessUtils 拆出)。 */
 public class ServiceConfigUtils {
@@ -110,35 +109,34 @@ public class ServiceConfigUtils {
     }
 
     public static Map<Generators, List<ServiceConfig>> parseConfigFileMap(String configFileJson) {
-        Map<Generators, List<ServiceConfig>> result = new HashMap<>();
-        if (configFileJson.stripLeading().startsWith("[")) {
-            JSONArray entries = JSONArray.parseArray(configFileJson);
-            for (Object value : entries) {
-                JSONObject entry = (JSONObject) value;
-                Generators generators = entry.getObject("generator", Generators.class);
-                List<ServiceConfig> serviceConfigs = entry.getJSONArray("configs").toJavaList(ServiceConfig.class);
-                result.put(generators, serviceConfigs);
-            }
-            return result;
+        // The upgrade reader already supports object keys, quoted keys and entry arrays.
+        if (configFileJson == null || configFileJson.isBlank()) {
+            throw new IllegalArgumentException("Missing configuration file JSON");
         }
-
-        Map<Object, List<ServiceConfig>> map = JSON.parseObject(configFileJson,
-                new TypeReference<Map<Object, List<ServiceConfig>>>() {
-                });
-        map.forEach((generatorJson, configs) -> result.put(
-                JSON.parseObject(generatorJson.toString(), Generators.class), configs));
+        Map<Generators, List<ServiceConfig>> result = new HashMap<>();
+        UpgradeJson.parseConfigFileMap(configFileJson).forEach(result::put);
         return result;
     }
 
+    /**
+     * Frame definitions historically store unquoted JSON objects as keys. Keep that encoding
+     * here only: a byte change would alter config_file_json_md5 and mark live roles for restart.
+     */
+    public static String serializeFrameConfigFileMap(Map<Generators, List<ServiceConfig>> configFileMap) {
+        return configFileMap.entrySet().stream()
+                .map(entry -> JacksonUtils.write(entry.getKey()) + ":" + JacksonUtils.write(entry.getValue()))
+                .collect(Collectors.joining(",", "{", "}"));
+    }
+
     public static String serializeConfigFileMap(Map<Generators, List<ServiceConfig>> configFileMap) {
-        JSONArray entries = new JSONArray();
+        List<Map<String, Object>> entries = new ArrayList<>();
         configFileMap.forEach((generator, configs) -> {
-            JSONObject entry = new JSONObject();
+            Map<String, Object> entry = new LinkedHashMap<>();
             entry.put("generator", generator);
             entry.put("configs", configs);
             entries.add(entry);
         });
-        return entries.toJSONString();
+        return JacksonUtils.write(entries);
     }
 
     private static void addConfigFile(
@@ -200,13 +198,13 @@ public class ServiceConfigUtils {
                 }
             }
             if (Constants.MULTIPLE.equals(serviceConfig.getType())) {
-                JSONArray value2 = (JSONArray) serviceConfig.getValue();
-                if (value2 != null) {
-                    List<String> valueList = value2.toJavaList(String.class);
-                    List<Object> tmpList = valueList.stream()
+                List<?> values = (List<?>) serviceConfig.getValue();
+                if (values != null) {
+                    List<String> tmpList = values.stream()
+                            .map(value -> Objects.toString(value, null))
                             .map(val -> PlaceholderUtils.replacePlaceholdersRecursive(val, variables, Constants.REGEX_VARIABLE))
                             .collect(Collectors.toList());
-                    serviceConfig.setValue(new JSONArray(tmpList));
+                    serviceConfig.setValue(tmpList);
                 }
             }
             if (Constants.MULTIPLE_WITH_MAP.equals(serviceConfig.getType())) {
@@ -214,18 +212,19 @@ public class ServiceConfigUtils {
                 if (serviceConfig.getValue() == null || serviceConfig.getValue() instanceof String) {
                     break;
                 }
-                List<JSONObject> list = (List<JSONObject>) serviceConfig.getValue();
-                for (JSONObject item : list) {
+                for (Object value : (List<?>) serviceConfig.getValue()) {
+                    @SuppressWarnings("unchecked")
+                    Map<String, Object> item = (Map<String, Object>) value;
                     Set<String> keys = new HashSet<>(item.keySet());
                     for (String oldKey : keys) {
                         String newKey = PlaceholderUtils.replacePlaceholders(oldKey, variables, Constants.REGEX_VARIABLE);
                         Object targetValue = item.get(oldKey);
                         if (targetValue instanceof String) {
                             targetValue = PlaceholderUtils.replacePlaceholders((String) targetValue, variables, Constants.REGEX_VARIABLE);
-                        } else if (targetValue instanceof JSONObject) {
-                            String json = ((JSONObject) targetValue).toJSONString();
+                        } else if (targetValue instanceof Map<?, ?>) {
+                            String json = JacksonUtils.write(targetValue);
                             json = PlaceholderUtils.replacePlaceholders(json, variables, Constants.REGEX_VARIABLE);
-                            targetValue = JSONObject.parse(json);
+                            targetValue = JacksonUtils.readMap(json);
                         }
                         item.remove(oldKey);
                         item.put(newKey, targetValue);

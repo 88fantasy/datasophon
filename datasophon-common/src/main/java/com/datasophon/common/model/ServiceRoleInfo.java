@@ -30,10 +30,12 @@ import com.datasophon.common.enums.ServiceRoleType;
 import java.io.Serializable;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-import com.alibaba.fastjson2.annotation.JSONField;
+import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
 
 import lombok.Data;
 
@@ -74,6 +76,8 @@ public class ServiceRoleInfo implements Serializable, ServiceRoleResource {
 
     private Integer frameServiceId;
 
+    // Preserve the map iteration order used in stored service definitions and their digests.
+    @JsonDeserialize(as = HashMap.class)
     private Map<String, ArchInfo> archInfoMap;
 
     /**
@@ -125,14 +129,14 @@ public class ServiceRoleInfo implements Serializable, ServiceRoleResource {
      * 接口方法仅为满足 ServiceRoleResource 契约，master 侧不应读取此返回值。
      */
     @Override
-    @JSONField(serialize = false)
+    @JsonIgnore
     public String getPackageName() {
         throw new UnsupportedOperationException(
                 "ServiceRoleInfo 不支持直接读取 packageName，请通过 archInfoMap 按主机架构解析");
     }
 
     @Override
-    @JSONField(serialize = false)
+    @JsonIgnore
     public String getDecompressPackageName() {
         throw new UnsupportedOperationException(
                 "ServiceRoleInfo 不支持直接读取 decompressPackageName，请通过 archInfoMap 按主机架构解析");

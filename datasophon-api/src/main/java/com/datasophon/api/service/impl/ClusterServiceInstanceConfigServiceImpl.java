@@ -26,6 +26,7 @@ import com.datasophon.api.service.ClusterServiceInstanceConfigService;
 import com.datasophon.api.service.ClusterServiceRoleGroupConfigService;
 import com.datasophon.common.Constants;
 import com.datasophon.common.model.ServiceConfig;
+import com.datasophon.common.utils.JacksonUtils;
 import com.datasophon.common.utils.Result;
 import com.datasophon.dao.entity.ClusterServiceInstanceConfigEntity;
 import com.datasophon.dao.entity.ClusterServiceRoleGroupConfig;
@@ -37,7 +38,6 @@ import java.util.Objects;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
-import com.alibaba.fastjson2.JSON;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 
@@ -58,7 +58,7 @@ public class ClusterServiceInstanceConfigServiceImpl
                 roleGroupConfigService.getConfigByRoleGroupIdAndVersion(roleGroupId, version);
         if (Objects.nonNull(roleGroupConfig)) {
             String configJson = roleGroupConfig.getConfigJson();
-            List<ServiceConfig> serviceConfigs = JSON.parseArray(configJson, ServiceConfig.class);
+            List<ServiceConfig> serviceConfigs = JacksonUtils.readList(configJson, ServiceConfig.class);
             return Result.success(serviceConfigs);
         }
         return Result.success();

@@ -11,6 +11,7 @@ import com.datasophon.api.vo.k8s.K8sTakeoverRegisterResult;
 import com.datasophon.api.vo.k8s.K8sTakeoverScanResult;
 import com.datasophon.common.model.k8s.K8sArtifact;
 import com.datasophon.common.model.k8s.K8sOperatorArtifact;
+import com.datasophon.common.utils.JacksonUtils;
 import com.datasophon.dao.entity.cluster.K8sClusterConfig;
 import com.datasophon.dao.entity.cluster.K8sClusterNamespace;
 import com.datasophon.dao.entity.frame.FrameK8sServiceEntity;
@@ -28,8 +29,6 @@ import java.util.stream.Collectors;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
-
-import com.alibaba.fastjson2.JSONObject;
 
 /**
  * 把接管扫描确认后的绑定关系登记为服务实例。
@@ -146,7 +145,7 @@ public class K8sTakeoverRegisterService {
                 instance.setMetricsJob(probeResult.metricsJob());
                 instance.setMonitorProfile(null);
                 if (operatorArtifact != null && !probeResult.roleJobs().isEmpty()) {
-                    instance.setMonitorProfile(JSONObject.toJSONString(Map.of(
+                    instance.setMonitorProfile(JacksonUtils.write(Map.of(
                             "profile", operatorArtifact.getMonitorProfile() == null
                                     ? ""
                                     : operatorArtifact.getMonitorProfile(),

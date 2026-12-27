@@ -61,7 +61,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import com.alibaba.fastjson2.JSONObject;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 
@@ -224,11 +223,7 @@ public class ClusterHostServiceImpl extends ServiceImpl<ClusterHostMapper, Clust
 
     @Override
     public Result getRack(Integer clusterId) {
-        ArrayList<JSONObject> list = new ArrayList<>();
-        JSONObject rack = new JSONObject();
-        rack.put("rack", "/default-rack");
-        list.add(rack);
-        return Result.success(list);
+        return Result.success(List.of(Map.of("rack", "/default-rack")));
     }
 
     @Override

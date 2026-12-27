@@ -22,7 +22,8 @@
 
 package com.datasophon.api.enums;
 
-import com.alibaba.fastjson2.JSONObject;
+import java.util.LinkedHashMap;
+import java.util.Map;
 
 /**
  * status enum
@@ -114,8 +115,8 @@ public enum Status {
         return this.code;
     }
 
-    public JSONObject toJson() {
-        JSONObject json = new JSONObject();
+    public Map<String, Object> toJson() {
+        Map<String, Object> json = new LinkedHashMap<>();
         json.put("code", this.code);
         json.put("msg", getMsg());
         return json;

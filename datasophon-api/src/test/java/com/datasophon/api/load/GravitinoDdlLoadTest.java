@@ -22,9 +22,12 @@
 
 package com.datasophon.api.load;
 
+import static com.datasophon.api.load.DdlTestNodes.stream;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.datasophon.common.utils.JacksonUtils;
 
 import java.io.File;
 import java.nio.charset.StandardCharsets;
@@ -32,8 +35,7 @@ import java.nio.file.Files;
 
 import org.junit.jupiter.api.Test;
 
-import com.alibaba.fastjson2.JSONArray;
-import com.alibaba.fastjson2.JSONObject;
+import com.fasterxml.jackson.databind.JsonNode;
 
 /** 验证 GRAVITINO service_ddl.json 的独立 MySQL 血缘存储配置。 */
 class GravitinoDdlLoadTest {
@@ -56,21 +58,21 @@ class GravitinoDdlLoadTest {
         return new File("../" + DDL_RELATIVE).getAbsoluteFile();
     }
 
-    private JSONObject loadDdl() throws Exception {
+    private JsonNode loadDdl() throws Exception {
         File ddl = locateDdl();
         assertTrue(ddl.exists(), "service_ddl.json 必须存在: " + ddl.getAbsolutePath());
         String content = new String(Files.readAllBytes(ddl.toPath()), StandardCharsets.UTF_8);
-        return JSONObject.parseObject(content);
+        return JacksonUtils.getInstance().readTree(content);
     }
 
     @Test
     void gravitinoConfGeneratorIncludesAllLineageParams() throws Exception {
-        JSONObject json = loadDdl();
-        JSONObject gravitinoConfGenerator = json.getJSONObject("configWriter")
-                .getJSONArray("generators")
-                .getJSONObject(0);
-        assertEquals("gravitino.conf", gravitinoConfGenerator.getString("filename"));
-        JSONArray includeParams = gravitinoConfGenerator.getJSONArray("includeParams");
+        JsonNode json = loadDdl();
+        JsonNode gravitinoConfGenerator = json.get("configWriter")
+                .get("generators")
+                .get(0);
+        assertEquals("gravitino.conf", gravitinoConfGenerator.path("filename").asText(null));
+        var includeParams = stream(gravitinoConfGenerator.get("includeParams")).map(JsonNode::asText).toList();
 
         assertTrue(includeParams.contains("gravitino.lineage.source"));
         assertTrue(includeParams.contains("gravitino.lineage.processorClass"));
@@ -86,10 +88,10 @@ class GravitinoDdlLoadTest {
 
     @Test
     void lineageParametersUseLocalSnapshotAndIndependentStorage() throws Exception {
-        JSONObject json = loadDdl();
-        JSONArray parameters = json.getJSONArray("parameters");
+        JsonNode json = loadDdl();
+        JsonNode parameters = json.get("parameters");
 
-        assertEquals("1.3.1-SNAPSHOT", json.getString("version"));
+        assertEquals("1.3.1-SNAPSHOT", json.path("version").asText(null));
         assertEquals("org.apache.gravitino.lineage.processor.NoopProcessor",
                 findParameterDefaultValue(parameters, "gravitino.lineage.processorClass"),
                 "processorClass 继续显式钉死为 NoopProcessor");
@@ -98,28 +100,27 @@ class GravitinoDdlLoadTest {
         assertEquals("jdbc:mysql://${ROOT.Mysql.mysqlHostPort}/gravitino_lineage_1"
                 + "?useUnicode=true&characterEncoding=utf-8&useSSL=false&allowPublicKeyRetrieval=true",
                 findParameterDefaultValue(parameters, "gravitino.lineage.storage.jdbcUrl"));
-        assertTrue(parameters.stream()
-                .map(JSONObject.class::cast)
-                .noneMatch(parameter -> parameter.getString("name").startsWith("gravitino.lineage.http.")));
+        assertTrue(stream(parameters)
+                .noneMatch(parameter -> parameter.path("name").asText(null).startsWith("gravitino.lineage.http.")));
     }
 
     @Test
     void externalRunKeysIsOptionalAndDisabledByDefault() throws Exception {
-        JSONArray parameters = loadDdl().getJSONArray("parameters");
-        JSONObject externalRunKeys = findParameter(parameters, "gravitino.lineage.storage.externalRunKeys");
+        JsonNode parameters = loadDdl().get("parameters");
+        JsonNode externalRunKeys = findParameter(parameters, "gravitino.lineage.storage.externalRunKeys");
 
-        assertFalse(externalRunKeys.getBooleanValue("required"));
-        assertEquals("", externalRunKeys.getString("defaultValue"));
+        assertFalse(externalRunKeys.path("required").asBoolean());
+        assertEquals("", externalRunKeys.path("defaultValue").asText(null));
     }
 
-    private static String findParameterDefaultValue(JSONArray parameters, String name) {
-        return findParameter(parameters, name).getString("defaultValue");
+    private static String findParameterDefaultValue(JsonNode parameters, String name) {
+        return findParameter(parameters, name).path("defaultValue").asText(null);
     }
 
-    private static JSONObject findParameter(JSONArray parameters, String name) {
+    private static JsonNode findParameter(JsonNode parameters, String name) {
         for (int i = 0; i < parameters.size(); i++) {
-            JSONObject parameter = parameters.getJSONObject(i);
-            if (name.equals(parameter.getString("name"))) {
+            JsonNode parameter = parameters.get(i);
+            if (name.equals(parameter.path("name").asText(null))) {
                 return parameter;
             }
         }

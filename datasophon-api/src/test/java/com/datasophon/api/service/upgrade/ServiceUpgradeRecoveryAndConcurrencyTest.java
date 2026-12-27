@@ -91,6 +91,7 @@ import com.datasophon.common.model.ServiceNode;
 import com.datasophon.common.model.ServiceRoleInfo;
 import com.datasophon.common.model.ServiceUpgradePolicy;
 import com.datasophon.common.utils.ExecResult;
+import com.datasophon.common.utils.JacksonUtils;
 import com.datasophon.dao.entity.ClusterServiceInstanceEntity;
 import com.datasophon.dao.entity.ClusterServiceInstanceRoleGroup;
 import com.datasophon.dao.entity.ClusterServiceRoleGroupConfig;
@@ -151,7 +152,7 @@ import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.support.TransactionTemplate;
 
-import com.alibaba.fastjson2.JSONObject;
+import com.fasterxml.jackson.databind.JsonNode;
 
 /**
  * Verifies recovery, concurrency,
@@ -1636,8 +1637,8 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
             assertThat(cancelled.getPhase()).isEqualTo("CANCELLED");
             assertThat(repeated.getCancelledBy()).isEqualTo("admin");
             assertThat(f.store.findActive(INSTANCE_ID)).isNull();
-            var history = com.alibaba.fastjson2.JSON.parseArray(f.store.findByUpgradeId(upgradeId).getOperationHistoryJson(), JSONObject.class);
-            assertThat(history).extracting(event -> event.getString("operation"))
+            var history = JacksonUtils.readList(f.store.findByUpgradeId(upgradeId).getOperationHistoryJson(), JsonNode.class);
+            assertThat(history).extracting(event -> event.get("operation").asText())
                     .containsExactly("PREPARE_ADMISSION", "CANCEL_PREPARED");
             assertThat(f.commandMapper.selectCount(null)).isZero();
         }
@@ -1651,7 +1652,7 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
             var written = new AtomicReference<ServiceNode>();
             doAnswer(call -> {
                 List<com.datasophon.dao.entity.dag.NodeDefinitionEntity> nodes = call.getArgument(1);
-                written.set(JSONObject.parseObject(nodes.getFirst().getNodeConfig(), ServiceNode.class));
+                written.set(JacksonUtils.read(nodes.getFirst().getNodeConfig(), ServiceNode.class));
                 return null;
             }).when(stateless.dag).saveNodes(eq("upgrade-dag"), any());
             var committedCommand = new CompletableFuture<String>();

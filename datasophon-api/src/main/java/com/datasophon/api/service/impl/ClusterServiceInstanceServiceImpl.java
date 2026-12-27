@@ -43,6 +43,7 @@ import com.datasophon.common.Constants;
 import com.datasophon.common.enums.CommandType;
 import com.datasophon.common.model.SimpleServiceConfig;
 import com.datasophon.common.utils.CollectionUtils;
+import com.datasophon.common.utils.JacksonUtils;
 import com.datasophon.common.utils.Result;
 import com.datasophon.common.utils.SemanticVersionUtils;
 import com.datasophon.dao.entity.ClusterAlertHistory;
@@ -81,7 +82,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
-import com.alibaba.fastjson2.JSONArray;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
@@ -379,11 +379,11 @@ public class ClusterServiceInstanceServiceImpl extends ServiceImpl<ClusterServic
             ClusterServiceRoleGroupConfig oldConfig = list.get(1);
             String newConfigJson = newConfig.getConfigJson();
             List<SimpleServiceConfig> newSimpleServiceConfigs =
-                    JSONArray.parseArray(newConfigJson, SimpleServiceConfig.class);
+                    JacksonUtils.readList(newConfigJson, SimpleServiceConfig.class);
 
             String oldConfigJson = oldConfig.getConfigJson();
             List<SimpleServiceConfig> oldSimpleServiceConfigs =
-                    JSONArray.parseArray(oldConfigJson, SimpleServiceConfig.class);
+                    JacksonUtils.readList(oldConfigJson, SimpleServiceConfig.class);
             map.put("newConfig", newSimpleServiceConfigs);
             map.put("oldConfig", oldSimpleServiceConfigs);
 
@@ -391,7 +391,7 @@ public class ClusterServiceInstanceServiceImpl extends ServiceImpl<ClusterServic
             ClusterServiceRoleGroupConfig newConfig = list.get(0);
             String newConfigJson = newConfig.getConfigJson();
             List<SimpleServiceConfig> newSimpleServiceConfigs =
-                    JSONArray.parseArray(newConfigJson, SimpleServiceConfig.class);
+                    JacksonUtils.readList(newConfigJson, SimpleServiceConfig.class);
             map.put("newConfig", newSimpleServiceConfigs);
             map.put("oldConfig", newSimpleServiceConfigs);
         }

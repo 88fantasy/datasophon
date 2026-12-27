@@ -22,11 +22,14 @@
 
 package com.datasophon.api.load;
 
+import static com.datasophon.api.load.DdlTestNodes.stream;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.datasophon.common.utils.JacksonUtils;
 
 import java.io.File;
 import java.io.StringWriter;
@@ -42,8 +45,7 @@ import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 import org.yaml.snakeyaml.Yaml;
 
-import com.alibaba.fastjson2.JSONArray;
-import com.alibaba.fastjson2.JSONObject;
+import com.fasterxml.jackson.databind.JsonNode;
 
 import cn.hutool.crypto.SecureUtil;
 import freemarker.template.Configuration;
@@ -85,16 +87,16 @@ class SeaTunnelDdlLoadTest {
 
     @Test
     void everyIncludeParamIsDeclaredAsParameter() throws Exception {
-        JSONObject ddl = loadDdl();
+        JsonNode ddl = loadDdl();
         Set<String> declared = parameterNames(ddl);
 
         Map<String, List<String>> undeclared = new LinkedHashMap<>();
-        for (JSONObject generator : generators(ddl)) {
-            List<String> missing = generator.getJSONArray("includeParams").toJavaList(String.class).stream()
+        for (JsonNode generator : generators(ddl)) {
+            List<String> missing = stream(generator.get("includeParams")).map(JsonNode::asText)
                     .filter(name -> !declared.contains(name))
                     .toList();
             if (!missing.isEmpty()) {
-                undeclared.put(generator.getString("filename"), missing);
+                undeclared.put(generator.path("filename").asText(null), missing);
             }
         }
 
@@ -105,7 +107,7 @@ class SeaTunnelDdlLoadTest {
 
     @Test
     void allTemplatesRenderIntoValidYamlWithOnlyPlatformSuppliedVariables() throws Exception {
-        JSONObject ddl = loadDdl();
+        JsonNode ddl = loadDdl();
         Map<String, String> rendered = renderAll(ddl);
 
         assertEquals(8, rendered.size(), "generator 数量变化时请同步核对本用例的断言");
@@ -190,13 +192,12 @@ class SeaTunnelDdlLoadTest {
         assertTrue(script.isFile(), "control.sh 缺失: " + script.getAbsolutePath());
         String actual = SecureUtil.md5(script);
 
-        List<String> declared = loadDdl().getJSONArray("roles").stream()
-                .map(JSONObject.class::cast)
-                .flatMap(role -> role.getJSONArray("hooks").stream().map(JSONObject.class::cast))
-                .filter(hook -> "download".equals(hook.getString("action")))
-                .map(hook -> hook.getJSONObject("params"))
-                .filter(params -> "control.sh".equals(params.getString("to")))
-                .map(params -> params.getString("md5"))
+        List<String> declared = stream(loadDdl().get("roles"))
+                .flatMap(role -> stream(role.get("hooks")))
+                .filter(hook -> "download".equals(hook.path("action").asText(null)))
+                .map(hook -> hook.get("params"))
+                .filter(params -> "control.sh".equals(params.path("to").asText(null)))
+                .map(params -> params.path("md5").asText(null))
                 .toList();
 
         assertEquals(2, declared.size(), "Master 与 Worker 各应有一个 control.sh 下发钩子");
@@ -204,35 +205,35 @@ class SeaTunnelDdlLoadTest {
     }
 
     /** 复刻 includeParams 过滤 → defaultValue 回填 → 占位符替换 → FreeMarker 渲染。 */
-    private Map<String, String> renderAll(JSONObject ddl) throws Exception {
+    private Map<String, String> renderAll(JsonNode ddl) throws Exception {
         return renderAll(ddl, CLUSTER_VARIABLES);
     }
 
-    private Map<String, String> renderAll(JSONObject ddl, Map<String, String> variables) throws Exception {
-        Map<String, JSONObject> parameters = ddl.getJSONArray("parameters").stream()
-                .map(JSONObject.class::cast)
-                .collect(Collectors.toMap(p -> p.getString("name"), p -> p, (a, b) -> a, LinkedHashMap::new));
+    private Map<String, String> renderAll(JsonNode ddl, Map<String, String> variables) throws Exception {
+        Map<String, JsonNode> parameters = stream(ddl.get("parameters"))
+                .collect(Collectors.toMap(p -> p.path("name").asText(null), p -> p, (a, b) -> a, LinkedHashMap::new));
 
         Configuration config = new Configuration(Configuration.getVersion());
         config.setDirectoryForTemplateLoading(new File(metaDir(), "templates"));
 
         Map<String, String> rendered = new LinkedHashMap<>();
-        for (JSONObject generator : generators(ddl)) {
+        for (JsonNode generator : generators(ddl)) {
             Map<String, Object> data = new HashMap<>(BUILTIN_VARS);
-            for (String name : generator.getJSONArray("includeParams").toJavaList(String.class)) {
-                JSONObject parameter = parameters.get(name);
+            for (JsonNode included : generator.get("includeParams")) {
+                String name = included.asText();
+                JsonNode parameter = parameters.get(name);
                 // DdlMetaServiceImpl#buildConfigFileMap: 不在 parameters 里的名字直接丢弃
-                if (parameter == null || !"map".equals(parameter.getString("configType"))) {
+                if (parameter == null || !"map".equals(parameter.path("configType").asText(null))) {
                     continue;
                 }
                 // ServiceInstallServiceImpl#applyDefaultValues: value 为空时回落 defaultValue
-                Object value = parameter.get("value") != null ? parameter.get("value") : parameter.get("defaultValue");
-                data.put(name, resolvePlaceholders(String.valueOf(value), variables));
+                JsonNode value = parameter.hasNonNull("value") ? parameter.get("value") : parameter.get("defaultValue");
+                data.put(name, resolvePlaceholders(value != null && value.isTextual() ? value.textValue() : String.valueOf(value), variables));
             }
-            Template template = config.getTemplate(generator.getString("templateName"));
+            Template template = config.getTemplate(generator.path("templateName").asText(null));
             StringWriter out = new StringWriter();
             template.process(data, out);
-            rendered.put(generator.getString("filename"), out.toString());
+            rendered.put(generator.path("filename").asText(null), out.toString());
         }
         return rendered;
     }
@@ -251,22 +252,21 @@ class SeaTunnelDdlLoadTest {
         return String.valueOf(((Map<?, ?>) http).get("port"));
     }
 
-    private static Set<String> parameterNames(JSONObject ddl) {
-        return ddl.getJSONArray("parameters").stream()
-                .map(JSONObject.class::cast)
-                .map(parameter -> parameter.getString("name"))
+    private static Set<String> parameterNames(JsonNode ddl) {
+        return stream(ddl.get("parameters"))
+                .map(parameter -> parameter.path("name").asText(null))
                 .collect(Collectors.toSet());
     }
 
-    private static List<JSONObject> generators(JSONObject ddl) {
-        JSONArray generators = ddl.getJSONObject("configWriter").getJSONArray("generators");
-        return generators.stream().map(JSONObject.class::cast).toList();
+    private static List<JsonNode> generators(JsonNode ddl) {
+        JsonNode generators = ddl.get("configWriter").get("generators");
+        return stream(generators).toList();
     }
 
-    private JSONObject loadDdl() throws Exception {
+    private JsonNode loadDdl() throws Exception {
         File ddl = new File(metaDir(), "service_ddl.json");
         assertTrue(ddl.isFile(), "DDL 缺失: " + ddl.getAbsolutePath());
-        return JSONObject.parseObject(Files.readString(ddl.toPath(), StandardCharsets.UTF_8));
+        return JacksonUtils.getInstance().readTree(Files.readString(ddl.toPath(), StandardCharsets.UTF_8));
     }
 
     /** 与 {@link DsDdlLoadTest} 一致：兼容从模块目录和仓库根两种 user.dir 运行。 */
