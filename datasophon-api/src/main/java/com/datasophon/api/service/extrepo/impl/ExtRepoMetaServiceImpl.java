@@ -6,6 +6,7 @@ import com.datasophon.api.service.ClusterInfoService;
 import com.datasophon.api.service.FrameInfoService;
 import com.datasophon.api.service.FrameServiceService;
 import com.datasophon.api.service.ddl.DdlMetaService;
+import com.datasophon.api.service.ddl.PhysicalDdlValidation;
 import com.datasophon.api.service.extrepo.ExtRepoMetaService;
 import com.datasophon.api.service.extrepo.ctx.MetaParseOption;
 import com.datasophon.api.service.extrepo.ctx.SrvDependenciesContext;
@@ -39,6 +40,7 @@ import java.nio.file.Paths;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -76,6 +78,9 @@ public class ExtRepoMetaServiceImpl implements ExtRepoMetaService {
 
     @Autowired
     private FrameInfoService frameInfoService;
+
+    @Autowired
+    private PhysicalDdlValidation validation;
 
     @Autowired
     private DdlMetaService ddlMetaService;
@@ -332,16 +337,16 @@ public class ExtRepoMetaServiceImpl implements ExtRepoMetaService {
         List<ClusterInfoEntity> clusters = clusterInfoService.list();
         vo.getFrameworks().forEach(framework -> {
             FrameInfoEntity db = ddlMetaService.initFramework(framework.getFrameCode());
-            framework.getPhysicalDdlServices().forEach(srv -> {
-                String ddl = FileUtil.readString(Paths.get(unzipDir, srv.getDdl()).toFile(), StandardCharsets.UTF_8);
-                try {
-                    ddlMetaService.loadServicePhysicalDdl(clusters, db, srv.getName(), ddl);
-                } catch (Exception e) {
-                    throw new BusinessException(String.format("解析服务%s的定义失败，%s。请检测service_ddl.json是否符合定义", srv.getName(), e.getMessage()), e);
-                }
-
+            var config = MetaUtils.getConfPath(unzipDir);
+            var definitions = new LinkedHashMap<String, String>();
+            framework.getPhysicalDdlServices().forEach(srv -> definitions.put(srv.getName(),
+                    FileUtil.readString(Paths.get(unzipDir, srv.getDdl()).toFile(), StandardCharsets.UTF_8)));
+            var services = config.resolve("meta").resolve(framework.getFrameCode()).resolve(MetaStorage.PHYSICAL);
+            for (var candidate : validation.local(framework.getFrameCode(), definitions, services, config.resolve("template"))) {
+                candidate.requireValid();
+                ddlMetaService.loadServicePhysicalDdl(clusters, db, candidate);
                 progress.setStep(progress.getStep() + 1);
-            });
+            }
 
             framework.getK8sDdLServices().forEach(srv -> {
                 String ddl = FileUtil.readString(Paths.get(unzipDir, srv.getManifest()).toFile(), StandardCharsets.UTF_8);

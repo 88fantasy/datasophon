@@ -22,6 +22,8 @@
 
 package com.datasophon.api.load;
 
+import com.datasophon.api.service.ddl.MetadataDiagnostic;
+
 import java.util.ArrayList;
 import java.util.List;
 
@@ -42,6 +44,8 @@ public class MetaReloadResult {
     private int k8sLoaded;
 
     private List<String> errors = new ArrayList<>();
+
+    private List<MetadataDiagnostic> diagnostics = new ArrayList<>();
 
     private List<String> created = new ArrayList<>();
 
