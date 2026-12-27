@@ -26,6 +26,7 @@ import com.datasophon.grpc.api.ExecResultPb;
 import com.datasophon.grpc.api.ExecResultPb.ExecutionStatus;
 import com.datasophon.grpc.api.ExecResultPb.ProbeStatus;
 import com.datasophon.grpc.api.ExecResultPb.ReasonCode;
+import com.datasophon.grpc.api.ExecuteCmdRequest;
 
 import java.io.IOException;
 import java.util.List;
@@ -80,6 +81,15 @@ public final class CommandReplyFixtures {
     public static ExecResultPb failure(ExecutionStatus status, ReasonCode reason) {
         return ExecResultPb.newBuilder().setExecOut(SAME_ERROR).setExecErrOut(SAME_ERROR)
                 .setExecutionStatus(status).setReasonCode(reason).setProbeStatus(ProbeStatus.PROBE_UNKNOWN).build();
+    }
+
+    public static RpcCallOutcome statusOutcome(ExecResultPb reply) {
+        return RpcCallOutcome.received(ExecuteCmdRequest.newBuilder().addAllCommands(OTEL_STATUS).build(), reply);
+    }
+
+    public static ExecResultPb noContractExit(int code) {
+        return ExecResultPb.newBuilder().setExecResult(code == 0).setExecutionStatus(ExecutionStatus.EXITED)
+                .setExitCode(code).setProbeStatus(ProbeStatus.PROBE_UNKNOWN).setReasonCode(ReasonCode.NO_CONTRACT).build();
     }
 
     public static ExecResultPb otelExit(int code, ProbeStatus probe) {

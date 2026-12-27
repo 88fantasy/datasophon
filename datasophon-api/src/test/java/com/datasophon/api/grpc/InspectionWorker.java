@@ -104,7 +104,12 @@ final class InspectionWorker extends WorkerCommandServiceGrpc.WorkerCommandServi
                 return;
             }
             record(id, "reply");
-            respond(reply, success, id);
+            if ("legacy".equals(mode)) {
+                respond(reply, success, id);
+            } else {
+                reply.onNext(CommandReplyFixtures.noContractExit(success ? 0 : 3).toBuilder().setExecOut(id).build());
+                reply.onCompleted();
+            }
         } catch (IOException e) {
             reply.onError(Status.INTERNAL.withCause(e).asRuntimeException());
         } catch (InterruptedException e) {

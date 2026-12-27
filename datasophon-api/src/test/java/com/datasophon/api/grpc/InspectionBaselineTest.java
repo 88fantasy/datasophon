@@ -26,22 +26,24 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.datasophon.api.master.service.ServiceRoleStatusCheckService;
 import com.datasophon.api.service.ClusterAlertHistoryService;
 import com.datasophon.api.service.ClusterServiceInstanceService;
-import com.datasophon.api.service.ClusterServiceRoleInstanceService;
 import com.datasophon.api.service.frame.ServiceDefinitionResolver;
 import com.datasophon.api.service.upgrade.ServiceUpgradeAttemptStore;
 import com.datasophon.common.model.ServiceRoleInfo;
 import com.datasophon.common.model.ServiceRoleRunner;
 import com.datasophon.common.utils.ExecResult;
+import com.datasophon.common.utils.ProbeOutcome;
 import com.datasophon.dao.entity.ClusterAlertHistory;
 import com.datasophon.dao.entity.ClusterServiceInstanceEntity;
 import com.datasophon.dao.entity.ClusterServiceRoleInstanceEntity;
 import com.datasophon.dao.enums.ServiceRoleState;
+import com.datasophon.dao.mapper.ClusterServiceRoleInstanceMapper;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -56,6 +58,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
+import org.springframework.transaction.PlatformTransactionManager;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -111,7 +114,8 @@ class InspectionBaselineTest {
         assertThat(worker.isAlive()).as("Worker startup").isTrue();
         int port = Integer.parseInt(Files.readString(portFile));
         when(registry.getEndpoint("local")).thenReturn(Optional.of(new WorkerEndpoint("local", "127.0.0.1", port, "test", 1)));
-        report.add("operation,mode,alive,ready,events,role_write,alert");
+        report.add("operation,mode,alive,ready,events,role_write,alert,probe,reason");
+        inspect("00", "legacy", "request execute effect reply");
         inspect("01", "success", "request execute effect reply");
         inspect("02", "unsent", "");
         inspect("03", "timeout", "request");
@@ -128,6 +132,7 @@ class InspectionBaselineTest {
         role.getOutputStream().close();
         assertThat(role.waitFor(5, TimeUnit.SECONDS)).isTrue();
         inspect("08", "stopped", "request execute reply");
+        inspect("09", "legacy", "request execute reply");
         Files.write(output.resolve("observations.csv"), report);
         Files.copy(directory.resolve("events"), output.resolve("events.csv"), StandardCopyOption.REPLACE_EXISTING);
     }
@@ -138,7 +143,7 @@ class InspectionBaselineTest {
     }
 
     private void inspect(String id, String mode, String expectedEvents) throws Exception {
-        boolean stopped = mode.equals("stopped");
+        boolean stopped = mode.equals("stopped") || id.equals("09");
         boolean success = mode.equals("success");
         ClusterServiceRoleInstanceEntity entity = new ClusterServiceRoleInstanceEntity();
         entity.setId(1);
@@ -147,7 +152,7 @@ class InspectionBaselineTest {
         entity.setServiceName("PROBE");
         entity.setServiceRoleName("Echo");
         entity.setHostname(mode.equals("unsent") ? "unregistered" : "local");
-        entity.setServiceRoleState(success ? ServiceRoleState.STOP : ServiceRoleState.RUNNING);
+        entity.setServiceRoleState(success || id.equals("00") ? ServiceRoleState.STOP : ServiceRoleState.RUNNING);
         ServiceRoleRunner runner = new ServiceRoleRunner();
         runner.setProgram("status");
         runner.setArgs(List.of(id, mode));
@@ -156,16 +161,25 @@ class InspectionBaselineTest {
         definition.setStatusRunner(runner);
         ClusterServiceInstanceService services = mock(ClusterServiceInstanceService.class);
         ClusterServiceInstanceEntity instance = new ClusterServiceInstanceEntity();
-        when(services.getById(entity.getServiceId())).thenReturn(instance);
+        instance.setId(1);
+        when(services.updateById(any())).thenReturn(true);
+        ServiceUpgradeAttemptStore attempts = mock(ServiceUpgradeAttemptStore.class);
+        when(attempts.lockServiceInstance(1)).thenReturn(instance);
         ServiceDefinitionResolver resolver = mock(ServiceDefinitionResolver.class);
         when(resolver.resolveRoleInfoForInstance(instance, entity.getServiceRoleName())).thenReturn(definition);
-        ClusterServiceRoleInstanceService roles = mock(ClusterServiceRoleInstanceService.class);
+        ClusterServiceRoleInstanceMapper roles = mock(ClusterServiceRoleInstanceMapper.class);
         ClusterAlertHistoryService alerts = mock(ClusterAlertHistoryService.class);
         List<String> writes = new ArrayList<>();
         List<String> alarms = new ArrayList<>();
-        when(roles.updateById(any(ClusterServiceRoleInstanceEntity.class))).thenAnswer(call -> {
-            writes.add(call.<ClusterServiceRoleInstanceEntity>getArgument(0).getServiceRoleState().name());
-            return true;
+        when(roles.reserveProbe(entity)).thenReturn(1);
+        when(roles.probeSequence(1)).thenReturn(1L);
+        when(roles.selectById(1)).thenReturn(entity);
+        when(roles.recordObservation(any())).thenAnswer(call -> {
+            ClusterServiceRoleInstanceEntity update = call.getArgument(0);
+            if (update.getServiceRoleStateCode() != null) {
+                writes.add(update.getServiceRoleState().name());
+            }
+            return 1;
         });
         when(alerts.save(any(ClusterAlertHistory.class))).thenAnswer(call -> {
             alarms.add(call.<ClusterAlertHistory>getArgument(0).getAlertTargetName());
@@ -173,8 +187,8 @@ class InspectionBaselineTest {
         });
 
         ServiceRoleStatusCheckService inspection = new ServiceRoleStatusCheckService(
-                resolver, services, mock(ServiceUpgradeAttemptStore.class), client, roles, alerts);
-        inspection.checkStatusRunner(entity);
+                resolver, services, attempts, client, roles, alerts, mock(PlatformTransactionManager.class));
+        assertThat(inspection.checkStatusRunner(entity)).isOne();
 
         assertThat(role.isAlive()).isEqualTo(!stopped);
         boolean ready = false;
@@ -189,15 +203,28 @@ class InspectionBaselineTest {
         if (mode.equals("unsent")) {
             verify(registry).getEndpoint("unregistered");
         }
-        // 只断言有确定证据的状态转换。通信失败时的旧错误写入只记录，不固化为期望。
+        // 无契约但明确退出时按退出码判断。旧回包缺结构化字段，即使独立进程确已退出也不能据此写停机。
         if (success) {
             assertThat(writes).containsExactly("RUNNING");
             assertThat(alarms).isEmpty();
-        } else if (stopped) {
+        } else if (mode.equals("stopped") || mode.equals("failure")) {
             assertThat(writes).containsExactly("STOP");
             assertThat(alarms).containsExactly("Echo Survive");
+        } else {
+            assertThat(writes).isEmpty();
+            verify(alerts, never()).updateById(any());
+            assertThat(entity.getLastProbeStatus()).isEqualTo(ProbeOutcome.UNKNOWN);
+            assertThat(entity.getLastReliableTime()).isNull();
+            assertThat(entity.getLastProbeReason()).isEqualTo(switch (mode) {
+                case "unsent" -> "WORKER_NOT_REGISTERED";
+                case "timeout" -> "TRANSPORT_DEADLINE_EXCEEDED";
+                case "lost" -> "TRANSPORT_UNAVAILABLE";
+                default -> "MISSING_CONTRACT_FIELDS";
+            });
+            assertThat(alarms).isEmpty();
+            assertThat(entity.getServiceRoleState()).isEqualTo(id.equals("00") ? ServiceRoleState.STOP : ServiceRoleState.RUNNING);
         }
         report.add(String.join(",", id, mode, String.valueOf(role.isAlive()), String.valueOf(ready), events(id),
-                String.join("|", writes), String.join("|", alarms)));
+                String.join("|", writes), String.join("|", alarms), entity.getLastProbeStatus().name(), entity.getLastProbeReason()));
     }
 }

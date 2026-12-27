@@ -154,9 +154,6 @@ public class ClusterHostServiceImpl extends ServiceImpl<ClusterHostMapper, Clust
     public Result getRoleListByHostname(Integer clusterId, String hostname) {
         List<ClusterServiceRoleInstanceEntity> list =
                 roleInstanceMapper.getServiceRoleListByHostnameAndClusterId(hostname, clusterId);
-        for (ClusterServiceRoleInstanceEntity roleInstanceEntity : list) {
-            roleInstanceEntity.setServiceRoleStateCode(roleInstanceEntity.getServiceRoleState().getValue());
-        }
         return Result.success(list);
     }
 

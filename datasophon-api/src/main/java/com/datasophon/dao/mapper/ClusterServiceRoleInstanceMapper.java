@@ -30,9 +30,12 @@ import com.datasophon.dao.enums.ServiceRoleState;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
+import org.apache.ibatis.annotations.Update;
 
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
@@ -40,17 +43,31 @@ import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 
 @Mapper
 public interface ClusterServiceRoleInstanceMapper extends BaseMapper<ClusterServiceRoleInstanceEntity> {
-    
+
+    @Update("""
+            UPDATE t_ddh_cluster_service_role_instance SET probe_seq = COALESCE(probe_seq, 0) + 1
+            WHERE id = #{id} AND service_id = #{serviceId} AND hostname = #{hostname} AND service_role_name = #{serviceRoleName}
+            """)
+    int reserveProbe(ClusterServiceRoleInstanceEntity role);
+
+    @Select("SELECT probe_seq FROM t_ddh_cluster_service_role_instance WHERE id = #{id}")
+    Long probeSequence(@Param("id") Integer id);
+
+    int recordObservation(ClusterServiceRoleInstanceEntity observation);
+
+    @Select("SELECT DISTINCT service_role_state FROM t_ddh_cluster_service_role_instance WHERE service_id = #{serviceId}")
+    Set<Integer> serviceRoleStates(@Param("serviceId") Integer serviceId);
+
     void updateToNeedRestart(@Param("roleGroupId") Integer roleGroupId);
-    
+
     void updateToNeedRestartByHost(@Param("hostName") String hostName);
-    
+
     default List<ClusterServiceRoleInstanceEntity> getObsoleteService(Integer serviceInstanceId) {
         return selectList(Wrappers.<ClusterServiceRoleInstanceEntity>lambdaQuery()
                 .eq(ClusterServiceRoleInstanceEntity::getServiceId, serviceInstanceId)
                 .eq(ClusterServiceRoleInstanceEntity::getNeedRestart, NeedRestart.YES));
     }
-    
+
     default List<ClusterServiceRoleInstanceEntity> getStoppedRoleInstanceOnHost(Integer clusterId, String hostname,
                                                                                 ServiceRoleState state) {
         return selectList(Wrappers.<ClusterServiceRoleInstanceEntity>lambdaQuery()
@@ -58,59 +75,59 @@ public interface ClusterServiceRoleInstanceMapper extends BaseMapper<ClusterServ
                 .eq(ClusterServiceRoleInstanceEntity::getHostname, hostname)
                 .eq(ClusterServiceRoleInstanceEntity::getServiceRoleState, state));
     }
-    
+
     default List<ClusterServiceRoleInstanceEntity> getServiceRoleInstanceListByServiceIdAndRoleState(Integer serviceId,
                                                                                                      ServiceRoleState stop) {
         return selectList(Wrappers.<ClusterServiceRoleInstanceEntity>lambdaQuery()
                 .eq(ClusterServiceRoleInstanceEntity::getServiceId, serviceId)
                 .eq(ClusterServiceRoleInstanceEntity::getServiceRoleState, stop));
     }
-    
+
     default void reomveRoleInstance(Integer serviceInstanceId) {
         delete(Wrappers.<ClusterServiceRoleInstanceEntity>lambdaQuery()
                 .eq(ClusterServiceRoleInstanceEntity::getServiceId, serviceInstanceId)
                 .eq(ClusterServiceRoleInstanceEntity::getServiceRoleState, ServiceRoleState.STOP));
     }
-    
+
     default ClusterServiceRoleInstanceEntity getKAdminRoleIns(Integer clusterId) {
         return selectOne(new QueryWrapper<ClusterServiceRoleInstanceEntity>()
                 .eq(Constants.CLUSTER_ID, clusterId)
                 .eq(Constants.SERVICE_ROLE_NAME, "KAdmin"));
     }
-    
+
     default List<ClusterServiceRoleInstanceEntity> listServiceRoleByName(String name) {
         return selectList(new QueryWrapper<ClusterServiceRoleInstanceEntity>()
                 .eq(Constants.SERVICE_ROLE_NAME, name));
     }
-    
+
     default ClusterServiceRoleInstanceEntity getServiceRoleInsByHostAndName(String hostName, String serviceRoleName) {
         return selectOne(new QueryWrapper<ClusterServiceRoleInstanceEntity>()
                 .eq(Constants.HOSTNAME, hostName)
                 .eq(Constants.SERVICE_ROLE_NAME, serviceRoleName));
     }
-    
+
     default List<ClusterServiceRoleInstanceEntity> listRoleIns(String hostname, String serviceName) {
         return selectList(Wrappers.<ClusterServiceRoleInstanceEntity>lambdaQuery()
                 .eq(ClusterServiceRoleInstanceEntity::getHostname, hostname)
                 .eq(ClusterServiceRoleInstanceEntity::getServiceName, serviceName));
     }
-    
+
     default List<ClusterServiceRoleInstanceEntity> getServiceRoleInstanceListByServiceId(int id) {
         return selectList(Wrappers.<ClusterServiceRoleInstanceEntity>lambdaQuery()
                 .eq(ClusterServiceRoleInstanceEntity::getServiceId, id));
     }
-    
+
     default List<ClusterServiceRoleInstanceEntity> getServiceRoleInstanceListByClusterId(int clusterId) {
         return selectList(Wrappers.<ClusterServiceRoleInstanceEntity>lambdaQuery()
                 .eq(ClusterServiceRoleInstanceEntity::getClusterId, clusterId));
     }
-    
+
     default List<ClusterServiceRoleInstanceEntity> getRunningServiceRoleInstanceListByServiceId(Integer serviceInstanceId) {
         return selectList(Wrappers.<ClusterServiceRoleInstanceEntity>lambdaQuery()
                 .eq(ClusterServiceRoleInstanceEntity::getServiceId, serviceInstanceId)
                 .eq(ClusterServiceRoleInstanceEntity::getServiceRoleState, ServiceRoleState.RUNNING));
     }
-    
+
     default ClusterServiceRoleInstanceEntity getOneServiceRole(String name, String hostname, Integer id) {
         List<ClusterServiceRoleInstanceEntity> list = selectList(new QueryWrapper<ClusterServiceRoleInstanceEntity>()
                 .eq(Constants.SERVICE_ROLE_NAME, name)
@@ -121,7 +138,7 @@ public interface ClusterServiceRoleInstanceMapper extends BaseMapper<ClusterServ
         }
         return null;
     }
-    
+
     default List<ClusterServiceRoleInstanceEntity> listStoppedServiceRoleListByHostnameAndClusterId(String hostname,
                                                                                                     Integer clusterId) {
         return selectList(Wrappers.<ClusterServiceRoleInstanceEntity>lambdaQuery()
@@ -129,14 +146,14 @@ public interface ClusterServiceRoleInstanceMapper extends BaseMapper<ClusterServ
                 .eq(ClusterServiceRoleInstanceEntity::getHostname, hostname)
                 .eq(ClusterServiceRoleInstanceEntity::getServiceRoleState, ServiceRoleState.STOP));
     }
-    
+
     default List<ClusterServiceRoleInstanceEntity> getServiceRoleListByHostnameAndClusterId(String hostname,
                                                                                             Integer clusterId) {
         return selectList(new QueryWrapper<ClusterServiceRoleInstanceEntity>()
                 .eq(Constants.CLUSTER_ID, clusterId)
                 .eq(Constants.HOSTNAME, hostname));
     }
-    
+
     default List<ClusterServiceRoleInstanceEntity> getServiceRoleInstanceListByClusterIdAndRoleName(Integer clusterId,
                                                                                                     String roleName) {
         return selectList(new QueryWrapper<ClusterServiceRoleInstanceEntity>()

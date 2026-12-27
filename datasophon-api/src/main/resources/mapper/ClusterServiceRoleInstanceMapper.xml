@@ -26,6 +26,21 @@
 
 <mapper namespace="com.datasophon.dao.mapper.ClusterServiceRoleInstanceMapper">
 
+    <update id="recordObservation">
+        UPDATE t_ddh_cluster_service_role_instance
+        SET observation_seq = #{observationSeq},
+            last_probe_status = #{lastProbeStatus},
+            last_probe_reason = #{lastProbeReason}
+        <if test="serviceRoleStateCode != null">
+            , service_role_state = #{serviceRoleStateCode},
+              last_reliable_time = #{lastReliableTime}
+        </if>
+        WHERE id = #{id} AND service_id = #{serviceId}
+          AND hostname = #{hostname} AND service_role_name = #{serviceRoleName}
+          AND probe_seq = #{observationSeq}
+          AND (observation_seq IS NULL OR observation_seq &lt; #{observationSeq})
+    </update>
+
     <update id="updateToNeedRestart">
         update t_ddh_cluster_service_role_instance
         set need_restart = 2

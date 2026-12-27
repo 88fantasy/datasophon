@@ -22,6 +22,7 @@
 
 package com.datasophon.dao.entity;
 
+import com.datasophon.common.utils.ProbeOutcome;
 import com.datasophon.dao.enums.NeedRestart;
 import com.datasophon.dao.enums.RoleType;
 import com.datasophon.dao.enums.ServiceRoleState;
@@ -29,18 +30,19 @@ import com.datasophon.dao.enums.ServiceRoleState;
 import java.io.Serializable;
 import java.util.Date;
 
-import lombok.Data;
-
+import com.baomidou.mybatisplus.annotation.FieldStrategy;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 
+import lombok.Data;
+
 @TableName("t_ddh_cluster_service_role_instance")
 @Data
 public class ClusterServiceRoleInstanceEntity implements Serializable {
-    
+
     private static final long serialVersionUID = 1L;
-    
+
     /**
      * 主键
      */
@@ -58,9 +60,30 @@ public class ClusterServiceRoleInstanceEntity implements Serializable {
      * 服务角色状态 1:正在运行 2:停止 3:存在告警 4:退役中 5:已退役
      */
     private ServiceRoleState serviceRoleState;
-    
+
     @TableField(exist = false)
     private Integer serviceRoleStateCode;
+
+    /** The persisted integer is also the API state code, including on a fresh mapper read. */
+    public void setServiceRoleState(ServiceRoleState state) {
+        this.serviceRoleState = state;
+        this.serviceRoleStateCode = state == null ? null : state.getValue();
+    }
+
+    // Only the conditional observation update may write these fields. A stale entity
+    // passed to updateById by another workflow must not roll back the probe sequence.
+    @TableField(insertStrategy = FieldStrategy.NEVER, updateStrategy = FieldStrategy.NEVER)
+    private Date lastReliableTime;
+
+    @TableField(insertStrategy = FieldStrategy.NEVER, updateStrategy = FieldStrategy.NEVER)
+    private ProbeOutcome lastProbeStatus;
+
+    @TableField(insertStrategy = FieldStrategy.NEVER, updateStrategy = FieldStrategy.NEVER)
+    private String lastProbeReason;
+
+    @TableField(insertStrategy = FieldStrategy.NEVER, updateStrategy = FieldStrategy.NEVER)
+    private Long observationSeq;
+
     /**
      * 更新时间
      */
@@ -85,12 +108,12 @@ public class ClusterServiceRoleInstanceEntity implements Serializable {
      * 服务名称
      */
     private String serviceName;
-    
+
     private Integer roleGroupId;
-    
+
     private NeedRestart needRestart;
-    
+
     @TableField(exist = false)
     private String roleGroupName;
-    
+
 }

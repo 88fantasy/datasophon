@@ -220,7 +220,6 @@ public class ClusterServiceRoleInstanceServiceImpl
             if (Objects.nonNull(roleGroup)) {
                 roleInstanceEntity.setRoleGroupName(roleGroup.getRoleGroupName());
             }
-            roleInstanceEntity.setServiceRoleStateCode(roleInstanceEntity.getServiceRoleState().getValue());
         }
 
         return Result.success(cluServiceRoleInstList).put(Constants.TOTAL, count);
