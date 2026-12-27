@@ -67,7 +67,8 @@ class ConfigureServiceHandlerRedactionTest {
         hostname.setType(Constants.INPUT);
         hostname.setValue("ddh-01");
         method.invoke(handler, hostname, Map.of());
-        verify(logger).info("config {} set value to {}", "hostname", "ddh-01");
+        verify(logger).info("config {} set value to {}", "hostname", "<redacted>");
+        assertEquals("ddh-01", hostname.getValue());
     }
 
     @Test
@@ -91,8 +92,8 @@ class ConfigureServiceHandlerRedactionTest {
         verify(logger).info(eq("config {} set value to {}"), eq("custom.xxx.properties"), logged.capture());
         String text = String.valueOf(logged.getValue());
         assertTrue(text.contains("<redacted>"));
-        assertTrue(text.contains("db"));
-        assertTrue(text.contains("3306"));
+        assertFalse(text.contains("db"));
+        assertFalse(text.contains("3306"));
         assertFalse(text.contains("plain-secret"));
         assertFalse(text.contains("key-material"));
         assertEquals(List.of(Map.of(

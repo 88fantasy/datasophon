@@ -65,7 +65,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 class InspectionBaselineTest {
 
     private final WorkerRegistry registry = mock(WorkerRegistry.class);
-    private final WorkerCommandClient client = new WorkerCommandClient(registry, new ObjectMapper());
+    private final WorkerCommandClient client = new WorkerCommandClient(registry, new ObjectMapper(), mock(CommandDispatchStore.class));
     private final Path output = Path.of("target", "inspection-baseline");
     private final List<String> report = new ArrayList<>();
 

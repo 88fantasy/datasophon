@@ -43,6 +43,13 @@ public class GenerateServiceConfigCommand implements Serializable, ServiceRoleRe
 
     private Integer clusterId;
 
+    // Master-side correlation only. Legacy Workers must receive the same JSON payload.
+    @JsonIgnore
+    private Integer serviceInstanceId;
+
+    @JsonIgnore
+    private String hostCommandId;
+
     private String serviceName;
 
     /**

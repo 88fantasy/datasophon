@@ -28,6 +28,7 @@ import static com.datasophon.api.grpc.CommandReplyFixtures.failure;
 import static com.datasophon.api.grpc.CommandReplyFixtures.otelExit;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertAll;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -45,6 +46,8 @@ import com.datasophon.common.model.Generators;
 import com.datasophon.common.model.ServiceConfig;
 import com.datasophon.common.utils.ExecResult;
 import com.datasophon.common.utils.ProbeOutcome;
+import com.datasophon.grpc.api.CommandReceiptReply;
+import com.datasophon.grpc.api.CommandReceiptRequest;
 import com.datasophon.grpc.api.ExecResultPb;
 import com.datasophon.grpc.api.ExecResultPb.ExecutionStatus;
 import com.datasophon.grpc.api.ExecResultPb.ProbeStatus;
@@ -69,6 +72,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
@@ -86,6 +90,9 @@ import org.junit.jupiter.params.provider.NullSource;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.google.protobuf.DescriptorProtos;
+import com.google.protobuf.Descriptors;
+import com.google.protobuf.DynamicMessage;
 
 import io.grpc.ManagedChannel;
 import io.grpc.Server;
@@ -140,7 +147,11 @@ class WorkerCommandClientTest {
         registry = mock(WorkerRegistry.class);
         when(registry.getEndpoint(HOSTNAME)).thenReturn(Optional.of(registeredEndpoint));
 
-        client = new TestableWorkerCommandClient(registry, MAPPER, inProcessChannel);
+        CommandDispatchStore store = mock(CommandDispatchStore.class);
+        when(store.prepare(any(), any())).thenAnswer(invocation -> new CommandDispatchStore.Pending(
+                new CommandDispatchStore.Attempt(UUID.randomUUID().toString(), UUID.randomUUID().toString()), invocation.getArgument(0)));
+        when(store.claim(any())).thenReturn(true);
+        client = new TestableWorkerCommandClient(registry, MAPPER, store, inProcessChannel);
     }
 
     @AfterEach
@@ -419,7 +430,16 @@ class WorkerCommandClientTest {
                 () -> assertThat(configSnapshot(config.get())).isEqualTo(expected),
                 () -> assertRequestConfig(requests.getLast(), expected));
         if (firstRequestCount == 1) {
-            assertThat(requests.getLast()).isEqualTo(requests.getFirst());
+            var latest = requests.getLast();
+            var originalRequest = requests.getFirst();
+            if (latest.hasLogicalCommandId()) {
+                assertThat(latest.getAttemptId()).isNotEqualTo(originalRequest.getAttemptId());
+                assertThat(latest.getLogicalCommandId()).isNotEqualTo(originalRequest.getLogicalCommandId());
+                assertThat(latest.toBuilder().clearLogicalCommandId().clearAttemptId().build())
+                        .isEqualTo(originalRequest.toBuilder().clearLogicalCommandId().clearAttemptId().build());
+            } else {
+                assertThat(latest).isEqualTo(originalRequest);
+            }
         }
     }
 
@@ -452,6 +472,10 @@ class WorkerCommandClientTest {
         InstallServiceRoleCommand install = new InstallServiceRoleCommand();
         install.setCofigFileMap(config);
         GenerateServiceConfigCommand configure = new GenerateServiceConfigCommand();
+        configure.setClusterId(5);
+        configure.setServiceInstanceId(17);
+        configure.setServiceName("DS");
+        configure.setServiceRoleName("MasterServer");
         configure.setCofigFileMap(config);
 
         assertThat(client.installServiceRole(HOSTNAME, install).getExecResult()).isTrue();
@@ -668,6 +692,43 @@ class WorkerCommandClientTest {
     // ─── Phase 2: configureServiceRole ───────────────────────────────────────
 
     @Test
+    void receiptSamplesDecodeAndTheFourFieldReaderIgnoresNewTags() throws Exception {
+        JsonNode samples;
+        try (var input = getClass().getResourceAsStream("/command-receipt-samples.json")) {
+            samples = MAPPER.readTree(input);
+        }
+        var legacy = ServiceRoleRequest.parseFrom(samples.get("legacy").binaryValue());
+        var identified = ServiceRoleRequest.parseFrom(samples.get("identified").binaryValue());
+        assertThat(legacy.hasLogicalCommandId() || legacy.hasAttemptId() || legacy.hasPayloadDigest()).isFalse();
+        assertThat(identified.hasLogicalCommandId() && identified.hasAttemptId() && identified.hasPayloadDigest()).isTrue();
+        assertThat(identified.getPayloadDigest()).isEqualTo(ConfigurationCommand.digest(identified));
+
+        var message = DescriptorProtos.DescriptorProto.newBuilder().setName("ServiceRoleRequest");
+        for (String name : List.of("service_name", "service_role_name", "json_payload", "config_map_json")) {
+            message.addField(DescriptorProtos.FieldDescriptorProto.newBuilder().setName(name)
+                    .setNumber(message.getFieldCount() + 1).setType(DescriptorProtos.FieldDescriptorProto.Type.TYPE_STRING));
+        }
+        var old = Descriptors.FileDescriptor.buildFrom(DescriptorProtos.FileDescriptorProto.newBuilder()
+                .setName("legacy.proto").setSyntax("proto3").addMessageType(message).build(), new Descriptors.FileDescriptor[0])
+                .findMessageTypeByName("ServiceRoleRequest");
+        var decoded = DynamicMessage.parseFrom(old, identified.toByteArray());
+        assertThat(decoded.getUnknownFields().asMap().keySet()).containsExactly(5, 6, 7);
+        assertThat(decoded.getAllFields()).isEqualTo(DynamicMessage.parseFrom(old, legacy.toByteArray()).getAllFields());
+        var config = (String) decoded.getField(old.findFieldByNumber(4));
+        assertThat(MAPPER.readTree(config).get(0).path("configs").get(0).path("value").asText()).isEqualTo("sample");
+        var query = CommandReceiptRequest.parseFrom(samples.get("query").binaryValue());
+        assertThat(query.getLogicalCommandId()).isEqualTo(identified.getLogicalCommandId());
+        assertThat(query.getAttemptId()).isEqualTo(identified.getAttemptId());
+        assertThat(query.getPayloadDigest()).isEqualTo(identified.getPayloadDigest());
+        for (var status : List.of(CommandReceiptReply.Status.UNCONFIRMED, CommandReceiptReply.Status.NOT_FOUND,
+                CommandReceiptReply.Status.RUNNING, CommandReceiptReply.Status.COMPLETED, CommandReceiptReply.Status.UNSUPPORTED)) {
+            var reply = CommandReceiptReply.parseFrom(samples.path("replies").get(status.name()).binaryValue());
+            assertThat(reply.getStatus()).isEqualTo(status);
+            assertThat(reply.hasSucceeded()).isEqualTo(status == CommandReceiptReply.Status.COMPLETED);
+        }
+    }
+
+    @Test
     @DisplayName("configureServiceRole: 空配置通过 config_map_json 传输，json_payload 省略 cofigFileMap")
     void configureServiceRole_cofigFileMapSerializedSeparately() throws Exception {
         fakeService.serviceRoleResponse = ExecResultPb.newBuilder()
@@ -676,6 +737,8 @@ class WorkerCommandClientTest {
         GenerateServiceConfigCommand cmd = new GenerateServiceConfigCommand();
         cmd.setServiceName("HDFS");
         cmd.setServiceRoleName("NameNode");
+        cmd.setClusterId(5);
+        cmd.setServiceInstanceId(17);
         // cofigFileMap 为 null（无配置文件映射的简单情况）
         cmd.setCofigFileMap(null);
 
@@ -705,6 +768,8 @@ class WorkerCommandClientTest {
         GenerateServiceConfigCommand configure = new GenerateServiceConfigCommand();
         configure.setServiceName("DS");
         configure.setServiceRoleName("MasterServer");
+        configure.setClusterId(5);
+        configure.setServiceInstanceId(17);
         configure.setUpgradeId(upgradeId);
         configure.setExpectedPackageSha256(sha256);
         client.configureServiceRole(HOSTNAME, configure);
@@ -935,9 +1000,9 @@ class WorkerCommandClientTest {
     static class TestableWorkerCommandClient extends WorkerCommandClient {
         private final ManagedChannel testChannel;
 
-        TestableWorkerCommandClient(WorkerRegistry registry, ObjectMapper objectMapper,
+        TestableWorkerCommandClient(WorkerRegistry registry, ObjectMapper objectMapper, CommandDispatchStore dispatchStore,
                                     ManagedChannel testChannel) {
-            super(registry, objectMapper);
+            super(registry, objectMapper, dispatchStore);
             this.testChannel = testChannel;
         }
 
@@ -956,7 +1021,7 @@ class WorkerCommandClientTest {
 
         AddressCapturingClient(WorkerRegistry registry, ObjectMapper objectMapper,
                                ManagedChannel testChannel) {
-            super(registry, objectMapper);
+            super(registry, objectMapper, mock(CommandDispatchStore.class));
             this.testChannel = testChannel;
         }
 

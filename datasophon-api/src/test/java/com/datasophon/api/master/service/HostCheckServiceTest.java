@@ -42,7 +42,7 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 class HostCheckServiceTest {
-    
+
     @Test
     void updatesHostResourcesFromOtel() {
         ClusterInfoEntity cluster = new ClusterInfoEntity();
@@ -51,11 +51,11 @@ class HostCheckServiceTest {
         cluster.setArchType(ClusterArchType.physical);
         ClusterHostDO host = new ClusterHostDO();
         host.setHostname("node-1");
-        
+
         ClusterInfoService clusterInfoService = proxy(ClusterInfoService.class, (proxy, method, args) -> "getReadyClusterList".equals(method.getName()) ? List.of(cluster) : null);
         CapturingHostService hostServiceHandler = new CapturingHostService(host);
         ClusterHostService clusterHostService = proxy(ClusterHostService.class, hostServiceHandler);
-        WorkerCommandClient workerCommandClient = new WorkerCommandClient(null, null) {
+        WorkerCommandClient workerCommandClient = new WorkerCommandClient(null, null, null) {
             @Override
             public ExecResult ping(String hostname) {
                 ExecResult ping = new ExecResult();
@@ -64,18 +64,18 @@ class HostCheckServiceTest {
             }
         };
         CapturingMetricsQueryService metricsQueryService = new CapturingMetricsQueryService();
-        
+
         HostCheckService service = new HostCheckService(clusterInfoService, clusterHostService,
                 workerCommandClient, metricsQueryService, Runnable::run);
         service.checkHosts(null);
-        
+
         ClusterHostDO updated = hostServiceHandler.updatedHosts.get(0);
         assertThat(updated.getTotalMem()).isEqualTo(16);
         assertThat(updated.getUsedMem()).isEqualTo(10);
         assertThat(updated.getTotalDisk()).isEqualTo(200);
         assertThat(updated.getUsedDisk()).isEqualTo(120);
         assertThat(updated.getAverageLoad()).isEqualTo("1.25");
-        
+
         assertThat(metricsQueryService.filesystemFilters).allSatisfy(filters -> assertThat(filters).containsEntry("type", "ext.*|xfs"));
         assertThat(metricsQueryService.filesystemFiltersNe).allSatisfy(filtersNe -> assertThat(filtersNe).containsEntry("mountpoint", ".*pod.*"));
     }
@@ -93,7 +93,7 @@ class HostCheckServiceTest {
                 (proxy, method, args) -> "getReadyClusterList".equals(method.getName()) ? List.of(cluster) : null);
         CapturingHostService hostServiceHandler = new CapturingHostService(host);
         ClusterHostService clusterHostService = proxy(ClusterHostService.class, hostServiceHandler);
-        WorkerCommandClient workerCommandClient = new WorkerCommandClient(null, null) {
+        WorkerCommandClient workerCommandClient = new WorkerCommandClient(null, null, null) {
             @Override
             public ExecResult ping(String hostname) {
                 throw new AssertionError("K8s host check must not call Worker ping");
@@ -111,26 +111,26 @@ class HostCheckServiceTest {
         assertThat(updated.getUsedDisk()).isEqualTo(120);
         assertThat(updated.getAverageLoad()).isEqualTo("1.25");
     }
-    
+
     private static PrometheusVectorResult vector(double value) {
         return PrometheusVectorResult.of(List.of(new PrometheusVectorResult.VectorSample(
                 java.util.Map.of("instance", "node-1"),
                 new Object[]{1L, String.valueOf(value)})));
     }
-    
+
     @SuppressWarnings("unchecked")
     private static <T> T proxy(Class<T> type, java.lang.reflect.InvocationHandler handler) {
         return (T) Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[]{type}, handler);
     }
-    
+
     private static class CapturingHostService implements java.lang.reflect.InvocationHandler {
         private final ClusterHostDO host;
         private List<ClusterHostDO> updatedHosts = List.of();
-        
+
         CapturingHostService(ClusterHostDO host) {
             this.host = host;
         }
-        
+
         @Override
         public Object invoke(Object proxy, java.lang.reflect.Method method, Object[] args) {
             if ("getHostListByClusterId".equals(method.getName())) {
@@ -143,15 +143,15 @@ class HostCheckServiceTest {
             return null;
         }
     }
-    
+
     private static class CapturingMetricsQueryService extends OtelMetricsQueryService {
         private final List<Map<String, String>> filesystemFilters = new ArrayList<>();
         private final List<Map<String, String>> filesystemFiltersNe = new ArrayList<>();
-        
+
         CapturingMetricsQueryService() {
             super(null, null);
         }
-        
+
         @Override
         public PrometheusVectorResult queryInstant(Integer clusterId, String metric, String agg, double scale,
                                                    String instance, String job, Map<String, String> filters,
@@ -168,8 +168,7 @@ class HostCheckServiceTest {
                 return vector(200d * 1024 * 1024 * 1024);
             }
             return switch (metric) {
-                case "system.memory.usage" -> vector((filters != null && "used".equals(filters.get("state")) ?
-                        10d * 1024 * 1024 * 1024 : 16d * 1024 * 1024 * 1024));
+                case "system.memory.usage" -> vector((filters != null && "used".equals(filters.get("state")) ? 10d * 1024 * 1024 * 1024 : 16d * 1024 * 1024 * 1024));
                 case "system.cpu.load_average.5m" -> vector(1.25d);
                 default -> PrometheusVectorResult.of(List.of());
             };

@@ -50,6 +50,9 @@ public interface WorkerCallAdapter {
 
     ExecResult configureServiceRole(String hostname, GenerateServiceConfigCommand cmd);
 
+    /** Explicit resend only. Both identifiers must refer to the last attempt for this exact configuration. */
+    ExecResult resendServiceRoleConfiguration(String hostname, GenerateServiceConfigCommand cmd, String commandId, String previousAttemptId);
+
     ExecResult startServiceRole(String hostname, ServiceRoleOperateCommand cmd);
 
     ExecResult stopServiceRole(String hostname, ServiceRoleOperateCommand cmd);

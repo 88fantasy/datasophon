@@ -83,6 +83,10 @@ datasophon:
       auth-token: ${DDH_LINEAGE_PROXY_AUTH_TOKEN:}
   migration:
     enable: true
+  command:
+    recovery:
+      # Reserved for receipt-based reconciliation. No automatic replay without Worker support.
+      enabled: false
   observability:
     otel-alert:
       initial-delay-ms: 30000

@@ -38,6 +38,8 @@ import com.datasophon.common.utils.PlaceholderUtils;
 import com.datasophon.common.utils.ProbeOutcome;
 import com.datasophon.common.utils.PropertyUtils;
 import com.datasophon.common.utils.ShellUtils;
+import com.datasophon.grpc.api.CommandReceiptReply;
+import com.datasophon.grpc.api.CommandReceiptRequest;
 import com.datasophon.grpc.api.ExecResultPb;
 import com.datasophon.grpc.api.ExecResultPb.ExecutionStatus;
 import com.datasophon.grpc.api.ExecResultPb.ProbeStatus;
@@ -340,10 +342,17 @@ public class WorkerCommandGrpcService extends WorkerCommandServiceGrpc.WorkerCom
     // ─── Phase 2: ConfigureServiceRole ───────────────────────────────────────
 
     @Override
+    public void queryCommandReceipt(CommandReceiptRequest request, StreamObserver<CommandReceiptReply> observer) {
+        // There is no general receipt journal yet. Never advertise absence as evidence for a replay.
+        observer.onNext(CommandReceiptReply.newBuilder().setStatus(CommandReceiptReply.Status.UNSUPPORTED).build());
+        observer.onCompleted();
+    }
+
+    @Override
     public void configureServiceRole(ServiceRoleRequest req, StreamObserver<ExecResultPb> obs) {
-        ExecResult result;
+        GenerateServiceConfigCommand cmd;
         try {
-            GenerateServiceConfigCommand cmd = MAPPER.readValue(req.getJsonPayload(), GenerateServiceConfigCommand.class);
+            cmd = MAPPER.readValue(req.getJsonPayload(), GenerateServiceConfigCommand.class);
             rejectRecoveryMethod(cmd.getDsCommandIdentity());
             if (!req.getConfigMapJson().isEmpty()) {
                 List<ConfigFileEntry> entries = MAPPER.readValue(
@@ -351,12 +360,21 @@ public class WorkerCommandGrpcService extends WorkerCommandServiceGrpc.WorkerCom
                         });
                 cmd.setCofigFileMap(ConfigFileEntry.toMap(entries));
             }
+        } catch (Exception e) {
+            log.warn("Configuration rejected before execution ({})", e.getClass().getSimpleName());
+            obs.onNext(ExecResultPb.newBuilder().setExecutionStatus(ExecResultPb.ExecutionStatus.REJECTED)
+                    .setExecOut("Invalid configuration request").build());
+            obs.onCompleted();
+            return;
+        }
+        ExecResult result;
+        try {
             log.info("gRPC configureServiceRole: {} {}", cmd.getServiceName(), cmd.getServiceRoleName());
             ConfigureServiceHandler handler = new ConfigureServiceHandler(cmd.getServiceName(), cmd.getServiceRoleName());
             result = ServiceNodeDeployment.withUpgradeOwnership(cmd,
                     cancellableUpgradeAction(cmd.getUpgradeId(), cmd.getServiceName(), cmd.getClusterId(), cmd.getDsCommandIdentity(), () -> handler.configure(cmd, cmd)));
         } catch (Exception e) {
-            log.error("gRPC configureServiceRole failed: {}", e.getMessage(), e);
+            log.error("gRPC configureServiceRole failed ({})", e.getClass().getSimpleName());
             result = ExecResult.error("配置服务失败: " + e.getMessage());
         }
         obs.onNext(toProto(result));
