@@ -82,7 +82,9 @@ public record RpcCallOutcome(
             return State.UNKNOWN;
         }
         return switch (reply.getExecutionStatus()) {
-            case REJECTED -> reason == ReasonCode.INVALID_COMMAND ? State.REJECTED : State.UNKNOWN;
+            case REJECTED -> reason == ReasonCode.INVALID_COMMAND || reason == ReasonCode.WORKER_OVERLOADED
+                    ? State.REJECTED
+                    : State.UNKNOWN;
             case START_FAILED -> reason == ReasonCode.PROCESS_START_FAILED ? State.START_FAILED : State.UNKNOWN;
             case TIMED_OUT -> reason == ReasonCode.PROCESS_TIMEOUT ? State.TIMED_OUT : State.UNKNOWN;
             default -> State.UNKNOWN;
