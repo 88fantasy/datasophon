@@ -1,4 +1,4 @@
-# 单角色配置命令与回执契约（AO-06）
+# 单角色配置命令与回执契约（AO-06、AO-07）
 
 ## 关联键
 
@@ -59,6 +59,39 @@ WHERE c.command_id = ? AND a.attempt_id = ?
 | `COMPLETED = 3` | 已结束。需单独检查 `hasSucceeded()` 和 `getSucceeded()` |
 | `UNSUPPORTED = 4` | 暂无回执能力。旧 Worker 的 `UNIMPLEMENTED` 也映射到此值 |
 
-本版本只提供查询契约。Worker 固定返回 `UNSUPPORTED`，未实施通用去重或自动对账。
-`datasophon.command.recovery.enabled` 默认 `false`，设为 `true` 也只告警，不会开启重放。
-回退时保留两张表，关闭预留开关并恢复上一版程序。迁移器按最高成功版本向后推进，发布包含多个版本时须按版本顺序提供迁移脚本。
+## Worker 单机回执（AO-07）
+
+只有 `ConfigureServiceRole` 使用上述三个可选字段。全部缺省时沿用原流程。部分缺失、ID 不是小写标准 UUID、
+外层服务或角色与命令不一致、摘要格式或重算值不符时拒绝接单。Master 与 Worker 使用相同的摘要算法。
+节点归属、升级命令登记、撤销和恢复授权检查仍在回执处理之前生效。回执不授予执行权，也不证明外部进程已退出。
+
+| 同一逻辑 ID 的本地证据 | 配置请求 | 只读查询 |
+| --- | --- | --- |
+| 无登记、无详情 | 原子创建锁文件，持锁写入并同步 `RUNNING` 后才执行配置 | `NOT_FOUND` |
+| 正在登记，或正在发布结果 | 返回等待状态，不启动第二次配置 | 证据不全时为 `UNCONFIRMED` |
+| 匹配的执行中记录仍持锁 | 返回执行中 | `RUNNING` |
+| 已完成 | 返回原成功或失败结果。显式重发先保存新尝试 ID，保留旧 ID 和原完成时间 | `COMPLETED` 及显式的 `succeeded` |
+| 目标或摘要冲突 | `REJECTED`，原记录不变 | 摘要不符或尝试 ID 未登记时为 `UNCONFIRMED` |
+| 残留执行记录已失锁、详情损坏或仅剩锁文件 | 不再执行，待核查 | `UNCONFIRMED` |
+
+配置 RPC 通过 `ExecResultPb` 返回。终态只使用布尔结果和固定文本，等待、执行中和待核查都设置
+`EXECUTION_UNKNOWN`，Master 记为 `UNKNOWN`。查询 RPC 只携带两个 ID 和摘要，目标通过原请求摘要绑定。
+未登记的新尝试不能直接读取历史结果。AO-06 Worker 仍返回 `UNSUPPORTED`。
+
+### 存储和回退
+
+Worker 的 `datasophon.worker.configuration.receipts.directory` 默认为 `<install.path>/.configuration-receipts`。
+使用父目录已存在的持久本地路径，目录权限为 `0700`，文件为 `0600`，文件系统须支持 POSIX 锁、原子重命名和目录同步。
+同一主机的 Worker 重启和进程交接须使用同一目录。该目录独立于升级日志，不跨主机复制。
+
+- `<逻辑 ID>.lock` 用独占创建登记，执行期间持有文件锁。进程退出释放锁，文件保留作为防重放标记。
+- `<逻辑 ID>.json` 保存目标、尝试 ID、摘要、时间、状态、布尔结果和校验和。每次发布先同步同目录临时文件，
+  再原子重命名并同步目录。终态发布失败时不回复成功。
+- `datasophon.worker.configuration.receipts.retention-days` 默认 14 天。带身份的配置请求触发清理，每个 Worker
+  实例每小时至多扫描一次，只在持锁复核后删除已过期的完整终态详情。未终结或损坏的记录保留待核查。
+
+`datasophon.command.recovery.enabled` 默认 `false`，设为 `true` 也只告警，不会开启自动对账或重放。
+回退前暂停重发并核查未确认命令，保留两张表和整个回执目录。旧 Worker 无法按逻辑 ID 去重。
+目录丢失、更换路径或主机迁移后，`NOT_FOUND` 无法证明历史上未执行，重发前需核查实际配置。
+
+迁移器按最高成功版本向后推进，发布包含多个版本时须按版本顺序提供迁移脚本。

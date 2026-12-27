@@ -93,6 +93,8 @@ import java.util.concurrent.SynchronousQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Predicate;
+import java.util.function.Supplier;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -137,6 +139,7 @@ public class WorkerCommandGrpcService extends WorkerCommandServiceGrpc.WorkerCom
 
     private final DsSchemaMigration dsSchemaMigration;
     private final DsCommandExecutionJournal commandJournal;
+    private final ConfigurationReceipts configurationReceipts;
     private final ServiceNodeDeployment serviceNodeDeployment;
     private final OtelCollectorRoleStopVerifier otelCollectorRoleStopVerifier;
     private final long stableHealthIntervalMillis;
@@ -187,6 +190,13 @@ public class WorkerCommandGrpcService extends WorkerCommandServiceGrpc.WorkerCom
     WorkerCommandGrpcService(DsSchemaMigration dsSchemaMigration, DsCommandExecutionJournal commandJournal,
                              ServiceNodeDeployment serviceNodeDeployment, OtelCollectorRoleStopVerifier otelCollectorRoleStopVerifier,
                              long stableHealthIntervalMillis) {
+        this(dsSchemaMigration, commandJournal, serviceNodeDeployment, otelCollectorRoleStopVerifier, stableHealthIntervalMillis, new ConfigurationReceipts());
+    }
+
+    WorkerCommandGrpcService(DsSchemaMigration dsSchemaMigration, DsCommandExecutionJournal commandJournal,
+                             ServiceNodeDeployment serviceNodeDeployment, OtelCollectorRoleStopVerifier otelCollectorRoleStopVerifier,
+                             long stableHealthIntervalMillis, ConfigurationReceipts configurationReceipts) {
+        this.configurationReceipts = configurationReceipts;
         this.dsSchemaMigration = dsSchemaMigration;
         this.commandJournal = commandJournal;
         this.serviceNodeDeployment = serviceNodeDeployment;
@@ -343,16 +353,17 @@ public class WorkerCommandGrpcService extends WorkerCommandServiceGrpc.WorkerCom
 
     @Override
     public void queryCommandReceipt(CommandReceiptRequest request, StreamObserver<CommandReceiptReply> observer) {
-        // There is no general receipt journal yet. Never advertise absence as evidence for a replay.
-        observer.onNext(CommandReceiptReply.newBuilder().setStatus(CommandReceiptReply.Status.UNSUPPORTED).build());
+        observer.onNext(configurationReceipts.query(request));
         observer.onCompleted();
     }
 
     @Override
     public void configureServiceRole(ServiceRoleRequest req, StreamObserver<ExecResultPb> obs) {
         GenerateServiceConfigCommand cmd;
+        ConfigurationReceipts.Key key;
         try {
             cmd = MAPPER.readValue(req.getJsonPayload(), GenerateServiceConfigCommand.class);
+            key = ConfigurationReceipts.identify(req, cmd);
             rejectRecoveryMethod(cmd.getDsCommandIdentity());
             if (!req.getConfigMapJson().isEmpty()) {
                 List<ConfigFileEntry> entries = MAPPER.readValue(
@@ -367,18 +378,39 @@ public class WorkerCommandGrpcService extends WorkerCommandServiceGrpc.WorkerCom
             obs.onCompleted();
             return;
         }
-        ExecResult result;
+        ExecResultPb reply;
         try {
-            log.info("gRPC configureServiceRole: {} {}", cmd.getServiceName(), cmd.getServiceRoleName());
-            ConfigureServiceHandler handler = new ConfigureServiceHandler(cmd.getServiceName(), cmd.getServiceRoleName());
-            result = ServiceNodeDeployment.withUpgradeOwnership(cmd,
-                    cancellableUpgradeAction(cmd.getUpgradeId(), cmd.getServiceName(), cmd.getClusterId(), cmd.getDsCommandIdentity(), () -> handler.configure(cmd, cmd)));
+            Callable<ExecResult> configure = () -> configure(cmd);
+            if (key == null) {
+                reply = toProto(ServiceNodeDeployment.withUpgradeOwnership(cmd,
+                        cancellableUpgradeAction(cmd.getUpgradeId(), cmd.getServiceName(), cmd.getClusterId(), cmd.getDsCommandIdentity(), configure)));
+            } else {
+                configurationReceipts.sweepIfDue();
+                // Even a cached reply must pass the current node ownership and upgrade fence.
+                reply = ServiceNodeDeployment.withUpgradeOwnership(cmd,
+                        cancellableUpgradeAction(cmd.getUpgradeId(), cmd.getServiceName(), cmd.getClusterId(), cmd.getDsCommandIdentity(),
+                                () -> configurationReceipts.execute(key, configure), ConfigurationReceipts.Outcome::rejected,
+                                ConfigurationReceipts.Outcome::exitConfirmed))
+                        .reply();
+            }
         } catch (Exception e) {
             log.error("gRPC configureServiceRole failed ({})", e.getClass().getSimpleName());
-            result = ExecResult.error("配置服务失败: " + e.getMessage());
+            if (key == null) {
+                reply = toProto(ExecResult.error("配置服务失败: " + e.getMessage()));
+            } else if (e instanceof DsCommandExecutionJournal.RejectedException || e instanceof ServiceNodeDeployment.RejectedException
+                    || e instanceof IllegalArgumentException) {
+                reply = ConfigurationReceipts.Outcome.rejected().reply();
+            } else {
+                reply = ConfigurationReceipts.Outcome.uncertain("UNCONFIRMED", false).reply();
+            }
         }
-        obs.onNext(toProto(result));
+        obs.onNext(reply);
         obs.onCompleted();
+    }
+
+    ExecResult configure(GenerateServiceConfigCommand cmd) throws Exception {
+        log.info("gRPC configureServiceRole: {} {}", cmd.getServiceName(), cmd.getServiceRoleName());
+        return new ConfigureServiceHandler(cmd.getServiceName(), cmd.getServiceRoleName()).configure(cmd, cmd);
     }
 
     // ─── Phase 2: StartServiceRole ───────────────────────────────────────────
@@ -878,13 +910,20 @@ public class WorkerCommandGrpcService extends WorkerCommandServiceGrpc.WorkerCom
 
     private Callable<ExecResult> cancellableUpgradeAction(String upgradeId, String serviceName, Integer clusterId,
                                                           DsCommandIdentity identity, Callable<ExecResult> action) {
+        return cancellableUpgradeAction(upgradeId, serviceName, clusterId, identity, action,
+                () -> ExecResult.error("升级角色请求在获取节点锁后已取消"), result -> result != null && result.isSuccess());
+    }
+
+    private <T> Callable<T> cancellableUpgradeAction(String upgradeId, String serviceName, Integer clusterId,
+                                                     DsCommandIdentity identity, Callable<T> action,
+                                                     Supplier<T> cancelled, Predicate<T> exitConfirmed) {
         if (StrUtil.isBlank(upgradeId) && !"DS".equalsIgnoreCase(serviceName) && identity == null) {
             return action;
         }
         Context context = Context.current();
         return () -> {
             if (context.isCancelled()) {
-                return ExecResult.error("升级角色请求在获取节点锁后已取消");
+                return cancelled.get();
             }
             if (identity == null) {
                 return action.call();
@@ -894,7 +933,7 @@ public class WorkerCommandGrpcService extends WorkerCommandServiceGrpc.WorkerCom
                             && !upgradeId.equals(identity.upgradeId()))) {
                 throw new IllegalArgumentException("Command fence identity does not match the role request");
             }
-            return commandJournal.execute(identity, action, result -> result != null && result.isSuccess());
+            return commandJournal.execute(identity, action, exitConfirmed);
         };
     }
 

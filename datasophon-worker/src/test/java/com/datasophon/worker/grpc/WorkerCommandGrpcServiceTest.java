@@ -45,6 +45,7 @@ import com.datasophon.common.model.ConfigFileEntry;
 import com.datasophon.common.model.DsCommandIdentity;
 import com.datasophon.common.model.Generators;
 import com.datasophon.common.model.ServiceConfig;
+import com.datasophon.common.utils.ConfigurationPayloadDigest;
 import com.datasophon.common.utils.ExecResult;
 import com.datasophon.common.utils.ProbeOutcome;
 import com.datasophon.common.utils.ShellUtils;
@@ -74,6 +75,7 @@ import com.datasophon.worker.strategy.DSWorkerHandlerStrategy;
 import com.datasophon.worker.strategy.DolphinSchedulerRoleStopVerifier;
 import com.datasophon.worker.strategy.DsCommandExecutionJournal;
 import com.datasophon.worker.strategy.DsSchemaMigration;
+import com.datasophon.worker.strategy.OtelCollectorRoleStopVerifier;
 import com.datasophon.worker.strategy.ServiceNodeDeployment;
 import com.datasophon.worker.strategy.ServiceRoleStrategy;
 import com.datasophon.worker.strategy.ServiceRoleStrategyContext;
@@ -84,9 +86,12 @@ import java.net.URL;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.time.Clock;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -1223,7 +1228,7 @@ class WorkerCommandGrpcServiceTest {
     }
 
     @BeforeEach
-    void setUp() throws IOException {
+    void setUp(@TempDir Path receipts) throws IOException {
         installRootExisted = Files.isDirectory(Path.of(Constants.INSTALL_PATH));
         Files.createDirectories(Path.of(Constants.INSTALL_PATH));
         nodeLockDirectoryExisted = Files.exists(nodeLockDirectory);
@@ -1234,7 +1239,9 @@ class WorkerCommandGrpcServiceTest {
         schemaMigration = spy(new DsSchemaMigration());
         server = InProcessServerBuilder.forName(SERVER_NAME)
                 .directExecutor()
-                .addService(new WorkerCommandGrpcService(schemaMigration, new com.datasophon.worker.strategy.DsCommandExecutionJournal(commandJournalDirectory)))
+                .addService(new WorkerCommandGrpcService(schemaMigration, new DsCommandExecutionJournal(commandJournalDirectory),
+                        new ServiceNodeDeployment(), new OtelCollectorRoleStopVerifier(), 1000L,
+                        new ConfigurationReceipts(receipts, Clock.systemUTC(), Duration.ofDays(14))))
                 .build()
                 .start();
         channel = InProcessChannelBuilder.forName(SERVER_NAME)
@@ -1640,11 +1647,11 @@ class WorkerCommandGrpcServiceTest {
     }
 
     @Test
-    void commandReceiptsAreUnsupportedUntilTheWorkerHasADurableJournal() {
-        var query = CommandReceiptRequest.newBuilder().setLogicalCommandId("command").setAttemptId("attempt")
+    void unknownConfigurationIsNotFoundWithoutSuccessEvidence() {
+        var query = CommandReceiptRequest.newBuilder().setLogicalCommandId(UUID.randomUUID().toString()).setAttemptId(UUID.randomUUID().toString())
                 .setPayloadDigest("b".repeat(64)).build();
         var reply = stub.queryCommandReceipt(query);
-        assertThat(reply.getStatus()).isEqualTo(CommandReceiptReply.Status.UNSUPPORTED);
+        assertThat(reply.getStatus()).isEqualTo(CommandReceiptReply.Status.NOT_FOUND);
         assertThat(reply.hasSucceeded()).isFalse();
     }
 
@@ -1679,7 +1686,8 @@ class WorkerCommandGrpcServiceTest {
                 .setJsonPayload("""
                         {"clusterId":5,"serviceName":"FIXTURE","serviceRoleName":"FixtureRole","decompressPackageName":"fixture"}
                         """).setConfigMapJson(new ObjectMapper().writeValueAsString(files)).build();
-        var tagged = request.toBuilder().setLogicalCommandId("command").setAttemptId("attempt").setPayloadDigest("b".repeat(64)).build();
+        var tagged = request.toBuilder().setLogicalCommandId(UUID.randomUUID().toString()).setAttemptId(UUID.randomUUID().toString())
+                .setPayloadDigest(ConfigurationPayloadDigest.sha256(request.getJsonPayload(), request.getConfigMapJson())).build();
         var capture = new ListAppender<ILoggingEvent>();
         capture.start();
         var logger = (ch.qos.logback.classic.Logger) LoggerFactory.getLogger(Logger.ROOT_LOGGER_NAME);
