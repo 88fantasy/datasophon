@@ -26,6 +26,7 @@ import com.datasophon.api.grpc.CommandDispatchStore.Attempt;
 import com.datasophon.api.grpc.CommandDispatchStore.Outcome;
 import com.datasophon.api.grpc.CommandDispatchStore.Pending;
 import com.datasophon.api.grpc.RpcCallOutcome.LocalFailure;
+import com.datasophon.api.master.recovery.CommandSteps;
 import com.datasophon.api.master.transport.DsCommandDispatchContext;
 import com.datasophon.common.command.FileOperateCommand;
 import com.datasophon.common.command.GenerateServiceConfigCommand;
@@ -190,7 +191,7 @@ public class WorkerCommandClient {
             pending = dispatchStore.prepare(ConfigurationCommand.snapshot(objectMapper, hostname, cmd), previous);
         } catch (RuntimeException e) {
             log.warn("Configuration preparation failed ({})", e.getClass().getSimpleName());
-            return ExecResult.error("Configuration was not persisted or is already pending");
+            return CommandSteps.uncertain("Configuration was not persisted or is already pending");
         }
         return dispatchConfiguration(pending);
     }
@@ -199,11 +200,11 @@ public class WorkerCommandClient {
         Attempt attempt = pending.attempt();
         try {
             if (!dispatchStore.claim(attempt)) {
-                return ExecResult.error("Configuration attempt already claimed");
+                return CommandSteps.uncertain("Configuration attempt already claimed");
             }
         } catch (RuntimeException e) {
             log.warn("Configuration claim failed for {} ({})", attempt, e.getClass().getSimpleName());
-            return ExecResult.error("Configuration claim could not be confirmed");
+            return CommandSteps.uncertain("Configuration claim could not be confirmed");
         }
 
         ConfigurationCommand command = pending.command();
@@ -245,11 +246,16 @@ public class WorkerCommandClient {
     private ExecResult finish(Attempt attempt, Outcome outcome, ExecResult result) {
         try {
             dispatchStore.finish(attempt, outcome);
-            return result;
         } catch (RuntimeException e) {
             log.warn("Configuration outcome could not be committed for {} ({})", attempt, e.getClass().getSimpleName());
-            return ExecResult.error("Configuration outcome could not be confirmed");
+            return CommandSteps.uncertain("Configuration outcome could not be confirmed");
         }
+        return outcome == Outcome.UNKNOWN ? CommandSteps.uncertain(result.getExecOut()) : result;
+    }
+
+    /** Recovery needs to distinguish a deadline from an explicit UNCONFIRMED reply. */
+    public CommandReceiptReply probeReceipt(String hostname, CommandReceiptRequest request) {
+        return getStub(hostname).withDeadlineAfter(5, TimeUnit.SECONDS).queryCommandReceipt(request);
     }
 
     public CommandReceiptReply queryCommandReceipt(String hostname, CommandReceiptRequest request) {
@@ -472,14 +478,14 @@ public class WorkerCommandClient {
         try {
             return toExecResult(call.call());
         } catch (StatusRuntimeException e) {
-            log.warn("gRPC {} to {} failed: {}", method, hostname, e.getStatus());
-            return ExecResult.error("gRPC " + method + " failed: " + e.getStatus());
+            log.warn("gRPC {} to {} failed: {}", method, hostname, e.getStatus().getCode());
+            return CommandSteps.uncertain("gRPC " + method + " failed: " + e.getStatus());
         } catch (IllegalStateException e) {
-            log.warn("gRPC {} to {} failed: {}", method, hostname, e.getMessage());
-            return ExecResult.error("gRPC " + method + " failed: " + e.getMessage());
+            log.warn("gRPC {} to {} failed: {}", method, hostname, e.getClass().getSimpleName());
+            return CommandSteps.uncertain("gRPC " + method + " failed: " + e.getMessage());
         } catch (Exception e) {
-            log.error("gRPC {} to {} failed: {}", method, hostname, e.getMessage(), e);
-            return ExecResult.error("gRPC " + method + " failed: " + e.getMessage());
+            log.error("gRPC {} to {} failed: {}", method, hostname, e.getClass().getSimpleName());
+            return CommandSteps.uncertain("gRPC " + method + " failed: " + e.getMessage());
         }
     }
 

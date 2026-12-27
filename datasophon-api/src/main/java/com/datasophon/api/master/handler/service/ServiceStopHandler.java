@@ -23,6 +23,8 @@
 package com.datasophon.api.master.handler.service;
 
 import com.datasophon.api.load.Application;
+import com.datasophon.api.master.recovery.CommandJournal.Step;
+import com.datasophon.api.master.recovery.CommandSteps;
 import com.datasophon.api.master.transport.WorkerCallAdapter;
 import com.datasophon.common.command.ServiceRoleOperateCommand;
 import com.datasophon.common.enums.HookType;
@@ -65,7 +67,7 @@ public class ServiceStopHandler extends ServiceHandler {
         }
         cmd.setPackageName(packageName);
         WorkerCallAdapter adapter = Application.getBean(WorkerCallAdapter.class);
-        ExecResult execResult = adapter.stopServiceRole(serviceRoleInfo.getHostname(), cmd);
+        ExecResult execResult = CommandSteps.rpc(serviceRoleInfo, Step.STOP, () -> adapter.stopServiceRole(serviceRoleInfo.getHostname(), cmd));
         if (Objects.nonNull(execResult) && execResult.getExecResult()) {
             if (Objects.nonNull(getNext())) {
                 return getNext().handlerRequest(serviceRoleInfo);

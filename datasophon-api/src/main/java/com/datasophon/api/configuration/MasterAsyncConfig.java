@@ -63,6 +63,17 @@ public class MasterAsyncConfig {
         return executor;
     }
 
+    @Bean("commandRecoveryExecutor")
+    public ThreadPoolTaskExecutor commandRecoveryExecutor() {
+        ThreadPoolTaskExecutor pool = new ThreadPoolTaskExecutor();
+        pool.setCorePoolSize(4);
+        pool.setMaxPoolSize(4);
+        pool.setQueueCapacity(64);
+        pool.setThreadNamePrefix("command-recovery-");
+        pool.setRejectedExecutionHandler(new ThreadPoolExecutor.AbortPolicy());
+        return pool;
+    }
+
     /** Spring 初始化并在关闭时排空。拒绝由 InspectionDispatcher 计数，调度线程不执行巡检。 */
     @Bean("inspectionExecutor")
     public ThreadPoolTaskExecutor inspectionExecutor(

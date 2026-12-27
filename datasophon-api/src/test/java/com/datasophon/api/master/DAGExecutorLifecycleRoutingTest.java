@@ -35,6 +35,7 @@ import static org.mockito.Mockito.when;
 import com.datasophon.api.dag.model.NodeDefinition;
 import com.datasophon.api.dag.repo.SimpleDAGRepository;
 import com.datasophon.api.hook.ServiceHookDispatcher;
+import com.datasophon.api.master.recovery.CommandDagRunner;
 import com.datasophon.api.master.strategy.ServiceLifecycleStrategy;
 import com.datasophon.api.master.strategy.ServiceRoleExecutor;
 import com.datasophon.api.service.cmd.ClusterServiceCommandHostCommandService;
@@ -175,7 +176,7 @@ class DAGExecutorLifecycleRoutingTest {
         ClusterServiceCommandService commands = mock(ClusterServiceCommandService.class);
         allowCommandStateUpdates(hostCommands, commandHosts, commands);
         return new DAGExecutor(dagService, hostCommands, commandHosts, commands,
-                mock(ServiceHookDispatcher.class), strategies, roleExecutor, attempts);
+                mock(ServiceHookDispatcher.class), strategies, roleExecutor, attempts, mock(CommandDagRunner.class));
     }
 
     private static DAGService dagService(SimpleDAGRepository repository) {

@@ -28,6 +28,7 @@ import com.datasophon.api.dag.RepoDAG;
 import com.datasophon.api.dag.model.NodeDefinition;
 import com.datasophon.api.exceptions.BusinessException;
 import com.datasophon.api.hook.ServiceHookDispatcher;
+import com.datasophon.api.master.recovery.CommandDagRunner;
 import com.datasophon.api.master.strategy.ServiceLifecycleStrategy;
 import com.datasophon.api.master.strategy.ServiceRoleExecutor;
 import com.datasophon.api.service.cmd.ClusterServiceCommandHostCommandService;
@@ -76,11 +77,17 @@ public class DAGExecutor {
     private final ServiceRoleExecutor serviceRoleExecutor;
     private final ServiceUpgradeAttemptStore serviceUpgradeAttemptStore;
 
+    private final CommandDagRunner commandDagRunner;
+
     /** 异步执行物理集群 DAG 任务（替代原 {@code DAGExecActor.tell(cmd)}）。 */
     @Async("masterExecutor")
     public void execDAG(DAGExecCommand cmd) {
         try {
             RepoDAG dag = createMultiServiceDAG(cmd);
+            // init above validates the persisted topology. A journaled graph must never enter markNodesPending.
+            if (commandDagRunner.start(cmd.getDagId(), cmd.isRestart())) {
+                return;
+            }
             NodeTask task = nodeDef -> {
                 ServiceNode serviceNode = JacksonUtils.read((String) nodeDef.getNodeConfig(), ServiceNode.class);
                 List<ServiceLifecycleStrategy> matchingStrategies = serviceLifecycleStrategies.stream()

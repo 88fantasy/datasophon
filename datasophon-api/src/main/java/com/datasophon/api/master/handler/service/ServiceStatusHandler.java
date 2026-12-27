@@ -24,6 +24,8 @@ package com.datasophon.api.master.handler.service;
 
 import com.datasophon.api.load.Application;
 import com.datasophon.api.load.GlobalVariables;
+import com.datasophon.api.master.recovery.CommandJournal.Step;
+import com.datasophon.api.master.recovery.CommandSteps;
 import com.datasophon.api.master.transport.WorkerCallAdapter;
 import com.datasophon.common.Constants;
 import com.datasophon.common.cache.CacheUtils;
@@ -98,7 +100,7 @@ public class ServiceStatusHandler extends ServiceHandler {
         }
         cmd.setPackageName(packageName);
         WorkerCallAdapter adapter = Application.getBean(WorkerCallAdapter.class);
-        ExecResult statusResult = adapter.serviceRoleStatus(serviceRoleInfo.getHostname(), cmd);
+        ExecResult statusResult = CommandSteps.rpc(serviceRoleInfo, Step.CHECK, () -> adapter.serviceRoleStatus(serviceRoleInfo.getHostname(), cmd));
         return invokeNext(serviceRoleInfo, statusResult);
     }
 }

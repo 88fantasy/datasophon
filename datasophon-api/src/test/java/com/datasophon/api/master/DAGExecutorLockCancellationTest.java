@@ -37,6 +37,7 @@ import static org.mockito.Mockito.when;
 import com.datasophon.api.dag.model.NodeDefinition;
 import com.datasophon.api.dag.repo.SimpleDAGRepository;
 import com.datasophon.api.hook.ServiceHookDispatcher;
+import com.datasophon.api.master.recovery.CommandDagRunner;
 import com.datasophon.api.master.strategy.ServiceLifecycleStrategy;
 import com.datasophon.api.master.strategy.ServiceRoleExecutor;
 import com.datasophon.api.service.cmd.ClusterServiceCommandHostCommandService;
@@ -125,7 +126,7 @@ class DAGExecutorLockCancellationTest {
             return commandUpdate;
         }).when(commandUpdate).set(any(), any());
         DAGExecutor executor = new DAGExecutor(dagService(repository), hostCommands, commandHosts, commands,
-                mock(ServiceHookDispatcher.class), List.of(strategy), roleExecutor, mock(ServiceUpgradeAttemptStore.class));
+                mock(ServiceHookDispatcher.class), List.of(strategy), roleExecutor, mock(ServiceUpgradeAttemptStore.class), mock(CommandDagRunner.class));
         executor.execDAG(command());
         assertThat(repository.getNodeById("0").getStatus()).isEqualTo(NodeStatus.FAILED);
         assertThat(repository.getNodeById("1").getStatus()).isEqualTo(NodeStatus.CANCEL);

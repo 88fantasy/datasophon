@@ -33,3 +33,11 @@ export function redeployDag(clusterId: number, dagId: string) {
     },
   );
 }
+
+/** 只查询现有尝试的回执，服务端核对成功后才调度已就绪节点。 */
+export function recheckCommand(clusterId: number, dagId: string) {
+  return request<DATASOPHON.ApiResponse<null>>(
+    `/cluster/${clusterId}/dag/${encodeURIComponent(dagId)}/reconciliation`,
+    { method: 'POST', skipErrorHandler: true },
+  );
+}

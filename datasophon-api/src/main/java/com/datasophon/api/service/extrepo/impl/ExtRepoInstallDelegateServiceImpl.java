@@ -5,6 +5,7 @@ import com.datasophon.api.dag.model.NodeDefinition;
 import com.datasophon.api.dto.extrepo.DeploymentDTO;
 import com.datasophon.api.dto.extrepo.RunDagDto;
 import com.datasophon.api.exceptions.BusinessHintException;
+import com.datasophon.api.master.recovery.CommandJournal;
 import com.datasophon.api.security.ImportedClusterWriteGuard;
 import com.datasophon.api.service.ClusterInfoService;
 import com.datasophon.api.service.cmd.ClusterK8sServiceCommandService;
@@ -76,6 +77,9 @@ public class ExtRepoInstallDelegateServiceImpl implements ExtRepoInstallDelegate
     private DAGService dagService;
 
     @Autowired
+    private CommandJournal commandJournal;
+
+    @Autowired
     private DagDefinitionEntityMapper dagDefinitionEntityMapper;
 
     @Autowired
@@ -129,6 +133,9 @@ public class ExtRepoInstallDelegateServiceImpl implements ExtRepoInstallDelegate
         DagDefinitionEntity def = dagDefinitionEntityMapper.selectById(dto.getDagId());
         if (!Arrays.asList(DagStatus.PENDING, DagStatus.FAILED, DagStatus.CANCEL).contains(def.getStatus())) {
             throw new BusinessHintException(String.format("当前任务的状态为%s，不允许重复运行", def.getStatus().name()));
+        }
+        if (commandJournal != null && commandJournal.enrolled(dto.getDagId())) {
+            throw new BusinessHintException("任务已记录执行步骤，不能重置执行状态，请创建新任务");
         }
         if (def.getCreatedTime().plusDays(1).isBefore(LocalDateTime.now())) {
             throw new BusinessHintException("任务已经过期, 不允许在运行");

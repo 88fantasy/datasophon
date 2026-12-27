@@ -139,7 +139,7 @@ class CommandIdentityPersistenceTest {
             }
         };
         manager.setRollbackOnCommitFailure(true);
-        store = new CommandDispatchStore(jdbc, manager, false);
+        store = new CommandDispatchStore(jdbc, manager);
         String name = InProcessServerBuilder.generateName();
         JdbcTemplate observer = new JdbcTemplate(new DriverManagerDataSource(url, "sa", ""));
         server = InProcessServerBuilder.forName(name).directExecutor().addService(new WorkerCommandServiceGrpc.WorkerCommandServiceImplBase() {
@@ -430,7 +430,7 @@ class CommandIdentityPersistenceTest {
         assertThat(ids).hasSize(2);
         var reopened = new DriverManagerDataSource(fileUrl, "sa", "");
         var database = new JdbcTemplate(reopened);
-        var restarted = new CommandDispatchStore(database, new DataSourceTransactionManager(reopened), false);
+        var restarted = new CommandDispatchStore(database, new DataSourceTransactionManager(reopened));
         assertThat(database.queryForObject(CURRENT, String.class, ids.getFirst(), ids.getLast())).isEqualTo("DISPATCHING");
         assertThat(restarted.claim(new CommandDispatchStore.Attempt(ids.getFirst(), ids.getLast()))).isFalse();
         assertThat(database.queryForList("SELECT status FROM t_ddh_command_attempt", String.class)).containsExactly("DISPATCHING");
@@ -441,7 +441,7 @@ class CommandIdentityPersistenceTest {
         public static void main(String[] args) throws Exception {
             var source = new DriverManagerDataSource(args[0], "sa", "");
             migrate(source);
-            var store = new CommandDispatchStore(new JdbcTemplate(source), new DataSourceTransactionManager(source), false);
+            var store = new CommandDispatchStore(new JdbcTemplate(source), new DataSourceTransactionManager(source));
             var pending = store.prepare(ConfigurationCommand.snapshot(MAPPER, HOST, command("Worker", "task")), null);
             Path marker = Path.of(args[2]);
             if ("before-send".equals(args[1])) {

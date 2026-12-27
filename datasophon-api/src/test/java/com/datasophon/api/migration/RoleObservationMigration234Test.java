@@ -57,7 +57,7 @@ class RoleObservationMigration234Test {
         ReflectionTestUtils.setField(migration, "password", "");
         migration.migration();
         assertThat(jdbc.queryForList("SELECT version FROM migration_history WHERE success = 1 ORDER BY version", String.class))
-                .containsExactly("2.3.3", "2.3.4", "2.3.5");
+                .containsExactly("2.3.3", "2.3.4", "2.3.5", "2.3.6");
     }
 
     @Test

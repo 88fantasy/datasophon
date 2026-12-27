@@ -2,6 +2,8 @@ package com.datasophon.api.master.handler.service;
 
 import com.datasophon.api.load.Application;
 import com.datasophon.api.load.GlobalVariables;
+import com.datasophon.api.master.recovery.CommandJournal.Step;
+import com.datasophon.api.master.recovery.CommandSteps;
 import com.datasophon.api.master.transport.WorkerCallAdapter;
 import com.datasophon.api.service.host.ClusterHostService;
 import com.datasophon.common.Constants;
@@ -65,7 +67,7 @@ public class ServiceUpgradeHandler extends ServiceHandler {
         log.info("开始在主机{}执行{}{}命令", serviceRoleInfo.getHostname(),
                 serviceRoleInfo.getCommandType().getCommandName(Constants.CN), serviceRoleInfo.getName());
         WorkerCallAdapter adapter = Application.getBean(WorkerCallAdapter.class);
-        ExecResult installResult = adapter.installServiceRole(serviceRoleInfo.getHostname(), installServiceRoleCommand);
+        ExecResult installResult = CommandSteps.rpc(serviceRoleInfo, Step.INSTALL, () -> adapter.installServiceRole(serviceRoleInfo.getHostname(), installServiceRoleCommand));
         return this.invokeNext(serviceRoleInfo, installResult);
     }
 

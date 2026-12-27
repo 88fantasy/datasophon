@@ -85,7 +85,7 @@ datasophon:
     enable: true
   command:
     recovery:
-      # Reserved for receipt-based reconciliation. No automatic replay without Worker support.
+      # Only controls automatic receipt checks. Never replays uncertain commands.
       enabled: false
   observability:
     otel-alert:

@@ -50,3 +50,27 @@ export const invokeGenStatusDom = ({ val }: { val: DagStatus | string }) => {
     status: config.status,
   };
 };
+
+const reasons = new Map<string, string>([
+  ['WORKER_NOT_REGISTERED', '等待 Worker 重新注册'],
+  ['TIMEOUT', '回执查询超时'],
+  ['UNSUPPORTED', 'Worker 不支持回执查询'],
+  ['NOT_FOUND', '查无回执，无法确认是否执行'],
+  ['NOT_SENT', '未确认派发，未重发'],
+  ['RUNNING', 'Worker 仍在执行'],
+  ['EVIDENCE_CONFLICT', '回执与任务记录不一致'],
+  ['STEP_UNCONFIRMED', '还有步骤未确认'],
+  ['CONFIG_MISSING', '缺少原配置组信息'],
+  ['READY', '后继已就绪，等待调度'],
+]);
+
+/** 只显示本地白名单文案，不回显服务端错误或无效时间。 */
+export function reconciliationText(evidence: DATASOPHON.Reconciliation) {
+  const reason = reasons.get(evidence.reasonCode) ?? '执行结果尚未确认';
+  const time = evidence.evidenceTime;
+  const shown =
+    time && /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(time)
+      ? time.slice(0, 19).replace('T', ' ')
+      : '暂无';
+  return { reason, time: shown };
+}
