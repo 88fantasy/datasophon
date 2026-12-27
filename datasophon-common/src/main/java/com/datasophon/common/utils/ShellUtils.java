@@ -32,6 +32,7 @@ import java.io.BufferedInputStream;
 import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.PrintWriter;
 import java.io.StringWriter;
@@ -113,6 +114,26 @@ public class ShellUtils {
      * @return 执行结果封装对象
      */
     public static ExecResult execWithStdin(String workPath, List<String> processCmdArgs, String stdinInput, long timeout) {
+        return execWithOutcome(workPath, processCmdArgs, stdinInput, timeout).result();
+    }
+
+    public enum ProcessStatus {
+        EXITED, START_FAILED, TIMED_OUT, UNKNOWN
+    }
+
+    public record Outcome(ExecResult result, ProcessStatus status, Integer exitCode) {
+        public Outcome {
+            if ((status == ProcessStatus.EXITED) != (exitCode != null)) {
+                throw new IllegalArgumentException("Only an exited process has an exit code");
+            }
+        }
+    }
+
+    public static Outcome execWithOutcome(String workPath, List<String> command, long timeout) {
+        return execWithOutcome(workPath, command, null, timeout);
+    }
+
+    private static Outcome execWithOutcome(String workPath, List<String> processCmdArgs, String stdinInput, long timeout) {
         if (CollectionUtils.isEmpty(processCmdArgs)) {
             throw new IllegalArgumentException("Command must not be null or empty");
         }
@@ -134,13 +155,6 @@ public class ShellUtils {
             logger.info("exec cmd: {}, workspace: {}", StrUtil.join(" ", processCmdArgs), workPath);
             process = processBuilder.start();
 
-            // 通过 stdin 传递输入
-            if (stdinInput != null) {
-                process.getOutputStream().write(stdinInput.getBytes(StandardCharsets.UTF_8));
-                process.getOutputStream().flush();
-                process.getOutputStream().close();
-            }
-
             Process finalProcess = process;
             outputReader = new Thread(() -> {
                 try {
@@ -152,6 +166,12 @@ public class ShellUtils {
             outputReader.setDaemon(true);
             outputReader.start();
 
+            if (stdinInput != null) {
+                try (var input = process.getOutputStream()) {
+                    input.write(stdinInput.getBytes(StandardCharsets.UTF_8));
+                }
+            }
+
             boolean finished;
             if (timeout <= 0) {
                 process.waitFor();
@@ -159,39 +179,54 @@ public class ShellUtils {
             } else {
                 finished = process.waitFor(timeout, TimeUnit.SECONDS);
             }
-            boolean execResult = finished && process.exitValue() == 0;
-            String message = new String(out.toByteArray(), Charset.defaultCharset());
-            if (!execResult) {
-                message = String.format("%s\nCommand timed out after %s seconds", message, timeout);
+            if (!finished) {
+                process.descendants().forEach(ProcessHandle::destroyForcibly);
+                result.setExecOut(out.toString(Charset.defaultCharset()) + "\nCommand timed out after " + timeout + " seconds");
+                return new Outcome(result, ProcessStatus.TIMED_OUT, null);
             }
-            result.setExecResult(execResult);
-            result.setExecOut(message);
+            int code = process.exitValue();
+            // 等待读完尾部输出，限制后台子进程继承管道时的等待时间。
+            outputReader.join(1000);
+            result.setExecResult(code == 0);
+            result.setExecOut(out.toString(Charset.defaultCharset()));
             logger.info("exec cmd {} {}", String.join(" ", processCmdArgs), result.isSuccess() ? "success" : "fail");
-            return result;
+            return new Outcome(result, ProcessStatus.EXITED, code);
         } catch (Exception e) {
+            if (e instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+            }
             logger.error("exec cmd fail, cmd: {}, message: {}", String.join(" ", processCmdArgs), e.getMessage(), e);
             StringWriter sw = new StringWriter();
             e.printStackTrace(new PrintWriter(sw));
             result.setExecErrOut(sw.toString());
-            return result;
+            return new Outcome(result, failureStatus(process, e), null);
         } finally {
-            destroy(process, false);
+            destroy(process, Thread.currentThread().isInterrupted());
             if (outputReader != null && outputReader.isAlive()) {
                 outputReader.interrupt();
             }
         }
     }
 
+    private static ProcessStatus failureStatus(Process process, Exception error) {
+        return process == null && error instanceof IOException ? ProcessStatus.START_FAILED : ProcessStatus.UNKNOWN;
+    }
+
     /**
      * @param pathOrCommand 脚本路径或者命令
      */
     public static ExecResult execShell(String pathOrCommand) {
+        return execShellWithOutcome(pathOrCommand).result();
+    }
+
+    public static Outcome execShellWithOutcome(String pathOrCommand) {
         logger.info("command:{}", pathOrCommand);
         ExecResult result = new ExecResult();
         StringBuilder stringBuffer = new StringBuilder();
+        Process ps = null;
         try {
-            // 执行脚本
-            Process ps = Runtime.getRuntime().exec(new String[]{"sh", "-c", pathOrCommand});
+            // 保留单行命令仅读取 stdout 的约定，避免未消费的 stderr 堵塞进程。
+            ps = new ProcessBuilder("sh", "-c", pathOrCommand).redirectError(ProcessBuilder.Redirect.DISCARD).start();
             // 只能接收脚本echo打印的数据，并且是echo打印的最后一次数据
             BufferedInputStream in = new BufferedInputStream(ps.getInputStream());
             BufferedReader br = new BufferedReader(new InputStreamReader(in));
@@ -217,11 +252,17 @@ public class ShellUtils {
                 logger.error("exec command {}, cmd out is : {} {},exitValue:{}", pathOrCommand, System.lineSeparator(), execOut, exitValue);
             }
 
+            return new Outcome(result, ProcessStatus.EXITED, exitValue);
         } catch (Exception e) {
+            if (e instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+            }
             result.setExecOut(e.getMessage());
             logger.error(e.getMessage(), e);
+            return new Outcome(result, failureStatus(ps, e), null);
+        } finally {
+            destroy(ps, Thread.currentThread().isInterrupted());
         }
-        return result;
     }
 
     // 获取cpu架构 arm或x86

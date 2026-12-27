@@ -43,8 +43,12 @@ import com.datasophon.common.command.ServiceRoleOperateCommand;
 import com.datasophon.common.enums.CommandType;
 import com.datasophon.common.model.DsCommandIdentity;
 import com.datasophon.common.utils.ExecResult;
+import com.datasophon.common.utils.ProbeOutcome;
 import com.datasophon.common.utils.ShellUtils;
 import com.datasophon.grpc.api.ExecResultPb;
+import com.datasophon.grpc.api.ExecResultPb.ExecutionStatus;
+import com.datasophon.grpc.api.ExecResultPb.ProbeStatus;
+import com.datasophon.grpc.api.ExecResultPb.ReasonCode;
 import com.datasophon.grpc.api.ExecuteCmdRequest;
 import com.datasophon.grpc.api.GetLogRequest;
 import com.datasophon.grpc.api.PingRequest;
@@ -55,6 +59,7 @@ import com.datasophon.grpc.api.ServiceUpgradeRequest;
 import com.datasophon.grpc.api.ServiceUpgradeResult;
 import com.datasophon.grpc.api.WorkerCommandServiceGrpc;
 import com.datasophon.worker.handler.InstallServiceHandler;
+import com.datasophon.worker.handler.StatusProgram;
 import com.datasophon.worker.hook.HookUtils;
 import com.datasophon.worker.strategy.AbstractDolphinSchedulerRoleStrategy;
 import com.datasophon.worker.strategy.DSAlertHandlerStrategy;
@@ -120,6 +125,8 @@ import io.grpc.inprocess.InProcessServerBuilder;
  * 加载时能成功读取到配置。</p>
  */
 class WorkerCommandGrpcServiceTest {
+
+    private static final Path OTEL_CONTROL = Path.of("../package/raw/meta/datacluster-physical/OTELCOLLECTOR/0.157.0/script/control.sh");
 
     @ParameterizedTest
     @ValueSource(ints = {1, 2, 3})
@@ -350,7 +357,7 @@ class WorkerCommandGrpcServiceTest {
         Path root = Files.createDirectory(Path.of(Constants.INSTALL_PATH, "test-health-" + java.util.UUID.randomUUID()));
         String officialScripts = System.getenv("DS_OFFICIAL343_SCRIPTS");
         Path control = officialScripts == null
-                ? Path.of("..", "package", "raw", "meta", "datacluster-physical", "OTELCOLLECTOR", "script", "control.sh")
+                ? OTEL_CONTROL
                 : Path.of(officialScripts, "otel-control.sh");
         ProcessHandle collector = null;
         try {
@@ -751,7 +758,8 @@ class WorkerCommandGrpcServiceTest {
                 assertThat(busy.getExecResult()).isFalse();
                 assertThat(busy.getExecOut()).isEqualTo("检查服务状态失败: 节点有操作正在执行，请稍后重试");
                 var args = List.of("ds/old-status.sh", "master");
-                shell.when(() -> ShellUtils.exec(Constants.INSTALL_PATH, args, 60L)).thenReturn(ExecResult.success("running"));
+                shell.when(() -> ShellUtils.execWithOutcome(Constants.INSTALL_PATH, args, 60L))
+                        .thenReturn(new ShellUtils.Outcome(ExecResult.success("running"), ShellUtils.ProcessStatus.EXITED, 0));
                 var probe = stub.executeCmd(ExecuteCmdRequest.newBuilder().addAllCommands(args).build());
                 assertThat(probe.getExecResult()).isTrue();
                 assertThat(probe.getExecOut()).isEqualTo("running");
@@ -1268,43 +1276,104 @@ class WorkerCommandGrpcServiceTest {
     // ─── ExecuteCmd ──────────────────────────────────────────────────────────
 
     @Test
-    @DisplayName("executeCmd: commandLine 非空 → 路由到 ShellUtils.execShell")
+    @DisplayName("executeCmd: commandLine 优先并保留原来的标准输出约定")
     void executeCmd_withCommandLine_routesToExecShell() {
-        ExecResult fakeResult = ExecResult.success("active");
+        ExecResultPb result = stub.executeCmd(ExecuteCmdRequest.newBuilder()
+                .setCommandLine("echo active").addCommands("unused").build());
+        assertThat(result.getExecResult()).isTrue();
+        assertThat(result.getExecOut()).isEqualTo("active");
+        assertThat(result.getExecErrOut()).isEmpty();
+        assertThat(result.hasExitCode()).isTrue();
+        assertThat(result.getExitCode()).isZero();
+        assertThat(result.getExecutionStatus()).isEqualTo(ExecutionStatus.EXITED);
+        assertThat(result.getProbeStatus()).isEqualTo(ProbeStatus.PROBE_UNKNOWN);
+    }
 
-        try (MockedStatic<ShellUtils> mocked = mockStatic(ShellUtils.class)) {
-            mocked.when(() -> ShellUtils.execShell(anyString())).thenReturn(fakeResult);
+    @Test
+    void executeCmdWithoutContractDoesNotTreatExitThreeAsStopped() {
+        ExecResultPb result = stub.executeCmd(ExecuteCmdRequest.newBuilder()
+                .addAllCommands(List.of("sh", "-c", "printf same; exit 3")).build());
+        assertThat(result.getExecResult()).isFalse();
+        assertThat(result.getExecOut()).isEqualTo("same");
+        assertThat(result.getExecErrOut()).isEmpty();
+        assertThat(result.getExecutionStatus()).isEqualTo(ExecutionStatus.EXITED);
+        assertThat(result.getExitCode()).isEqualTo(3);
+        assertThat(result.getReasonCode()).isEqualTo(ReasonCode.NO_CONTRACT);
+        assertThat(result.getProbeStatus()).isEqualTo(ProbeStatus.PROBE_UNKNOWN);
+    }
 
-            ExecResultPb result = stub.executeCmd(
-                    ExecuteCmdRequest.newBuilder()
-                            .setCommandLine("yarn rmadmin -getServiceState rm1")
-                            .build());
-
-            assertThat(result.getExecResult()).isTrue();
-            assertThat(result.getExecOut()).isEqualTo("active");
-            // 验证路由正确：调用的是 execShell 而非 exec
-            mocked.verify(() -> ShellUtils.execShell("yarn rmadmin -getServiceState rm1"));
+    @Test
+    void emptyCommandIsExplicitlyRejectedBeforeExecution() {
+        try (var shell = mockStatic(ShellUtils.class)) {
+            var result = stub.executeCmd(ExecuteCmdRequest.getDefaultInstance());
+            assertThat(result.getExecutionStatus()).isEqualTo(ExecutionStatus.REJECTED);
+            assertThat(result.getReasonCode()).isEqualTo(ReasonCode.INVALID_COMMAND);
+            assertThat(result.hasExitCode()).isFalse();
+            assertThat(result.getExecResult()).isFalse();
+            assertThat(result.getProbeStatus()).isEqualTo(ProbeStatus.PROBE_UNKNOWN);
+            shell.verifyNoInteractions();
         }
     }
 
     @Test
-    @DisplayName("executeCmd: commandLine 为空 → 路由到 ShellUtils.exec（命令列表模式）")
-    void executeCmd_withCommandsList_routesToExec() {
-        ExecResult fakeResult = ExecResult.success("refreshed");
+    void startFailureAndTimeoutDoNotInventAnExitCode() {
+        var request = ExecuteCmdRequest.newBuilder().addCommands("/no-such-directory/ao02/missing").build();
+        var failed = stub.executeCmd(request);
+        assertThat(failed.getExecutionStatus()).isEqualTo(ExecutionStatus.START_FAILED);
+        assertThat(failed.getReasonCode()).isEqualTo(ReasonCode.PROCESS_START_FAILED);
+        assertThat(failed.getExecErrOut()).contains("IOException");
+        assertThat(failed.hasExitCode()).isFalse();
+        assertThat(failed.getProbeStatus()).isEqualTo(ProbeStatus.PROBE_UNKNOWN);
+        try (var shell = mockStatic(ShellUtils.class)) {
+            shell.when(() -> ShellUtils.execWithOutcome(Constants.INSTALL_PATH, request.getCommandsList(), 60L))
+                    .thenReturn(new ShellUtils.Outcome(ExecResult.error("same"), ShellUtils.ProcessStatus.TIMED_OUT, null));
+            var timeout = stub.executeCmd(request);
+            assertThat(timeout.getExecutionStatus()).isEqualTo(ExecutionStatus.TIMED_OUT);
+            assertThat(timeout.getReasonCode()).isEqualTo(ReasonCode.PROCESS_TIMEOUT);
+            assertThat(timeout.hasExitCode()).isFalse();
+            assertThat(timeout.getProbeStatus()).isEqualTo(ProbeStatus.PROBE_UNKNOWN);
+        }
+    }
 
-        try (MockedStatic<ShellUtils> mocked = mockStatic(ShellUtils.class)) {
-            mocked.when(() -> ShellUtils.exec(anyString(), any(), anyLong()))
-                    .thenReturn(fakeResult);
+    @Test
+    void otelStatusRequiresVersionAndReviewedScript(@TempDir Path root) throws IOException {
+        var command = List.of("otelcollector/control.sh", "status");
+        Path home = Files.createDirectory(root.resolve(ProbeOutcome.OTEL_HOME));
+        Path script = Files.copy(OTEL_CONTROL, home.resolve("control.sh"));
+        Path link = Files.createSymbolicLink(root.resolve("otelcollector"), home);
+        assertThat(StatusProgram.trustedOtelStatus(root, command)).isTrue();
+        Files.delete(link);
+        Files.createSymbolicLink(link, Files.move(home, root.resolve("other-version")));
+        assertThat(StatusProgram.trustedOtelStatus(root, command)).isFalse();
+        Files.move(root.resolve("other-version"), home);
+        Files.writeString(script, "#!/bin/sh\nexit 3\n");
+        assertThat(StatusProgram.trustedOtelStatus(root, List.of(ProbeOutcome.OTEL_HOME + "/control.sh", "status"))).isFalse();
+    }
 
-            ExecResultPb result = stub.executeCmd(
-                    ExecuteCmdRequest.newBuilder()
-                            .addAllCommands(List.of("yarn", "rmadmin", "-refreshQueues"))
-                            .build());
-
-            assertThat(result.getExecResult()).isTrue();
-            assertThat(result.getExecOut()).isEqualTo("refreshed");
-            // 验证路由正确：调用的是 exec 而非 execShell
-            mocked.verify(() -> ShellUtils.exec(anyString(), any(), anyLong()));
+    @ParameterizedTest
+    @ValueSource(ints = {0, 1, 3, 4, 42})
+    void otelStatusRequiresEvidenceBeforeAndAfterExecution(int code) {
+        var command = List.of("otelcollector/control.sh", "status");
+        var request = ExecuteCmdRequest.newBuilder().addAllCommands(command).build();
+        try (var programs = mockStatic(StatusProgram.class); var shell = mockStatic(ShellUtils.class)) {
+            programs.when(() -> StatusProgram.trustedOtelStatus(Path.of(Constants.INSTALL_PATH), command))
+                    .thenReturn(true, true, true, false);
+            shell.when(() -> ShellUtils.execWithOutcome(Constants.INSTALL_PATH, command, 60L))
+                    .thenReturn(new ShellUtils.Outcome(code == 0 ? ExecResult.success("same") : ExecResult.error("same"),
+                            ShellUtils.ProcessStatus.EXITED, code));
+            var result = stub.executeCmd(request);
+            assertThat(result.hasExitCode()).isTrue();
+            assertThat(result.getExitCode()).isEqualTo(code);
+            assertThat(result.getExecutionStatus()).isEqualTo(ExecutionStatus.EXITED);
+            assertThat(result.getReasonCode()).isEqualTo(ReasonCode.OTELCOLLECTOR_0_157_0_STATUS);
+            assertThat(result.getProbeStatus()).isEqualTo(switch (code) {
+                case 0 -> ProbeStatus.RUNNING;
+                case 3 -> ProbeStatus.STOPPED;
+                default -> ProbeStatus.PROBE_UNKNOWN;
+            });
+            var changed = stub.executeCmd(request);
+            assertThat(changed.getReasonCode()).isEqualTo(ReasonCode.NO_CONTRACT);
+            assertThat(changed.getProbeStatus()).isEqualTo(ProbeStatus.PROBE_UNKNOWN);
         }
     }
 

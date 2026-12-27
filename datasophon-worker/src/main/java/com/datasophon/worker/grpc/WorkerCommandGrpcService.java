@@ -35,9 +35,13 @@ import com.datasophon.common.model.HookConfig;
 import com.datasophon.common.utils.ExecResult;
 import com.datasophon.common.utils.PkgInstallPathUtils;
 import com.datasophon.common.utils.PlaceholderUtils;
+import com.datasophon.common.utils.ProbeOutcome;
 import com.datasophon.common.utils.PropertyUtils;
 import com.datasophon.common.utils.ShellUtils;
 import com.datasophon.grpc.api.ExecResultPb;
+import com.datasophon.grpc.api.ExecResultPb.ExecutionStatus;
+import com.datasophon.grpc.api.ExecResultPb.ProbeStatus;
+import com.datasophon.grpc.api.ExecResultPb.ReasonCode;
 import com.datasophon.grpc.api.ExecuteCmdRequest;
 import com.datasophon.grpc.api.FileOperateRequest;
 import com.datasophon.grpc.api.GetLogRequest;
@@ -53,6 +57,7 @@ import com.datasophon.grpc.api.UnixUserRequest;
 import com.datasophon.grpc.api.WorkerCommandServiceGrpc;
 import com.datasophon.worker.handler.ConfigureServiceHandler;
 import com.datasophon.worker.handler.InstallServiceHandler;
+import com.datasophon.worker.handler.StatusProgram;
 import com.datasophon.worker.hook.HookContext;
 import com.datasophon.worker.hook.HookUtils;
 import com.datasophon.worker.strategy.DsCommandExecutionJournal;
@@ -200,26 +205,50 @@ public class WorkerCommandGrpcService extends WorkerCommandServiceGrpc.WorkerCom
 
     // ─── Phase 1: ExecuteCmd ─────────────────────────────────────────────────
 
-    /**
-     * 执行 Shell 命令。
-     *
-     * <ul>
-     *   <li>若 {@code command_line} 非空 → {@code ShellUtils.execShell(commandLine)}
-     *       （对应 RMStateActor / NMStateActor）</li>
-     *   <li>否则 → {@code ShellUtils.exec(INSTALL_PATH, commands, 60L)}
-     *       （对应 ExecuteCmdActor）</li>
-     * </ul>
-     */
     @Override
     public void executeCmd(ExecuteCmdRequest request, StreamObserver<ExecResultPb> responseObserver) {
-        ExecResult execResult;
-        if (!request.getCommandLine().isEmpty()) {
-            execResult = ShellUtils.execShell(request.getCommandLine());
-        } else {
-            execResult = ShellUtils.exec(Constants.INSTALL_PATH, request.getCommandsList(), 60L);
-        }
-        responseObserver.onNext(toProto(execResult));
+        responseObserver.onNext(executeCommand(request));
         responseObserver.onCompleted();
+    }
+
+    private static ExecResultPb executeCommand(ExecuteCmdRequest request) {
+        // 兼容旧请求的 command_line 优先级。单行 shell 命令没有探测契约。
+        if (!request.getCommandLine().isEmpty()) {
+            return commandReply(ShellUtils.execShellWithOutcome(request.getCommandLine()), false);
+        }
+        List<String> command = request.getCommandsList();
+        if (command.isEmpty() || command.getFirst().isBlank() || command.stream().anyMatch(arg -> arg.indexOf('\0') >= 0)) {
+            return ExecResultPb.newBuilder().setExecOut("Invalid command")
+                    .setExecutionStatus(ExecutionStatus.REJECTED).setReasonCode(ReasonCode.INVALID_COMMAND)
+                    .setProbeStatus(ProbeStatus.PROBE_UNKNOWN).build();
+        }
+        Path root = Path.of(Constants.INSTALL_PATH);
+        boolean trusted = StatusProgram.trustedOtelStatus(root, command);
+        ShellUtils.Outcome outcome = ShellUtils.execWithOutcome(Constants.INSTALL_PATH, command, 60L);
+        return commandReply(outcome, trusted && StatusProgram.trustedOtelStatus(root, command));
+    }
+
+    private static ExecResultPb commandReply(ShellUtils.Outcome outcome, boolean trusted) {
+        ExecResultPb.Builder reply = toProto(outcome.result()).toBuilder().setProbeStatus(ProbeStatus.PROBE_UNKNOWN);
+        switch (outcome.status()) {
+            case START_FAILED -> reply.setExecutionStatus(ExecutionStatus.START_FAILED).setReasonCode(ReasonCode.PROCESS_START_FAILED);
+            case TIMED_OUT -> reply.setExecutionStatus(ExecutionStatus.TIMED_OUT).setReasonCode(ReasonCode.PROCESS_TIMEOUT);
+            case UNKNOWN -> reply.setExecutionStatus(ExecutionStatus.EXECUTION_UNKNOWN).setReasonCode(ReasonCode.EXECUTION_ERROR);
+            case EXITED -> {
+                reply.setExecutionStatus(ExecutionStatus.EXITED).setExitCode(outcome.exitCode());
+                if (trusted) {
+                    reply.setReasonCode(ReasonCode.OTELCOLLECTOR_0_157_0_STATUS);
+                    reply.setProbeStatus(switch (ProbeOutcome.fromOtelStatusExit(outcome.exitCode())) {
+                        case RUNNING -> ProbeStatus.RUNNING;
+                        case STOPPED -> ProbeStatus.STOPPED;
+                        case UNKNOWN -> ProbeStatus.PROBE_UNKNOWN;
+                    });
+                } else {
+                    reply.setReasonCode(ReasonCode.NO_CONTRACT);
+                }
+            }
+        }
+        return reply.build();
     }
 
     // ─── Phase 1: GetLog ─────────────────────────────────────────────────────

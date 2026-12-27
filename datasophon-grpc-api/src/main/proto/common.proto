@@ -26,4 +26,34 @@ message ExecResultPb {
     bool   exec_result  = 1;  // true=成功
     string exec_out     = 2;  // 标准输出
     string exec_err_out = 3;  // 错误输出
+
+    // ExecuteCmd 新增字段。旧端缺字段与显式 UNKNOWN 必须可区分。
+    optional ExecutionStatus execution_status = 4;
+    optional int32 exit_code = 5;  // 仅 EXITED 时存在，包括显式 0
+    optional ProbeStatus probe_status = 6;
+    optional ReasonCode reason_code = 7;  // 不携带命令、路径或错误文本
+
+    enum ExecutionStatus {
+        EXECUTION_UNSPECIFIED = 0;
+        EXITED = 1;
+        START_FAILED = 2;
+        TIMED_OUT = 3;
+        REJECTED = 4;  // Worker 明确未接单
+        EXECUTION_UNKNOWN = 5;
+    }
+    enum ProbeStatus {
+        PROBE_UNSPECIFIED = 0;
+        RUNNING = 1;
+        STOPPED = 2;
+        PROBE_UNKNOWN = 3;
+    }
+    enum ReasonCode {
+        REASON_UNSPECIFIED = 0;
+        INVALID_COMMAND = 1;
+        PROCESS_START_FAILED = 2;
+        PROCESS_TIMEOUT = 3;
+        EXECUTION_ERROR = 4;
+        NO_CONTRACT = 5;
+        OTELCOLLECTOR_0_157_0_STATUS = 6;  // 已核验脚本和参数，需结合退出码解释
+    }
 }
