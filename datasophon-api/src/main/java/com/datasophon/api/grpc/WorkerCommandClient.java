@@ -22,6 +22,7 @@
 
 package com.datasophon.api.grpc;
 
+import com.datasophon.api.grpc.RpcCallOutcome.LocalFailure;
 import com.datasophon.common.command.FileOperateCommand;
 import com.datasophon.common.command.GenerateServiceConfigCommand;
 import com.datasophon.common.command.InstallServiceRoleCommand;
@@ -44,9 +45,11 @@ import com.datasophon.grpc.api.UnixGroupRequest;
 import com.datasophon.grpc.api.UnixUserRequest;
 import com.datasophon.grpc.api.WorkerCommandServiceGrpc;
 
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -59,6 +62,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import cn.hutool.core.util.StrUtil;
 import io.grpc.ManagedChannel;
 import io.grpc.ManagedChannelBuilder;
+import io.grpc.Status;
 import io.grpc.StatusRuntimeException;
 import jakarta.annotation.PreDestroy;
 
@@ -108,20 +112,20 @@ public class WorkerCommandClient {
 
     /** 执行命令列表，可指定 deadline（如巡检等周期性场景收紧为 30s）。 */
     public ExecResult executeCmd(String hostname, List<String> commands, long deadlineSeconds) {
-        return callWorker(hostname, "executeCmd", () -> getStub(hostname)
-                .withDeadlineAfter(deadlineSeconds, TimeUnit.SECONDS)
-                .executeCmd(ExecuteCmdRequest.newBuilder()
-                        .addAllCommands(commands)
-                        .build()));
+        return commandResult("executeCmd", executeCmdOutcome(hostname, commands, deadlineSeconds));
+    }
+
+    public RpcCallOutcome executeCmdOutcome(String hostname, List<String> commands, long deadlineSeconds) {
+        return callCommand(hostname, deadlineSeconds, () -> ExecuteCmdRequest.newBuilder().addAllCommands(commands).build());
     }
 
     /** 执行单行 shell 命令（RMStateActor / NMStateActor 模式）。 */
     public ExecResult executeCmdLine(String hostname, String commandLine) {
-        return callWorker(hostname, "executeCmdLine", () -> getStub(hostname)
-                .withDeadlineAfter(90, TimeUnit.SECONDS)
-                .executeCmd(ExecuteCmdRequest.newBuilder()
-                        .setCommandLine(commandLine)
-                        .build()));
+        return commandResult("executeCmdLine", executeCmdLineOutcome(hostname, commandLine));
+    }
+
+    public RpcCallOutcome executeCmdLineOutcome(String hostname, String commandLine) {
+        return callCommand(hostname, 90, () -> ExecuteCmdRequest.newBuilder().setCommandLine(commandLine).build());
     }
 
     /** 读取 Worker 节点日志（LogActor 模式）。 */
@@ -335,6 +339,50 @@ public class WorkerCommandClient {
     }
 
     // ─── private helpers ─────────────────────────────────────────────────────
+
+    private RpcCallOutcome callCommand(String hostname, long deadlineSeconds, Supplier<ExecuteCmdRequest> build) {
+        ExecuteCmdRequest request;
+        try {
+            request = build.get();
+            List<String> argv = request.getCommandLine().isEmpty() ? request.getCommandsList() : List.of(request.getCommandLine());
+            if (StrUtil.isBlank(hostname) || deadlineSeconds <= 0 || argv.isEmpty() || argv.getFirst().isBlank()
+                    || argv.stream().anyMatch(arg -> arg.indexOf('\0') >= 0 || !StandardCharsets.UTF_8.newEncoder().canEncode(arg))) {
+                return RpcCallOutcome.notSent(LocalFailure.INVALID_REQUEST);
+            }
+        } catch (RuntimeException e) {
+            return RpcCallOutcome.notSent(LocalFailure.INVALID_REQUEST);
+        }
+
+        WorkerCommandServiceGrpc.WorkerCommandServiceBlockingStub stub;
+        try {
+            // 缓存中的 channel 不能证明 Worker 仍在注册表内。
+            if (workerRegistry.getEndpoint(hostname).isEmpty()) {
+                return RpcCallOutcome.notSent(LocalFailure.WORKER_NOT_REGISTERED);
+            }
+            stub = getStub(hostname).withDeadlineAfter(deadlineSeconds, TimeUnit.SECONDS);
+        } catch (RuntimeException e) {
+            return RpcCallOutcome.notSent(LocalFailure.CLIENT_SETUP_FAILED);
+        }
+
+        ExecResultPb reply;
+        try {
+            reply = stub.executeCmd(request);
+        } catch (RuntimeException e) {
+            // 已进入 RPC，即使收到 INVALID_ARGUMENT 等状态，也不能据此断言 Worker 未接单。
+            Status.Code code = Status.fromThrowable(e).getCode();
+            log.warn("gRPC executeCmd to {} failed: {}", hostname, code);
+            return RpcCallOutcome.transportFailure(code);
+        }
+        return RpcCallOutcome.received(request, reply);
+    }
+
+    private static ExecResult commandResult(String method, RpcCallOutcome outcome) {
+        if (outcome.response() != null) {
+            return toExecResult(outcome.response());
+        }
+        return ExecResult.error("gRPC " + method + " failed: " +
+                (outcome.localFailure() != null ? outcome.localFailure() : outcome.transportCode()));
+    }
 
     /**
      * 统一的 gRPC 调用包装器，消除各方法中的重复 try-catch。

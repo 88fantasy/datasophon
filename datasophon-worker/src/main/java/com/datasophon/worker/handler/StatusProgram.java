@@ -23,6 +23,7 @@
 package com.datasophon.worker.handler;
 
 import com.datasophon.common.model.ServiceRoleRunner;
+import com.datasophon.common.utils.ProbeOutcome;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -33,11 +34,30 @@ import java.util.List;
 import cn.hutool.crypto.SecureUtil;
 
 /** Bind stop evidence to reviewed program bytes AND the exact role and invocation in the DDL. */
-final class StatusProgram {
+public final class StatusProgram {
 
     private static final String END = "# DDH_STATUS_END\n";
 
     private StatusProgram() {
+    }
+
+    /** ExecuteCmd 只携带 argv，稳定链接必须解析到已声明版本，且脚本摘要须与审核版本一致。 */
+    public static boolean trustedOtelStatus(Path installRoot, List<String> command) {
+        if (!ProbeOutcome.isOtelStatus(command)) {
+            return false;
+        }
+        Path home = installRoot.resolve(command.getFirst()).getParent();
+        try {
+            if (!home.toRealPath().equals(installRoot.toRealPath().resolve(ProbeOutcome.OTEL_HOME))) {
+                return false;
+            }
+        } catch (IOException | SecurityException e) {
+            return false;
+        }
+        ServiceRoleRunner runner = new ServiceRoleRunner();
+        runner.setProgram("control.sh");
+        runner.setArgs(List.of("status"));
+        return trusted("OTELCOLLECTOR", "OtelCollector", home, runner);
     }
 
     static boolean trusted(String service, String role, Path home, ServiceRoleRunner runner) {

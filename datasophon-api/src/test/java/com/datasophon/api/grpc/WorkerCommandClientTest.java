@@ -22,6 +22,10 @@
 
 package com.datasophon.api.grpc;
 
+import static com.datasophon.api.grpc.CommandReplyFixtures.OTEL_STATUS;
+import static com.datasophon.api.grpc.CommandReplyFixtures.SAME_ERROR;
+import static com.datasophon.api.grpc.CommandReplyFixtures.failure;
+import static com.datasophon.api.grpc.CommandReplyFixtures.otelExit;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.mockito.Mockito.mock;
@@ -40,7 +44,11 @@ import com.datasophon.common.model.DsCommandIdentity;
 import com.datasophon.common.model.Generators;
 import com.datasophon.common.model.ServiceConfig;
 import com.datasophon.common.utils.ExecResult;
+import com.datasophon.common.utils.ProbeOutcome;
 import com.datasophon.grpc.api.ExecResultPb;
+import com.datasophon.grpc.api.ExecResultPb.ExecutionStatus;
+import com.datasophon.grpc.api.ExecResultPb.ProbeStatus;
+import com.datasophon.grpc.api.ExecResultPb.ReasonCode;
 import com.datasophon.grpc.api.ExecuteCmdRequest;
 import com.datasophon.grpc.api.FileOperateRequest;
 import com.datasophon.grpc.api.GetLogRequest;
@@ -62,6 +70,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 import org.junit.jupiter.api.AfterEach;
@@ -166,6 +176,109 @@ class WorkerCommandClientTest {
     }
 
     // ─── Phase 1: executeCmd ─────────────────────────────────────────────────
+
+    @Test
+    void invalidArgumentsAndEncodingNeverReachTheWorker() {
+        for (List<String> command : List.of(List.<String>of(), List.of(" "), List.of("echo", "\uD800"),
+                List.of("echo", "\0"), java.util.Arrays.asList("echo", null))) {
+            var invalid = client.executeCmdOutcome(HOSTNAME, command, 30);
+            assertThat(invalid.state()).isEqualTo(RpcCallOutcome.State.NOT_SENT);
+            assertThat(invalid.localFailure()).isEqualTo(RpcCallOutcome.LocalFailure.INVALID_REQUEST);
+            assertThat(invalid.probe()).isEqualTo(ProbeOutcome.UNKNOWN);
+        }
+        assertThat(client.executeCmdOutcome(HOSTNAME, OTEL_STATUS, 0).state()).isEqualTo(RpcCallOutcome.State.NOT_SENT);
+        assertThat(client.executeCmdLineOutcome(HOSTNAME, null).state()).isEqualTo(RpcCallOutcome.State.NOT_SENT);
+        assertThat(fakeService.commandCalls).isZero();
+    }
+
+    @Test
+    void anUnregisteredWorkerCannotReceiveCommandsEvenWithACachedChannel() {
+        client.ping(HOSTNAME);
+        when(registry.getEndpoint(HOSTNAME)).thenReturn(Optional.empty());
+        var outcome = client.executeCmdOutcome(HOSTNAME, OTEL_STATUS, 30);
+        assertThat(outcome.state()).isEqualTo(RpcCallOutcome.State.NOT_SENT);
+        assertThat(outcome.localFailure()).isEqualTo(RpcCallOutcome.LocalFailure.WORKER_NOT_REGISTERED);
+        assertThat(outcome.response()).isNull();
+        assertThat(fakeService.commandCalls).isZero();
+    }
+
+    @Test
+    void identicalErrorsAreClassifiedByDispatchAndProcessEvidence() {
+        when(registry.getEndpoint("broken")).thenThrow(new IllegalStateException(SAME_ERROR));
+        var unsent = client.executeCmdOutcome("broken", OTEL_STATUS, 30);
+        assertThat(unsent.state()).isEqualTo(RpcCallOutcome.State.NOT_SENT);
+        assertThat(unsent.localFailure()).isEqualTo(RpcCallOutcome.LocalFailure.CLIENT_SETUP_FAILED);
+        assertThat(fakeService.commandCalls).isZero();
+
+        var rejected = callWith(failure(ExecutionStatus.REJECTED, ReasonCode.INVALID_COMMAND));
+        assertThat(rejected.state()).isEqualTo(RpcCallOutcome.State.REJECTED);
+        assertThat(rejected.probe()).isEqualTo(ProbeOutcome.UNKNOWN);
+        assertThat(fakeService.commandCalls).isOne();
+
+        AtomicInteger effects = new AtomicInteger();
+        fakeService.commandHandler = observer -> {
+            effects.incrementAndGet();
+            observer.onError(Status.UNAVAILABLE.withDescription(SAME_ERROR).asRuntimeException());
+        };
+        var lost = client.executeCmdOutcome(HOSTNAME, OTEL_STATUS, 30);
+        assertThat(effects.get()).isOne();
+        assertThat(lost.state()).isEqualTo(RpcCallOutcome.State.UNKNOWN);
+        assertThat(lost.transportCode()).isEqualTo(Status.Code.UNAVAILABLE);
+        assertThat(lost.response()).isNull();
+        assertThat(lost.probe()).isEqualTo(ProbeOutcome.UNKNOWN);
+        fakeService.commandHandler = null;
+
+        var failed = callWith(failure(ExecutionStatus.START_FAILED, ReasonCode.PROCESS_START_FAILED));
+        var timeout = callWith(failure(ExecutionStatus.TIMED_OUT, ReasonCode.PROCESS_TIMEOUT));
+        assertThat(failed.state()).isEqualTo(RpcCallOutcome.State.START_FAILED);
+        assertThat(timeout.state()).isEqualTo(RpcCallOutcome.State.TIMED_OUT);
+        assertThat(failed.response().hasExitCode()).isFalse();
+        assertThat(timeout.response().hasExitCode()).isFalse();
+        var unknown = callWith(otelExit(42, ProbeStatus.PROBE_UNKNOWN));
+        assertThat(unknown.state()).isEqualTo(RpcCallOutcome.State.EXITED);
+        assertThat(unknown.response().getExitCode()).isEqualTo(42);
+        for (var outcome : List.of(failed, timeout, unknown)) {
+            assertThat(outcome.probe()).isEqualTo(ProbeOutcome.UNKNOWN);
+        }
+        var stopped = callWith(otelExit(3, ProbeStatus.STOPPED));
+        assertThat(stopped.state()).isEqualTo(RpcCallOutcome.State.EXITED);
+        assertThat(stopped.probe()).isEqualTo(ProbeOutcome.STOPPED);
+        assertThat(stopped.response().getExitCode()).isEqualTo(3);
+        assertThat(callWith(otelExit(0, ProbeStatus.RUNNING)).probe()).isEqualTo(ProbeOutcome.RUNNING);
+    }
+
+    @Test
+    void grpcErrorsAloneNeverProveRejectionOrStop() {
+        for (var status : List.of(Status.CANCELLED, Status.INVALID_ARGUMENT, Status.RESOURCE_EXHAUSTED, Status.DEADLINE_EXCEEDED)) {
+            fakeService.commandHandler = observer -> observer.onError(status.withDescription(SAME_ERROR).asRuntimeException());
+            var result = client.executeCmdOutcome(HOSTNAME, OTEL_STATUS, 30);
+            assertThat(result.state()).isEqualTo(RpcCallOutcome.State.UNKNOWN);
+            assertThat(result.probe()).isEqualTo(ProbeOutcome.UNKNOWN);
+            assertThat(result.transportCode()).isEqualTo(status.getCode());
+        }
+        assertThat(fakeService.commandCalls).isEqualTo(4);
+    }
+
+    @Test
+    void inProcessRpcPreservesOldMessagesAndFutureEnums() throws IOException {
+        for (var reply : List.of(CommandReplyFixtures.legacy(false, "", ""),
+                CommandReplyFixtures.legacy(false, SAME_ERROR, SAME_ERROR),
+                otelExit(3, ProbeStatus.STOPPED).toBuilder().setProbeStatusValue(99).build())) {
+            var result = callWith(reply);
+            assertThat(result.state()).isEqualTo(RpcCallOutcome.State.UNKNOWN);
+            assertThat(result.probe()).isEqualTo(ProbeOutcome.UNKNOWN);
+            assertThat(result.response()).isEqualTo(reply);
+            var legacy = client.executeCmd(HOSTNAME, OTEL_STATUS);
+            assertThat(legacy.getExecResult()).isFalse();
+            assertThat(legacy.getExecOut()).isEqualTo(reply.getExecOut());
+            assertThat(legacy.getExecErrOut()).isEqualTo(reply.getExecErrOut());
+        }
+    }
+
+    private RpcCallOutcome callWith(ExecResultPb reply) {
+        fakeService.executeCmdResponse = reply;
+        return client.executeCmdOutcome(HOSTNAME, OTEL_STATUS, 30);
+    }
 
     @Test
     @DisplayName("executeCmd: 命令列表模式 → proto.commands 填充，commandLine 为空")
@@ -872,6 +985,8 @@ class WorkerCommandClientTest {
         ServiceUpgradeReply serviceUpgradeReply;
 
         ExecuteCmdRequest lastExecuteCmdRequest;
+        int commandCalls;
+        Consumer<StreamObserver<ExecResultPb>> commandHandler;
         GetLogRequest lastGetLogRequest;
         final List<ServiceRoleRequest> serviceRoleRequests = new ArrayList<>();
         boolean failNextServiceRoleCall;
@@ -890,7 +1005,12 @@ class WorkerCommandClientTest {
 
         @Override
         public void executeCmd(ExecuteCmdRequest request, StreamObserver<ExecResultPb> obs) {
+            commandCalls++;
             lastExecuteCmdRequest = request;
+            if (commandHandler != null) {
+                commandHandler.accept(obs);
+                return;
+            }
             obs.onNext(executeCmdResponse != null ? executeCmdResponse : ExecResultPb.getDefaultInstance());
             obs.onCompleted();
         }
