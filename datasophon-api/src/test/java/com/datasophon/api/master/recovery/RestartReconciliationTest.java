@@ -116,11 +116,14 @@ class RestartReconciliationTest {
     @BeforeEach
     void setup() throws Exception {
         new ResourceDatabasePopulator(new ClassPathResource("command-recovery-schema.sql"),
+                new ClassPathResource("db/migration/2.3.3/V2.3.3__DDL.sql"),
                 new ClassPathResource("db/migration/2.3.5/V2.3.5__DDL.sql"),
                 new ClassPathResource("db/migration/2.3.6/V2.3.6__DDL.sql")).execute(source);
         db.update("INSERT INTO t_ddh_dag_definition_entity (id,cluster_id,status) VALUES ('d',5,'PENDING')");
         db.update("INSERT INTO t_ddh_node_definition_entity (id,dag_id,status) VALUES ('A','d','PENDING'),('B','d','PENDING')");
         db.update("INSERT INTO t_ddh_edge_definition_entity VALUES ('d','A','B')");
+        db.update("INSERT INTO t_ddh_cluster_service_command VALUES ('B',5,714,'OTELCOLLECTOR',1,2)");
+        db.update("INSERT INTO t_ddh_cluster_service_instance VALUES (714,5,'OTELCOLLECTOR')");
         registry.register(new WorkerEndpoint(HOST, "localhost", 1, "x86_64", 5));
         server = InProcessServerBuilder.forName(channel).directExecutor().addService(worker).build().start();
         var info = JacksonUtils.read(Files.readString(Path.of("..", "package/raw/meta/datacluster-physical/OTELCOLLECTOR/0.157.0/service_ddl.json")), ServiceInfo.class);
@@ -219,6 +222,7 @@ class RestartReconciliationTest {
         role.setCommandType(CommandType.START_SERVICE);
         role.setHostCommandId("hB");
         var b = definition("B", role);
+        db.update("UPDATE t_ddh_node_definition_entity SET node_config=? WHERE id='B'", b.getNodeConfig());
         when(dags.getNodeById("B")).thenReturn(b);
         when(dags.getNodesByDagId("d", true)).thenReturn(List.of(a, b));
         assertThat(runner(new CommandJournal(db, transactions)).start("d", false)).isTrue();
@@ -231,13 +235,14 @@ class RestartReconciliationTest {
         role.setHostCommandId("h" + id);
         role.setCommandType(type);
         var definition = definition(id, role);
+        db.update("UPDATE t_ddh_node_definition_entity SET node_config=? WHERE id=?", definition.getNodeConfig(), id);
         when(dags.getNodeById(id)).thenReturn(definition);
         return definition;
     }
 
     private void scan(boolean enabled) {
         var journal = new CommandJournal(db, transactions);
-        new CommandReconciliation(journal, registry, adapter, runner(journal), guard, Runnable::run, true, false, enabled).scan();
+        new CommandReconciliation(journal, registry, adapter, runner(journal), guard, Runnable::run, true, false, enabled, null, false).scan();
     }
 
     private String reason() {
@@ -424,6 +429,19 @@ class RestartReconciliationTest {
         review("RESTART_OWNERSHIP_CONFLICT");
         assertThat(worker.probes).isZero();
         assertThat(worker.calls).isEmpty();
+    }
+
+    @Test
+    void admissionDuringStopInspectionCannotReleaseStartOrConfirmStop() {
+        begin(false, Step.STOP);
+        int probes = worker.probes;
+        worker.during = () -> CommandReconciliationTest.takeOwnership(db, 714);
+        scan(true);
+        scan(true);
+        review("UPGRADE_CONFLICT");
+        assertThat(worker.probes).isEqualTo(probes + 1);
+        assertThat(worker.calls).containsExactly(Step.STOP);
+        assertThat(db.queryForObject("SELECT status FROM t_ddh_logical_command", String.class)).isEqualTo("UNKNOWN");
     }
 
     @Test

@@ -30,6 +30,17 @@ import com.datasophon.api.dto.upgrade.ServiceUpgradeStatusResponse;
  */
 public interface ServiceUpgradeRecoveryService {
 
+    /** An observation from the ordinary command journal. Never an authorization to reconcile or dispatch. */
+    record CommandHint(int clusterId, int instanceId, String serviceName, String commandId, int commandType,
+                       String upgradeId, String phase, int lockVersion, boolean conflictingEvidence) {
+    }
+
+    enum HintResult {
+        MANUAL_REVIEW, CONFLICT, STALE, REVOKED, OPERATOR_STOP, ROLLBACK
+    }
+
+    HintResult inspectCommandHint(CommandHint hint);
+
     ServiceUpgradeStatusResponse cancel(Integer clusterId, String upgradeId, String username);
 
     ServiceUpgradeStatusResponse closeFailedInstall(Integer clusterId, String upgradeId, Boolean confirmed,

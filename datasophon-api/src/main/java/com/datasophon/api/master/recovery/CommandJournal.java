@@ -23,6 +23,8 @@ public class CommandJournal {
     public enum Reason {
         WORKER_NOT_REGISTERED, TIMEOUT, UNCONFIRMED, UNSUPPORTED, NOT_FOUND, RUNNING, NOT_SENT,
         EVIDENCE_CONFLICT, STEP_UNCONFIRMED, CONFIG_MISSING, READY, FAILED,
+        UPGRADE_REVIEW, UPGRADE_CONFLICT, UPGRADE_STALE, UPGRADE_REVOKED, UPGRADE_ROLLBACK,
+        UPGRADE_OPERATOR_STOP, UPGRADE_LOCK_BUSY, UPGRADE_LOCK_LOST, UPGRADE_GRAPH_BLOCKED,
         INSTALL_RECOVERY_DISABLED, INSTALL_DIGEST_MISMATCH, INSTALL_INCOMPLETE, INSTALL_LINK_MISMATCH,
         POST_INSTALL_FAILED, INSTALL_CONFIG_CHANGED, INSTALL_OWNERSHIP_CONFLICT,
         RESTART_RECOVERY_DISABLED, RESTART_OWNERSHIP_CONFLICT, RESTART_ORIGINAL_ALIVE, RESTART_PROCESS_CHANGED,
@@ -42,11 +44,13 @@ public class CommandJournal {
     }
 
     final JdbcTemplate jdbc;
+    final CommandOwnership ownership;
     final String process = UUID.randomUUID().toString();
     private final CommandTransactions transactions;
 
     public CommandJournal(JdbcTemplate jdbc, PlatformTransactionManager manager) {
         this.jdbc = jdbc;
+        ownership = new CommandOwnership(jdbc);
         transactions = new CommandTransactions(manager);
     }
 
@@ -87,6 +91,10 @@ public class CommandJournal {
                             """, plan.nodeId(), step.hostId(), step.step().name(), step.groupId(), step.configId()));
                 }
             }
+            var collision = ownership.lockGraph(dagId);
+            if (collision != null) {
+                throw new CommandSteps.Pending(collision.reason());
+            }
             releaseReady(dagId);
             return true;
         });
@@ -122,7 +130,8 @@ public class CommandJournal {
 
     List<Node> candidates(String dagId) {
         String query = ACTIVE + """
-                 WHERE ((j.phase='REVIEW' OR (j.phase='RUNNING' AND j.owner_id<>?)) AND n.status='RUNNING'
+                 WHERE (j.phase='REVIEW' AND n.status IN ('RUNNING','PENDING')
+                        OR j.phase='RUNNING' AND j.owner_id<>? AND n.status='RUNNING'
                         OR j.phase='READY' AND n.status='PENDING' AND (j.owner_id<>? OR j.reason_code IS NOT NULL))
                 """;
         String order = " ORDER BY j.evidence_time,j.node_id LIMIT 128";
@@ -132,13 +141,13 @@ public class CommandJournal {
 
     public boolean claim(Node node) {
         return transactions.committed(() -> {
-            if (!lockDag(node)) {
+            if (!lockDag(node) || protectedGraph(node)) {
                 return false;
             }
             if (jdbc.update("""
                     UPDATE t_ddh_command_node SET phase='RUNNING',owner_id=?,revision=revision+1,reason_code=NULL,
-                    evidence_time=CURRENT_TIMESTAMP(3) WHERE node_id=? AND dag_id=? AND revision=? AND phase='READY' AND
-                    """ + PREDECESSORS, process, node.nodeId(), node.dagId(), node.revision()) == 0) {
+                    evidence_time=CURRENT_TIMESTAMP(3) WHERE node_id=? AND dag_id=? AND service_command_id=? AND revision=? AND phase='READY' AND
+                    """ + PREDECESSORS, process, node.nodeId(), node.dagId(), node.serviceCommandId(), node.revision()) == 0) {
                 return false;
             }
             requireOne(jdbc.update("""
@@ -155,13 +164,48 @@ public class CommandJournal {
                 """, node.dagId(), node.clusterId()).isEmpty();
     }
 
-    // Called inside dispatch prepare/claim/finish as well as step transitions.
-    void requireLive(Node node) {
+    private void lockLive(Node node) {
         if (!lockDag(node) || jdbc.queryForList(ACTIVE + """
-                 WHERE j.node_id=? AND j.dag_id=? AND j.phase='RUNNING' AND j.owner_id=? AND n.status='RUNNING' FOR UPDATE
-                """, node.nodeId(), node.dagId(), process).isEmpty()) {
+                 WHERE j.node_id=? AND j.dag_id=? AND j.service_command_id=? AND j.phase='RUNNING' AND j.owner_id=? AND n.status='RUNNING' AND j.revision=? FOR UPDATE
+                """, node.nodeId(), node.dagId(), node.serviceCommandId(), process, node.revision() + 1).isEmpty()) {
             throw new CommandSteps.Pending(Reason.STEP_UNCONFIRMED);
         }
+    }
+
+    // Called inside dispatch prepare/claim/finish as well as step transitions.
+    void requireLive(Node node) {
+        lockLive(node);
+        var collision = ownership.lockStep(node);
+        if (collision != null) {
+            throw new CommandSteps.Pending(collision.reason());
+        }
+    }
+
+    private boolean protectedGraph(Node node) {
+        var collision = ownership.lockGraph(node.dagId());
+        if (collision == null) {
+            return false;
+        }
+        hold(node, collision.reasonFor(node));
+        return true;
+    }
+
+    // The named lock has been released. Recheck the hint and journal revision before publishing a diagnosis.
+    void reviewCollision(Node node, CommandOwnership.Collision observed, Reason reason) {
+        transactions.committed(() -> {
+            if (lockDag(node)) {
+                hold(node, observed.equals(ownership.lockStep(node)) ? reason : Reason.UPGRADE_STALE);
+            }
+            return null;
+        });
+    }
+
+    private void hold(Node node, Reason reason) {
+        jdbc.update("""
+                UPDATE t_ddh_command_node SET phase='REVIEW',reason_code=?,evidence_time=CURRENT_TIMESTAMP(3),revision=revision+1
+                WHERE dag_id=? AND node_id=? AND service_command_id=? AND revision=?
+                  AND (phase IN ('READY','REVIEW') OR (phase='RUNNING' AND owner_id<>?))
+                """, reason.name(), node.dagId(), node.nodeId(), node.serviceCommandId(), node.revision(), process);
     }
 
     void live(Node node, Runnable action) {
@@ -174,18 +218,18 @@ public class CommandJournal {
 
     public void deferReady(Node node, Reason reason) {
         transactions.committed(() -> {
-            if (lockDag(node)) {
+            if (lockDag(node) && !protectedGraph(node)) {
                 jdbc.update("""
                         UPDATE t_ddh_command_node SET reason_code=?,evidence_time=CURRENT_TIMESTAMP(3),revision=revision+1
-                        WHERE node_id=? AND phase='READY' AND revision=?
-                        """, reason.name(), node.nodeId(), node.revision());
+                        WHERE node_id=? AND dag_id=? AND service_command_id=? AND phase='READY' AND revision=?
+                        """, reason.name(), node.nodeId(), node.dagId(), node.serviceCommandId(), node.revision());
             }
             return null;
         });
     }
 
     public void pause(Node node, Reason reason) {
-        live(node, () -> review(node, reason));
+        finishLive(node, () -> review(node, reason));
     }
 
     private void review(Node node, Reason reason) {
@@ -197,7 +241,7 @@ public class CommandJournal {
     }
 
     public void complete(Node node) {
-        live(node, () -> decide(node));
+        finishLive(node, () -> decide(node));
     }
 
     /** Reject observations from a previous scan, including after a concurrent cancellation or new attempt. */
@@ -220,9 +264,9 @@ public class CommandJournal {
 
     private boolean lockCandidate(Node node) {
         return lockDag(node) && !jdbc.queryForList(ACTIVE + """
-                 WHERE j.node_id=? AND j.dag_id=? AND j.revision=? AND n.status='RUNNING'
+                 WHERE j.node_id=? AND j.dag_id=? AND j.service_command_id=? AND j.revision=? AND n.status='RUNNING'
                    AND (j.phase='REVIEW' OR (j.phase='RUNNING' AND j.owner_id<>?)) FOR UPDATE
-                """, node.nodeId(), node.dagId(), node.revision(), process).isEmpty();
+                """, node.nodeId(), node.dagId(), node.serviceCommandId(), node.revision(), process).isEmpty() && !protectedGraph(node);
     }
 
     /** INSTALL becomes SUCCESS in the same commit as the one-shot claim. No later scan can claim this suffix again. */
@@ -249,9 +293,22 @@ public class CommandJournal {
     }
 
     void completeRestart(Node node, Runnable finishRole) {
-        live(node, () -> {
+        finishLive(node, () -> {
             finishRole.run();
             decide(node);
+        });
+    }
+
+    private void finishLive(Node node, Runnable action) {
+        transactions.committed(() -> {
+            lockLive(node);
+            var collision = ownership.lockGraph(node.dagId());
+            if (collision != null) {
+                review(node, collision.reasonFor(node));
+            } else {
+                action.run();
+            }
+            return null;
         });
     }
 
@@ -290,43 +347,45 @@ public class CommandJournal {
     }
 
     public void fail(Node node) {
-        live(node, () -> failLocked(node));
+        finishLive(node, () -> failLocked(node));
     }
 
     private void failLocked(Node node) {
         terminal(node, "FAILED");
-        cancelRemaining(node.dagId(), "FAILED");
+        cancelRemaining(node.dagId(), node.serviceCommandId());
     }
 
     public boolean cancel(Node node) {
         return transactions.committed(() -> {
-            if (!lockDag(node) || !enrolled(node.dagId())) {
+            if (!lockDag(node) || !enrolled(node.dagId()) || ownership.lockGraph(node.dagId()) != null) {
                 return false;
             }
-            cancelRemaining(node.dagId(), "CANCEL");
+            cancelRemaining(node.dagId(), null);
             return true;
         });
     }
 
-    private void cancelRemaining(String dagId, String state) {
+    private void cancelRemaining(String dagId, String failedCommand) {
         requireOne(jdbc.update("""
                 UPDATE t_ddh_dag_definition_entity SET status=?,completed_time=CURRENT_TIMESTAMP
                 WHERE id=? AND status='RUNNING'
-                """, state, dagId));
+                """, failedCommand == null ? "CANCEL" : "FAILED", dagId));
+        // Only the failing command and the unfinished rows checked under the DAG lock belong to this decision.
+        for (String table : List.of("t_ddh_cluster_service_command_host_command", "t_ddh_cluster_service_command_host", "t_ddh_cluster_service_command")) {
+            if (failedCommand != null) {
+                jdbc.update("UPDATE " + table + " SET command_state=3 WHERE command_state IN (0,1) AND command_id=?", failedCommand);
+            }
+            jdbc.update("UPDATE " + table + " SET command_state=4 WHERE command_state IN (0,1) AND command_id IN "
+                    + "(SELECT service_command_id FROM t_ddh_command_node WHERE dag_id=? AND phase IN ('WAITING','READY','RUNNING','REVIEW'))", dagId);
+        }
         jdbc.update("""
                 UPDATE t_ddh_node_definition_entity SET status='CANCEL',completed_time=CURRENT_TIMESTAMP
                 WHERE dag_id=? AND status IN ('PENDING','RUNNING')
-                """, dagId);
+                  AND id IN (SELECT node_id FROM t_ddh_command_node WHERE dag_id=? AND phase IN ('WAITING','READY','RUNNING','REVIEW'))
+                """, dagId, dagId);
         jdbc.update("""
                 UPDATE t_ddh_command_node SET phase='CANCEL',revision=revision+1,reason_code=NULL
                 WHERE dag_id=? AND phase IN ('WAITING','READY','RUNNING','REVIEW')
                 """, dagId);
-        for (String table : List.of("t_ddh_cluster_service_command_host_command", "t_ddh_cluster_service_command_host", "t_ddh_cluster_service_command")) {
-            for (String phase : List.of("FAILED", "CANCEL")) {
-                jdbc.update("UPDATE " + table + " SET command_state=? WHERE command_state IN (0,1) AND command_id IN "
-                        + "(SELECT service_command_id FROM t_ddh_command_node WHERE dag_id=? AND phase=?)",
-                        phase.equals("FAILED") ? 3 : 4, dagId, phase);
-            }
-        }
     }
 }

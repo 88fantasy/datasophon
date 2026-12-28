@@ -1,5 +1,7 @@
 package com.datasophon.api.master.recovery;
 
+import static com.datasophon.api.master.recovery.CommandOwnership.roles;
+
 import com.datasophon.api.dag.model.NodeDefinition;
 import com.datasophon.api.grpc.WorkerRegistry;
 import com.datasophon.api.hook.ServiceHookDispatcher;
@@ -28,7 +30,6 @@ import com.datasophon.common.utils.JacksonUtils;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
-import java.util.stream.Stream;
 
 import org.springframework.stereotype.Service;
 
@@ -49,11 +50,6 @@ public class CommandDagRunner {
     private final WorkerRegistry registry;
     private final ImportedClusterWriteGuard writeGuard;
     private final WorkerCallAdapter client;
-
-    private static List<ServiceRoleInfo> roles(ServiceNode service) {
-        return Stream.of(service.getMasterRoles(), service.getWorkerRoles(), service.getClientRoles())
-                .filter(Objects::nonNull).flatMap(List::stream).toList();
-    }
 
     private boolean protectedOperation(ServiceNode service) {
         return service.getCommandType() == CommandType.UPGRADE_SERVICE

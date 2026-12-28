@@ -1,6 +1,7 @@
 package com.datasophon.api.master.recovery;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doAnswer;
@@ -96,17 +97,22 @@ class CommandReconciliationTest {
 
     private CommandReconciliation restart(boolean enabled) {
         CommandJournal reopened = journal();
-        return new CommandReconciliation(reopened, registry, client, runner(reopened), guard, Runnable::run, enabled, false, false);
+        return new CommandReconciliation(reopened, registry, client, runner(reopened), guard, Runnable::run, enabled, false, false, null, false);
     }
 
     @BeforeEach
     void setup() {
         new ResourceDatabasePopulator(new ClassPathResource("command-recovery-schema.sql"),
+                new ClassPathResource("db/migration/2.3.3/V2.3.3__DDL.sql"),
                 new ClassPathResource("db/migration/2.3.5/V2.3.5__DDL.sql"),
                 new ClassPathResource("db/migration/2.3.6/V2.3.6__DDL.sql")).execute(source);
         db.update("INSERT INTO t_ddh_dag_definition_entity (id, cluster_id, status) VALUES ('d', 5, 'PENDING')");
         db.update("INSERT INTO t_ddh_node_definition_entity (id, dag_id, status) VALUES ('B', 'd', 'PENDING')");
-        when(dags.getNodeById("B")).thenReturn(definition("B", CommandType.START_SERVICE));
+        db.update("INSERT INTO t_ddh_cluster_service_instance VALUES (17,5,'S'),(18,5,'B')");
+        db.update("INSERT INTO t_ddh_cluster_service_command VALUES ('B',5,18,'B',1,2)");
+        var b = definition("B", CommandType.START_SERVICE);
+        db.update("UPDATE t_ddh_node_definition_entity SET node_config=? WHERE id='B'", b.getNodeConfig());
+        when(dags.getNodeById("B")).thenReturn(b);
         doAnswer(call -> {
             successors.incrementAndGet();
             CommandSteps.completed("hB", Step.ROLE_RESULT);
@@ -123,10 +129,12 @@ class CommandReconciliationTest {
     private static NodeDefinition definition(String id, CommandType type) {
         ServiceNode service = new ServiceNode();
         service.setCommandId(id);
+        service.setServiceName(id.equals("B") ? "B" : "S");
         service.setCommandType(type);
         ServiceRoleInfo role = new ServiceRoleInfo();
         role.setHostname("worker");
         role.setClusterId(5);
+        role.setServiceInstanceId(id.equals("B") ? 18 : 17);
         role.setHostCommandId("h" + id);
         role.setCommandType(type);
         service.setMasterRoles(List.of(role));
@@ -142,7 +150,8 @@ class CommandReconciliationTest {
         plans.add(new Plan("B", "B", List.of(new Required("hB", Step.ROLE_RESULT, null, null))));
         for (int i = 1; i <= predecessors; i++) {
             String id = "A" + i;
-            db.update("INSERT INTO t_ddh_node_definition_entity (id, dag_id, status) VALUES (?, 'd', 'PENDING')", id);
+            db.update("INSERT INTO t_ddh_node_definition_entity (id, dag_id, status,node_config) VALUES (?, 'd', 'PENDING',?)",
+                    id, definition(id, CommandType.START_WITH_CONFIG).getNodeConfig());
             db.update("INSERT INTO t_ddh_edge_definition_entity VALUES ('d', ?, 'B')", id);
             db.update("INSERT INTO t_ddh_cluster_service_command VALUES (?, 5, 17, 'S', 1, 5)", id);
             db.update("INSERT INTO t_ddh_cluster_service_command_host_command VALUES (?, ?, 'role', 'worker', 1, 5)", "h" + id, id);
@@ -335,10 +344,13 @@ class CommandReconciliationTest {
         ServiceRoleInfo second = new ServiceRoleInfo();
         second.setHostCommandId("second");
         second.setClusterId(5);
+        second.setServiceInstanceId(18);
         second.setHostname("worker");
         second.setCommandType(CommandType.START_WITH_CONFIG);
         service.setWorkerRoles(List.of(second));
         definition.setNodeConfig(JacksonUtils.write(service));
+        db.update("UPDATE t_ddh_node_definition_entity SET node_config=? WHERE id='B'", definition.getNodeConfig());
+        db.update("UPDATE t_ddh_cluster_service_command SET command_type=5 WHERE command_id='B'");
         when(dags.getNodeById("B")).thenReturn(definition);
         when(dags.getNodesByDagId("d", true)).thenReturn(List.of(definition));
         var dispatch = new CommandDispatchStore(db, new DataSourceTransactionManager(source));
@@ -413,6 +425,72 @@ class CommandReconciliationTest {
         assertThat(successors).hasValue(1);
         assertThat(dag()).isEqualTo("SUCCESS");
         verify(client, never()).probeReceipt(anyString(), any());
+    }
+
+    @Test
+    void upgradeClaimBetweenProbeAndDecisionCannotConfirmOrCancel() {
+        crash(1, false);
+        when(client.probeReceipt(anyString(), any())).thenAnswer(call -> {
+            takeOwnership(db, 17);
+            return completed(false);
+        });
+        restart(true).scan();
+        verify(client).probeReceipt(anyString(), any());
+        assertThat(attempt()).isEqualTo("DISPATCHING");
+        assertThat(dag()).isEqualTo("RUNNING");
+        assertThat(original.cancel(original.candidates("d").getFirst())).isFalse();
+        assertThat(successors).hasValue(0);
+    }
+
+    @Test
+    void noPendingEvidenceCannotCompleteAfterUpgradeTakesOverOrReleasesTheInstance() {
+        crash(1, true);
+        db.update("UPDATE t_ddh_command_step SET state='SUCCESS' WHERE node_id='A1'");
+        db.update("UPDATE t_ddh_command_attempt SET status='SUCCEEDED'");
+        db.update("UPDATE t_ddh_logical_command SET status='SUCCEEDED'");
+        takeOwnership(db, 17);
+        restart(true).scan();
+        assertReason(Reason.UPGRADE_CONFLICT);
+        db.update("UPDATE t_ddh_service_upgrade_attempt SET phase='CANCELLED',active_service_instance_id=NULL,lock_version=1");
+        restart(true).manual(5, "d");
+        assertReason(Reason.UPGRADE_STALE);
+        assertThat(original.ready("d")).isEmpty();
+        verify(client, never()).probeReceipt(anyString(), any());
+    }
+
+    @Test
+    void liveOwnerCannotFailOrDispatchAfterUpgradeAdmission() {
+        var root = crash(1, false).getFirst();
+        takeOwnership(db, 17);
+        assertThatThrownBy(() -> original.live(root, successors::incrementAndGet))
+                .isInstanceOf(CommandSteps.Pending.class);
+        original.fail(root);
+        assertReason(Reason.UPGRADE_CONFLICT);
+        assertThat(attempt()).isEqualTo("DISPATCHING");
+    }
+
+    @Test
+    void failedSiblingCannotCancelProtectedSuccessor() {
+        var root = crash(1, false).getFirst();
+        takeOwnership(db, 18);
+        when(client.probeReceipt(anyString(), any())).thenReturn(completed(false));
+        assertThat(original.cancel(root)).isFalse();
+        restart(true).scan();
+        assertReason(Reason.UPGRADE_GRAPH_BLOCKED);
+        assertThat(dag()).isEqualTo("RUNNING");
+        assertThat(db.queryForObject("SELECT status FROM t_ddh_node_definition_entity WHERE id='B'", String.class)).isEqualTo("PENDING");
+        assertThat(db.queryForObject("SELECT command_state FROM t_ddh_cluster_service_command WHERE command_id='B'", Integer.class)).isOne();
+        assertThat(successors).hasValue(0);
+    }
+
+    static void takeOwnership(JdbcTemplate db, int instance) {
+        db.update("""
+                INSERT INTO t_ddh_service_upgrade_attempt (upgrade_id,cluster_id,service_instance_id,active_service_instance_id,service_name,
+                upgrade_mode,operation_kind,target_frame_service_id,target_program_version,target_ddl_md5,target_package_sha256,
+                target_install_dir,stable_link,prepared_by,prepared_time,phase,create_time,update_time)
+                SELECT 'new',5,id,id,service_name,'STATEFUL_FULL_STOP','UPGRADE',1,'2','ddl',?,'dir','link','operator',
+                CURRENT_TIMESTAMP,'PREPARED',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP FROM t_ddh_cluster_service_instance WHERE id=?
+                """, DIGEST, instance);
     }
 
     @Test

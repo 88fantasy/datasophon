@@ -120,12 +120,15 @@ class InstallReconciliationTest {
     @BeforeEach
     void setup() throws Exception {
         new ResourceDatabasePopulator(new ClassPathResource("command-recovery-schema.sql"),
+                new ClassPathResource("db/migration/2.3.3/V2.3.3__DDL.sql"),
                 new ClassPathResource("db/migration/2.3.5/V2.3.5__DDL.sql"),
                 new ClassPathResource("db/migration/2.3.6/V2.3.6__DDL.sql")).execute(source);
         db.update("INSERT INTO t_ddh_dag_definition_entity (id,cluster_id,status) VALUES ('d',5,'PENDING')");
         db.update("INSERT INTO t_ddh_node_definition_entity (id,dag_id,status) VALUES ('A','d','PENDING'),('B','d','PENDING')");
         db.update("INSERT INTO t_ddh_edge_definition_entity VALUES ('d','A','B')");
         db.update("INSERT INTO t_ddh_cluster_service_command VALUES ('A',5,714,'OTELCOLLECTOR',1,1)");
+        db.update("INSERT INTO t_ddh_cluster_service_command VALUES ('B',5,714,'OTELCOLLECTOR',1,2)");
+        db.update("INSERT INTO t_ddh_cluster_service_instance VALUES (714,5,'OTELCOLLECTOR')");
         db.update("INSERT INTO t_ddh_cluster_service_command_host_command VALUES ('hA','A','OtelCollector','worker',1,1)");
         registry.register(new WorkerEndpoint(HOST, "localhost", 1, "x86_64", 5));
         server = InProcessServerBuilder.forName(channel).directExecutor().addService(worker).build().start();
@@ -151,6 +154,8 @@ class InstallReconciliationTest {
         role.setCommandType(CommandType.START_SERVICE);
         role.setHostCommandId("hB");
         var b = definition("B", role);
+        db.update("UPDATE t_ddh_node_definition_entity SET node_config=? WHERE id='A'", a.getNodeConfig());
+        db.update("UPDATE t_ddh_node_definition_entity SET node_config=? WHERE id='B'", b.getNodeConfig());
         when(dags.getNodeById("A")).thenReturn(a);
         when(dags.getNodeById("B")).thenReturn(b);
         when(dags.getNodesByDagId("d", true)).thenReturn(List.of(a, b));
@@ -245,7 +250,7 @@ class InstallReconciliationTest {
 
     private void restart(boolean enabled) {
         var journal = new CommandJournal(db, transactions);
-        new CommandReconciliation(journal, registry, adapter, runner(journal), guard, Runnable::run, true, enabled, false).scan();
+        new CommandReconciliation(journal, registry, adapter, runner(journal), guard, Runnable::run, true, enabled, false, null, false).scan();
     }
 
     private String phase(String id) {
@@ -258,6 +263,19 @@ class InstallReconciliationTest {
         assertThat(phase("B")).isEqualTo("WAITING");
         assertThat(successors).isZero();
         assertThat(Files.readAllLines(root.resolve("calls"))).containsExactly("install", "post");
+    }
+
+    @Test
+    void admissionDuringInstallInspectionFencesTheSuffixInsideTheClaimTransaction() throws Exception {
+        loseResponse();
+        mode = "admitted";
+        restart(true);
+        restart(true);
+        review("UPGRADE_CONFLICT");
+        assertThat(worker.probes).isOne();
+        assertThat(worker.configuration).isZero();
+        assertThat(worker.starts).isZero();
+        assertThat(db.queryForObject("SELECT status FROM t_ddh_logical_command", String.class)).isEqualTo("UNKNOWN");
     }
 
     @Test
@@ -468,6 +486,9 @@ class InstallReconciliationTest {
             }
             if ("duringProbe".equals(mode) || "liveOwner".equals(mode)) {
                 when(upgrades.findActive(714)).thenReturn(new ServiceUpgradeAttemptEntity());
+            }
+            if ("admitted".equals(mode)) {
+                CommandReconciliationTest.takeOwnership(db, 714);
             }
             if ("legacy".equals(mode) || "oldLive".equals(mode)) {
                 observer.onError(Status.UNIMPLEMENTED.asRuntimeException());
