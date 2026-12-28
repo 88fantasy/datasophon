@@ -88,9 +88,10 @@ message GetLogRequest {
 /**
  * Phase 2：服务角色操作通用请求。
  *
- * json_payload    = Jackson 序列化的命令 POJO（cofigFileMap 字段置 null）
- * config_map_json = cofigFileMap 序列化为 List&lt;ConfigFileEntry&gt; 的 JSON
- *                   （仅 ConfigureServiceRole / InstallServiceRole 使用）
+ * json_payload retains dynamic fields, ownership and recovery records. During
+ * rollout it also carries every scalar for Workers that ignore typed_role.
+ * config_map_json is a list of ConfigFileEntry, including [] for identified
+ * installation and restart steps. The receipt digest covers the original pair.
  */
 message ServiceRoleRequest {
     string service_name      = 1;
@@ -101,6 +102,7 @@ message ServiceRoleRequest {
     optional string logical_command_id = 5;
     optional string attempt_id         = 6;
     optional string payload_digest     = 7; // lowercase SHA-256 hex
+    TypedRole typed_role = 8;
 }
 
 message CommandReceiptRequest {
@@ -307,4 +309,37 @@ message FileOperateRequest {
 message AlertConfigRequest {
     int32  cluster_id      = 1;
     string config_map_json = 2;
+}
+
+// Each JSON name matches the original Jackson property. Absence leaves the
+// legacy value (or command default) intact, even for false, zero and "".
+message TypedRole {
+    optional string service_name = 1;
+    optional string service_role_name = 2;
+    optional int32 cluster_id = 3;
+    optional string frame_code = 4;
+    optional string package_name = 5;
+    optional string decompress_package_name = 6;
+    optional bool create_decompress_dir = 7;
+    optional string upgrade_id = 8;
+    optional string expected_package_sha256 = 9;
+    optional string meta_path = 10;
+    optional string host_command_id = 11;
+    optional string service_role_type = 12;
+    optional int64 delivery_id = 13;
+    optional int32 normal_size = 14;
+    optional string package_md5 = 15;
+    optional string normal_pkg_dir = 16;
+    optional int32 myid = 17;
+    optional string install_command_id = 18;
+    optional int32 service_role_instance_id = 19;
+    optional string command_type = 20;
+    optional bool slave = 21;
+    optional string master_host = 22;
+    optional string manager_host = 23;
+    optional bool enable_ranger_plugin = 24;
+    optional bool enable_kerberos = 25;
+    optional int32 times = 26;
+    optional bool check_status = 27;
+    optional bool verify_stable_health = 28;
 }

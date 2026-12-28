@@ -1,4 +1,4 @@
-# 单角色命令与回执契约（AO-06、AO-07、AO-08、AO-14、AO-15）
+# 单角色命令与回执契约（AO-06、AO-07、AO-08、AO-14、AO-15、AO-19）
 
 ## 关联键
 
@@ -58,6 +58,50 @@ WHERE c.command_id = ? AND a.attempt_id = ?
 | `RUNNING = 2` | 已接单，仍在执行 |
 | `COMPLETED = 3` | 已结束。需单独检查 `hasSucceeded()` 和 `getSucceeded()` |
 | `UNSUPPORTED = 4` | 暂无回执能力。旧 Worker 的 `UNIMPLEMENTED` 也映射到此值 |
+
+## 角色请求的增量编码（AO-19）
+
+[worker.proto](../../datasophon-grpc-api/src/main/proto/worker.proto) 的 `ServiceRoleRequest` 保留 1–7，增加子消息 `typed_role = 8`。
+外层 1 `service_name`、2 `service_role_name`、3 `json_payload`、4 `config_map_json` 是普通字符串，缺省与空串在旧协议中相同。
+5–7 仍是可选字符串。带回执的命令一次提供完整三元组，逻辑 ID 与升级围栏 `dsCommandIdentity.commandId` 分开处理。
+
+| RPC | 字段 3 的命令 | 字段 4 | 字段 5–7 | 默认截止时间 |
+| --- | --- | --- | --- | --- |
+| InstallServiceRole | InstallServiceRoleCommand | 配置列表，AO-14 传 `[]` | 仅 AO-14 | 普通和 AO-14 为 180 秒，其他带包摘要或升级 ID 的安装为 900 秒 |
+| ConfigureServiceRole | GenerateServiceConfigCommand | 配置列表 | Master 发送，兼容无身份旧端 | 180 秒 |
+| InspectServiceInstall | GenerateServiceConfigCommand | 配置列表 | 无，检查 DS 围栏 | 30 秒 |
+| StartServiceRole、StopServiceRole | ServiceRoleOperateCommand | 缺省，AO-15 传 `[]` | 仅 AO-15 | 180 秒 |
+| RestartServiceRole、ServiceRoleStatus | ServiceRoleOperateCommand | 缺省 | 无 | 180 秒 |
+
+`TypedRole` 内部按下表顺序编号，字段名使用 snake_case，JSON 名沿用原 Java 属性。每个标量都是 `optional`。
+未提供时保留旧 JSON 或构造器默认值，例如 `checkStatus` 默认 true。显式空串、false、0 都有存在位。
+JSON 中的 null 留在字段 3，不会提升为显式零值。
+
+| 内部编号 | 适用命令 | 按编号排列的 JSON 名，未标类型为 string |
+| --- | --- | --- |
+| 1–9 | 全部 | serviceName、serviceRoleName、clusterId (int32)、frameCode、packageName、decompressPackageName、createDecompressDir (bool)、upgradeId、expectedPackageSha256 |
+| 10 | 安装、配置和安装检查 | metaPath |
+| 11–13 | 安装及 ServiceRoleOperateCommand | hostCommandId、serviceRoleType、deliveryId (int64) |
+| 14–16 | 安装 | normalSize (int32)、packageMd5、normalPkgDir |
+| 17–18 | 配置和安装检查 | myid (int32)、installCommandId |
+| 19–28 | ServiceRoleOperateCommand | serviceRoleInstanceId (int32)、commandType、slave (bool)、masterHost、managerHost、enableRangerPlugin (bool)、enableKerberos (bool)、times (int32)、checkStatus (bool)、verifyStableHealth (bool) |
+
+`commandType` 使用原描述符，如 `START`。角色类型使用原名称，如 `worker`。配置命令自身的 `serviceInstanceId` 和 `hostCommandId` 只用于 Master 关联。
+`runAs`、各 runner、hooks、variables、`dsCommandIdentity`、`installTarget`、`restartTarget` 及动态扩展留在字段 3。
+字段 4 保留 `ConfigFileEntry` 数组，每项包含 generators 和 configs。
+
+先升级 Worker。新接收端读取旧 JSON、单独提供的类型字段或二者的组合。双写从已冻结的 JSON 提取，接收时逐个比较已提供的值，
+整数按数值比较，角色类型忽略大小写。外层非空服务和角色名也须一致。冲突返回 `REJECTED`，只记录字段名，在回执登记、围栏和策略前结束。
+单新表示将迁出的属性补回原 JSON 后用原算法核对摘要，保留未迁出的 null、动态值和配置数组。完整双写沿用原始 JSON 字节。
+
+Master 属性 `datasophon.grpc.typed-role-request.enabled` 默认 false。设为 true 并重启 Master 后发送完整旧请求和字段 8，
+旧 Worker 忽略未知字段。注册协议没有能力位，发送端保持双写。回退时设回 false 并重启 Master，保留 Worker 和回执目录。
+切换只影响后续编码，超时、丢包或核查接口返回 `UNIMPLEMENTED` 均不触发自动重发。
+
+基线为 `7af2b761`。可用 [描述符](../../datasophon-api/src/test/resources/role-wire/worker-7af2b761.pb)
+和 [Base64 样例](../../datasophon-api/src/test/resources/role-wire/requests.json) 核对字段、RPC 和摘要。
+旧样例及描述符使用该版本的 `worker.proto` 和 `common.proto`，`typedOnly`、`dual` 及
+[冲突样例](../../datasophon-worker/src/test/resources/role-conflict.pb) 使用增量协议。
 
 ## Worker 单机回执（AO-07）
 
