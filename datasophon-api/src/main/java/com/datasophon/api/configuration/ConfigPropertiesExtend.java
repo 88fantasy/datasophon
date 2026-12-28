@@ -15,11 +15,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 
-import lombok.extern.slf4j.Slf4j;
-
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.env.EnvironmentPostProcessor;
 import org.springframework.boot.env.YamlPropertySourceLoader;
+import org.springframework.core.Ordered;
+import org.springframework.core.annotation.Order;
 import org.springframework.core.env.ConfigurableEnvironment;
 import org.springframework.core.env.MutablePropertySources;
 import org.springframework.core.env.PropertiesPropertySource;
@@ -27,15 +27,18 @@ import org.springframework.core.env.PropertySource;
 import org.springframework.core.io.FileSystemResource;
 import org.springframework.util.CollectionUtils;
 
+import lombok.extern.slf4j.Slf4j;
+
 @Slf4j
+@Order(Ordered.LOWEST_PRECEDENCE - 1)
 public class ConfigPropertiesExtend implements EnvironmentPostProcessor {
-    
+
     private static final String DEFAULT_APPLICATION_CONFIG = "conf/profiles/application-config.yml";
-    
+
     @Override
     public void postProcessEnvironment(ConfigurableEnvironment environment, SpringApplication application) {
         MutablePropertySources propertySources = environment.getPropertySources();
-        
+
         // load the datasophon configuration (config/profiles/application-config.yml)
         List<String> activeProfiles = Arrays.asList(environment.getActiveProfiles());
         if (!activeProfiles.isEmpty() && !Collections.singletonList("config").containsAll(activeProfiles)) {
@@ -53,12 +56,12 @@ public class ConfigPropertiesExtend implements EnvironmentPostProcessor {
             System.err.println("Default config application-config not found ");
             log.error("Default config application-config not found", e);
         }
-        
+
         // load the datasophon configuration (config/datasophon.conf)
         Properties properties = loadCustomProperties();
         propertySources.addFirst(new PropertiesPropertySource("datasophonConfig", properties));
     }
-    
+
     private Properties loadCustomProperties() {
         Properties properties = new Properties();
         File file = new File(FileUtils.concatPath(System.getProperty("user.dir"), PropertyUtils.CONFIG_HOME));

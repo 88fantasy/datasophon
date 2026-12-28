@@ -10,7 +10,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Datasophon 是大数据 / 云原生平台自动化部署与运维管理系统,目标是在一组裸机或虚拟机上,以"控制面 + 工作面"的方式自动完成节点初始化(防火墙、JDK、Docker、K8s 基础环境、镜像仓库、MySQL/NTP 等基础设施)、大数据/云原生服务部署(Hadoop、Spark、Flink、Hive、Doris、Kafka、Zookeeper、Kubernetes 工作负载等 27+ 个内置服务)、服务的启停、配置下发、健康巡检、告警、日志聚合与集群级 DAG 编排变更管理。它通过一组声明式服务元数据(`meta/datacluster/<SERVICE>/service_ddl.json`)驱动安装策略,做到「新增一种服务 ≈ 写一份 DDL + 一个策略类」。
 
-技术栈摘要:Java 21 + Spring Boot 3.4.5、Go 1.21、React 19、gRPC 1.68.1 / Protobuf 3.25.5、MyBatis-Plus 3.5.9、Druid、Flyway 9、fabric8 kubernetes-client。详细见 [README.md](./README.md) 与 [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md)。
+技术栈摘要:Java 21 + Spring Boot 3.4.5、Go 1.21、React 19、gRPC 1.68.1 / Protobuf 3.25.5、MyBatis-Plus 3.5.9、HikariCP、fabric8 kubernetes-client。详细见 [README.md](./README.md) 与 [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md)。
 
 ## 2. 模块矩阵
 
@@ -193,7 +193,7 @@ Datasophon 是典型的「控制面 + 工作面」结构:
 - **元数据驱动新增服务** 工作流:① `package/raw/meta/datacluster-physical/<SERVICE>/service_ddl.json` 写完整字段(parameters / configWriter / roles / dependencies / prometheus / alert),配置模板放同目录下 `templates/<name>.ftl`(与 DDL 同源同版本,通过 Nexus 下发,不再随 worker jar 打包);② `datasophon-worker/strategy/` 实现 `*HandlerStrategy`(必要时 `@Override` `handler(...)` 走 `command.getCommandType()` 分支);③ UI 通过 `LoadServiceMeta` 自动渲染表单,无需改 controller。
 - **服务出新版本放版本子目录,不原地改平铺 DDL 的 `version`**:已装实例需要升级到新版本时,新版本整套(`service_ddl.json` + `templates/` + `script/`)放 `package/raw/meta/datacluster-physical/<SERVICE>/<version>/`,不要把平铺目录里的文件改成新版本(仓库里的旧版本可保留也可删除,已部署环境 Nexus 上的旧平铺文件不受影响;参考 `DS/3.4.3`、`OTELCOLLECTOR/0.157.0`)。原地改版本号会让库里多个版本行共用空 `meta_path`,删旧定义时有误删在用 DDL 的风险(`FrameServiceServiceImpl#cleanupUnusedMeta` 已按平铺文件实际版本兜底)。**不要把已发布的同一版本从平铺挪进子目录**:已部署环境的 Nexus 不会删旧平铺文件,同版本出现在两个路径时 `LoadServiceMeta` 会报"在多个元数据路径定义"并跳过该服务。
 - **二进制名 `datasophon-cli` 不重命名**:跨语言重写不改命令名,Java CLI 兼容路径、`/usr/local/bin/` 软链、systemd 单元、文档中的命令示例都依赖此名。
-- **Java 21 强制**(父 pom `maven-compiler-plugin` `<release>21</release>`);Lombok 强依赖(`<scope>provided</scope>`,IDE 需装插件);数据库迁移自 1.1.0 演进到 2.1.0,新增 DDL/DML 放 `db/migration/<version>/V<version>__DDL.sql` + `V<version>__DML.sql`(注意:此迁移不是 Flyway,而是 `datasophon-api/.../migration/DatabaseMigration` 自研执行器;`flyway-core` 不在依赖中,集成测试配置里残留的 "Flyway" 字样是历史命名)。
+- **Java 21 强制**(父 pom `maven-compiler-plugin` `<release>21</release>`);Lombok 强依赖(`<scope>provided</scope>`,IDE 需装插件);数据库迁移自 1.1.0 演进到 2.1.0,新增 DDL/DML 放 `db/migration/<version>/V<version>__DDL.sql` + `V<version>__DML.sql`(注意:此迁移不是 Flyway,而是 `datasophon-api/.../migration/DatabaseMigration` 自研执行器;`flyway-core` 不在依赖中)。
 - **前端重构**:`datasophon-ui` 大部分功能已迁移到 `datasophon-ui-v2` , 前端默认使用 `datasophon-ui-v2`。
 - **Master 启动预热**:`WorkerRegistryPrewarmer` 在 `@PostConstruct` 从 DB 加载已知主机预填注册表,给 Worker 90s 窗口完成真实注册。**新加任何"Master 重启后立刻向 Worker 派命令"的逻辑前,先确认预热窗口覆盖到对应 hostname**,否则会出现"Master 重启 → 命令全部失败"。
 - **Worker 启动顺序**(`WorkerApplicationServer.main`):`createDefaultUser` → `WorkerGrpcServer.start()` → `MasterCallbackClient.init()` → `MasterRegistryClient.register()` → `awaitTermination`。顺序不可换;OLAP 策略的 `MasterCallbackClient.getInstance()` 必须在 register 前 init。

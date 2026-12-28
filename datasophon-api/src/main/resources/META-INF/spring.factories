@@ -1,1 +1,3 @@
-org.springframework.boot.env.EnvironmentPostProcessor=com.datasophon.api.configuration.ConfigPropertiesExtend
+org.springframework.boot.env.EnvironmentPostProcessor=\
+  com.datasophon.api.configuration.ConfigPropertiesExtend,\
+  com.datasophon.api.configuration.LegacyDruidDataSourceCompatPostProcessor

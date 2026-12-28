@@ -2,7 +2,7 @@
 # Spring Boot 测试专用配置（通过 @ActiveProfiles("test") 激活）
 #
 # 覆盖策略：
-#   1. DataSource → H2 内存库（MySQL 兼容模式），替代 MySQL + Druid
+#   1. DataSource → H2 内存库（MySQL 兼容模式），替代 MySQL
 #   2. datasophon.migration.enable=false → 跳过 DatabaseMigrationAware 的 DB 迁移
 #   3. 降低日志级别，保持测试输出整洁
 # ============================================================
@@ -30,4 +30,3 @@ logging:
     com.datasophon: WARN
     org.springframework: WARN
     org.apache.pekko: WARN
-    com.alibaba.druid: WARN

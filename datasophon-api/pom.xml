@@ -90,12 +90,6 @@
             <artifactId>mysql-connector-j</artifactId>
         </dependency>
 
-        <!-- 合并自 datasophon-infrastructure -->
-        <dependency>
-            <groupId>com.alibaba</groupId>
-            <artifactId>druid</artifactId>
-        </dependency>
-
         <!-- 合并自 datasophon-service -->
         <dependency>
             <groupId>org.apache.commons</groupId>

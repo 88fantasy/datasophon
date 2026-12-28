@@ -1,7 +1,7 @@
 spring:
   datasource:
     driver-class-name: com.mysql.cj.jdbc.Driver
-    type: com.alibaba.druid.pool.DruidDataSource
+    type: com.zaxxer.hikari.HikariDataSource
     url: jdbc:mysql://${mysql.ip:localhost}:${mysql.port:3306}/${mysql.database:datasophon}?&allowMultiQueries=true&characterEncoding=utf-8
     username: ${mysql.username:datasophon}
     password: ${mysql.password:datasophon}

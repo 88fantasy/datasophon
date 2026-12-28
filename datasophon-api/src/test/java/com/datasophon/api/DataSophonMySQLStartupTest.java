@@ -42,14 +42,16 @@ import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
+import com.zaxxer.hikari.HikariDataSource;
+
 /**
  * MySQL 集成启动测试（Integration Smoke Test）
  *
  * <p>验证目标：
  * <ol>
  *   <li>Spring 上下文使用真实 MySQL 数据源能够正常加载</li>
- *   <li>Druid 连接池配置正确，可与 MySQL 建立连接</li>
- *   <li>Flyway 数据库迁移执行成功</li>
+ *   <li>HikariCP 连接池配置正确，可与 MySQL 建立连接</li>
+ *   <li>自研数据库迁移执行成功</li>
  *   <li>内嵌 Web 服务器在随机端口成功启动</li>
  * </ol>
  *
@@ -57,7 +59,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
  * <ul>
  *   <li>本地 MySQL 127.0.0.1:3306 已启动</li>
  *   <li>数据库 {@code datasophon} 已创建</li>
- *   <li>账号 {@code root / localmysql} 具备 DDL 权限（供 Flyway 迁移使用）</li>
+ *   <li>集成配置中的数据库账号具备迁移所需的 DDL 权限</li>
  * </ul>
  *
  * <p>隔离策略：
@@ -96,21 +98,16 @@ class DataSophonMySQLStartupTest {
     }
 
     /**
-     * 验证 Druid DataSource Bean 已注册
+     * 验证 HikariDataSource Bean 已注册
      */
     @Test
-    @DisplayName("Druid DataSource Bean 完成注册")
+    @DisplayName("HikariDataSource Bean 完成注册")
     void dataSourceBeanExists() {
-        assertThat(dataSource)
-                .as("DataSource Bean 应存在且不为 null")
-                .isNotNull();
-        assertThat(dataSource.getClass().getName())
-                .as("应使用 Druid 连接池")
-                .contains("DruidDataSource");
+        assertThat(dataSource).isInstanceOf(HikariDataSource.class);
     }
 
     /**
-     * 验证 Druid 能与真实 MySQL 建立连接并执行查询
+     * 验证 HikariCP 能与真实 MySQL 建立连接并执行查询
      */
     @Test
     @DisplayName("可成功连接 MySQL 并执行查询")
