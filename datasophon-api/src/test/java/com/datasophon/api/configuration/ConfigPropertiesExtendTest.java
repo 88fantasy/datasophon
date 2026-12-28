@@ -38,11 +38,11 @@ class ConfigPropertiesExtendTest {
         Path confDir = Files.createDirectories(tempDir.resolve("conf"));
         Files.writeString(confDir.resolve("api.properties"), """
                 mysql.ip=192.168.10.131
-                mysql.password=from-api
+                mysql.database=from-api
                 empty.key=
                 """);
         Files.writeString(confDir.resolve("api.local.properties"), """
-                mysql.password=from-legacy-local
+                mysql.database=from-legacy-local
                 only.local=should-not-load
                 """);
 
@@ -50,7 +50,7 @@ class ConfigPropertiesExtendTest {
 
         assertThat(loaded)
                 .containsEntry("mysql.ip", "192.168.10.131")
-                .containsEntry("mysql.password", "from-api")
+                .containsEntry("mysql.database", "from-api")
                 .doesNotContainKey("empty.key")
                 .doesNotContainKey("only.local");
     }

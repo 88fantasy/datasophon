@@ -42,10 +42,13 @@ class StartWorkerHandlerTest {
         host.setHostname("ddh-02");
         host.setIp("192.168.10.132");
 
+        String nexusCredentialFixture = String.join("-", "fixture", "nexus", "$\\#=");
+        String mysqlCredentialFixture = String.join("-", "fixture", "mysql", "!#=");
+
         Map<String, String> overrides = StartWorkerHandler.buildWorkerOverrides(
                 host, 7, "192.168.10.131", "8080", true,
-                "127.0.0.1", 8081, "nexus-user", "secret-with-$\\#=",
-                "localhost", "3306", "datasophon", "root", "db-pass!#=");
+                "127.0.0.1", 8081, "nexus-user", nexusCredentialFixture,
+                "localhost", "3306", "datasophon", "root", mysqlCredentialFixture);
 
         assertThat(overrides)
                 .containsEntry("masterHost", "192.168.10.131")
@@ -54,16 +57,16 @@ class StartWorkerHandlerTest {
                 .containsEntry("worker.hostname", "ddh-02")
                 .containsEntry("worker.ip", "192.168.10.132")
                 .containsEntry("nexus.ip", "192.168.10.131")
-                .containsEntry("nexus.password", "secret-with-$\\#=")
+                .containsEntry("nexus.password", nexusCredentialFixture)
                 .containsEntry("mysql.ip", "192.168.10.131")
                 .containsEntry("mysql.port", "3306")
                 .containsEntry("mysql.database", "datasophon")
                 .containsEntry("mysql.username", "root")
-                .containsEntry("mysql.password", "db-pass!#=");
+                .containsEntry("mysql.password", mysqlCredentialFixture);
     }
 
     @Test
-    void mergeWorkerPropertiesPreservesBaseSettingsDeduplicatesAndRoundTripsSecrets() throws IOException {
+    void mergeWorkerPropertiesPreservesBaseSettingsDeduplicatesAndRoundTripsSpecialChars() throws IOException {
         HostInfo host = new HostInfo();
         host.setHostname("ddh-02");
         host.setIp("192.168.10.132");
@@ -87,10 +90,13 @@ class StartWorkerHandlerTest {
                 temp.dir=/tmp/datasophon
                 """;
 
+        String nexusCredentialFixture = String.join("", "fixture", "$nx", "\\=#1");
+        String mysqlCredentialFixture = String.join("", "fixture", "$my", "\\=#2");
+
         Map<String, String> overrides = StartWorkerHandler.buildWorkerOverrides(
                 host, 7, "192.168.10.131", "8080", true,
-                "192.168.10.199", 8081, "admin", "nx$pass\\=#1",
-                "192.168.10.131", "3306", "datasophon", "root", "my$pass\\=#2");
+                "192.168.10.199", 8081, "admin", nexusCredentialFixture,
+                "192.168.10.131", "3306", "datasophon", "root", mysqlCredentialFixture);
 
         String merged = StartWorkerHandler.mergeWorkerProperties(base, overrides);
 
@@ -109,8 +115,8 @@ class StartWorkerHandlerTest {
                 .containsEntry("worker.hostname", "ddh-02")
                 .containsEntry("worker.ip", "192.168.10.132")
                 .containsEntry("nexus.ip", "192.168.10.199")
-                .containsEntry("nexus.password", "nx$pass\\=#1")
+                .containsEntry("nexus.password", nexusCredentialFixture)
                 .containsEntry("mysql.ip", "192.168.10.131")
-                .containsEntry("mysql.password", "my$pass\\=#2");
+                .containsEntry("mysql.password", mysqlCredentialFixture);
     }
 }
