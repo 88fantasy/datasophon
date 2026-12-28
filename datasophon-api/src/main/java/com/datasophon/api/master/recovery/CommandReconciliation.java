@@ -8,6 +8,8 @@ import com.datasophon.api.master.recovery.CommandJournal.Reason;
 import com.datasophon.api.master.recovery.CommandJournal.Step;
 import com.datasophon.api.master.transport.WorkerCallAdapter;
 import com.datasophon.api.security.ImportedClusterWriteGuard;
+import com.datasophon.api.service.upgrade.ServiceUpgradeAttemptStore;
+import com.datasophon.api.service.upgrade.ServiceUpgradeRecoveryService;
 import com.datasophon.grpc.api.CommandReceiptReply;
 import com.datasophon.grpc.api.CommandReceiptRequest;
 
@@ -24,6 +26,7 @@ import java.util.concurrent.TimeUnit;
 
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -45,6 +48,8 @@ public class CommandReconciliation {
     private final boolean enabled;
     private final boolean installEnabled;
     private final boolean restartEnabled;
+    private final ServiceUpgradeRecoveryService upgrades;
+    private final boolean bridgeEnabled;
     private final Set<String> queued = ConcurrentHashMap.newKeySet();
     private final Map<String, Long> hosts = new ConcurrentHashMap<>();
 
@@ -53,7 +58,9 @@ public class CommandReconciliation {
                                  @Qualifier("commandRecoveryExecutor") Executor pool,
                                  @Value("${datasophon.command.recovery.enabled:false}") boolean enabled,
                                  @Value("${datasophon.command.recovery.install.enabled:false}") boolean installEnabled,
-                                 @Value("${datasophon.command.recovery.restart.enabled:false}") boolean restartEnabled) {
+                                 @Value("${datasophon.command.recovery.restart.enabled:false}") boolean restartEnabled,
+                                 @Lazy ServiceUpgradeRecoveryService upgrades,
+                                 @Value("${datasophon.command.recovery.upgrade-bridge.enabled:false}") boolean bridgeEnabled) {
         this.journal = journal;
         this.registry = registry;
         this.client = client;
@@ -63,6 +70,8 @@ public class CommandReconciliation {
         this.enabled = enabled;
         this.installEnabled = installEnabled;
         this.restartEnabled = restartEnabled;
+        this.upgrades = upgrades;
+        this.bridgeEnabled = bridgeEnabled;
     }
 
     @Scheduled(fixedDelay = 5000, initialDelay = 5000)
@@ -125,8 +134,9 @@ public class CommandReconciliation {
                 pool.execute(() -> {
                     try {
                         guard.requireWritable(node.clusterId(), "核查命令");
-                        check(node);
-                        runner.drain(node.dagId(), true);
+                        if (check(node)) {
+                            runner.drain(node.dagId(), true);
+                        }
                     } catch (RuntimeException ex) {
                         log.warn("Command check deferred for node {} ({})", node.nodeId(), ex.getClass().getSimpleName());
                     } finally {
@@ -143,7 +153,39 @@ public class CommandReconciliation {
         }
     }
 
-    void check(Node node) {
+    boolean check(Node node) {
+        var collision = journal.ownership.observe(node);
+        if (collision != null) {
+            journal.reviewCollision(node, collision, inspect(collision));
+            return false;
+        }
+        checkOrdinary(node);
+        return true;
+    }
+
+    private Reason inspect(CommandOwnership.Collision collision) {
+        if (!bridgeEnabled || collision.hint() == null) {
+            return collision.reason();
+        }
+        try {
+            return switch (upgrades.inspectCommandHint(collision.hint())) {
+                case MANUAL_REVIEW -> Reason.UPGRADE_REVIEW;
+                case CONFLICT -> Reason.UPGRADE_CONFLICT;
+                case STALE -> Reason.UPGRADE_STALE;
+                case REVOKED -> Reason.UPGRADE_REVOKED;
+                case OPERATOR_STOP -> Reason.UPGRADE_OPERATOR_STOP;
+                case ROLLBACK -> Reason.UPGRADE_ROLLBACK;
+            };
+        } catch (ServiceUpgradeAttemptStore.ExecutionLockBusyException busy) {
+            return Reason.UPGRADE_LOCK_BUSY;
+        } catch (ServiceUpgradeAttemptStore.ExecutionLockException lost) {
+            return Reason.UPGRADE_LOCK_LOST;
+        } catch (RuntimeException inconsistent) {
+            return Reason.UPGRADE_CONFLICT;
+        }
+    }
+
+    private void checkOrdinary(Node node) {
         if (RestartEvidence.enrolled(journal, node)) {
             checkRestart(node);
             return;

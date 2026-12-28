@@ -112,6 +112,59 @@ public class ServiceUpgradeRecoveryServiceImpl implements ServiceUpgradeRecovery
     @Lazy
     private final ServiceRoleExecutor serviceRoleExecutor;
 
+    /** Only the manager-confirmed entry below may revoke a command and commit reconciliation. */
+    @Override
+    public HintResult inspectCommandHint(CommandHint hint) {
+        return attempts.withExecutionLock(hint.instanceId(), () -> {
+            attempts.assertExecutionLockHeld(hint.instanceId());
+            var current = attempts.findActive(hint.instanceId());
+            var result = classifyHint(hint, current);
+            attempts.assertExecutionLockHeld(hint.instanceId());
+            return result;
+        });
+    }
+
+    private static HintResult classifyHint(CommandHint hint, ServiceUpgradeAttemptEntity current) {
+        if (current == null || !Objects.equals(current.getUpgradeId(), hint.upgradeId())
+                || !Objects.equals(current.getLockVersion(), hint.lockVersion()) || !Objects.equals(current.getPhase(), hint.phase())
+                || !Objects.equals(current.getActiveServiceInstanceId(), hint.instanceId())) {
+            return HintResult.STALE;
+        }
+        if (!Objects.equals(current.getClusterId(), hint.clusterId()) || !Objects.equals(current.getServiceInstanceId(), hint.instanceId())
+                || !Objects.equals(current.getServiceName(), hint.serviceName()) || hint.conflictingEvidence()
+                || !("INSTALL".equals(current.getOperationKind()) || "UPGRADE".equals(current.getOperationKind()))) {
+            return HintResult.CONFLICT;
+        }
+        ServiceUpgradePhase phase = ServiceUpgradePhase.valueOf(current.getPhase());
+        if (phase.isTerminal()) {
+            return HintResult.STALE;
+        }
+        boolean stop = hint.commandId().equals(current.getOperatorStopCommandId());
+        boolean deployment = hint.commandId().equals(current.getCommandId());
+        if (stop || deployment) {
+            var expected = stop ? CommandType.STOP_SERVICE
+                    : "INSTALL".equals(current.getOperationKind()) ? CommandType.INSTALL_SERVICE : CommandType.UPGRADE_SERVICE;
+            if (hint.commandType() != expected.getValue() || (stop && (deployment || !"UPGRADE".equals(current.getOperationKind())))) {
+                return HintResult.CONFLICT;
+            }
+            var history = StoredEvent.read(current);
+            if (history == null || history.stream().anyMatch(Objects::isNull)
+                    || history.stream().filter(event -> event.matchesFence(current, hint.commandId(), "COMMAND_FENCE_V1_REQUIRED")).count() != 1) {
+                return HintResult.CONFLICT;
+            }
+            if (history.stream().anyMatch(event -> event.matchesFence(current, hint.commandId(), "RECONCILE_INTERRUPTED"))) {
+                return HintResult.REVOKED;
+            }
+        }
+        if (phase.name().startsWith("ROLLBACK_") || current.getRecoveryCommandId() != null) {
+            return HintResult.ROLLBACK;
+        }
+        if (phase == ServiceUpgradePhase.STOPPING_OPERATOR || phase == ServiceUpgradePhase.STOPPED_OPERATOR) {
+            return HintResult.OPERATOR_STOP;
+        }
+        return deployment || stop ? HintResult.MANUAL_REVIEW : HintResult.CONFLICT;
+    }
+
     @Override
     public ServiceUpgradeStatusResponse cancel(Integer clusterId, String upgradeId, String username) {
         ServiceUpgradeAttemptEntity attempt = requireRecoveryAttempt(clusterId, upgradeId, "UPGRADE", username);
@@ -201,6 +254,8 @@ public class ServiceUpgradeRecoveryServiceImpl implements ServiceUpgradeRecovery
             ReconciliationSnapshot snapshot;
             try {
                 snapshot = attempts.reconciliationSnapshot(clusterId, upgradeId, commandId);
+            } catch (ServiceUpgradeAttemptStore.ExecutionLockException e) {
+                throw e;
             } catch (BusinessException e) {
                 checks.add(new Check("ADMISSION", null, false, e.getMessage()));
                 return reconcileResponse(upgradeId, commandId, false, checks);
@@ -223,6 +278,8 @@ public class ServiceUpgradeRecoveryServiceImpl implements ServiceUpgradeRecovery
             }
             try {
                 attempts.finishReconciliation(snapshot, username.trim(), checks, nodeReplies);
+            } catch (ServiceUpgradeAttemptStore.ExecutionLockException e) {
+                throw e;
             } catch (BusinessException e) {
                 checks.add(new Check("COMMIT", null, false, e.getMessage()));
                 return reconcileResponse(upgradeId, commandId, false, checks);

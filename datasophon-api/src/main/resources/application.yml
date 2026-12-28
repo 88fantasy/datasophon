@@ -87,6 +87,9 @@ datasophon:
     recovery:
       # Only controls automatic receipt checks. Never replays uncertain commands.
       enabled: false
+      # Read-only upgrade diagnosis. Ownership checks and administrator confirmation are always required.
+      upgrade-bridge:
+        enabled: false
       restart:
         enabled: false
   observability:
