@@ -66,6 +66,7 @@ public class ServiceStopHandler extends ServiceHandler {
             return fail;
         }
         cmd.setPackageName(packageName);
+        cmd.setRestartTarget(CommandSteps.restartTarget(Step.STOP));
         WorkerCallAdapter adapter = Application.getBean(WorkerCallAdapter.class);
         ExecResult execResult = CommandSteps.rpc(serviceRoleInfo, Step.STOP, () -> adapter.stopServiceRole(serviceRoleInfo.getHostname(), cmd));
         if (Objects.nonNull(execResult) && execResult.getExecResult()) {

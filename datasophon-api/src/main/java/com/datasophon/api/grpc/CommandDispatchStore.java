@@ -33,7 +33,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
 
-/** Owns configuration and ordinary installation dispatch facts. The service upgrade state machine retains its own terminal writes. */
+/** Owns configuration, ordinary installation and identified restart dispatch facts. The service upgrade state machine retains its own terminal writes. */
 @Component
 public class CommandDispatchStore {
 
@@ -58,6 +58,13 @@ public class CommandDispatchStore {
     /** Only an explicit resend carries a predecessor. An ordinary DAG re-entry cannot create a second attempt. */
     Pending prepare(ConfigurationCommand command, Attempt previous) {
         return new Pending(prepare(command.target(), previous, Step.CONFIGURE), command);
+    }
+
+    Attempt prepareRestart(Target target, Step step) {
+        if (step != Step.STOP && step != Step.START) {
+            throw new IllegalArgumentException("Expected a restart action");
+        }
+        return prepare(target, null, step);
     }
 
     Attempt prepareInstall(Target target) {

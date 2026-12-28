@@ -44,6 +44,7 @@ public class CommandReconciliation {
     private final Executor pool;
     private final boolean enabled;
     private final boolean installEnabled;
+    private final boolean restartEnabled;
     private final Set<String> queued = ConcurrentHashMap.newKeySet();
     private final Map<String, Long> hosts = new ConcurrentHashMap<>();
 
@@ -51,7 +52,8 @@ public class CommandReconciliation {
                                  CommandDagRunner runner, ImportedClusterWriteGuard guard,
                                  @Qualifier("commandRecoveryExecutor") Executor pool,
                                  @Value("${datasophon.command.recovery.enabled:false}") boolean enabled,
-                                 @Value("${datasophon.command.recovery.install.enabled:false}") boolean installEnabled) {
+                                 @Value("${datasophon.command.recovery.install.enabled:false}") boolean installEnabled,
+                                 @Value("${datasophon.command.recovery.restart.enabled:false}") boolean restartEnabled) {
         this.journal = journal;
         this.registry = registry;
         this.client = client;
@@ -60,6 +62,7 @@ public class CommandReconciliation {
         this.pool = pool;
         this.enabled = enabled;
         this.installEnabled = installEnabled;
+        this.restartEnabled = restartEnabled;
     }
 
     @Scheduled(fixedDelay = 5000, initialDelay = 5000)
@@ -141,6 +144,10 @@ public class CommandReconciliation {
     }
 
     void check(Node node) {
+        if (RestartEvidence.enrolled(journal, node)) {
+            checkRestart(node);
+            return;
+        }
         var installs = ConfigurationEvidence.forStep(journal.jdbc, node, Step.INSTALL, false, false);
         if (installs.stream().anyMatch(fact -> fact.id() != null)) {
             checkInstall(node, installs, false);
@@ -187,6 +194,32 @@ public class CommandReconciliation {
         long now = System.nanoTime();
         hosts.entrySet().removeIf(entry -> entry.getValue() != Long.MAX_VALUE && now - entry.getValue() >= 0);
         return hosts.putIfAbsent(hostname, Long.MAX_VALUE) == null;
+    }
+
+    private void checkRestart(Node node) {
+        if (!restartEnabled) {
+            journal.reconcile(node, () -> Reason.RESTART_RECOVERY_DISABLED);
+            return;
+        }
+        try {
+            var evidence = runner.restart(node);
+            String host = evidence.role().getHostname();
+            if (!acquire(host)) {
+                return;
+            }
+            try {
+                var next = evidence.recover();
+                if (next != null) {
+                    runner.executeRestart(node, evidence, next);
+                }
+            } finally {
+                hosts.put(host, System.nanoTime() + TimeUnit.SECONDS.toNanos(1));
+            }
+        } catch (CommandSteps.Pending pending) {
+            journal.reconcile(node, pending::reason);
+        } catch (RuntimeException unavailable) {
+            journal.reconcile(node, () -> Reason.UNCONFIRMED);
+        }
     }
 
     private void checkInstall(Node node, List<ConfigurationEvidence> installs, boolean completed) {

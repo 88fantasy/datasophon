@@ -1,4 +1,4 @@
-# 单角色命令与回执契约（AO-06、AO-07、AO-08、AO-14）
+# 单角色命令与回执契约（AO-06、AO-07、AO-08、AO-14、AO-15）
 
 ## 关联键
 
@@ -61,7 +61,7 @@ WHERE c.command_id = ? AND a.attempt_id = ?
 
 ## Worker 单机回执（AO-07）
 
-`ConfigureServiceRole` 与下文 AO-14 试点安装使用上述三个可选字段。全部缺省时沿用原流程。部分缺失、ID 不是小写标准 UUID、
+`ConfigureServiceRole`、AO-14 试点安装和 AO-15 试点启停使用上述三个可选字段。全部缺省时沿用原流程。部分缺失、ID 不是小写标准 UUID、
 外层服务或角色与命令不一致、摘要格式或重算值不符时拒绝接单。Master 与 Worker 使用相同的摘要算法。
 节点归属、升级命令登记、撤销和恢复授权检查仍在回执处理之前生效。回执不授予执行权，也不证明外部进程已退出。
 
@@ -110,7 +110,7 @@ K8s、升级、由服务级生命周期策略接管的节点及含这些节点�
 `COMPLETED(true)` 只确认配置步骤。`COMPLETED(false)` 确认配置失败。
 查无回执、执行中、旧 Worker、不确定、超时、身份不符或回执字段冲突均保持待核查。
 即便配置成功，安装、启停、状态检查、角色收尾或后置动作有任何未确认项，也不能释放后继。
-缺少配置组或必要的本机参数时挂起。核查不重新发送配置，不自动重放已领取的节点。
+缺少配置组或必要的本机参数时挂起。核查不重新发送配置，不自动重放已领取的节点。AO-14、AO-15 仅允许在下文列出的条件下首次派发尚未执行的步骤。
 
 ### 开关、权限与回退
 
@@ -160,3 +160,44 @@ Master 通过 `WorkerCallAdapter` 核查，5 秒截止。普通安装 180 秒，
 `datasophon.command.recovery.install.enabled` 默认 `false`，控制安装的人工及定时恢复。自动扫描还需开启
 `datasophon.command.recovery.enabled`。回退时关闭安装开关并重启 Master，核对在途命令。
 关闭期间保留正常派发、实时校验及证据，独立的配置核查仍可用，安装恢复停在 `INSTALL_RECOVERY_DISABLED`。
+
+## 普通物理重启核查（AO-15）
+
+试点限定为 Linux x86_64 上的 [OtelCollector 0.157.0](../../package/raw/meta/datacluster-physical/OTELCOLLECTOR/0.157.0/service_ddl.json)。
+每个物理 DAG 服务节点只有一个主机子任务、一个角色、无服务级钩子。
+`RESTART_SERVICE` 在角色标有 `NeedRestart.YES` 时也要配置，`RESTART_WITH_CONFIG` 始终配置。
+独立 `RestartServiceRole`、`OtelCollectorConfigService` 的配置推送、K8s、升级及其专用停机保护、
+服务策略接管的图、多角色、多主机、其他版本和其他角色沿用原流程。
+
+在派发前冻结角色、配置组、配置记录 ID、解析后的配置内容摘要及四步或五步计划。
+`ROLE_RESULT.payload_digest` 保存计划摘要。启停各有独立的逻辑 ID、尝试 ID 和请求摘要，配置沿用已有身份。
+后续动作携带原 STOP 的逻辑 ID。Master 复用 2.3.5、2.3.6 的表，无新增迁移。
+通过 `WorkerCallAdapter` 调用独立只读的 `InspectRoleRestart`，单次截止 5 秒，先检查能力再派发 STOP。
+旧 Worker 返回 `UNIMPLEMENTED` 时停在 `REVIEW`。升级使用的 `InspectServiceInstall` 保持原契约。
+
+| 步骤 | 必需证据 |
+| --- | --- |
+| STOP | Worker 持有服务独占锁，先落盘原进程的 boot ID、PID、启动 ticks、版本目录内的可执行文件与 `--config` 归属摘要，再停机并确认退出。缺少可靠的启动时间时不执行停机 |
+| CONFIGURE（如需） | 当前配置组、配置记录及计划摘要匹配。成功回执关联原 STOP，记录 `config/otelcol.yaml` 与 `config/otelcol.env` 的文件摘要 |
+| START | 启动前必须仍处于已停止状态，启动前后两份文件与目标一致。普通重启以停止前的文件为准。记录本次启动的进程身份，后续读回须一致 |
+| CHECK、ROLE_RESULT | 使用原状态检查并核查进程和配置。同一次系统启动内新进程 ticks 必须递增，PID 相同仅在启动回执、归属及当前进程完全吻合时才可确认。按 YAML 中自监控端口检查进程持有的监听套接字和本机 `/metrics` 的有效 Collector uptime 样本。此项不验证下游存储写入 |
+
+回执目录为 Worker 的 `<install.path>/.restart-receipts`。锁文件和每次动作回执用于防重，
+`current.proof` 保存当前重启的进程身份及摘要。新 STOP 替换当前证据，保留旧防重标记。
+目录须持久化，当前不做自动清理。带配置重启还依赖现有配置回执目录。
+进程不可读、主机重启、证据缺失或冲突、配置变化、就绪未确认、存在活动升级或更新的重启时均保留人工核查。
+不凭 PID、端口连通、配置成功或裸布尔回复放行。
+
+| 丢失回复 | 核查成功后可首次执行的步骤 |
+| --- | --- |
+| STOP | 按冻结计划执行可选 CONFIGURE，再执行 START、CHECK 和角色收尾 |
+| CONFIGURE | START、CHECK 和角色收尾 |
+| START | CHECK 和角色收尾 |
+
+仅在存在一个在途动作且剩余步骤从未派发时，锁定 DAG 复核节点版本、当前尝试、业务归属和完整步骤。
+同一事务确认动作并领取剩余步骤，提交后执行。领取后再中断且没有新动作回执时保留 `REVIEW`，不重跑整链。
+正常收到 Worker 回复时同样核验实际效果。只有全部步骤成功，才能释放后继。
+
+先升级 Worker，再升级 Master。`datasophon.command.recovery.restart.enabled` 默认关闭，控制人工及定时恢复；
+定时扫描还需 `datasophon.command.recovery.enabled`。关闭期间保留正常执行与实时核验，恢复操作显示
+`RESTART_RECOVERY_DISABLED`。回退时关闭重启恢复开关并重启 Master，核对在途命令并保留各回执目录。

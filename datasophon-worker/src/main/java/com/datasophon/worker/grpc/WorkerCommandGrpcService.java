@@ -51,6 +51,8 @@ import com.datasophon.grpc.api.GetLogRequest;
 import com.datasophon.grpc.api.InstallInspectionReply;
 import com.datasophon.grpc.api.InstallInspectionRequest;
 import com.datasophon.grpc.api.PingRequest;
+import com.datasophon.grpc.api.RestartInspectionReply;
+import com.datasophon.grpc.api.RestartInspectionRequest;
 import com.datasophon.grpc.api.ServiceRecoveryStage;
 import com.datasophon.grpc.api.ServiceRoleRequest;
 import com.datasophon.grpc.api.ServiceUpgradeOperation;
@@ -68,6 +70,7 @@ import com.datasophon.worker.hook.HookUtils;
 import com.datasophon.worker.strategy.DsCommandExecutionJournal;
 import com.datasophon.worker.strategy.DsSchemaMigration;
 import com.datasophon.worker.strategy.OtelCollectorRoleStopVerifier;
+import com.datasophon.worker.strategy.OtelRestartProbe;
 import com.datasophon.worker.strategy.ServiceNodeDeployment;
 import com.datasophon.worker.strategy.ServiceRoleStrategy;
 import com.datasophon.worker.strategy.ServiceRoleStrategyContext;
@@ -143,6 +146,7 @@ public class WorkerCommandGrpcService extends WorkerCommandServiceGrpc.WorkerCom
     private final DsSchemaMigration dsSchemaMigration;
     private final DsCommandExecutionJournal commandJournal;
     private final ConfigurationReceipts configurationReceipts;
+    private final RestartReceipts restartReceipts;
     private final InstallReceipts installReceipts;
     private final ServiceNodeDeployment serviceNodeDeployment;
     private final OtelCollectorRoleStopVerifier otelCollectorRoleStopVerifier;
@@ -201,6 +205,8 @@ public class WorkerCommandGrpcService extends WorkerCommandServiceGrpc.WorkerCom
                              ServiceNodeDeployment serviceNodeDeployment, OtelCollectorRoleStopVerifier otelCollectorRoleStopVerifier,
                              long stableHealthIntervalMillis, ConfigurationReceipts configurationReceipts) {
         this.configurationReceipts = configurationReceipts;
+        this.restartReceipts = new RestartReceipts(Path.of(Constants.INSTALL_PATH), configurationReceipts, serviceNodeDeployment,
+                new OtelRestartProbe(Path.of(Constants.INSTALL_PATH), Path.of("/proc")));
         this.installReceipts = new InstallReceipts(Path.of(Constants.INSTALL_PATH), configurationReceipts, serviceNodeDeployment);
         this.dsSchemaMigration = dsSchemaMigration;
         this.commandJournal = commandJournal;
@@ -363,6 +369,12 @@ public class WorkerCommandGrpcService extends WorkerCommandServiceGrpc.WorkerCom
     // ─── Phase 2: ConfigureServiceRole ───────────────────────────────────────
 
     @Override
+    public void inspectRoleRestart(RestartInspectionRequest request, StreamObserver<RestartInspectionReply> observer) {
+        observer.onNext(restartReceipts.inspect(request));
+        observer.onCompleted();
+    }
+
+    @Override
     public void inspectRoleInstall(InstallInspectionRequest request, StreamObserver<InstallInspectionReply> observer) {
         observer.onNext(installReceipts.inspect(request));
         observer.onCompleted();
@@ -405,7 +417,10 @@ public class WorkerCommandGrpcService extends WorkerCommandServiceGrpc.WorkerCom
                 }
                 return result;
             };
-            if (key == null) {
+            if (cmd.getRestartTarget() != null) {
+                configurationReceipts.sweepIfDue();
+                reply = restartReceipts.configure(key, cmd, configure);
+            } else if (key == null) {
                 reply = toProto(ServiceNodeDeployment.withUpgradeOwnership(cmd,
                         cancellableUpgradeAction(cmd.getUpgradeId(), cmd.getServiceName(), cmd.getClusterId(), cmd.getDsCommandIdentity(), configure)));
             } else {
@@ -445,6 +460,11 @@ public class WorkerCommandGrpcService extends WorkerCommandServiceGrpc.WorkerCom
         try {
             ServiceRoleOperateCommand cmd = MAPPER.readValue(req.getJsonPayload(), ServiceRoleOperateCommand.class);
             rejectMissingRoleIdentity(cmd);
+            if (RestartReceipts.identified(req, cmd)) {
+                obs.onNext(restartReceipts.operate(req, cmd, false, () -> roleStrategy(cmd).handler(cmd)));
+                obs.onCompleted();
+                return;
+            }
             log.info("gRPC startServiceRole: {} {}", cmd.getServiceName(), cmd.getServiceRoleName());
             Map<String, String> startHookVars = new HashMap<>(
                     cmd.getVariables() == null ? Collections.emptyMap() : cmd.getVariables());
@@ -472,6 +492,11 @@ public class WorkerCommandGrpcService extends WorkerCommandServiceGrpc.WorkerCom
         try {
             ServiceRoleOperateCommand cmd = MAPPER.readValue(req.getJsonPayload(), ServiceRoleOperateCommand.class);
             rejectMissingRoleIdentity(cmd);
+            if (RestartReceipts.identified(req, cmd)) {
+                obs.onNext(restartReceipts.operate(req, cmd, true, () -> roleStrategy(cmd).stop(cmd)));
+                obs.onCompleted();
+                return;
+            }
             if (ServiceNodeDeployment.isReservedUpgradeTarget(Path.of(Constants.INSTALL_PATH), cmd)
                     && (!HookUtils.getMatchedHooks(cmd.getHooks(), HookType.PRE_STOP).isEmpty()
                             || !HookUtils.getMatchedHooks(cmd.getHooks(), HookType.POST_STOP).isEmpty())) {

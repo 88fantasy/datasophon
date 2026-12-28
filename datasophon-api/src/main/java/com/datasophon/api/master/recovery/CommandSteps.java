@@ -3,6 +3,7 @@ package com.datasophon.api.master.recovery;
 import com.datasophon.api.master.recovery.CommandJournal.Node;
 import com.datasophon.api.master.recovery.CommandJournal.Reason;
 import com.datasophon.api.master.recovery.CommandJournal.Step;
+import com.datasophon.common.command.OtelRestart;
 import com.datasophon.common.model.ServiceRoleInfo;
 import com.datasophon.common.utils.ExecResult;
 
@@ -29,11 +30,21 @@ public final class CommandSteps {
     private final Node node;
 
     private final InstallEvidence pilot;
+    private final RestartEvidence restart;
 
-    private CommandSteps(CommandJournal journal, Node node, InstallEvidence pilot) {
+    private CommandSteps(CommandJournal journal, Node node, InstallEvidence pilot, RestartEvidence restart) {
         this.journal = journal;
         this.node = node;
         this.pilot = pilot;
+        this.restart = restart;
+    }
+
+    public static boolean isRestartPilot() {
+        return ACTIVE.get() != null && ACTIVE.get().restart != null;
+    }
+
+    public static OtelRestart restartTarget(Step step) {
+        return isRestartPilot() ? ACTIVE.get().restart.target(step) : null;
     }
 
     public static boolean isInstallPilot() {
@@ -60,9 +71,9 @@ public final class CommandSteps {
         void run() throws Exception;
     }
 
-    static void execute(CommandJournal journal, Node node, InstallEvidence pilot, Work task) throws Exception {
+    static void execute(CommandJournal journal, Node node, InstallEvidence pilot, RestartEvidence restart, Work task) throws Exception {
         CommandSteps previous = ACTIVE.get();
-        ACTIVE.set(new CommandSteps(journal, node, pilot));
+        ACTIVE.set(new CommandSteps(journal, node, pilot, restart));
         try {
             task.run();
         } finally {
@@ -148,6 +159,9 @@ public final class CommandSteps {
                     WHERE node_id=? AND host_command_id=? AND step_type=? AND state='WAITING'
                     """, node.nodeId(), host, step.name());
             if (waiting == 0) {
+                if (restart != null) {
+                    throw new Pending(Reason.STEP_UNCONFIRMED);
+                }
                 // ROLE_RESULT is always reserved before execution, even for roles not reached yet.
                 CommandJournal.requireOne(journal.jdbc.update("""
                         INSERT INTO t_ddh_command_step (node_id,host_command_id,step_type,state,role_group_id,config_id,evidence_time)
@@ -167,12 +181,21 @@ public final class CommandSteps {
             return send.get();
         }
         String host = role.getHostCommandId();
+        if (scope.restart != null) {
+            scope.restart.before(step);
+        }
         scope.begin(host, step);
         ExecResult result = send.get();
         if (result == null) {
             throw new Pending(Reason.UNCONFIRMED);
         }
         Runnable recheck = null;
+        if (scope.restart != null) {
+            if (!result.isSuccess()) {
+                throw new Pending(step == Step.CHECK ? Reason.RESTART_NOT_READY : Reason.UNCONFIRMED);
+            }
+            recheck = scope.restart.verifyLive(step);
+        }
         if (scope.pilot != null && (step == Step.INSTALL || step == Step.CONFIGURE && result.isSuccess())) {
             recheck = scope.pilot.verifyLive(step, result.isSuccess());
         }

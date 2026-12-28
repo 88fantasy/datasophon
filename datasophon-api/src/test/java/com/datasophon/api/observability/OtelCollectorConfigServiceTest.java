@@ -172,6 +172,7 @@ class OtelCollectorConfigServiceTest {
         InOrder o = inOrder(adapter);
         o.verify(adapter).configureServiceRole(eq("app1"), any(GenerateServiceConfigCommand.class));
         o.verify(adapter).restartServiceRole(eq("app1"), any(ServiceRoleOperateCommand.class));
+        org.mockito.Mockito.verifyNoMoreInteractions(adapter);
     }
 
     /**

@@ -59,6 +59,8 @@ service WorkerCommandService {
     rpc QueryCommandReceipt (CommandReceiptRequest) returns (CommandReceiptReply);
     // Ordinary installation only. No path or upgrade grant is accepted from the caller.
     rpc InspectRoleInstall (InstallInspectionRequest) returns (InstallInspectionReply);
+    // Ordinary physical restart only. No command, path or upgrade grant can be submitted here.
+    rpc InspectRoleRestart (RestartInspectionRequest) returns (RestartInspectionReply);
 }
 
 message PingRequest {
@@ -95,7 +97,7 @@ message ServiceRoleRequest {
     string service_role_name = 2;
     string json_payload      = 3;
     string config_map_json   = 4;
-    // ConfigureServiceRole and identified ordinary InstallServiceRole. Independent of the upgrade command fence in json_payload.
+    // Configuration, identified ordinary installation and restart steps. Independent of the upgrade command fence in json_payload.
     optional string logical_command_id = 5;
     optional string attempt_id         = 6;
     optional string payload_digest     = 7; // lowercase SHA-256 hex
@@ -134,6 +136,36 @@ message InstallInspectionReply {
     optional bool files_match = 6;
     optional bool post_install_succeeded = 7;
     optional bool configuration_matches = 8;
+}
+
+message RestartInspectionRequest {
+    // Capability check before an old Worker can receive an identified stop.
+    bool preflight = 1;
+    CommandReceiptRequest stop = 2;
+    CommandReceiptRequest configuration = 3;
+    CommandReceiptRequest start = 4;
+    string plan_digest = 5;
+}
+
+message RestartProcess {
+    string boot_id = 1;
+    int64 pid = 2;
+    int64 start_ticks = 3;
+    string owner_digest = 4;
+}
+
+message RestartInspectionReply {
+    RestartInspectionRequest identity = 1;
+    bool supported = 2;
+    CommandReceiptReply stop = 3;
+    CommandReceiptReply configuration = 4;
+    CommandReceiptReply start = 5;
+    RestartProcess original = 6;
+    optional bool original_exited = 7;
+    RestartProcess started = 8;
+    RestartProcess current = 9;
+    optional bool ready = 10;
+    optional bool configuration_matches = 11;
 }
 
 enum ServiceUpgradeOperation {
