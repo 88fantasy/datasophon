@@ -47,11 +47,14 @@ import com.datasophon.common.Constants;
 import com.datasophon.common.cache.CacheUtils;
 import com.datasophon.common.enums.CommandType;
 import com.datasophon.common.enums.ServiceRoleType;
+import com.datasophon.common.model.ConfigFileEntry;
 import com.datasophon.common.model.Generators;
 import com.datasophon.common.model.ServiceConfig;
 import com.datasophon.common.model.ServiceNode;
 import com.datasophon.common.model.ServiceRoleInfo;
+import com.datasophon.common.utils.ConfigurationPayloadDigest;
 import com.datasophon.common.utils.ExecResult;
+import com.datasophon.common.utils.JacksonUtils;
 import com.datasophon.common.utils.PlaceholderUtils;
 import com.datasophon.dao.entity.ClusterServiceRoleGroupConfig;
 import com.datasophon.dao.entity.ClusterServiceRoleInstanceEntity;
@@ -59,6 +62,7 @@ import com.datasophon.dao.entity.cmd.ClusterServiceCommandHostCommandEntity;
 import com.datasophon.dao.enums.NeedRestart;
 import com.datasophon.dao.enums.ServiceRoleState;
 
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
@@ -350,6 +354,68 @@ public class ServiceRoleExecutor {
             CommandSteps.configuration(serviceRoleInfo, config.getRoleGroupId(), config.getId());
         }
         return resolvedConfiguration(serviceRoleInfo, config);
+    }
+
+    public record RestartPlan(Integer group, Integer config, String digest) {
+        public boolean configure() {
+            return config != null;
+        }
+    }
+
+    /** Resolve once before STOP and compare a fresh copy against that exact plan before continuing. */
+    public RestartPlan prepareRestart(ServiceRoleInfo role) {
+        var instance = roleInstanceService.getOneServiceRole(role.getName(), role.getHostname(), role.getClusterId());
+        if (instance == null || instance.getId() == null || instance.getRoleGroupId() == null || role.getFrameServiceId() == null
+                || !Objects.equals(instance.getServiceId(), role.getServiceInstanceId()) || !Objects.equals(instance.getClusterId(), role.getClusterId())
+                || !role.getHostname().equals(instance.getHostname()) || !role.getName().equals(instance.getServiceRoleName())) {
+            throw new CommandSteps.Pending(Reason.RESTART_OWNERSHIP_CONFLICT);
+        }
+        boolean configure = role.getCommandType() == RESTART_WITH_CONFIG || instance.getNeedRestart() == NeedRestart.YES;
+        Integer group = instance.getRoleGroupId();
+        var config = configure ? roleGroupConfigService.getConfigByRoleGroupId(group) : null;
+        if (configure && (config == null || config.getId() == null || !group.equals(config.getRoleGroupId())
+                || !role.getClusterId().equals(config.getClusterId()) || !role.getParentName().equals(config.getServiceName()))) {
+            throw new CommandSteps.Pending(Reason.CONFIG_MISSING);
+        }
+        var files = resolvedConfiguration(role, config);
+        if (configure && (files.size() != 2 || !files.keySet().stream().filter(g -> "config".equals(g.getOutputDirectory()))
+                .map(Generators::getFilename).toList().containsAll(List.of("otelcol.yaml", "otelcol.env")))) {
+            throw new CommandSteps.Pending(Reason.CONFIG_MISSING);
+        }
+        try {
+            role.setConfigFileMap(null);
+            String digest = ConfigurationPayloadDigest.sha256(JacksonUtils.write(Map.of("role", role, "instance", instance.getId(),
+                    "group", group, "config", configure ? config.getId() : 0)), JacksonUtils.write(ConfigFileEntry.fromMap(files)));
+            role.setConfigFileMap(files);
+            prepareRoleInfoWithoutConfig(role);
+            return new RestartPlan(group, configure ? config.getId() : null, digest);
+        } catch (IOException missing) {
+            throw new CommandSteps.Pending(Reason.CONFIG_MISSING);
+        }
+    }
+
+    /** The caller already claimed the exact suffix. No recovery entry starts with STOP. */
+    public void executeRestart(ServiceRoleInfo role, Step first, boolean configure) throws Exception {
+        var result = switch (first) {
+            case STOP -> ServiceLifecycleUtils.restartService(role, configure);
+            case CONFIGURE, START -> ServiceLifecycleUtils.startService(role, first == Step.CONFIGURE);
+            case CHECK -> ExecResult.success();
+            default -> throw new CommandSteps.Pending(Reason.STEP_UNCONFIRMED);
+        };
+        if (result == null || !result.isSuccess()) {
+            throw new CommandSteps.Pending(Reason.UNCONFIRMED);
+        }
+        var host = hostCommandService.getByHostCommandId(role.getHostCommandId());
+        host.setCommandProgress(90);
+        hostCommandService.updateByHostCommandId(host);
+        if (!new ServiceStatusHandler().handlerRequest(role).isSuccess()) {
+            throw new CommandSteps.Pending(Reason.RESTART_NOT_READY);
+        }
+    }
+
+    public void finishRestart(ServiceRoleInfo role) {
+        getCommandPostAction(role).run();
+        ServiceCommandUtils.handleCommandResult(role.getHostCommandId(), true, Step.CHECK.name());
     }
 
     /** Rehydrate only the original configuration. Never fall back to a cached group after a restart. */

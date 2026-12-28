@@ -29,6 +29,7 @@ import com.datasophon.common.Constants;
 import com.datasophon.common.command.BaseCommand;
 import com.datasophon.common.command.GenerateServiceConfigCommand;
 import com.datasophon.common.command.InstallServiceRoleCommand;
+import com.datasophon.common.command.OtelInstall;
 import com.datasophon.common.utils.JacksonUtils;
 import com.datasophon.common.utils.SemanticVersionUtils;
 import com.datasophon.common.utils.Sha256Utils;
@@ -426,6 +427,14 @@ public class ServiceNodeDeployment {
             throw new IOException("恢复目标节点状态或目录inode不一致");
         }
         return key;
+    }
+
+    /** Serialize only the identified ordinary Collector steps with all operations on this service. */
+    public <T> T withOrdinaryRestart(String digest, Callable<T> action) throws Exception {
+        return withNodeOperationLock(installRoot, OtelInstall.SERVICE, true, () -> {
+            rejectMissingUpgradeIdForAttempt(installRoot, OtelInstall.SERVICE, null, digest, OtelInstall.DIRECTORY);
+            return action.call();
+        });
     }
 
     /** Read under the ordinary service gate. A probe must not initialize deployment state or claim an upgrade target. */

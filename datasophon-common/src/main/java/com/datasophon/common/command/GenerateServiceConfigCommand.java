@@ -39,6 +39,9 @@ import lombok.Data;
 @Data
 public class GenerateServiceConfigCommand implements Serializable, ServiceRoleResource {
 
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private OtelRestart restartTarget;
+
     private static final long serialVersionUID = -4211566568993105684L;
 
     private Integer clusterId;

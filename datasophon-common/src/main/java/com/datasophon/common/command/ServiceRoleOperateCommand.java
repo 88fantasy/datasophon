@@ -30,12 +30,17 @@ import java.io.Serializable;
 import java.util.List;
 import java.util.Map;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
+
 import lombok.Data;
 import lombok.EqualsAndHashCode;
 
 @EqualsAndHashCode(callSuper = true)
 @Data
 public class ServiceRoleOperateCommand extends BaseCommand implements Serializable {
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private OtelRestart restartTarget;
 
     private static final long serialVersionUID = 6454341380133032878L;
     private Integer serviceRoleInstanceId;

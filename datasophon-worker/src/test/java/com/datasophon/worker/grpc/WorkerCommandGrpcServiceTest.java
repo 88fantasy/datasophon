@@ -59,6 +59,7 @@ import com.datasophon.grpc.api.ExecResultPb.ReasonCode;
 import com.datasophon.grpc.api.ExecuteCmdRequest;
 import com.datasophon.grpc.api.GetLogRequest;
 import com.datasophon.grpc.api.PingRequest;
+import com.datasophon.grpc.api.RestartInspectionRequest;
 import com.datasophon.grpc.api.ServiceRoleRequest;
 import com.datasophon.grpc.api.ServiceUpgradeOperation;
 import com.datasophon.grpc.api.ServiceUpgradeReply;
@@ -1276,6 +1277,30 @@ class WorkerCommandGrpcServiceTest {
             if (empty) {
                 Files.delete(Path.of(Constants.INSTALL_PATH));
             }
+        }
+    }
+
+    @Test
+    void restartProbeIsReadOnlyAndIncompleteIdentitiesNeverReachLegacyStrategies() throws Exception {
+        try (var strategies = mockStatic(ServiceRoleStrategyContext.class)) {
+            var strategy = mock(ServiceRoleStrategy.class);
+            strategies.when(() -> ServiceRoleStrategyContext.getServiceRoleHandler("OtelCollector")).thenReturn(strategy);
+            var probe = RestartInspectionRequest.newBuilder().setPreflight(true).build();
+            var answer = stub.inspectRoleRestart(probe);
+            assertThat(answer.getIdentity()).isEqualTo(probe);
+            assertThat(answer.hasStop()).isFalse();
+            assertThat(answer.hasStart()).isFalse();
+            var cmd = new ServiceRoleOperateCommand();
+            cmd.setServiceName("OTELCOLLECTOR");
+            cmd.setServiceRoleName("OtelCollector");
+            var incomplete = roleRequest(cmd).toBuilder().setAttemptId("partial").build();
+            assertThat(stub.stopServiceRole(incomplete).getExecutionStatus()).isEqualTo(ExecResultPb.ExecutionStatus.REJECTED);
+            assertThat(stub.startServiceRole(incomplete).getExecutionStatus()).isEqualTo(ExecResultPb.ExecutionStatus.REJECTED);
+            verifyNoInteractions(strategy);
+            when(strategy.restart(any())).thenReturn(ExecResult.success());
+            assertThat(stub.restartServiceRole(roleRequest(cmd)).getExecResult()).isTrue();
+            verify(strategy).restart(any());
+            org.mockito.Mockito.verifyNoMoreInteractions(strategy);
         }
     }
 

@@ -96,7 +96,7 @@ class CommandReconciliationTest {
 
     private CommandReconciliation restart(boolean enabled) {
         CommandJournal reopened = journal();
-        return new CommandReconciliation(reopened, registry, client, runner(reopened), guard, Runnable::run, enabled, false);
+        return new CommandReconciliation(reopened, registry, client, runner(reopened), guard, Runnable::run, enabled, false, false);
     }
 
     @BeforeEach

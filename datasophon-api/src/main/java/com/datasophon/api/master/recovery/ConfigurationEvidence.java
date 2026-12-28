@@ -103,6 +103,9 @@ record ConfigurationEvidence(String hostId, String hostname, String id, String a
                 && Objects.equals(rs.getObject("cluster_id", Integer.class), node.clusterId())
                 && rs.getString("upgrade_id") == null && rs.getString("owner_command_id") == null
                 && (step.name() + "_SERVICE_ROLE").equals(rs.getString("operation_type"))
+                && ((step != Step.STOP && step != Step.START) || (OtelInstall.SERVICE.equals(rs.getString("service_name"))
+                        && OtelInstall.ROLE.equals(rs.getString("service_role_name")) && same(rs, "role_type", "service_type")
+                        && (rs.getInt("role_type") == CommandType.RESTART_SERVICE.getValue() || rs.getInt("role_type") == CommandType.RESTART_WITH_CONFIG.getValue())))
                 && (step != Step.INSTALL || (OtelInstall.SERVICE.equals(rs.getString("service_name"))
                         && OtelInstall.ROLE.equals(rs.getString("service_role_name"))
                         && rs.getInt("role_type") == CommandType.INSTALL_SERVICE.getValue()

@@ -37,6 +37,8 @@ import com.datasophon.grpc.api.CommandReceiptReply;
 import com.datasophon.grpc.api.CommandReceiptRequest;
 import com.datasophon.grpc.api.InstallInspectionReply;
 import com.datasophon.grpc.api.InstallInspectionRequest;
+import com.datasophon.grpc.api.RestartInspectionReply;
+import com.datasophon.grpc.api.RestartInspectionRequest;
 import com.datasophon.grpc.api.ServiceUpgradeReply;
 import com.datasophon.grpc.api.ServiceUpgradeRequest;
 
@@ -77,6 +79,8 @@ public interface WorkerCallAdapter {
     CommandReceiptReply probeReceipt(String hostname, CommandReceiptRequest request);
 
     InstallInspectionReply inspectRoleInstall(String hostname, InstallInspectionRequest request);
+
+    RestartInspectionReply inspectRoleRestart(String hostname, RestartInspectionRequest request);
 
     ExecResult startServiceRole(String hostname, ServiceRoleOperateCommand cmd);
 

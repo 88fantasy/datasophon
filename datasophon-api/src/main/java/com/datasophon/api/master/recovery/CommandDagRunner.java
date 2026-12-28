@@ -10,14 +10,17 @@ import com.datasophon.api.master.recovery.CommandJournal.Required;
 import com.datasophon.api.master.recovery.CommandJournal.Step;
 import com.datasophon.api.master.strategy.ServiceLifecycleStrategy;
 import com.datasophon.api.master.strategy.ServiceRoleExecutor;
+import com.datasophon.api.master.strategy.ServiceRoleExecutor.RestartPlan;
 import com.datasophon.api.master.transport.WorkerCallAdapter;
 import com.datasophon.api.security.ImportedClusterWriteGuard;
 import com.datasophon.api.service.dag.DAGService;
 import com.datasophon.api.service.upgrade.ServiceUpgradeAttemptStore;
 import com.datasophon.common.cache.CacheUtils;
 import com.datasophon.common.command.OtelInstall;
+import com.datasophon.common.command.OtelRestart;
 import com.datasophon.common.enums.CommandType;
 import com.datasophon.common.enums.HookType;
+import com.datasophon.common.enums.ServiceRoleType;
 import com.datasophon.common.model.ServiceNode;
 import com.datasophon.common.model.ServiceRoleInfo;
 import com.datasophon.common.utils.JacksonUtils;
@@ -119,6 +122,10 @@ public class CommandDagRunner {
                     continue;
                 }
                 advanced = true;
+                if (restartRole(service) != null) {
+                    executeRestart(node, null, Step.STOP);
+                    continue;
+                }
                 var role = pilot(service);
                 var evidence = role == null ? null : new InstallEvidence(journal, node, service, role, client, registry, upgrades, false);
                 if (!execute(node, service, evidence)) {
@@ -126,6 +133,59 @@ public class CommandDagRunner {
                 }
             }
         } while (advanced);
+    }
+
+    private static ServiceRoleInfo restartRole(ServiceNode service) {
+        var type = service.getCommandType();
+        var roles = roles(service);
+        if ((type != CommandType.RESTART_SERVICE && type != CommandType.RESTART_WITH_CONFIG)
+                || !OtelInstall.SERVICE.equals(service.getServiceName()) || roles.size() != 1
+                || (service.getServiceHooks() != null && !service.getServiceHooks().isEmpty())) {
+            return null;
+        }
+        var role = roles.getFirst();
+        var arch = role.getArchInfoMap() == null ? null : role.getArchInfoMap().get("x86_64");
+        return arch != null && OtelInstall.PACKAGE.equals(arch.getPackageName()) && OtelInstall.DIRECTORY.equals(arch.getDecompressPackageName())
+                && role.getCommandType() == type && role.getRoleType() == ServiceRoleType.WORKER && OtelInstall.ROLE.equals(role.getName())
+                && OtelInstall.SERVICE.equals(role.getParentName()) && role.getUpgradeId() == null ? role : null;
+    }
+
+    private ServiceRoleInfo currentRestart(Node node) {
+        var service = parse(dags.getNodeById(node.nodeId()));
+        var role = restartRole(service);
+        if (role == null || !node.serviceCommandId().equals(service.getCommandId()) || !Objects.equals(node.clusterId(), role.getClusterId())
+                || role.getServiceInstanceId() == null || !OtelInstall.hasControlHook(role.getHooks()) || !Boolean.TRUE.equals(role.getCreateDecompressDir())
+                || !OtelRestart.runner(role.getStopRunner(), "stop") || !OtelRestart.runner(role.getStartRunner(), "start")
+                || !OtelRestart.runner(role.getStatusRunner(), "status") || protectedOperation(service)
+                || upgrades.findActive(role.getServiceInstanceId()) != null) {
+            throw new CommandSteps.Pending(Reason.RESTART_OWNERSHIP_CONFLICT);
+        }
+        return role;
+    }
+
+    RestartEvidence restart(Node node) {
+        var role = currentRestart(node);
+        RestartPlan plan = executor.prepareRestart(role);
+        return new RestartEvidence(journal, node, role, plan, () -> executor.prepareRestart(currentRestart(node)), client, registry);
+    }
+
+    void executeRestart(Node node, RestartEvidence resumed, Step first) {
+        try {
+            writeGuard.requireWritable(node.clusterId(), "执行重启任务");
+            var evidence = resumed == null ? restart(node) : resumed;
+            if (resumed == null) {
+                evidence.open();
+            }
+            CommandSteps.execute(journal, node, null, evidence, () -> {
+                executor.executeRestart(evidence.role(), first, evidence.plan().configure());
+                evidence.finish(() -> executor.finishRestart(evidence.role()));
+            });
+        } catch (CommandSteps.Pending pending) {
+            journal.pause(node, pending.reason());
+        } catch (Exception unavailable) {
+            log.warn("Restart evidence unavailable for node {} ({})", node.nodeId(), unavailable.getClass().getSimpleName());
+            journal.pause(node, Reason.UNCONFIRMED);
+        }
     }
 
     private static ServiceRoleInfo pilot(ServiceNode service) {
@@ -166,7 +226,7 @@ public class CommandDagRunner {
                 writeGuard.requireWritable(node.clusterId(), "执行安装任务");
                 evidence.requireOrdinaryOwner();
             }
-            CommandSteps.execute(journal, node, evidence, () -> {
+            CommandSteps.execute(journal, node, evidence, null, () -> {
                 executor.execute(service);
                 if (evidence != null) {
                     evidence.requireOrdinaryOwner();

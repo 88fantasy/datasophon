@@ -97,6 +97,7 @@ public class ServiceStartHandler extends ServiceHandler {
             return fail;
         }
         cmd.setPackageName(packageName);
+        cmd.setRestartTarget(CommandSteps.restartTarget(Step.START));
         WorkerCallAdapter adapter = Application.getBean(WorkerCallAdapter.class);
         ExecResult startResult = CommandSteps.rpc(serviceRoleInfo, Step.START, () -> adapter.startServiceRole(serviceRoleInfo.getHostname(), cmd));
         if (Objects.nonNull(startResult) && startResult.getExecResult()) {

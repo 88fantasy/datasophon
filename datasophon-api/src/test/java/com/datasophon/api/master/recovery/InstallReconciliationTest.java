@@ -245,7 +245,7 @@ class InstallReconciliationTest {
 
     private void restart(boolean enabled) {
         var journal = new CommandJournal(db, transactions);
-        new CommandReconciliation(journal, registry, adapter, runner(journal), guard, Runnable::run, true, enabled).scan();
+        new CommandReconciliation(journal, registry, adapter, runner(journal), guard, Runnable::run, true, enabled, false).scan();
     }
 
     private String phase(String id) {

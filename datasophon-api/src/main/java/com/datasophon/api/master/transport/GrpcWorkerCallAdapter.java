@@ -38,6 +38,8 @@ import com.datasophon.grpc.api.CommandReceiptReply;
 import com.datasophon.grpc.api.CommandReceiptRequest;
 import com.datasophon.grpc.api.InstallInspectionReply;
 import com.datasophon.grpc.api.InstallInspectionRequest;
+import com.datasophon.grpc.api.RestartInspectionReply;
+import com.datasophon.grpc.api.RestartInspectionRequest;
 import com.datasophon.grpc.api.ServiceUpgradeReply;
 import com.datasophon.grpc.api.ServiceUpgradeRequest;
 
@@ -126,6 +128,11 @@ public class GrpcWorkerCallAdapter implements WorkerCallAdapter {
     @Override
     public InstallInspectionReply inspectRoleInstall(String hostname, InstallInspectionRequest request) {
         return client.inspectRoleInstall(hostname, request);
+    }
+
+    @Override
+    public RestartInspectionReply inspectRoleRestart(String hostname, RestartInspectionRequest request) {
+        return client.inspectRoleRestart(hostname, request);
     }
 
     @Override

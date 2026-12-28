@@ -77,6 +77,8 @@ import java.util.Objects;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import cn.hutool.core.bean.BeanUtil;
 import cn.hutool.core.util.IdUtil;
@@ -267,7 +269,17 @@ public class ServiceCommandUtils {
 
         ServiceCommandService commandService =
                 Application.getBean(ServiceCommandService.class);
-        commandService.updateCommandHost(message);
+        if (CommandSteps.isRestartPilot()) {
+            // Publish progress only after the guarded role and DAG updates are visible to the async reader.
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    commandService.updateCommandHost(message);
+                }
+            });
+        } else {
+            commandService.updateCommandHost(message);
+        }
 
         return hostCommand;
     }

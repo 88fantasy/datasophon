@@ -59,6 +59,8 @@ import com.datasophon.grpc.api.ExecResultPb.ProbeStatus;
 import com.datasophon.grpc.api.ExecResultPb.ReasonCode;
 import com.datasophon.grpc.api.InstallInspectionReply;
 import com.datasophon.grpc.api.InstallInspectionRequest;
+import com.datasophon.grpc.api.RestartInspectionReply;
+import com.datasophon.grpc.api.RestartInspectionRequest;
 import com.datasophon.grpc.api.ServiceUpgradeOperation;
 import com.datasophon.grpc.api.ServiceUpgradeReply;
 import com.datasophon.grpc.api.ServiceUpgradeRequest;
@@ -106,6 +108,12 @@ class WorkerAdapterParityTest {
     private final List<Call> calls = new ArrayList<>();
     private Status receiptFailure;
     private final WorkerCommandClientTest.FakeWorkerCommandService worker = new WorkerCommandClientTest.FakeWorkerCommandService() {
+        @Override
+        public void inspectRoleRestart(RestartInspectionRequest request, StreamObserver<RestartInspectionReply> observer) {
+            observer.onNext(RestartInspectionReply.newBuilder().setIdentity(request).setSupported(true).build());
+            observer.onCompleted();
+        }
+
         @Override
         public void inspectRoleInstall(InstallInspectionRequest request, StreamObserver<InstallInspectionReply> observer) {
             observer.onNext(InstallInspectionReply.newBuilder().setIdentity(request).setFilesMatch(false).build());
@@ -270,6 +278,14 @@ class WorkerAdapterParityTest {
         compare("ExecuteCmd", 90, () -> client.executeCmd(HOST, refresh), () -> adapter.executeCmd(HOST, command));
         command.setCommandLine(line);
         compare("ExecuteCmd", 90, () -> client.executeCmdLine(HOST, line), () -> adapter.executeCmd(HOST, command));
+    }
+
+    @Test
+    void restartInspectionUsesIndependentReadOnlyRpc() {
+        var request = RestartInspectionRequest.newBuilder().setPreflight(true).build();
+        var reply = compare("InspectRoleRestart", 5, () -> client.inspectRoleRestart(HOST, request), () -> adapter.inspectRoleRestart(HOST, request));
+        assertThat(reply.getIdentity()).isEqualTo(request);
+        assertThat(reply.getSupported()).isTrue();
     }
 
     @Test

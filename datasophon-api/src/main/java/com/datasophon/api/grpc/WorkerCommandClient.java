@@ -27,6 +27,7 @@ import com.datasophon.api.grpc.CommandDispatchStore.Outcome;
 import com.datasophon.api.grpc.CommandDispatchStore.Pending;
 import com.datasophon.api.grpc.RpcCallOutcome.LocalFailure;
 import com.datasophon.api.master.recovery.CommandJournal.Reason;
+import com.datasophon.api.master.recovery.CommandJournal.Step;
 import com.datasophon.api.master.recovery.CommandSteps;
 import com.datasophon.api.master.transport.DsCommandDispatchContext;
 import com.datasophon.common.command.FileOperateCommand;
@@ -49,6 +50,8 @@ import com.datasophon.grpc.api.GetLogRequest;
 import com.datasophon.grpc.api.InstallInspectionReply;
 import com.datasophon.grpc.api.InstallInspectionRequest;
 import com.datasophon.grpc.api.PingRequest;
+import com.datasophon.grpc.api.RestartInspectionReply;
+import com.datasophon.grpc.api.RestartInspectionRequest;
 import com.datasophon.grpc.api.ServiceRoleRequest;
 import com.datasophon.grpc.api.ServiceUpgradeReply;
 import com.datasophon.grpc.api.ServiceUpgradeRequest;
@@ -171,7 +174,7 @@ public class WorkerCommandClient {
             } catch (Exception failed) {
                 throw new CommandSteps.Pending(Reason.NOT_SENT);
             }
-            return dispatchRole(attempt, identity, request, true);
+            return dispatchRole(attempt, identity, request, Step.INSTALL);
         }
         return callWorker(hostname, "installServiceRole", () -> {
             String configMapJson = objectMapper.writeValueAsString(
@@ -219,11 +222,15 @@ public class WorkerCommandClient {
     }
 
     ExecResult dispatchConfiguration(Pending pending) {
-        return dispatchRole(pending.attempt(), pending.command().target(), pending.command().request(), false);
+        return dispatchRole(pending.attempt(), pending.command().target(), pending.command().request(), Step.CONFIGURE);
     }
 
-    private ExecResult dispatchRole(Attempt attempt, ConfigurationCommand.Target target, ServiceRoleRequest snapshot, boolean install) {
-        String operation = install ? "Installation" : "Configuration";
+    private ExecResult dispatchRole(Attempt attempt, ConfigurationCommand.Target target, ServiceRoleRequest snapshot, Step step) {
+        String operation = switch (step) {
+            case INSTALL -> "Installation";
+            case CONFIGURE -> "Configuration";
+            default -> step.name();
+        };
         try {
             if (!dispatchStore.claim(attempt)) {
                 return CommandSteps.uncertain(operation + " attempt already claimed");
@@ -248,7 +255,13 @@ public class WorkerCommandClient {
 
         ExecResultPb reply;
         try {
-            reply = install ? stub.installServiceRole(request) : stub.configureServiceRole(request);
+            reply = switch (step) {
+                case INSTALL -> stub.installServiceRole(request);
+                case CONFIGURE -> stub.configureServiceRole(request);
+                case STOP -> stub.stopServiceRole(request);
+                case START -> stub.startServiceRole(request);
+                default -> throw new IllegalArgumentException("Invalid dispatch step");
+            };
         } catch (RuntimeException e) {
             // After entering the RPC even a deadline or INVALID_ARGUMENT cannot establish non-execution.
             Status.Code code = Status.fromThrowable(e).getCode();
@@ -264,7 +277,7 @@ public class WorkerCommandClient {
         }
         // Older Workers only report a boolean. Never forward arbitrary Worker output to task logs.
         return reply.getExecResult()
-                ? finish(attempt, Outcome.SUCCEEDED, ExecResult.success(install ? "installed" : "configured"))
+                ? finish(attempt, Outcome.SUCCEEDED, ExecResult.success(step == Step.INSTALL ? "installed" : step == Step.CONFIGURE ? "configured" : step.name()))
                 : finish(attempt, Outcome.FAILED, ExecResult.error(operation + " failed"));
     }
 
@@ -283,6 +296,29 @@ public class WorkerCommandClient {
         return getStub(hostname).withDeadlineAfter(5, TimeUnit.SECONDS).queryCommandReceipt(request);
     }
 
+    public RestartInspectionReply inspectRoleRestart(String hostname, RestartInspectionRequest request) {
+        return getStub(hostname).withDeadlineAfter(5, TimeUnit.SECONDS).inspectRoleRestart(request);
+    }
+
+    private ExecResult restartStep(String hostname, ServiceRoleOperateCommand command, Step step) {
+        var target = command.getRestartTarget();
+        if (!CommandSteps.isRestartPilot() || !target.valid() || !hostname.equals(target.hostname())
+                || !com.datasophon.common.command.OtelInstall.matches(command) || command.getUpgradeId() != null || command.getDsCommandIdentity() != null) {
+            throw new CommandSteps.Pending(Reason.EVIDENCE_CONFLICT);
+        }
+        var request = buildServiceRoleRequest(command).toBuilder().setConfigMapJson("[]").build();
+        Attempt attempt;
+        ConfigurationCommand.Target identity;
+        try {
+            identity = new ConfigurationCommand.Target(command.getClusterId(), target.serviceInstanceId(), command.getServiceName(),
+                    command.getServiceRoleName(), hostname, target.hostCommandId(), null, null, ConfigurationCommand.digest(request));
+            attempt = dispatchStore.prepareRestart(identity, step);
+        } catch (Exception failed) {
+            throw new CommandSteps.Pending(Reason.NOT_SENT);
+        }
+        return dispatchRole(attempt, identity, request, step);
+    }
+
     public InstallInspectionReply inspectRoleInstall(String hostname, InstallInspectionRequest request) {
         return getStub(hostname).withDeadlineAfter(5, TimeUnit.SECONDS).inspectRoleInstall(request);
     }
@@ -299,6 +335,9 @@ public class WorkerCommandClient {
 
     /** 启动服务角色（对应 StartServiceActor）。 */
     public ExecResult startServiceRole(String hostname, ServiceRoleOperateCommand cmd) {
+        if (cmd.getRestartTarget() != null) {
+            return restartStep(hostname, cmd, Step.START);
+        }
         return callWorker(hostname, "startServiceRole", () -> getStub(hostname)
                 .withDeadlineAfter(180, TimeUnit.SECONDS)
                 .startServiceRole(buildServiceRoleRequest(cmd)));
@@ -306,6 +345,9 @@ public class WorkerCommandClient {
 
     /** 停止服务角色（对应 StopServiceActor）。 */
     public ExecResult stopServiceRole(String hostname, ServiceRoleOperateCommand cmd) {
+        if (cmd.getRestartTarget() != null) {
+            return restartStep(hostname, cmd, Step.STOP);
+        }
         return callWorker(hostname, "stopServiceRole", () -> getStub(hostname)
                 .withDeadlineAfter(180, TimeUnit.SECONDS)
                 .stopServiceRole(buildServiceRoleRequest(cmd)));

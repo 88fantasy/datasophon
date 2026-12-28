@@ -87,6 +87,8 @@ datasophon:
     recovery:
       # Only controls automatic receipt checks. Never replays uncertain commands.
       enabled: false
+      restart:
+        enabled: false
   observability:
     otel-alert:
       initial-delay-ms: 30000

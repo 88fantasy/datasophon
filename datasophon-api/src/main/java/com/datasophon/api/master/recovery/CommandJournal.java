@@ -24,7 +24,9 @@ public class CommandJournal {
         WORKER_NOT_REGISTERED, TIMEOUT, UNCONFIRMED, UNSUPPORTED, NOT_FOUND, RUNNING, NOT_SENT,
         EVIDENCE_CONFLICT, STEP_UNCONFIRMED, CONFIG_MISSING, READY, FAILED,
         INSTALL_RECOVERY_DISABLED, INSTALL_DIGEST_MISMATCH, INSTALL_INCOMPLETE, INSTALL_LINK_MISMATCH,
-        POST_INSTALL_FAILED, INSTALL_CONFIG_CHANGED, INSTALL_OWNERSHIP_CONFLICT
+        POST_INSTALL_FAILED, INSTALL_CONFIG_CHANGED, INSTALL_OWNERSHIP_CONFLICT,
+        RESTART_RECOVERY_DISABLED, RESTART_OWNERSHIP_CONFLICT, RESTART_ORIGINAL_ALIVE, RESTART_PROCESS_CHANGED,
+        RESTART_NOT_READY, RESTART_CONFIG_CHANGED, RESTART_SUPERSEDED
     }
 
     public record Required(String hostId, Step step, Integer groupId, Integer configId) {
@@ -225,6 +227,10 @@ public class CommandJournal {
 
     /** INSTALL becomes SUCCESS in the same commit as the one-shot claim. No later scan can claim this suffix again. */
     boolean claimContinuation(Node node, Supplier<Reason> confirm) {
+        return claimContinuation(node, 3, confirm);
+    }
+
+    boolean claimContinuation(Node node, int requiredSteps, Supplier<Reason> confirm) {
         return transactions.committed(() -> {
             if (!lockCandidate(node)) {
                 return false;
@@ -236,9 +242,16 @@ public class CommandJournal {
             }
             requireOne(jdbc.update("""
                     UPDATE t_ddh_command_node SET phase='RUNNING',owner_id=?,revision=revision+1,reason_code=NULL,evidence_time=CURRENT_TIMESTAMP(3)
-                    WHERE node_id=? AND revision=? AND required_steps=3
-                    """, process, node.nodeId(), node.revision()));
+                    WHERE node_id=? AND revision=? AND required_steps=?
+                    """, process, node.nodeId(), node.revision(), requiredSteps));
             return true;
+        });
+    }
+
+    void completeRestart(Node node, Runnable finishRole) {
+        live(node, () -> {
+            finishRole.run();
+            decide(node);
         });
     }
 
