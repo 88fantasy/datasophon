@@ -55,6 +55,7 @@ import com.datasophon.grpc.api.RestartInspectionRequest;
 import com.datasophon.grpc.api.ServiceRoleRequest;
 import com.datasophon.grpc.api.ServiceUpgradeReply;
 import com.datasophon.grpc.api.ServiceUpgradeRequest;
+import com.datasophon.grpc.api.TypedRole;
 import com.datasophon.grpc.api.UnixGroupRequest;
 import com.datasophon.grpc.api.UnixUserRequest;
 import com.datasophon.grpc.api.WorkerCommandServiceGrpc;
@@ -71,6 +72,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import cn.hutool.core.util.StrUtil;
@@ -95,6 +97,8 @@ public class WorkerCommandClient {
     private final WorkerRegistry workerRegistry;
     private final CommandDispatchStore dispatchStore;
     private final ObjectMapper objectMapper;
+    @Value("${datasophon.grpc.typed-role-request.enabled:false}")
+    private boolean typedRoleRequestEnabled;
     @Value("${datasophon.upgrade.install-timeout-seconds:900}")
     private long upgradeInstallTimeoutSeconds = 900;
     @Value("${datasophon.upgrade.migrate-schema-timeout-seconds:900}")
@@ -192,7 +196,7 @@ public class WorkerCommandClient {
                                     ? upgradeInstallTimeoutSeconds
                                     : 180,
                             TimeUnit.SECONDS)
-                    .installServiceRole(req);
+                    .installServiceRole(encodeRole(req));
         });
     }
 
@@ -241,13 +245,14 @@ public class WorkerCommandClient {
         }
 
         String hostname = target.hostname();
-        ServiceRoleRequest request = snapshot.toBuilder().setLogicalCommandId(attempt.commandId())
-                .setAttemptId(attempt.attemptId()).setPayloadDigest(target.digest()).build();
+        ServiceRoleRequest request;
         WorkerCommandServiceGrpc.WorkerCommandServiceBlockingStub stub;
         try {
             if (workerRegistry.getEndpoint(hostname).isEmpty()) {
                 return finish(attempt, Outcome.NOT_SENT, ExecResult.error("Worker not registered"));
             }
+            request = encodeRole(snapshot.toBuilder().setLogicalCommandId(attempt.commandId())
+                    .setAttemptId(attempt.attemptId()).setPayloadDigest(target.digest()).build());
             stub = getStub(hostname).withDeadlineAfter(180, TimeUnit.SECONDS);
         } catch (RuntimeException e) {
             return finish(attempt, Outcome.NOT_SENT, ExecResult.error(operation + " client setup failed"));
@@ -340,7 +345,7 @@ public class WorkerCommandClient {
         }
         return callWorker(hostname, "startServiceRole", () -> getStub(hostname)
                 .withDeadlineAfter(180, TimeUnit.SECONDS)
-                .startServiceRole(buildServiceRoleRequest(cmd)));
+                .startServiceRole(encodeRole(buildServiceRoleRequest(cmd))));
     }
 
     /** 停止服务角色（对应 StopServiceActor）。 */
@@ -350,21 +355,21 @@ public class WorkerCommandClient {
         }
         return callWorker(hostname, "stopServiceRole", () -> getStub(hostname)
                 .withDeadlineAfter(180, TimeUnit.SECONDS)
-                .stopServiceRole(buildServiceRoleRequest(cmd)));
+                .stopServiceRole(encodeRole(buildServiceRoleRequest(cmd))));
     }
 
     /** 重启服务角色（对应 RestartServiceActor）。 */
     public ExecResult restartServiceRole(String hostname, ServiceRoleOperateCommand cmd) {
         return callWorker(hostname, "restartServiceRole", () -> getStub(hostname)
                 .withDeadlineAfter(180, TimeUnit.SECONDS)
-                .restartServiceRole(buildServiceRoleRequest(cmd)));
+                .restartServiceRole(encodeRole(buildServiceRoleRequest(cmd))));
     }
 
     /** 检查服务角色状态（对应 ServiceStatusActor）。 */
     public ExecResult serviceRoleStatus(String hostname, ServiceRoleOperateCommand cmd) {
         return callWorker(hostname, "serviceRoleStatus", () -> getStub(hostname)
                 .withDeadlineAfter(180, TimeUnit.SECONDS)
-                .serviceRoleStatus(buildServiceRoleRequest(cmd)));
+                .serviceRoleStatus(encodeRole(buildServiceRoleRequest(cmd))));
     }
 
     /** 执行 DS schema/节点升级操作；RPC 失败必须由调用方作为结果不确定处理。 */
@@ -390,7 +395,7 @@ public class WorkerCommandClient {
             ServiceRoleRequest request = ServiceRoleRequest.newBuilder().setServiceName(nullToEmpty(command.getServiceName()))
                     .setServiceRoleName(nullToEmpty(command.getServiceRoleName())).setJsonPayload(objectMapper.writeValueAsString(command))
                     .setConfigMapJson(objectMapper.writeValueAsString(ConfigFileEntry.fromMap(command.getCofigFileMap()))).build();
-            return getStub(hostname).withDeadlineAfter(30, TimeUnit.SECONDS).inspectServiceInstall(request);
+            return getStub(hostname).withDeadlineAfter(30, TimeUnit.SECONDS).inspectServiceInstall(encodeRole(request));
         } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
             throw new IllegalArgumentException("DS install admission configuration could not be serialized");
         }
@@ -564,6 +569,37 @@ public class WorkerCommandClient {
     @FunctionalInterface
     private interface WorkerCall<T> {
         T call() throws Exception;
+    }
+
+    // Project the frozen payload, never a mutable command. Older Workers ignore field 8.
+    ServiceRoleRequest encodeRole(ServiceRoleRequest snapshot) {
+        if (!typedRoleRequestEnabled) {
+            return snapshot.hasTypedRole() ? snapshot.toBuilder().clearTypedRole().build() : snapshot;
+        }
+        try {
+            var payload = objectMapper.readTree(snapshot.getJsonPayload());
+            var typed = TypedRole.newBuilder();
+            for (var field : TypedRole.getDescriptor().getFields()) {
+                var value = payload.get(field.getJsonName());
+                if (value == null || value.isNull()) {
+                    continue;
+                }
+                Object scalar = switch (field.getJavaType()) {
+                    case STRING -> value.textValue();
+                    case BOOLEAN -> value.isBoolean() ? value.booleanValue() : null;
+                    case INT -> value.isIntegralNumber() && value.canConvertToInt() ? value.intValue() : null;
+                    case LONG -> value.isIntegralNumber() && value.canConvertToLong() ? value.longValue() : null;
+                    default -> null;
+                };
+                if (scalar == null) {
+                    throw new IllegalArgumentException("Invalid role field " + field.getName());
+                }
+                typed.setField(field, scalar);
+            }
+            return snapshot.toBuilder().setTypedRole(typed).build();
+        } catch (JsonProcessingException invalid) {
+            throw new IllegalArgumentException("Cannot encode role request");
+        }
     }
 
     /** 将 ServiceRoleOperateCommand 序列化为 ServiceRoleRequest proto。 */

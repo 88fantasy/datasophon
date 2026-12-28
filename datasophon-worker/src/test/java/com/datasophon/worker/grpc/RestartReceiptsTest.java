@@ -19,6 +19,7 @@ import com.datasophon.grpc.api.CommandReceiptRequest;
 import com.datasophon.grpc.api.ExecResultPb;
 import com.datasophon.grpc.api.RestartInspectionRequest;
 import com.datasophon.grpc.api.ServiceRoleRequest;
+import com.datasophon.grpc.api.TypedRole;
 import com.datasophon.worker.strategy.OtelRestartProbe;
 import com.datasophon.worker.strategy.ServiceNodeDeployment;
 
@@ -40,6 +41,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.sun.net.httpserver.HttpServer;
 
 class RestartReceiptsTest {
@@ -158,6 +160,27 @@ class RestartReceiptsTest {
         Files.move(process, proc.resolve("old-" + effects.size()));
         Files.delete(pidFile);
         return ExecResult.success();
+    }
+
+    @Test
+    void typedAndLegacyStopShareTheSameDurableReceipt() throws Exception {
+        var stop = command(plan);
+        var original = request(stop);
+        var extensions = (ObjectNode) JacksonUtils.getInstance().readTree(original.getJsonPayload());
+        var typed = TypedRole.newBuilder().setServiceName(SERVICE).setServiceRoleName(ROLE).setPackageName(PACKAGE)
+                .setDecompressPackageName(DIRECTORY).setClusterId(5).setSlave(false).setCheckStatus(true)
+                .setEnableRangerPlugin(false).setEnableKerberos(false).setVerifyStableHealth(false);
+        var dual = original.toBuilder().setTypedRole(typed).build();
+        for (var field : typed.getAllFields().keySet()) {
+            extensions.remove(field.getJsonName());
+        }
+        var migrated = dual.toBuilder().setJsonPayload(extensions.toString()).build();
+        for (var wire : List.of(migrated, dual, original)) {
+            var decoded = RoleRequest.decode(wire, ServiceRoleOperateCommand.class);
+            assertThat(receipts.operate(decoded.wire(), decoded.command(), true, this::stop).getExecResult()).isTrue();
+            reopen();
+        }
+        assertThat(effects).containsExactly("stop");
     }
 
     @ParameterizedTest

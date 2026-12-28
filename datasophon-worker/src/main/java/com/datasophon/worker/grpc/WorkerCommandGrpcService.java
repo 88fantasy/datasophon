@@ -30,7 +30,6 @@ import com.datasophon.common.command.ServiceRoleOperateCommand;
 import com.datasophon.common.command.ServiceRoleResource;
 import com.datasophon.common.enums.HookType;
 import com.datasophon.common.function.ThrowableSupplier;
-import com.datasophon.common.model.ConfigFileEntry;
 import com.datasophon.common.model.DsCommandIdentity;
 import com.datasophon.common.model.HookConfig;
 import com.datasophon.common.utils.ExecResult;
@@ -105,11 +104,6 @@ import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.DeserializationFeature;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.SerializationFeature;
-
 import cn.hutool.core.io.FileUtil;
 import cn.hutool.core.util.ServiceLoaderUtil;
 import cn.hutool.core.util.StrUtil;
@@ -168,10 +162,19 @@ public class WorkerCommandGrpcService extends WorkerCommandServiceGrpc.WorkerCom
         }
     }
 
-    /** 用于反序列化 ServiceRoleRequest.json_payload 的 ObjectMapper（Worker 无 Spring 容器）。 */
-    private static final ObjectMapper MAPPER = new ObjectMapper()
-            .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false)
-            .configure(SerializationFeature.FAIL_ON_EMPTY_BEANS, false);
+    private static final ExecResultPb INVALID_ROLE = ExecResultPb.newBuilder().setExecutionStatus(ExecutionStatus.REJECTED)
+            .setExecOut("Invalid role request").build();
+
+    private static <T, R> RoleRequest<T> decodeRole(ServiceRoleRequest request, Class<T> type, StreamObserver<R> observer, R rejection) {
+        try {
+            return RoleRequest.decode(request, type);
+        } catch (RoleRequest.Invalid invalid) {
+            log.warn("Rejected role field: {}", invalid.getMessage());
+            observer.onNext(rejection);
+            observer.onCompleted();
+            return null;
+        }
+    }
 
     public WorkerCommandGrpcService() {
         this(new DsSchemaMigration());
@@ -316,16 +319,14 @@ public class WorkerCommandGrpcService extends WorkerCommandServiceGrpc.WorkerCom
     @Override
     public void installServiceRole(ServiceRoleRequest req, StreamObserver<ExecResultPb> obs) {
         ExecResult result;
+        var decoded = decodeRole(req, InstallServiceRoleCommand.class, obs, INVALID_ROLE);
+        if (decoded == null) {
+            return;
+        }
+        var cmd = decoded.command();
         try {
-            InstallServiceRoleCommand cmd = MAPPER.readValue(req.getJsonPayload(), InstallServiceRoleCommand.class);
             rejectRecoveryMethod(cmd.getDsCommandIdentity());
-            var key = InstallReceipts.identify(req, cmd);
-            if (!req.getConfigMapJson().isEmpty()) {
-                List<ConfigFileEntry> entries = MAPPER.readValue(
-                        req.getConfigMapJson(), new TypeReference<List<ConfigFileEntry>>() {
-                        });
-                cmd.setCofigFileMap(ConfigFileEntry.toMap(entries));
-            }
+            var key = InstallReceipts.identify(decoded.wire(), cmd);
             Logger taskLog = LoggerFactory.getLogger(
                     TaskConstants.createLoggerName(cmd.getServiceName(), cmd.getServiceRoleName(), WorkerCommandGrpcService.class));
             taskLog.info("开始安装服务:{} {}", cmd.getServiceName(), cmd.getServiceRoleName());
@@ -388,18 +389,15 @@ public class WorkerCommandGrpcService extends WorkerCommandServiceGrpc.WorkerCom
 
     @Override
     public void configureServiceRole(ServiceRoleRequest req, StreamObserver<ExecResultPb> obs) {
-        GenerateServiceConfigCommand cmd;
         ConfigurationReceipts.Key key;
+        var decoded = decodeRole(req, GenerateServiceConfigCommand.class, obs, INVALID_ROLE);
+        if (decoded == null) {
+            return;
+        }
+        var cmd = decoded.command();
         try {
-            cmd = MAPPER.readValue(req.getJsonPayload(), GenerateServiceConfigCommand.class);
-            key = ConfigurationReceipts.identify(req, cmd);
+            key = ConfigurationReceipts.identify(decoded.wire(), cmd);
             rejectRecoveryMethod(cmd.getDsCommandIdentity());
-            if (!req.getConfigMapJson().isEmpty()) {
-                List<ConfigFileEntry> entries = MAPPER.readValue(
-                        req.getConfigMapJson(), new TypeReference<List<ConfigFileEntry>>() {
-                        });
-                cmd.setCofigFileMap(ConfigFileEntry.toMap(entries));
-            }
         } catch (Exception e) {
             log.warn("Configuration rejected before execution ({})", e.getClass().getSimpleName());
             obs.onNext(ExecResultPb.newBuilder().setExecutionStatus(ExecResultPb.ExecutionStatus.REJECTED)
@@ -457,11 +455,15 @@ public class WorkerCommandGrpcService extends WorkerCommandServiceGrpc.WorkerCom
     @Override
     public void startServiceRole(ServiceRoleRequest req, StreamObserver<ExecResultPb> obs) {
         ExecResult result;
+        var decoded = decodeRole(req, ServiceRoleOperateCommand.class, obs, INVALID_ROLE);
+        if (decoded == null) {
+            return;
+        }
+        var cmd = decoded.command();
         try {
-            ServiceRoleOperateCommand cmd = MAPPER.readValue(req.getJsonPayload(), ServiceRoleOperateCommand.class);
             rejectMissingRoleIdentity(cmd);
-            if (RestartReceipts.identified(req, cmd)) {
-                obs.onNext(restartReceipts.operate(req, cmd, false, () -> roleStrategy(cmd).handler(cmd)));
+            if (RestartReceipts.identified(decoded.wire(), cmd)) {
+                obs.onNext(restartReceipts.operate(decoded.wire(), cmd, false, () -> roleStrategy(cmd).handler(cmd)));
                 obs.onCompleted();
                 return;
             }
@@ -489,11 +491,15 @@ public class WorkerCommandGrpcService extends WorkerCommandServiceGrpc.WorkerCom
     @Override
     public void stopServiceRole(ServiceRoleRequest req, StreamObserver<ExecResultPb> obs) {
         ExecResult result;
+        var decoded = decodeRole(req, ServiceRoleOperateCommand.class, obs, INVALID_ROLE);
+        if (decoded == null) {
+            return;
+        }
+        var cmd = decoded.command();
         try {
-            ServiceRoleOperateCommand cmd = MAPPER.readValue(req.getJsonPayload(), ServiceRoleOperateCommand.class);
             rejectMissingRoleIdentity(cmd);
-            if (RestartReceipts.identified(req, cmd)) {
-                obs.onNext(restartReceipts.operate(req, cmd, true, () -> roleStrategy(cmd).stop(cmd)));
+            if (RestartReceipts.identified(decoded.wire(), cmd)) {
+                obs.onNext(restartReceipts.operate(decoded.wire(), cmd, true, () -> roleStrategy(cmd).stop(cmd)));
                 obs.onCompleted();
                 return;
             }
@@ -535,8 +541,12 @@ public class WorkerCommandGrpcService extends WorkerCommandServiceGrpc.WorkerCom
     @Override
     public void restartServiceRole(ServiceRoleRequest req, StreamObserver<ExecResultPb> obs) {
         ExecResult result;
+        var decoded = decodeRole(req, ServiceRoleOperateCommand.class, obs, INVALID_ROLE);
+        if (decoded == null) {
+            return;
+        }
+        var cmd = decoded.command();
         try {
-            ServiceRoleOperateCommand cmd = MAPPER.readValue(req.getJsonPayload(), ServiceRoleOperateCommand.class);
             rejectRecoveryMethod(cmd.getDsCommandIdentity());
             log.info("gRPC restartServiceRole: {} {}", cmd.getServiceName(), cmd.getServiceRoleName());
             result = ServiceNodeDeployment.withUpgradeOwnership(cmd, cancellableUpgradeAction(cmd.getUpgradeId(), cmd.getServiceName(), cmd.getClusterId(), cmd.getDsCommandIdentity(),
@@ -561,8 +571,12 @@ public class WorkerCommandGrpcService extends WorkerCommandServiceGrpc.WorkerCom
     @Override
     public void serviceRoleStatus(ServiceRoleRequest req, StreamObserver<ExecResultPb> obs) {
         ExecResult result;
+        var decoded = decodeRole(req, ServiceRoleOperateCommand.class, obs, INVALID_ROLE);
+        if (decoded == null) {
+            return;
+        }
+        var cmd = decoded.command();
         try {
-            ServiceRoleOperateCommand cmd = MAPPER.readValue(req.getJsonPayload(), ServiceRoleOperateCommand.class);
             if (commandJournal.isRecoveryIdentity(cmd.getDsCommandIdentity())) {
                 var grant = commandJournal.recoveryGrant(cmd.getDsCommandIdentity());
                 verifyRecoveryRoleScope(cmd, grant);
@@ -629,8 +643,13 @@ public class WorkerCommandGrpcService extends WorkerCommandServiceGrpc.WorkerCom
         ServiceUpgradeReply result;
         String upgradeId = "";
         String commandId = "";
+        var decoded = decodeRole(request, GenerateServiceConfigCommand.class, observer,
+                ServiceUpgradeReply.newBuilder().setResult(ServiceUpgradeResult.REJECTED).build());
+        if (decoded == null) {
+            return;
+        }
+        var command = decoded.command();
         try {
-            GenerateServiceConfigCommand command = MAPPER.readValue(request.getJsonPayload(), GenerateServiceConfigCommand.class);
             rejectRecoveryMethod(command.getDsCommandIdentity());
             var identity = command.getDsCommandIdentity();
             if (identity == null || !"DS".equalsIgnoreCase(command.getServiceName()) || !Objects.equals(command.getClusterId(), identity.clusterId())) {
@@ -638,9 +657,9 @@ public class WorkerCommandGrpcService extends WorkerCommandServiceGrpc.WorkerCom
             }
             upgradeId = identity.upgradeId();
             commandId = identity.commandId();
-            List<ConfigFileEntry> entries = MAPPER.readValue(request.getConfigMapJson(), new TypeReference<List<ConfigFileEntry>>() {
-            });
-            command.setCofigFileMap(ConfigFileEntry.toMap(entries));
+            if (command.getCofigFileMap() == null) {
+                throw new IllegalArgumentException("Missing admission configuration");
+            }
             Context context = Context.current();
             result = commandJournal.execute(identity,
                     () -> dsSchemaMigration.inspectEmptyInstall(command, log, context::isCancelled), value -> value != null);
