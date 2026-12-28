@@ -27,6 +27,7 @@ const reasons: Record<string, string> = {
   PROBE_EXCEPTION: '探测异常',
   INVALID_REQUEST: '探测请求无效',
   WORKER_NOT_REGISTERED: 'Worker 未注册',
+  WORKER_OVERLOADED: 'Worker 过载',
   CLIENT_SETUP_FAILED: '探测客户端初始化失败',
   MISSING_CONTRACT_FIELDS: '探测响应缺少必要字段',
   INVALID_REPLY: '探测响应无效',
