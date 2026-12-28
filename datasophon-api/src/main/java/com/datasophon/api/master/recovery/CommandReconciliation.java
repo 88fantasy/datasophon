@@ -1,11 +1,11 @@
 package com.datasophon.api.master.recovery;
 
-import com.datasophon.api.grpc.WorkerCommandClient;
 import com.datasophon.api.grpc.WorkerEndpoint;
 import com.datasophon.api.grpc.WorkerRegistry;
 import com.datasophon.api.master.recovery.CommandJournal.Detail;
 import com.datasophon.api.master.recovery.CommandJournal.Node;
 import com.datasophon.api.master.recovery.CommandJournal.Reason;
+import com.datasophon.api.master.transport.WorkerCallAdapter;
 import com.datasophon.api.security.ImportedClusterWriteGuard;
 import com.datasophon.grpc.api.CommandReceiptReply;
 import com.datasophon.grpc.api.CommandReceiptRequest;
@@ -37,7 +37,7 @@ import lombok.extern.slf4j.Slf4j;
 public class CommandReconciliation {
     private final CommandJournal journal;
     private final WorkerRegistry registry;
-    private final WorkerCommandClient client;
+    private final WorkerCallAdapter client;
     private final CommandDagRunner runner;
     private final ImportedClusterWriteGuard guard;
     private final Executor pool;
@@ -45,7 +45,7 @@ public class CommandReconciliation {
     private final Set<String> queued = ConcurrentHashMap.newKeySet();
     private final Map<String, Long> hosts = new ConcurrentHashMap<>();
 
-    public CommandReconciliation(CommandJournal journal, WorkerRegistry registry, WorkerCommandClient client,
+    public CommandReconciliation(CommandJournal journal, WorkerRegistry registry, WorkerCallAdapter client,
                                  CommandDagRunner runner, ImportedClusterWriteGuard guard,
                                  @Qualifier("commandRecoveryExecutor") Executor pool,
                                  @Value("${datasophon.command.recovery.enabled:false}") boolean enabled) {

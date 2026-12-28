@@ -10,8 +10,8 @@ import static org.mockito.Mockito.when;
 
 import com.datasophon.api.dto.log.ServiceRoleLogQueryDTO;
 import com.datasophon.api.exceptions.BusinessException;
-import com.datasophon.api.grpc.WorkerCommandClient;
 import com.datasophon.api.load.GlobalVariables;
+import com.datasophon.api.master.transport.WorkerCallAdapter;
 import com.datasophon.api.service.ClusterInfoService;
 import com.datasophon.api.service.ClusterServiceInstanceService;
 import com.datasophon.api.service.FrameServiceRoleService;
@@ -72,7 +72,7 @@ class DsInstanceMetadataBindingTest {
     @Mock
     private ServiceDefinitionResolver serviceDefinitionResolver;
     @Mock
-    private WorkerCommandClient worker;
+    private WorkerCallAdapter worker;
     @InjectMocks
     private PhysicalProductServiceImpl runtimeLogs;
     @InjectMocks

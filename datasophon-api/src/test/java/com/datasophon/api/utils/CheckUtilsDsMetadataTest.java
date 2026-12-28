@@ -11,9 +11,9 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-import com.datasophon.api.grpc.WorkerCommandClient;
 import com.datasophon.api.load.ServiceRoleMap;
 import com.datasophon.api.master.service.ServiceRoleStatusCheckService;
+import com.datasophon.api.master.transport.WorkerCallAdapter;
 import com.datasophon.api.service.ClusterAlertHistoryService;
 import com.datasophon.api.service.ClusterInfoService;
 import com.datasophon.api.service.ClusterServiceInstanceService;
@@ -74,7 +74,7 @@ class CheckUtilsDsMetadataTest {
     }
 
     private static class Fixture {
-        private final WorkerCommandClient worker = mock(WorkerCommandClient.class);
+        private final WorkerCallAdapter worker = mock(WorkerCallAdapter.class);
         private final ServiceUpgradeAttemptStore attempts = mock(ServiceUpgradeAttemptStore.class);
         private final ClusterInfoService clusters = mock(ClusterInfoService.class);
         private final ClusterServiceInstanceService instances = mock(ClusterServiceInstanceService.class);

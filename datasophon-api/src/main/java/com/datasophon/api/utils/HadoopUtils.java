@@ -22,9 +22,9 @@
 
 package com.datasophon.api.utils;
 
-import com.datasophon.api.grpc.WorkerCommandClient;
 import com.datasophon.api.load.Application;
 import com.datasophon.api.master.handler.service.ServiceConfigureHandler;
+import com.datasophon.api.master.transport.WorkerCallAdapter;
 import com.datasophon.common.Constants;
 import com.datasophon.common.model.Generators;
 import com.datasophon.common.model.ServiceConfig;
@@ -61,7 +61,7 @@ public class HadoopUtils {
                 + PackageUtils.getServiceDcPackageName(clusterInfo.getClusterFrame(), "YARN") + "/bin/yarn");
         commands.add("rmadmin");
         commands.add("-refreshQueues");
-        WorkerCommandClient client = Application.getBean(WorkerCommandClient.class);
-        return client.executeCmd(hostname, commands);
+        WorkerCallAdapter workerCalls = Application.getBean(WorkerCallAdapter.class);
+        return workerCalls.executeCmd(hostname, commands);
     }
 }

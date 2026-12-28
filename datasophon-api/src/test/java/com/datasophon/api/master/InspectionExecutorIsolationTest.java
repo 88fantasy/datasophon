@@ -34,10 +34,10 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.datasophon.api.configuration.MasterAsyncConfig;
-import com.datasophon.api.grpc.WorkerCommandClient;
 import com.datasophon.api.master.service.ClusterStatusService;
 import com.datasophon.api.master.service.HostCheckService;
 import com.datasophon.api.master.service.ServiceRoleStatusCheckService;
+import com.datasophon.api.master.transport.WorkerCallAdapter;
 import com.datasophon.api.observability.OtelMetricsQueryService;
 import com.datasophon.api.service.ClusterInfoService;
 import com.datasophon.api.service.ClusterServiceRoleInstanceService;
@@ -111,7 +111,7 @@ class InspectionExecutorIsolationTest {
             rejected.setHostname("rejected");
             when(hosts.getHostListByClusterId(7)).thenReturn(List.of(slow));
             when(hosts.updateById(slow)).thenReturn(true);
-            var worker = mock(WorkerCommandClient.class);
+            var worker = mock(WorkerCallAdapter.class);
             var entered = new CountDownLatch(1);
             var release = new CountDownLatch(1);
             var rpcThread = new AtomicReference<String>();

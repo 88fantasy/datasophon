@@ -27,6 +27,8 @@ import com.datasophon.api.master.recovery.CommandJournal.Required;
 import com.datasophon.api.master.recovery.CommandJournal.Step;
 import com.datasophon.api.master.service.WorkerStartService;
 import com.datasophon.api.master.strategy.ServiceRoleExecutor;
+import com.datasophon.api.master.transport.GrpcWorkerCallAdapter;
+import com.datasophon.api.master.transport.WorkerCallAdapter;
 import com.datasophon.api.security.ClusterManagerGuard;
 import com.datasophon.api.security.ImportedClusterWriteGuard;
 import com.datasophon.api.service.ClusterRoleUserService;
@@ -77,7 +79,7 @@ class CommandReconciliationTest {
     private final CommandJournal original = journal();
     private final WorkerRegistry registry = new WorkerRegistry(event -> {
     });
-    private final WorkerCommandClient client = mock(WorkerCommandClient.class);
+    private final WorkerCallAdapter client = mock(WorkerCallAdapter.class);
     private final DAGService dags = mock(DAGService.class);
     private final ServiceRoleExecutor executor = mock(ServiceRoleExecutor.class);
     private final ImportedClusterWriteGuard guard = mock(ImportedClusterWriteGuard.class);
@@ -341,6 +343,7 @@ class CommandReconciliationTest {
         when(dags.getNodesByDagId("d", true)).thenReturn(List.of(definition));
         var dispatch = new CommandDispatchStore(db, new DataSourceTransactionManager(source));
         var rpc = new WorkerCommandClient(registry, new ObjectMapper(), dispatch);
+        var adapter = new GrpcWorkerCallAdapter(rpc);
         registry.unregister("worker");
         try {
             doAnswer(call -> {
@@ -354,7 +357,7 @@ class CommandReconciliationTest {
                 config.setServiceName("S");
                 config.setServiceRoleName("role");
                 config.setCofigFileMap(Map.of());
-                ExecResult result = CommandSteps.rpc(first, Step.CONFIGURE, () -> rpc.configureServiceRole("worker", config));
+                ExecResult result = CommandSteps.rpc(first, Step.CONFIGURE, () -> adapter.configureServiceRole("worker", config));
                 assertThat(result.isSuccess()).isFalse();
                 throw new ServiceRoleExecutor.ServiceRoleExecException("not sent");
             }).when(executor).execute(any(ServiceNode.class));

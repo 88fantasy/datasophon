@@ -27,9 +27,9 @@ import com.datasophon.api.dto.v2.PhysicalClusterInitializationResponse;
 import com.datasophon.api.dto.v2.PhysicalClusterInitializationResponse.InitializationPhase;
 import com.datasophon.api.dto.v2.PhysicalClusterInitializationResponse.NodeStatus;
 import com.datasophon.api.exceptions.ServiceException;
-import com.datasophon.api.grpc.WorkerCommandClient;
 import com.datasophon.api.grpc.WorkerEndpoint;
 import com.datasophon.api.grpc.WorkerRegistry;
+import com.datasophon.api.master.transport.WorkerCallAdapter;
 import com.datasophon.api.observability.OtelSelfMetrics;
 import com.datasophon.api.observability.OtelSelfMetricsClient;
 import com.datasophon.api.observability.RustfsEndpointProvider;
@@ -86,7 +86,7 @@ public class PhysicalClusterInitializationServiceImpl implements PhysicalCluster
     private final ClusterInfoService clusterInfoService;
     private final ClusterHostService clusterHostService;
     private final WorkerRegistry workerRegistry;
-    private final WorkerCommandClient workerCommandClient;
+    private final WorkerCallAdapter workerCalls;
     private final ServiceInstallService serviceInstallService;
     private final ExtRepoInstallDelegateService installDelegateService;
     private final ClusterServiceCommandService commandService;
@@ -101,7 +101,7 @@ public class PhysicalClusterInitializationServiceImpl implements PhysicalCluster
                                                     ClusterInfoService clusterInfoService,
                                                     ClusterHostService clusterHostService,
                                                     WorkerRegistry workerRegistry,
-                                                    WorkerCommandClient workerCommandClient,
+                                                    WorkerCallAdapter workerCalls,
                                                     ServiceInstallService serviceInstallService,
                                                     ExtRepoInstallDelegateService installDelegateService,
                                                     ClusterServiceCommandService commandService,
@@ -114,7 +114,7 @@ public class PhysicalClusterInitializationServiceImpl implements PhysicalCluster
         this.clusterInfoService = clusterInfoService;
         this.clusterHostService = clusterHostService;
         this.workerRegistry = workerRegistry;
-        this.workerCommandClient = workerCommandClient;
+        this.workerCalls = workerCalls;
         this.serviceInstallService = serviceInstallService;
         this.installDelegateService = installDelegateService;
         this.commandService = commandService;
@@ -287,7 +287,7 @@ public class PhysicalClusterInitializationServiceImpl implements PhysicalCluster
                     || !host.getIp().equals(endpoint.getIp())) {
                 throw new ServiceException(409, "Worker 未使用节点 IP 注册: " + host.getHostname());
             }
-            ExecResult ping = workerCommandClient.ping(host.getHostname());
+            ExecResult ping = workerCalls.ping(host.getHostname());
             if (ping == null || !Boolean.TRUE.equals(ping.getExecResult())) {
                 throw new ServiceException(409, "Worker 回拨失败: " + host.getHostname());
             }
@@ -349,7 +349,7 @@ public class PhysicalClusterInitializationServiceImpl implements PhysicalCluster
 
     private boolean pingWorker(String hostname) {
         try {
-            ExecResult result = workerCommandClient.ping(hostname, STATUS_PING_TIMEOUT_SECONDS);
+            ExecResult result = workerCalls.ping(hostname, STATUS_PING_TIMEOUT_SECONDS);
             return result != null && Boolean.TRUE.equals(result.getExecResult());
         } catch (RuntimeException e) {
             return false;
