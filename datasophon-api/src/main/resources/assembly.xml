@@ -113,7 +113,9 @@
             <directoryMode>0755</directoryMode>
             <fileMode>0755</fileMode>
             <includes>
-                <include>**</include>
+                <include>api.properties</include>
+                <include>worker.properties</include>
+                <include>profiles/**</include>
             </includes>
         </fileSet>
         <fileSet>

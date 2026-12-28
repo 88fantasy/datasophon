@@ -105,13 +105,13 @@ datasophon-cli [--dry-run]
 │   ├── mysql / nmap-server / ntp-server    # 单节点远程安装命令
 │   ├── registry / rustfs / yum-server
 │   └── ...
-├── init                                    # 29 条独立单步初始化（system/network/packages/repo/db/k8s）
+├── init                                    # 28 条独立单步初始化（system/network/packages/repo/db/k8s）
 │   ├── firewall / selinux / swap / hadoop_user / bash
 │   ├── library / osSafeConf / system-conf / hugePage
 │   ├── hostname / allHost / ntpslave / ssh
 │   ├── bin_packages / tar / jdk8 / jdk17 / jdk21
 │   ├── offlineSlave / registryDecode
-│   ├── mysql_app_db / worker_local_properties
+│   ├── mysql_app_db
 │   └── docker / helm / helmify / kubectl / k8sBaseServices / k8sRegistryConf / kuboard
 └── upload                                  # 离线包上传
     └── registry

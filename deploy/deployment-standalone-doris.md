@@ -30,7 +30,7 @@
 
 1. **CLI 节点与控制面基础设施层**：`datasophon-cli-go` 初始化 OS、hostname、`/etc/hosts`、SSH、JDK、Nexus、MySQL、RustFS、NTP、系统依赖与离线包环境，创建 MySQL 数据库、上传 package，并创建/启动 `datasophon-api`。
 
-   启动 API 前，在 `conf/api.local.properties` 配置 MySQL 与 RustFS 参数：
+   启动 API 前，在 `conf/api.properties` 配置 MySQL 与 RustFS 参数：
 
    ```properties
    mysql.ip=<MYSQL_IP>
@@ -128,7 +128,7 @@ Doris 网络优先级固定 `fe_priority_networks=192.168.10.0/24`、`be_priorit
 | # | 问题 | 影响 / 处理方向 |
 |---|---|---|
 | 1 | 单 FE 无 HA | 已批准的拓扑偏差，见 §1.1 |
-| 2 | 节点间 UDP/123 被主机外部网络策略阻断，chrony 无持续纠偏 | 时间会再次漂移；需协调外部网络策略，最终验收须保留该偏差 |
+| 2 | ~~节点间 UDP/123 被主机外部网络策略阻断~~（2026-12-28 已通过打通网络恢复，五节点 `chronyc` 实测 `Reach=377`、偏移 `<0.1ms`） | 已关闭 |
 | 3 | `control.sh` 无并发保护：OTELCOLLECTOR 模板已加 `flock`，**已装节点未重新分发**；其他复用同一模式的服务未排查 | 角色状态误报 STOP，数据链路实际健康 |
 | 4 | Doris `root` 空密码；DS `admin` 仍用默认密码 | 视安全要求设置 |
 | 5 | Git 历史中残留明文凭据：Nacos 登录密码（`52198c16`）、MySQL root 密码（`c8b995337`）、RustFS secret key（`a8fd1fcba`），已 push，凭据未轮换（用户决定） | 仓库访问权限持有者需知晓；决定是否轮换 |
