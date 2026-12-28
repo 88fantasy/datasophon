@@ -52,14 +52,13 @@
 
 > Nexus 制品库安装请使用 [`create registry`](../create/registry.md)；离线源服务端安装请使用 [`create yum-server`](../create/yum-server.md)；Rustfs 安装请使用 [`create rustfs`](../create/rustfs.md)。
 
-### db — 数据库初始化（2 条）
+### db — 数据库初始化（1 条）
 
 |                          命令                            |                    说明                     |
 |----------------------------------------------------------|--------------------------------------------|
 | [mysql_app_db](./db/mysql_app_db.md)                      | 在已安装的 MySQL 上创建应用数据库及账号                |
-| [worker_local_properties](./db/worker_local_properties.md) | 写入 Worker MySQL 连接覆盖配置（`worker.local.properties`） |
 
-> MySQL 自身安装请使用 [`create mysql`](../create/mysql.md)；配置文件模式下会自动依次调用 `mysql_app_db` 创建 `appDbs` 列表中的每个数据库，并对全部节点调用 `worker_local_properties`。
+> MySQL 自身安装请使用 [`create mysql`](../create/mysql.md)；配置文件模式下会自动依次调用 `mysql_app_db` 创建 `appDbs` 列表中的每个数据库。Worker 的 MySQL 连接参数在节点添加时由 Master 统一写入 `conf/worker.properties`。
 
 ### k8s — Kubernetes 生态（8 条）
 

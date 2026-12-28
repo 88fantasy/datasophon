@@ -27,8 +27,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.datasophon.common.model.HostInfo;
 
 import java.io.ByteArrayInputStream;
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.util.Map;
 import java.util.Properties;
 
 import org.junit.jupiter.api.Test;
@@ -36,26 +37,80 @@ import org.junit.jupiter.api.Test;
 class StartWorkerHandlerTest {
 
     @Test
-    void workerOverridesUseIpsAndReplaceLoopbackNexusAddress() throws IOException {
+    void workerOverridesUseIpsAndReplaceLoopbackAddresses() {
         HostInfo host = new HostInfo();
         host.setHostname("ddh-02");
         host.setIp("192.168.10.132");
 
-        Properties properties = StartWorkerHandler.buildWorkerOverrides(
+        Map<String, String> overrides = StartWorkerHandler.buildWorkerOverrides(
                 host, 7, "192.168.10.131", "8080", true,
-                "127.0.0.1", 8081, "nexus-user", "secret-with-$");
+                "127.0.0.1", 8081, "nexus-user", "secret-with-$\\#=",
+                "localhost", "3306", "datasophon", "root", "db-pass!#=");
 
-        assertThat(properties)
+        assertThat(overrides)
                 .containsEntry("masterHost", "192.168.10.131")
+                .containsEntry("server.port", "8080")
+                .containsEntry("clusterId", "7")
                 .containsEntry("worker.hostname", "ddh-02")
                 .containsEntry("worker.ip", "192.168.10.132")
                 .containsEntry("nexus.ip", "192.168.10.131")
-                .containsEntry("nexus.password", "secret-with-$");
+                .containsEntry("nexus.password", "secret-with-$\\#=")
+                .containsEntry("mysql.ip", "192.168.10.131")
+                .containsEntry("mysql.port", "3306")
+                .containsEntry("mysql.database", "datasophon")
+                .containsEntry("mysql.username", "root")
+                .containsEntry("mysql.password", "db-pass!#=");
+    }
 
-        ByteArrayOutputStream output = new ByteArrayOutputStream();
-        properties.store(output, null);
+    @Test
+    void mergeWorkerPropertiesPreservesBaseSettingsDeduplicatesAndRoundTripsSecrets() throws IOException {
+        HostInfo host = new HostInfo();
+        host.setHostname("ddh-02");
+        host.setIp("192.168.10.132");
+
+        String base = """
+                install.path=/data/install_datasophon
+                clusterId=17
+                rows=200
+                # mysql config
+                mysql.ip=127.0.0.1
+                mysql.port=3306
+                mysql.database=datasophon
+                mysql.username=root
+                mysql.password=
+                nexus.ip=127.0.0.1
+                nexus.password=
+                masterHost=app1
+                masterHost=stale-duplicate
+                # worker.hostname=
+                server.port=8080
+                temp.dir=/tmp/datasophon
+                """;
+
+        Map<String, String> overrides = StartWorkerHandler.buildWorkerOverrides(
+                host, 7, "192.168.10.131", "8080", true,
+                "192.168.10.199", 8081, "admin", "nx$pass\\=#1",
+                "192.168.10.131", "3306", "datasophon", "root", "my$pass\\=#2");
+
+        String merged = StartWorkerHandler.mergeWorkerProperties(base, overrides);
+
+        assertThat(merged).contains("# mysql config");
+        assertThat(merged).contains("# worker.hostname=");
+        assertThat(merged.lines().filter(line -> line.startsWith("masterHost=")).count()).isEqualTo(1);
+
         Properties loaded = new Properties();
-        loaded.load(new ByteArrayInputStream(output.toByteArray()));
-        assertThat(loaded).containsEntry("nexus.password", "secret-with-$");
+        loaded.load(new ByteArrayInputStream(merged.getBytes(StandardCharsets.UTF_8)));
+        assertThat(loaded)
+                .containsEntry("install.path", "/data/install_datasophon")
+                .containsEntry("rows", "200")
+                .containsEntry("temp.dir", "/tmp/datasophon")
+                .containsEntry("clusterId", "7")
+                .containsEntry("masterHost", "192.168.10.131")
+                .containsEntry("worker.hostname", "ddh-02")
+                .containsEntry("worker.ip", "192.168.10.132")
+                .containsEntry("nexus.ip", "192.168.10.199")
+                .containsEntry("nexus.password", "nx$pass\\=#1")
+                .containsEntry("mysql.ip", "192.168.10.131")
+                .containsEntry("mysql.password", "my$pass\\=#2");
     }
 }

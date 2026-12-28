@@ -8,6 +8,7 @@ import org.apache.commons.lang3.StringUtils;
 import java.io.File;
 import java.io.InputStream;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -63,24 +64,17 @@ public class ConfigPropertiesExtend implements EnvironmentPostProcessor {
     }
 
     private Properties loadCustomProperties() {
+        return loadCustomProperties(Path.of(System.getProperty("user.dir")));
+    }
+
+    Properties loadCustomProperties(Path baseDir) {
         Properties properties = new Properties();
-        File file = new File(FileUtils.concatPath(System.getProperty("user.dir"), PropertyUtils.CONFIG_HOME));
+        File file = new File(FileUtils.concatPath(baseDir.toString(), PropertyUtils.CONFIG_HOME));
         try (InputStream inputStream = Files.newInputStream(file.toPath())) {
             properties.load(inputStream);
         } catch (Exception e) {
-            System.err.println("Failed to load the datasophon configuration (config/datasophon.conf), use application-config.yml");
+            System.err.println("Failed to load the datasophon configuration (conf/api.properties), use application-config.yml");
             return new Properties();
-        }
-        // 尝试加载本地覆盖文件（conf/api.local.properties，已 .gitignore），
-        // 将其值合并到 properties（后加载的键覆盖先加载的），适配开发者本地敏感配置。
-        String localConfigHome = PropertyUtils.CONFIG_HOME.replace(".properties", ".local.properties");
-        File localFile = new File(FileUtils.concatPath(System.getProperty("user.dir"), localConfigHome));
-        if (localFile.exists()) {
-            try (InputStream inputStream = Files.newInputStream(localFile.toPath())) {
-                properties.load(inputStream);
-            } catch (Exception e) {
-                System.err.println("Failed to load local config override: " + localFile);
-            }
         }
         List<Object> removeKeys = new ArrayList<>();
         for (Map.Entry<Object, Object> entry : properties.entrySet()) {
