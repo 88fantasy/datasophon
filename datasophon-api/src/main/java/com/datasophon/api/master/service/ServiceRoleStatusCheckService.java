@@ -23,7 +23,7 @@
 package com.datasophon.api.master.service;
 
 import com.datasophon.api.grpc.RpcCallOutcome;
-import com.datasophon.api.grpc.WorkerCommandClient;
+import com.datasophon.api.master.transport.WorkerCallAdapter;
 import com.datasophon.api.service.ClusterAlertHistoryService;
 import com.datasophon.api.service.ClusterServiceInstanceService;
 import com.datasophon.api.service.frame.ServiceDefinitionResolver;
@@ -73,7 +73,7 @@ public class ServiceRoleStatusCheckService {
     private final ServiceDefinitionResolver definitionResolver;
     private final ClusterServiceInstanceService serviceInstanceService;
     private final ServiceUpgradeAttemptStore upgradeAttemptStore;
-    private final WorkerCommandClient workerCommandClient;
+    private final WorkerCallAdapter workerCalls;
     private final ClusterServiceRoleInstanceMapper roles;
     private final TransactionTemplate transaction;
     private final ClusterAlertHistoryService alertHistoryService;
@@ -82,14 +82,14 @@ public class ServiceRoleStatusCheckService {
                                          @Lazy ServiceDefinitionResolver definitionResolver,
                                          @Lazy ClusterServiceInstanceService serviceInstanceService,
                                          @Lazy ServiceUpgradeAttemptStore upgradeAttemptStore,
-                                         @Lazy WorkerCommandClient workerCommandClient,
+                                         @Lazy WorkerCallAdapter workerCalls,
                                          ClusterServiceRoleInstanceMapper roles,
                                          @Lazy ClusterAlertHistoryService alertHistoryService,
                                          PlatformTransactionManager transactionManager) {
         this.definitionResolver = definitionResolver;
         this.serviceInstanceService = serviceInstanceService;
         this.upgradeAttemptStore = upgradeAttemptStore;
-        this.workerCommandClient = workerCommandClient;
+        this.workerCalls = workerCalls;
         this.roles = roles;
         this.transaction = new TransactionTemplate(transactionManager);
         this.transaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
@@ -110,7 +110,7 @@ public class ServiceRoleStatusCheckService {
         }
         RpcCallOutcome outcome;
         try {
-            outcome = workerCommandClient.executeCmdOutcome(role.getHostname(), probe.commands(), STATUS_CHECK_DEADLINE_SECONDS);
+            outcome = workerCalls.executeCmdOutcome(role.getHostname(), probe.commands(), STATUS_CHECK_DEADLINE_SECONDS);
         } catch (RuntimeException e) {
             logger.warn("Status probe failed for role {}: {}", role.getId(), e.getClass().getSimpleName());
             outcome = null;

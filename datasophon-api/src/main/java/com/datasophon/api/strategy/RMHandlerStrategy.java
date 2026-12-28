@@ -22,10 +22,10 @@
 
 package com.datasophon.api.strategy;
 
-import com.datasophon.api.grpc.WorkerCommandClient;
 import com.datasophon.api.load.Application;
 import com.datasophon.api.load.GlobalVariables;
 import com.datasophon.api.load.ServiceConfigMap;
+import com.datasophon.api.master.transport.WorkerCallAdapter;
 import com.datasophon.api.service.ClusterServiceRoleInstanceWebuisService;
 import com.datasophon.api.service.ClusterYarnSchedulerService;
 import com.datasophon.api.utils.ServiceConfigUtils;
@@ -127,9 +127,8 @@ public class RMHandlerStrategy extends ServiceHandlerAbstract implements Service
         ClusterServiceRoleInstanceWebuisService webuisService =
                 Application.getBean(ClusterServiceRoleInstanceWebuisService.class);
         try {
-            WorkerCommandClient workerCommandClient =
-                    Application.getBean(WorkerCommandClient.class);
-            ExecResult execResult = workerCommandClient.executeCmdLine(roleInstanceEntity.getHostname(), commandLine);
+            WorkerCallAdapter workerCalls = Application.getBean(WorkerCallAdapter.class);
+            ExecResult execResult = workerCalls.executeCmdLine(roleInstanceEntity.getHostname(), commandLine);
             if (execResult.getExecResult()) {
                 if (execResult.getExecOut().contains(ACTIVE)) {
                     webuisService.updateWebUiToActive(roleInstanceEntity.getId());

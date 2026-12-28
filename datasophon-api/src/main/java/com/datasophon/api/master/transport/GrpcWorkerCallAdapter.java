@@ -22,6 +22,7 @@
 
 package com.datasophon.api.master.transport;
 
+import com.datasophon.api.grpc.RpcCallOutcome;
 import com.datasophon.api.grpc.WorkerCommandClient;
 import com.datasophon.common.command.ExecuteCmdCommand;
 import com.datasophon.common.command.FileOperateCommand;
@@ -33,8 +34,12 @@ import com.datasophon.common.command.remote.CreateUnixUserCommand;
 import com.datasophon.common.command.remote.DelUnixGroupCommand;
 import com.datasophon.common.command.remote.DelUnixUserCommand;
 import com.datasophon.common.utils.ExecResult;
+import com.datasophon.grpc.api.CommandReceiptReply;
+import com.datasophon.grpc.api.CommandReceiptRequest;
 import com.datasophon.grpc.api.ServiceUpgradeReply;
 import com.datasophon.grpc.api.ServiceUpgradeRequest;
+
+import java.util.List;
 
 import org.springframework.context.annotation.Primary;
 import org.springframework.stereotype.Component;
@@ -56,11 +61,41 @@ public class GrpcWorkerCallAdapter implements WorkerCallAdapter {
     }
 
     @Override
+    public ExecResult ping(String hostname) {
+        return client.ping(hostname);
+    }
+
+    @Override
+    public ExecResult ping(String hostname, long deadlineSeconds) {
+        return client.ping(hostname, deadlineSeconds);
+    }
+
+    @Override
     public ExecResult executeCmd(String hostname, ExecuteCmdCommand cmd) {
         if (cmd.getCommandLine() != null && !cmd.getCommandLine().isEmpty()) {
-            return client.executeCmdLine(hostname, cmd.getCommandLine());
+            return executeCmdLine(hostname, cmd.getCommandLine());
         }
-        return client.executeCmd(hostname, cmd.getCommands());
+        return executeCmd(hostname, cmd.getCommands());
+    }
+
+    @Override
+    public ExecResult executeCmd(String hostname, List<String> commands) {
+        return client.executeCmd(hostname, commands);
+    }
+
+    @Override
+    public ExecResult executeCmdLine(String hostname, String commandLine) {
+        return client.executeCmdLine(hostname, commandLine);
+    }
+
+    @Override
+    public RpcCallOutcome executeCmdOutcome(String hostname, List<String> commands, long deadlineSeconds) {
+        return client.executeCmdOutcome(hostname, commands, deadlineSeconds);
+    }
+
+    @Override
+    public ExecResult getLog(String hostname, String logFile, String baseDir) {
+        return client.getLog(hostname, logFile, baseDir);
     }
 
     @Override
@@ -79,6 +114,11 @@ public class GrpcWorkerCallAdapter implements WorkerCallAdapter {
     public ExecResult resendServiceRoleConfiguration(String hostname, GenerateServiceConfigCommand cmd, String commandId, String previousAttemptId) {
         DsCommandDispatchContext.attach(cmd);
         return client.resendServiceRoleConfiguration(hostname, cmd, commandId, previousAttemptId);
+    }
+
+    @Override
+    public CommandReceiptReply probeReceipt(String hostname, CommandReceiptRequest request) {
+        return client.probeReceipt(hostname, request);
     }
 
     @Override

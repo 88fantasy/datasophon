@@ -34,9 +34,9 @@ import com.datasophon.api.dto.extrepo.RunDagDto;
 import com.datasophon.api.dto.v2.PhysicalClusterInitializationResponse;
 import com.datasophon.api.dto.v2.PhysicalClusterInitializationResponse.InitializationPhase;
 import com.datasophon.api.exceptions.ServiceException;
-import com.datasophon.api.grpc.WorkerCommandClient;
 import com.datasophon.api.grpc.WorkerEndpoint;
 import com.datasophon.api.grpc.WorkerRegistry;
+import com.datasophon.api.master.transport.WorkerCallAdapter;
 import com.datasophon.api.observability.OtelSelfMetrics;
 import com.datasophon.api.observability.OtelSelfMetricsClient;
 import com.datasophon.api.observability.RustfsEndpointProvider;
@@ -76,7 +76,7 @@ class PhysicalClusterInitializationServiceImplTest {
     private final ClusterInfoService clusterInfoService = mock(ClusterInfoService.class);
     private final ClusterHostService clusterHostService = mock(ClusterHostService.class);
     private final WorkerRegistry workerRegistry = mock(WorkerRegistry.class);
-    private final WorkerCommandClient workerCommandClient = mock(WorkerCommandClient.class);
+    private final WorkerCallAdapter workerCalls = mock(WorkerCallAdapter.class);
     private final ServiceInstallService serviceInstallService = mock(ServiceInstallService.class);
     private final ExtRepoInstallDelegateService installDelegateService = mock(ExtRepoInstallDelegateService.class);
     private final ClusterServiceCommandService commandService = mock(ClusterServiceCommandService.class);
@@ -89,7 +89,7 @@ class PhysicalClusterInitializationServiceImplTest {
 
     private final PhysicalClusterInitializationServiceImpl service =
             new PhysicalClusterInitializationServiceImpl(clusterInfoService, clusterHostService, workerRegistry,
-                    workerCommandClient, serviceInstallService, installDelegateService, commandService,
+                    workerCalls, serviceInstallService, installDelegateService, commandService,
                     serviceInstanceService, roleInstanceService, metricsClient, rustfsEndpointProvider,
                     frameServiceService, Runnable::run);
 
@@ -126,7 +126,7 @@ class PhysicalClusterInitializationServiceImplTest {
         when(frameServiceService.getAllFrameServiceByFrameCode("DDH")).thenReturn(List.of(selected));
         when(workerRegistry.getEndpoint("ddh-01"))
                 .thenReturn(Optional.of(new WorkerEndpoint("ddh-01", "192.168.10.131", 18082, "x86_64", 7)));
-        when(workerCommandClient.ping("ddh-01")).thenReturn(ExecResult.success());
+        when(workerCalls.ping("ddh-01")).thenReturn(ExecResult.success());
         when(commandService.getLatestCommand(7, "OTELCOLLECTOR")).thenReturn(null);
         ServiceConfig endpoint = config("s3Endpoint", "http://192.168.10.131:9040");
         when(serviceInstallService.getServiceConfigFromDdl(7, "OTELCOLLECTOR", 156))
@@ -207,7 +207,7 @@ class PhysicalClusterInitializationServiceImplTest {
     void keepsClusterPendingWhenCollectorMetricsAreNotHealthy() {
         when(workerRegistry.getEndpoint("ddh-01"))
                 .thenReturn(Optional.of(new WorkerEndpoint("ddh-01", "192.168.10.131", 18082, "x86_64", 7)));
-        when(workerCommandClient.ping("ddh-01", 3)).thenReturn(ExecResult.success());
+        when(workerCalls.ping("ddh-01", 3)).thenReturn(ExecResult.success());
         when(commandService.getLatestCommand(7, "OTELCOLLECTOR")).thenReturn(command(CommandState.SUCCESS));
         when(serviceInstanceService.getServiceInstanceByClusterIdAndServiceName(7, "OTELCOLLECTOR"))
                 .thenReturn(new ClusterServiceInstanceEntity());
@@ -250,7 +250,7 @@ class PhysicalClusterInitializationServiceImplTest {
     private void mockInstalledCollector() {
         when(workerRegistry.getEndpoint("ddh-01"))
                 .thenReturn(Optional.of(new WorkerEndpoint("ddh-01", "192.168.10.131", 18082, "x86_64", 7)));
-        when(workerCommandClient.ping("ddh-01", 3)).thenReturn(ExecResult.success());
+        when(workerCalls.ping("ddh-01", 3)).thenReturn(ExecResult.success());
         when(commandService.getLatestCommand(7, "OTELCOLLECTOR")).thenReturn(command(CommandState.SUCCESS));
         when(serviceInstanceService.getServiceInstanceByClusterIdAndServiceName(7, "OTELCOLLECTOR"))
                 .thenReturn(new ClusterServiceInstanceEntity());

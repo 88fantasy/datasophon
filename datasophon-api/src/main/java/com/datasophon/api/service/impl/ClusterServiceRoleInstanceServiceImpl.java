@@ -24,8 +24,8 @@ package com.datasophon.api.service.impl;
 
 import com.datasophon.api.enums.Status;
 import com.datasophon.api.exceptions.BusinessException;
-import com.datasophon.api.grpc.WorkerCommandClient;
 import com.datasophon.api.load.GlobalVariables;
+import com.datasophon.api.master.transport.WorkerCallAdapter;
 import com.datasophon.api.service.ClusterAlertHistoryService;
 import com.datasophon.api.service.ClusterInfoService;
 import com.datasophon.api.service.ClusterServiceInstanceRoleGroupService;
@@ -111,7 +111,7 @@ public class ClusterServiceRoleInstanceServiceImpl
 
     private final ClusterServiceInstanceMapper serviceInstanceMapper;
 
-    private final WorkerCommandClient workerCommandClient;
+    private final WorkerCallAdapter workerCalls;
 
     private final ClusterAlertHistoryService alertHistoryService;
 
@@ -130,13 +130,13 @@ public class ClusterServiceRoleInstanceServiceImpl
                                                  @Lazy ClusterServiceInstanceRoleGroupService roleGroupService,
                                                  ClusterServiceRoleInstanceMapper roleInstanceMapper,
                                                  ClusterServiceInstanceMapper serviceInstanceMapper,
-                                                 WorkerCommandClient workerCommandClient,
+                                                 WorkerCallAdapter workerCalls,
                                                  @Lazy ClusterAlertHistoryService alertHistoryService,
                                                  @Lazy ClusterServiceRoleInstanceWebuisService webuisService,
                                                  ServiceUpgradeMutationGuard upgradeMutationGuard) {
         this(clusterInfoService, frameServiceRoleService, frameService, extRepoInstallDelegateService,
                 physicalProductActionService, roleGroupService, roleInstanceMapper, serviceInstanceMapper,
-                workerCommandClient, alertHistoryService, webuisService, upgradeMutationGuard, null);
+                workerCalls, alertHistoryService, webuisService, upgradeMutationGuard, null);
     }
 
     @Autowired
@@ -149,7 +149,7 @@ public class ClusterServiceRoleInstanceServiceImpl
                                                  @Lazy ClusterServiceInstanceRoleGroupService roleGroupService,
                                                  ClusterServiceRoleInstanceMapper roleInstanceMapper,
                                                  ClusterServiceInstanceMapper serviceInstanceMapper,
-                                                 WorkerCommandClient workerCommandClient,
+                                                 WorkerCallAdapter workerCalls,
                                                  @Lazy ClusterAlertHistoryService alertHistoryService,
                                                  @Lazy ClusterServiceRoleInstanceWebuisService webuisService,
                                                  ServiceUpgradeMutationGuard upgradeMutationGuard,
@@ -162,7 +162,7 @@ public class ClusterServiceRoleInstanceServiceImpl
         this.roleGroupService = roleGroupService;
         this.roleInstanceMapper = roleInstanceMapper;
         this.serviceInstanceMapper = serviceInstanceMapper;
-        this.workerCommandClient = workerCommandClient;
+        this.workerCalls = workerCalls;
         this.alertHistoryService = alertHistoryService;
         this.webuisService = webuisService;
         this.upgradeMutationGuard = upgradeMutationGuard;
@@ -271,7 +271,7 @@ public class ClusterServiceRoleInstanceServiceImpl
         command.setBaseDir(PkgInstallPathUtils.getInstallUniHome(serviceRoleInfo));
 
         logger.info("start to get {} log from {}", serviceRole.getServiceRoleName(), roleInstance.getHostname());
-        ExecResult logResult = workerCommandClient.getLog(roleInstance.getHostname(), command.getLogFile(), command.getBaseDir());
+        ExecResult logResult = workerCalls.getLog(roleInstance.getHostname(), command.getLogFile(), command.getBaseDir());
         if (Objects.nonNull(logResult) && logResult.getExecResult()) {
             return Result.success(logResult.getExecOut());
         }

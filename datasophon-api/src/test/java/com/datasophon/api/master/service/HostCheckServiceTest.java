@@ -23,9 +23,14 @@
 package com.datasophon.api.master.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
+import static org.mockito.Mockito.when;
 
-import com.datasophon.api.grpc.WorkerCommandClient;
 import com.datasophon.api.master.InspectionDispatcher;
+import com.datasophon.api.master.transport.WorkerCallAdapter;
 import com.datasophon.api.observability.OtelMetricsQueryService;
 import com.datasophon.api.observability.PrometheusVectorResult;
 import com.datasophon.api.service.ClusterInfoService;
@@ -56,20 +61,16 @@ class HostCheckServiceTest {
         ClusterInfoService clusterInfoService = proxy(ClusterInfoService.class, (proxy, method, args) -> "getReadyClusterList".equals(method.getName()) ? List.of(cluster) : null);
         CapturingHostService hostServiceHandler = new CapturingHostService(host);
         ClusterHostService clusterHostService = proxy(ClusterHostService.class, hostServiceHandler);
-        WorkerCommandClient workerCommandClient = new WorkerCommandClient(null, null, null) {
-            @Override
-            public ExecResult ping(String hostname) {
-                ExecResult ping = new ExecResult();
-                ping.setExecResult(true);
-                return ping;
-            }
-        };
+        WorkerCallAdapter worker = mock(WorkerCallAdapter.class);
+        when(worker.ping("node-1")).thenReturn(ExecResult.success());
         CapturingMetricsQueryService metricsQueryService = new CapturingMetricsQueryService();
 
         HostCheckService service = new HostCheckService(clusterInfoService, clusterHostService,
-                workerCommandClient, metricsQueryService, new InspectionDispatcher(Runnable::run));
+                worker, metricsQueryService, new InspectionDispatcher(Runnable::run));
         service.checkHosts(null);
 
+        verify(worker).ping("node-1");
+        verifyNoMoreInteractions(worker);
         ClusterHostDO updated = hostServiceHandler.updatedHosts.get(0);
         assertThat(updated.getTotalMem()).isEqualTo(16);
         assertThat(updated.getUsedMem()).isEqualTo(10);
@@ -94,17 +95,13 @@ class HostCheckServiceTest {
                 (proxy, method, args) -> "getReadyClusterList".equals(method.getName()) ? List.of(cluster) : null);
         CapturingHostService hostServiceHandler = new CapturingHostService(host);
         ClusterHostService clusterHostService = proxy(ClusterHostService.class, hostServiceHandler);
-        WorkerCommandClient workerCommandClient = new WorkerCommandClient(null, null, null) {
-            @Override
-            public ExecResult ping(String hostname) {
-                throw new AssertionError("K8s host check must not call Worker ping");
-            }
-        };
+        WorkerCallAdapter worker = mock(WorkerCallAdapter.class);
         HostCheckService service = new HostCheckService(clusterInfoService, clusterHostService,
-                workerCommandClient, new CapturingMetricsQueryService(), new InspectionDispatcher(Runnable::run));
+                worker, new CapturingMetricsQueryService(), new InspectionDispatcher(Runnable::run));
 
         service.checkHosts(null);
 
+        verifyNoInteractions(worker);
         ClusterHostDO updated = hostServiceHandler.updatedHosts.get(0);
         assertThat(updated.getTotalMem()).isEqualTo(16);
         assertThat(updated.getUsedMem()).isEqualTo(10);

@@ -22,7 +22,7 @@
 
 package com.datasophon.api.service.cmd.impl;
 
-import com.datasophon.api.grpc.WorkerCommandClient;
+import com.datasophon.api.master.transport.WorkerCallAdapter;
 import com.datasophon.api.service.ClusterInfoService;
 import com.datasophon.api.service.cmd.ClusterServiceCommandHostCommandService;
 import com.datasophon.common.Constants;
@@ -51,21 +51,21 @@ public class ClusterServiceCommandHostCommandServiceImpl
             ServiceImpl<ClusterServiceCommandHostCommandMapper, ClusterServiceCommandHostCommandEntity>
         implements
             ClusterServiceCommandHostCommandService {
-    
+
     private static final Logger logger = LoggerFactory.getLogger(ClusterServiceCommandHostCommandServiceImpl.class);
-    
+
     @Autowired
     ClusterServiceCommandHostCommandMapper hostCommandMapper;
-    
+
     @Autowired
     ClusterInfoService clusterInfoService;
-    
+
     @Autowired
     ClusterServiceCommandMapper commandMapper;
-    
+
     @Autowired
-    private WorkerCommandClient workerCommandClient;
-    
+    private WorkerCallAdapter workerCalls;
+
     @Override
     public Result getHostCommandList(String hostname, String commandHostId, Integer page, Integer pageSize) {
         Integer offset = (page - 1) * pageSize;
@@ -78,55 +78,55 @@ public class ClusterServiceCommandHostCommandServiceImpl
                 .eq(Constants.COMMAND_HOST_ID, commandHostId));
         return Result.success(list).put(Constants.TOTAL, total);
     }
-    
+
     @Override
     public List<ClusterServiceCommandHostCommandEntity> getHostCommandListByCommandId(String commandId) {
         return this.lambdaQuery().eq(ClusterServiceCommandHostCommandEntity::getCommandId, commandId).list();
     }
-    
+
     @Override
     public ClusterServiceCommandHostCommandEntity getByHostCommandId(String hostCommandId) {
         return this.getOne(new QueryWrapper<ClusterServiceCommandHostCommandEntity>().eq(Constants.HOST_COMMAND_ID,
                 hostCommandId));
     }
-    
+
     @Override
     public void updateByHostCommandId(ClusterServiceCommandHostCommandEntity hostCommand) {
         this.update(hostCommand, new QueryWrapper<ClusterServiceCommandHostCommandEntity>()
                 .eq(Constants.HOST_COMMAND_ID, hostCommand.getHostCommandId()));
     }
-    
+
     @Override
     public Long getHostCommandSizeByHostnameAndCommandHostId(String hostname, String commandHostId) {
         return this.count(new QueryWrapper<ClusterServiceCommandHostCommandEntity>()
                 .eq(Constants.HOSTNAME, hostname).eq(Constants.COMMAND_HOST_ID, commandHostId));
     }
-    
+
     @Override
     public Integer getHostCommandTotalProgressByHostnameAndCommandHostId(String hostname, String commandHostId) {
         return hostCommandMapper.getHostCommandTotalProgressByHostnameAndCommandHostId(hostname, commandHostId);
     }
-    
+
     @Override
     public Result getHostCommandLog(Integer clusterId, String hostCommandId) throws Exception {
         ClusterServiceCommandHostCommandEntity hostCommand =
                 this.getOne(new QueryWrapper<ClusterServiceCommandHostCommandEntity>().eq(Constants.HOST_COMMAND_ID,
                         hostCommandId));
-        
+
         ClusterServiceCommandEntity commandEntity = commandMapper.getCommandById(hostCommand.getCommandId());
-        
+
         String serviceName = commandEntity.getServiceName();
         String serviceRoleName = hostCommand.getServiceRoleName();
         String logFile = String.format("logs/%s/%s.log", serviceName, serviceRoleName);
-        
+
         logger.info("Start to get {} install log from host {}", serviceRoleName, hostCommand.getHostname());
-        ExecResult logResult = workerCommandClient.getLog(hostCommand.getHostname(), logFile, Constants.WORKER_PATH);
+        ExecResult logResult = workerCalls.getLog(hostCommand.getHostname(), logFile, Constants.WORKER_PATH);
         if (Objects.nonNull(logResult) && logResult.getExecResult()) {
             return Result.success(logResult.getExecOut());
         }
         return Result.success();
     }
-    
+
     @Override
     public List<ClusterServiceCommandHostCommandEntity> findFailedHostCommand(String hostname, String commandHostId) {
         return this.list(new QueryWrapper<ClusterServiceCommandHostCommandEntity>()
@@ -134,7 +134,7 @@ public class ClusterServiceCommandHostCommandServiceImpl
                 .eq(Constants.COMMAND_HOST_ID, commandHostId)
                 .eq(Constants.COMMAND_STATE, CommandState.FAILED));
     }
-    
+
     @Override
     public List<ClusterServiceCommandHostCommandEntity> findCanceledHostCommand(String hostname, String commandHostId) {
         return this.list(new QueryWrapper<ClusterServiceCommandHostCommandEntity>()

@@ -33,9 +33,9 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.datasophon.api.exceptions.ServiceException;
-import com.datasophon.api.grpc.WorkerCommandClient;
 import com.datasophon.api.grpc.WorkerEndpoint;
 import com.datasophon.api.grpc.WorkerRegistry;
+import com.datasophon.api.master.transport.WorkerCallAdapter;
 import com.datasophon.api.observability.OtelSelfMetricsClient;
 import com.datasophon.api.observability.RustfsEndpointProvider;
 import com.datasophon.api.service.ClusterInfoService;
@@ -69,7 +69,7 @@ class PhysicalClusterInitArchFilterTest {
     private final ClusterInfoService clusterInfoService = mock(ClusterInfoService.class);
     private final ClusterHostService clusterHostService = mock(ClusterHostService.class);
     private final WorkerRegistry workerRegistry = mock(WorkerRegistry.class);
-    private final WorkerCommandClient workerCommandClient = mock(WorkerCommandClient.class);
+    private final WorkerCallAdapter workerCalls = mock(WorkerCallAdapter.class);
     private final ServiceInstallService serviceInstallService = mock(ServiceInstallService.class);
     private final ExtRepoInstallDelegateService installDelegateService = mock(ExtRepoInstallDelegateService.class);
     private final ClusterServiceCommandService commandService = mock(ClusterServiceCommandService.class);
@@ -78,7 +78,7 @@ class PhysicalClusterInitArchFilterTest {
 
     private final PhysicalClusterInitializationServiceImpl service =
             new PhysicalClusterInitializationServiceImpl(clusterInfoService, clusterHostService, workerRegistry,
-                    workerCommandClient, serviceInstallService, installDelegateService, commandService,
+                    workerCalls, serviceInstallService, installDelegateService, commandService,
                     mock(ClusterServiceInstanceService.class), mock(ClusterServiceRoleInstanceService.class),
                     mock(OtelSelfMetricsClient.class), rustfsEndpointProvider, frameServiceService, Runnable::run);
 
@@ -96,7 +96,7 @@ class PhysicalClusterInitArchFilterTest {
         when(clusterHostService.getHostListByClusterId(7)).thenReturn(List.of(host));
         when(workerRegistry.getEndpoint("ddh-01"))
                 .thenReturn(Optional.of(new WorkerEndpoint("ddh-01", "192.168.10.131", 18082, "aarch64", 7)));
-        when(workerCommandClient.ping("ddh-01")).thenReturn(ExecResult.success());
+        when(workerCalls.ping("ddh-01")).thenReturn(ExecResult.success());
         when(commandService.getLatestCommand(7, "OTELCOLLECTOR")).thenReturn(null);
         when(rustfsEndpointProvider.getEndpoint()).thenReturn("http://192.168.10.131:9040");
     }
@@ -176,7 +176,7 @@ class PhysicalClusterInitArchFilterTest {
         when(clusterHostService.getHostListByClusterId(7)).thenReturn(List.of(amd, host));
         when(workerRegistry.getEndpoint("ddh-02"))
                 .thenReturn(Optional.of(new WorkerEndpoint("ddh-02", "192.168.10.132", 18082, "x86_64", 7)));
-        when(workerCommandClient.ping("ddh-02")).thenReturn(ExecResult.success());
+        when(workerCalls.ping("ddh-02")).thenReturn(ExecResult.success());
         FrameServiceEntity amdOnly = definition(157, "0.157.0",
                 "{\"x86_64\":{\"packageName\":\"otel-0.157.0-amd.tar.gz\",\"decompressPackageName\":\"otel-0.157.0\"}}");
         FrameServiceEntity bothOlder = definition(156, "0.156.0",
@@ -204,7 +204,7 @@ class PhysicalClusterInitArchFilterTest {
         when(clusterHostService.getHostListByClusterId(7)).thenReturn(List.of(host, amd));
         when(workerRegistry.getEndpoint("ddh-02"))
                 .thenReturn(Optional.of(new WorkerEndpoint("ddh-02", "192.168.10.132", 18082, "x86_64", 7)));
-        when(workerCommandClient.ping("ddh-02")).thenReturn(ExecResult.success());
+        when(workerCalls.ping("ddh-02")).thenReturn(ExecResult.success());
         when(frameServiceService.getAllFrameServiceByFrameCode(FRAME)).thenReturn(List.of(
                 definition(157, "0.157.0",
                         "{\"x86_64\":{\"packageName\":\"otel-0.157.0-amd.tar.gz\",\"decompressPackageName\":\"otel-0.157.0\"}}"),

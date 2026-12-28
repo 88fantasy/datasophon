@@ -22,7 +22,6 @@
 
 package com.datasophon.api.utils;
 
-import com.datasophon.api.grpc.WorkerCommandClient;
 import com.datasophon.api.load.Application;
 import com.datasophon.api.master.transport.WorkerCallAdapter;
 import com.datasophon.api.service.ClusterServiceRoleInstanceService;
@@ -63,8 +62,6 @@ public class WorkerFanOutUtils {
 
         // 更新namenode节点的whitelist白名单（按主机 fan-out 并行下发）
         WorkerCallAdapter adapter = Application.getBean(WorkerCallAdapter.class);
-        WorkerCommandClient workerCommandClient =
-                Application.getBean(WorkerCommandClient.class);
         List<Runnable> tasks = new ArrayList<>(namenodes.size());
         for (ClusterServiceRoleInstanceEntity namenode : namenodes) {
             tasks.add(() -> {
@@ -79,7 +76,7 @@ public class WorkerFanOutUtils {
                     refreshCmds.add(Constants.INSTALL_PATH + "/hadoop/bin/hdfs");
                     refreshCmds.add("dfsadmin");
                     refreshCmds.add("-refreshNodes");
-                    ExecResult execResult = workerCommandClient.executeCmd(namenode.getHostname(), refreshCmds);
+                    ExecResult execResult = adapter.executeCmd(namenode.getHostname(), refreshCmds);
                     if (execResult.getExecResult()) {
                         logger.info("hdfs dfsadmin -refreshNodes success at {}", namenode.getHostname());
                     }

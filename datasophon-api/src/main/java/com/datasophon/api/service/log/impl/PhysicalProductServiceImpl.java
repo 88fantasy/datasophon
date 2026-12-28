@@ -2,8 +2,8 @@ package com.datasophon.api.service.log.impl;
 
 import com.datasophon.api.dto.log.ServiceRoleLogQueryDTO;
 import com.datasophon.api.exceptions.BusinessException;
-import com.datasophon.api.grpc.WorkerCommandClient;
 import com.datasophon.api.load.GlobalVariables;
+import com.datasophon.api.master.transport.WorkerCallAdapter;
 import com.datasophon.api.service.ClusterInfoService;
 import com.datasophon.api.service.ClusterServiceInstanceService;
 import com.datasophon.api.service.FrameServiceRoleService;
@@ -50,7 +50,7 @@ public class PhysicalProductServiceImpl implements PhysicalProductService {
     private ClusterServiceInstanceService serviceInstanceService;
 
     @Autowired
-    private WorkerCommandClient workerCommandClient;
+    private WorkerCallAdapter workerCalls;
 
     @Autowired
     private ServiceDefinitionResolver serviceDefinitionResolver;
@@ -94,7 +94,7 @@ public class PhysicalProductServiceImpl implements PhysicalProductService {
         command.setBaseDir(PkgInstallPathUtils.getInstallUniHome(serviceRoleInfo));
 
         log.info("start to get {} log from {}", serviceRole.getServiceRoleName(), dto.getHost());
-        ExecResult logResult = workerCommandClient.getLog(dto.getHost(), command.getLogFile(), command.getBaseDir());
+        ExecResult logResult = workerCalls.getLog(dto.getHost(), command.getLogFile(), command.getBaseDir());
         if (logResult == null) {
             throw new BusinessException("获取日志结果为空");
         }

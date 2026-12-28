@@ -35,8 +35,8 @@ import static org.mockito.Mockito.when;
 import com.datasophon.api.dto.v2.ServiceRoleInstanceResponse;
 import com.datasophon.api.grpc.CommandReplyFixtures;
 import com.datasophon.api.grpc.RpcCallOutcome;
-import com.datasophon.api.grpc.WorkerCommandClient;
 import com.datasophon.api.master.InspectionDispatcher;
+import com.datasophon.api.master.transport.WorkerCallAdapter;
 import com.datasophon.api.service.ClusterAlertHistoryService;
 import com.datasophon.api.service.ClusterServiceInstanceService;
 import com.datasophon.api.service.frame.ServiceDefinitionResolver;
@@ -111,7 +111,7 @@ class RoleObservationConcurrencyTest {
             "jdbc:h2:mem:probe-" + UUID.randomUUID() + ";MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1", "sa", "");
     private final JdbcTemplate jdbc = new JdbcTemplate(db);
     private final DataSourceTransactionManager manager = new DataSourceTransactionManager(db);
-    private final WorkerCommandClient worker = mock(WorkerCommandClient.class);
+    private final WorkerCallAdapter worker = mock(WorkerCallAdapter.class);
     private ClusterServiceRoleInstanceMapper roles;
     private ClusterServiceInstanceMapper services;
     private ServiceUpgradeAttemptStore attempts;

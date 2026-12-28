@@ -23,8 +23,8 @@
 package com.datasophon.api.service.impl;
 
 import com.datasophon.api.enums.Status;
-import com.datasophon.api.grpc.WorkerCommandClient;
 import com.datasophon.api.master.handler.service.ServiceConfigureHandler;
+import com.datasophon.api.master.transport.WorkerCallAdapter;
 import com.datasophon.api.service.ClusterServiceRoleInstanceService;
 import com.datasophon.api.service.ClusterYarnQueueService;
 import com.datasophon.api.utils.ServiceConfigUtils;
@@ -67,7 +67,7 @@ public class ClusterYarnQueueServiceImpl extends ServiceImpl<ClusterYarnQueueMap
     private ClusterServiceRoleInstanceService roleInstanceService;
 
     @Autowired
-    private WorkerCommandClient workerCommandClient;
+    private WorkerCallAdapter workerCalls;
 
     @Override
     public Result listByPage(Integer clusterId, Integer page, Integer pageSize) {
@@ -148,7 +148,7 @@ public class ClusterYarnQueueServiceImpl extends ServiceImpl<ClusterYarnQueueMap
         commands.add(Constants.INSTALL_PATH + "/hadoop/bin/yarn");
         commands.add("rmadmin");
         commands.add("-refreshQueues");
-        ExecResult execResult = workerCommandClient.executeCmd(hostname, commands);
+        ExecResult execResult = workerCalls.executeCmd(hostname, commands);
         if (execResult.getExecResult()) {
             logger.info("yarn dfsadmin -refreshQueues success at {}", hostname);
         } else {

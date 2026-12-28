@@ -40,11 +40,11 @@ import static org.mockito.Mockito.when;
 
 import com.datasophon.api.exceptions.BusinessException;
 import com.datasophon.api.grpc.CommandReplyFixtures;
-import com.datasophon.api.grpc.WorkerCommandClient;
 import com.datasophon.api.load.Application;
 import com.datasophon.api.master.service.ClusterStatusService;
 import com.datasophon.api.master.service.HostCheckService;
 import com.datasophon.api.master.service.ServiceRoleStatusCheckService;
+import com.datasophon.api.master.transport.WorkerCallAdapter;
 import com.datasophon.api.service.ClusterAlertHistoryService;
 import com.datasophon.api.service.ClusterServiceInstanceRoleGroupService;
 import com.datasophon.api.service.ClusterServiceInstanceService;
@@ -426,7 +426,7 @@ class MasterScheduledServiceUpgradeGuardTest {
     }
 
     private static final class Fixture {
-        private final WorkerCommandClient worker = mock(WorkerCommandClient.class);
+        private final WorkerCallAdapter worker = mock(WorkerCallAdapter.class);
         private final ServiceUpgradeAttemptStore attempts = mock(ServiceUpgradeAttemptStore.class);
         private final ClusterServiceInstanceService instances = mock(ClusterServiceInstanceService.class);
         private final ClusterServiceRoleInstanceMapper roleInstances = mock(ClusterServiceRoleInstanceMapper.class);

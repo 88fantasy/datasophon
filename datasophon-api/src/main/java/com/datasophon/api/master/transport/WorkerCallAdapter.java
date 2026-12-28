@@ -22,6 +22,7 @@
 
 package com.datasophon.api.master.transport;
 
+import com.datasophon.api.grpc.RpcCallOutcome;
 import com.datasophon.common.command.ExecuteCmdCommand;
 import com.datasophon.common.command.FileOperateCommand;
 import com.datasophon.common.command.GenerateServiceConfigCommand;
@@ -32,17 +33,34 @@ import com.datasophon.common.command.remote.CreateUnixUserCommand;
 import com.datasophon.common.command.remote.DelUnixGroupCommand;
 import com.datasophon.common.command.remote.DelUnixUserCommand;
 import com.datasophon.common.utils.ExecResult;
+import com.datasophon.grpc.api.CommandReceiptReply;
+import com.datasophon.grpc.api.CommandReceiptRequest;
 import com.datasophon.grpc.api.ServiceUpgradeReply;
 import com.datasophon.grpc.api.ServiceUpgradeRequest;
+
+import java.util.List;
 
 /**
  * Master → Worker 调用适配接口。
  *
- * <p>Handler 注入此接口，唯一实现为 {@link GrpcWorkerCallAdapter}（{@code @Primary}）。</p>
+ * <p>业务调用一次只委托一次，不隐式重试。命令身份随当前执行线程传递。</p>
  */
 public interface WorkerCallAdapter {
 
+    ExecResult ping(String hostname);
+
+    ExecResult ping(String hostname, long deadlineSeconds);
+
     ExecResult executeCmd(String hostname, ExecuteCmdCommand cmd);
+
+    ExecResult executeCmd(String hostname, List<String> commands);
+
+    ExecResult executeCmdLine(String hostname, String commandLine);
+
+    /** 巡检须保留拒绝原因、传输状态和未发送原因。 */
+    RpcCallOutcome executeCmdOutcome(String hostname, List<String> commands, long deadlineSeconds);
+
+    ExecResult getLog(String hostname, String logFile, String baseDir);
 
     // ─── Service Role ─────────────────────────────────────────────────────────
 
@@ -52,6 +70,9 @@ public interface WorkerCallAdapter {
 
     /** Explicit resend only. Both identifiers must refer to the last attempt for this exact configuration. */
     ExecResult resendServiceRoleConfiguration(String hostname, GenerateServiceConfigCommand cmd, String commandId, String previousAttemptId);
+
+    /** 核查配置回执时透传 RPC 异常，调用方需要区分超时与显式未确认。 */
+    CommandReceiptReply probeReceipt(String hostname, CommandReceiptRequest request);
 
     ExecResult startServiceRole(String hostname, ServiceRoleOperateCommand cmd);
 

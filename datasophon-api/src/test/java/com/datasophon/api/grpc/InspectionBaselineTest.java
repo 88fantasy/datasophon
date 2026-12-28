@@ -31,6 +31,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.datasophon.api.master.service.ServiceRoleStatusCheckService;
+import com.datasophon.api.master.transport.GrpcWorkerCallAdapter;
 import com.datasophon.api.service.ClusterAlertHistoryService;
 import com.datasophon.api.service.ClusterServiceInstanceService;
 import com.datasophon.api.service.frame.ServiceDefinitionResolver;
@@ -187,7 +188,7 @@ class InspectionBaselineTest {
         });
 
         ServiceRoleStatusCheckService inspection = new ServiceRoleStatusCheckService(
-                resolver, services, attempts, client, roles, alerts, mock(PlatformTransactionManager.class));
+                resolver, services, attempts, new GrpcWorkerCallAdapter(client), roles, alerts, mock(PlatformTransactionManager.class));
         assertThat(inspection.checkStatusRunner(entity)).isOne();
 
         assertThat(role.isAlive()).isEqualTo(!stopped);

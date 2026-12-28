@@ -22,8 +22,8 @@
 
 package com.datasophon.api.master.service;
 
-import com.datasophon.api.grpc.WorkerCommandClient;
 import com.datasophon.api.master.InspectionDispatcher;
+import com.datasophon.api.master.transport.WorkerCallAdapter;
 import com.datasophon.api.observability.OtelMetricsQueryService;
 import com.datasophon.api.observability.PrometheusVectorResult;
 import com.datasophon.api.service.ClusterInfoService;
@@ -53,8 +53,7 @@ import lombok.extern.slf4j.Slf4j;
 /**
  * 节点状态巡检 Spring Service（替代 HostCheckActor）。
  *
- * <p>原 HostCheckActor.doOnReceive() 的全部逻辑迁移至此；
- * Pekka 分支彻底移除，改为通过 {@link WorkerCommandClient#ping} gRPC 调用。</p>
+ * <p>物理集群通过 {@link WorkerCallAdapter#ping(String)} 探测 Worker，K8s 集群只查询指标。</p>
  */
 @Slf4j
 @Service
@@ -67,18 +66,18 @@ public class HostCheckService {
 
     private final ClusterInfoService clusterInfoService;
     private final ClusterHostService clusterHostService;
-    private final WorkerCommandClient workerCommandClient;
+    private final WorkerCallAdapter workerCalls;
     private final OtelMetricsQueryService metricsQueryService;
     private final InspectionDispatcher inspections;
 
     public HostCheckService(ClusterInfoService clusterInfoService,
                             ClusterHostService clusterHostService,
-                            WorkerCommandClient workerCommandClient,
+                            WorkerCallAdapter workerCalls,
                             OtelMetricsQueryService metricsQueryService,
                             InspectionDispatcher inspections) {
         this.clusterInfoService = clusterInfoService;
         this.clusterHostService = clusterHostService;
-        this.workerCommandClient = workerCommandClient;
+        this.workerCalls = workerCalls;
         this.metricsQueryService = metricsQueryService;
         this.inspections = inspections;
     }
@@ -135,7 +134,7 @@ public class HostCheckService {
     private void checkHostByPingPong(ClusterHostDO host) {
         host.setCheckTime(new Date());
         try {
-            ExecResult execResult = workerCommandClient.ping(host.getHostname());
+            ExecResult execResult = workerCalls.ping(host.getHostname());
             host.setManaged(MANAGED.YES);
             if (execResult.getExecResult()) {
                 host.setHostState(HostState.RUNNING);
