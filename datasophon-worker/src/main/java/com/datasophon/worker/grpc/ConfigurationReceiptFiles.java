@@ -43,7 +43,7 @@ import java.util.HashSet;
 import java.util.Locale;
 import java.util.Set;
 
-/** Files for ordinary configuration only. A published lock inode is never renamed or pruned. */
+/** Files for ordinary command receipts, isolated by directory. A published lock inode is never renamed or pruned. */
 final class ConfigurationReceiptFiles {
 
     private static final Set<Path> HELD = new HashSet<>();

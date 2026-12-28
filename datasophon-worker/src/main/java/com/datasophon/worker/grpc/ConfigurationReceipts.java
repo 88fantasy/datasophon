@@ -106,7 +106,7 @@ final class ConfigurationReceipts {
                 command.getServiceRoleName(), command.getDecompressPackageName()));
     }
 
-    private static boolean valid(String id, String attempt, String digest) {
+    static boolean valid(String id, String attempt, String digest) {
         try {
             return UUID.fromString(id).toString().equals(id) && UUID.fromString(attempt).toString().equals(attempt)
                     && DIGEST.matcher(digest).matches();
@@ -156,6 +156,10 @@ final class ConfigurationReceipts {
     }
 
     Outcome execute(Key key, Callable<ExecResult> action) {
+        return execute(key, action, true);
+    }
+
+    Outcome execute(Key key, Callable<ExecResult> action, boolean allowResend) {
         boolean started = false;
         boolean confirmed = true;
         try {
@@ -163,11 +167,11 @@ final class ConfigurationReceipts {
             Path guard = directory.resolve(key.commandId + ".lock");
             Path file = directory.resolve(key.commandId + ".json");
             if (present(guard) || present(file)) {
-                return duplicate(key, guard, file);
+                return duplicate(key, guard, file, allowResend);
             }
             try (var lease = acquire(guard, true)) {
                 if (lease == null) {
-                    return duplicate(key, guard, file);
+                    return duplicate(key, guard, file, allowResend);
                 }
                 var running = new Receipt(key.commandId, List.of(key.attemptId), key.target, key.digest, RUNNING, clock.millis(), null);
                 try {
@@ -193,7 +197,7 @@ final class ConfigurationReceipts {
         }
     }
 
-    private Outcome duplicate(Key key, Path guard, Path file) {
+    private Outcome duplicate(Key key, Path guard, Path file, boolean allowResend) {
         try {
             boolean busy = active(guard);
             if (!present(file)) {
@@ -211,6 +215,9 @@ final class ConfigurationReceipts {
                 return Outcome.uncertain("UNCONFIRMED", true);
             }
             if (!stored.attempts.contains(key.attemptId)) {
+                if (!allowResend) {
+                    return Outcome.rejected();
+                }
                 // Explicit resend: commit the new correlation before acknowledging the original result.
                 try (var lease = acquire(guard, false)) {
                     if (lease == null || !present(file)) {

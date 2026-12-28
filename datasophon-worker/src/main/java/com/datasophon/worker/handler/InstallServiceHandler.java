@@ -36,6 +36,9 @@ import com.datasophon.worker.strategy.ServiceNodeDeployment;
 import com.datasophon.worker.utils.ActionOutcome;
 import com.datasophon.worker.utils.TaskConstants;
 
+import org.apache.commons.compress.archivers.tar.TarArchiveInputStream;
+import org.apache.commons.compress.compressors.gzip.GzipCompressorInputStream;
+
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
@@ -69,6 +72,26 @@ public class InstallServiceHandler {
     protected String serviceRoleName;
 
     private Logger logger;
+    private String measuredPackageSha256;
+    private String packagedBinarySha256;
+
+    private static String binaryDigest(Path archive) throws IOException {
+        String digest = null;
+        try (var tar = new TarArchiveInputStream(new GzipCompressorInputStream(Files.newInputStream(archive)))) {
+            for (var entry = tar.getNextTarEntry(); entry != null; entry = tar.getNextTarEntry()) {
+                if ("otelcol-contrib".equals(entry.getName()) || "./otelcol-contrib".equals(entry.getName())) {
+                    if (!entry.isFile() || entry.isLink() || entry.isSymbolicLink() || entry.getSize() <= 0 || digest != null) {
+                        throw new IOException("Invalid collector archive entry");
+                    }
+                    digest = Sha256Utils.sha256Hex(tar);
+                }
+            }
+        }
+        if (digest == null) {
+            throw new IOException("Missing collector binary");
+        }
+        return digest;
+    }
 
     public void init(InstallServiceRoleCommand command) {
         this.frameCode = command.getFrameCode();
@@ -120,8 +143,12 @@ public class InstallServiceHandler {
                 hashDirectory = Files.createTempDirectory(sourcePackage.getParent(), ".pkg-hash-");
                 Path isolated = isolatePackage(sourcePackage, hashDirectory);
                 String actualSha256 = sha256(isolated.toString());
+                measuredPackageSha256 = actualSha256;
                 if (!Sha256Utils.constantTimeEquals(expectedSha256, actualSha256)) {
                     throw new IllegalStateException("安装包 SHA-256 与升级尝试固定摘要不匹配");
+                }
+                if (command.getInstallTarget() != null) {
+                    packagedBinarySha256 = binaryDigest(isolated);
                 }
                 downloadResult.setTarget(isolated.toString());
             }

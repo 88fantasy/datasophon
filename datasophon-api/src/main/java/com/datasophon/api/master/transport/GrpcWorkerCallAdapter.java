@@ -36,6 +36,8 @@ import com.datasophon.common.command.remote.DelUnixUserCommand;
 import com.datasophon.common.utils.ExecResult;
 import com.datasophon.grpc.api.CommandReceiptReply;
 import com.datasophon.grpc.api.CommandReceiptRequest;
+import com.datasophon.grpc.api.InstallInspectionReply;
+import com.datasophon.grpc.api.InstallInspectionRequest;
 import com.datasophon.grpc.api.ServiceUpgradeReply;
 import com.datasophon.grpc.api.ServiceUpgradeRequest;
 
@@ -119,6 +121,11 @@ public class GrpcWorkerCallAdapter implements WorkerCallAdapter {
     @Override
     public CommandReceiptReply probeReceipt(String hostname, CommandReceiptRequest request) {
         return client.probeReceipt(hostname, request);
+    }
+
+    @Override
+    public InstallInspectionReply inspectRoleInstall(String hostname, InstallInspectionRequest request) {
+        return client.inspectRoleInstall(hostname, request);
     }
 
     @Override

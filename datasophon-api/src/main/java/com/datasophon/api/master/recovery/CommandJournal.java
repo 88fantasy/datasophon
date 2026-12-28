@@ -22,7 +22,9 @@ public class CommandJournal {
 
     public enum Reason {
         WORKER_NOT_REGISTERED, TIMEOUT, UNCONFIRMED, UNSUPPORTED, NOT_FOUND, RUNNING, NOT_SENT,
-        EVIDENCE_CONFLICT, STEP_UNCONFIRMED, CONFIG_MISSING, READY, FAILED
+        EVIDENCE_CONFLICT, STEP_UNCONFIRMED, CONFIG_MISSING, READY, FAILED,
+        INSTALL_RECOVERY_DISABLED, INSTALL_DIGEST_MISMATCH, INSTALL_INCOMPLETE, INSTALL_LINK_MISMATCH,
+        POST_INSTALL_FAILED, INSTALL_CONFIG_CHANGED, INSTALL_OWNERSHIP_CONFLICT
     }
 
     public record Required(String hostId, Step step, Integer groupId, Integer configId) {
@@ -199,10 +201,7 @@ public class CommandJournal {
     /** Reject observations from a previous scan, including after a concurrent cancellation or new attempt. */
     boolean reconcile(Node node, Supplier<Reason> apply) {
         return transactions.committed(() -> {
-            if (!lockDag(node) || jdbc.queryForList(ACTIVE + """
-                     WHERE j.node_id=? AND j.dag_id=? AND j.revision=? AND n.status='RUNNING'
-                       AND (j.phase='REVIEW' OR (j.phase='RUNNING' AND j.owner_id<>?)) FOR UPDATE
-                    """, node.nodeId(), node.dagId(), node.revision(), process).isEmpty()) {
+            if (!lockCandidate(node)) {
                 return false;
             }
             Reason reason = apply.get();
@@ -213,6 +212,32 @@ public class CommandJournal {
             } else {
                 decide(node);
             }
+            return true;
+        });
+    }
+
+    private boolean lockCandidate(Node node) {
+        return lockDag(node) && !jdbc.queryForList(ACTIVE + """
+                 WHERE j.node_id=? AND j.dag_id=? AND j.revision=? AND n.status='RUNNING'
+                   AND (j.phase='REVIEW' OR (j.phase='RUNNING' AND j.owner_id<>?)) FOR UPDATE
+                """, node.nodeId(), node.dagId(), node.revision(), process).isEmpty();
+    }
+
+    /** INSTALL becomes SUCCESS in the same commit as the one-shot claim. No later scan can claim this suffix again. */
+    boolean claimContinuation(Node node, Supplier<Reason> confirm) {
+        return transactions.committed(() -> {
+            if (!lockCandidate(node)) {
+                return false;
+            }
+            Reason reason = confirm.get();
+            if (reason != null) {
+                review(node, reason);
+                return false;
+            }
+            requireOne(jdbc.update("""
+                    UPDATE t_ddh_command_node SET phase='RUNNING',owner_id=?,revision=revision+1,reason_code=NULL,evidence_time=CURRENT_TIMESTAMP(3)
+                    WHERE node_id=? AND revision=? AND required_steps=3
+                    """, process, node.nodeId(), node.revision()));
             return true;
         });
     }

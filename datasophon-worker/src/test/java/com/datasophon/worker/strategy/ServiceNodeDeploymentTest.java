@@ -1112,6 +1112,47 @@ class ServiceNodeDeploymentTest {
     }
 
     @Test
+    void installInspectionCannotEnterDuringUpgradeOrChangeItsOwner() throws Exception {
+        Path state = installRoot.resolve(ServiceNodeDeployment.STATE_DIRECTORY);
+        assertThatThrownBy(() -> deployment.inspectOrdinaryInstall("OTELCOLLECTOR", "otelcol-contrib_0.157.0", SHA256, () -> "read"))
+                .isInstanceOf(java.io.IOException.class);
+        assertThat(state).doesNotExist();
+        String directory = "otelcol-contrib_0.157.0";
+        var request = upgradeRequest(ServiceUpgradeOperation.PREPARE_NODE, "otel-owner", 7, 22)
+                .setServiceName("OTELCOLLECTOR").setNodeKind(ServiceNodeKind.ADDED).setTargetInstallDir(directory)
+                .setStableLink("otelcollector").setSourceProgramVersion("0.156.0").setTargetPackageSha256(SHA256).build();
+        assertThat(deployment.execute(request).getResult()).isEqualTo(ServiceUpgradeResult.NODE_PREPARED);
+        Path marker = installRoot.resolve(directory).resolve(ServiceNodeDeployment.OWNER_MARKER);
+        byte[] original = Files.readAllBytes(marker);
+        var ready = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        try (var pool = Executors.newSingleThreadExecutor()) {
+            Future<String> owner = pool.submit(() -> ServiceNodeDeployment.withUpgradeOwnership(
+                    installRoot, "OTELCOLLECTOR", "otel-owner", SHA256, directory, true, () -> {
+                        ready.countDown();
+                        assertThat(release.await(15, TimeUnit.SECONDS)).isTrue();
+                        return "retained";
+                    }));
+            try {
+                assertThat(ready.await(5, TimeUnit.SECONDS)).isTrue();
+                assertThatThrownBy(() -> deployment.inspectOrdinaryInstall("OTELCOLLECTOR", directory, SHA256, () -> {
+                    throw new AssertionError("entered through upgrade lock");
+                })).isInstanceOf(ServiceNodeDeployment.RejectedException.class);
+                assertThat(owner.isDone()).isFalse();
+                assertThat(Files.readAllBytes(marker)).isEqualTo(original);
+            } finally {
+                release.countDown();
+            }
+            assertThat(owner.get(5, TimeUnit.SECONDS)).isEqualTo("retained");
+        }
+        assertThatThrownBy(() -> deployment.inspectOrdinaryInstall("OTELCOLLECTOR", directory, SHA256, () -> "read"))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("upgradeId");
+        assertThat(Files.readAllBytes(marker)).isEqualTo(original);
+        assertThat(deployment.execute(request.toBuilder().setOperation(ServiceUpgradeOperation.INSPECT_NODE).build())
+                .getTargetInstallReserved()).isTrue();
+    }
+
+    @Test
     void nonDsOrdinaryCommandWaitsBehindAnExclusiveUpgradeLock() throws Exception {
         Path sparkTarget = installRoot.resolve("spark-3.5.0");
         ServiceUpgradeRequest prepareAddedSpark = addedSparkRequest("spark-added-43", 23).build();

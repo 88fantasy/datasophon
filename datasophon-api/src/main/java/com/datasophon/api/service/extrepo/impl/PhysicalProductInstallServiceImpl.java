@@ -31,6 +31,7 @@ import com.datasophon.api.vo.extrepo.ValidateResultVO;
 import com.datasophon.common.Constants;
 import com.datasophon.common.cache.CacheUtils;
 import com.datasophon.common.cache.Namespace;
+import com.datasophon.common.command.OtelInstall;
 import com.datasophon.common.command.dag.DAGExecCommand;
 import com.datasophon.common.enums.CommandType;
 import com.datasophon.common.enums.ServiceRoleType;
@@ -41,6 +42,7 @@ import com.datasophon.common.model.ServiceRoleHostMapping;
 import com.datasophon.common.model.ServiceRoleInfo;
 import com.datasophon.common.utils.IdUtils;
 import com.datasophon.common.utils.JacksonUtils;
+import com.datasophon.common.utils.Sha256Utils;
 import com.datasophon.dao.entity.ClusterHostDO;
 import com.datasophon.dao.entity.ClusterInfoEntity;
 import com.datasophon.dao.entity.ClusterServiceInstanceEntity;
@@ -417,6 +419,15 @@ public class PhysicalProductInstallServiceImpl extends ProductDeployHandlerSuppo
                     serviceRoleInfo.setCreateDecompressDir(serviceInfo.getCreateDecompressDir());
 
                     String upgradeId = upgradeService.upgradeIdForCommand(cmd.getCommandId());
+                    if (upgradeId == null && serviceNode.getCommandType() == CommandType.INSTALL_SERVICE
+                            && serviceRoleInfo.getCommandType() == CommandType.INSTALL_SERVICE && hostCommands.size() == 1
+                            && OtelInstall.SERVICE.equals(serviceInfo.getName()) && OtelInstall.VERSION.equals(serviceInfo.getVersion())
+                            && OtelInstall.ROLE.equals(serviceRoleInfo.getName()) && OtelInstall.hasControlHook(serviceRoleInfo.getHooks())
+                            && CollectionUtil.isEmpty(serviceInfo.getServiceHooks()) && serviceInfo.getUpgradePolicy() != null
+                            && OtelInstall.LINK.equals(serviceInfo.getUpgradePolicy().getStableLink())
+                            && Sha256Utils.isValidHex(serviceInfo.getUpgradePolicy().getPackageSha256())) {
+                        serviceRoleInfo.setExpectedPackageSha256(Sha256Utils.normalizeHex(serviceInfo.getUpgradePolicy().getPackageSha256()));
+                    }
                     if (upgradeId != null) {
                         serviceRoleInfo.setExpectedPackageSha256(upgradeService.packageShaForCommand(cmd.getCommandId()));
                         if (upgradeService.isUpgradeCommand(cmd.getCommandId())) {

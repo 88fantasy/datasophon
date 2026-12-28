@@ -91,12 +91,12 @@ class CommandReconciliationTest {
     }
 
     private CommandDagRunner runner(CommandJournal journal) {
-        return new CommandDagRunner(journal, dags, executor, List.of(), mock(ServiceUpgradeAttemptStore.class), null, registry, guard);
+        return new CommandDagRunner(journal, dags, executor, List.of(), mock(ServiceUpgradeAttemptStore.class), null, registry, guard, client);
     }
 
     private CommandReconciliation restart(boolean enabled) {
         CommandJournal reopened = journal();
-        return new CommandReconciliation(reopened, registry, client, runner(reopened), guard, Runnable::run, enabled);
+        return new CommandReconciliation(reopened, registry, client, runner(reopened), guard, Runnable::run, enabled, false);
     }
 
     @BeforeEach

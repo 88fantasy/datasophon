@@ -1,4 +1,4 @@
-# 单角色配置命令与回执契约（AO-06、AO-07、AO-08）
+# 单角色命令与回执契约（AO-06、AO-07、AO-08、AO-14）
 
 ## 关联键
 
@@ -61,7 +61,7 @@ WHERE c.command_id = ? AND a.attempt_id = ?
 
 ## Worker 单机回执（AO-07）
 
-只有 `ConfigureServiceRole` 使用上述三个可选字段。全部缺省时沿用原流程。部分缺失、ID 不是小写标准 UUID、
+`ConfigureServiceRole` 与下文 AO-14 试点安装使用上述三个可选字段。全部缺省时沿用原流程。部分缺失、ID 不是小写标准 UUID、
 外层服务或角色与命令不一致、摘要格式或重算值不符时拒绝接单。Master 与 Worker 使用相同的摘要算法。
 节点归属、升级命令登记、撤销和恢复授权检查仍在回执处理之前生效。回执不授予执行权，也不证明外部进程已退出。
 
@@ -114,7 +114,7 @@ K8s、升级、由服务级生命周期策略接管的节点及含这些节点�
 
 ### 开关、权限与回退
 
-`datasophon.command.recovery.enabled` 默认 `false`。步骤登记、只读查询与人工核查始终可用。开启后每 5 秒
+`datasophon.command.recovery.enabled` 默认 `false`。步骤登记、只读查询与配置人工核查始终可用。开启后每 5 秒
 扫描最多 128 个待核查或待领取节点。单 Master 按主机限制为一次只查一个，结束后至少间隔 1 秒，RPC 截止时间为 5 秒。
 使用独立的 4 线程、64 队列执行器。预热记录只表示数据库中存在主机，心跳触发实际重新注册后才允许查询。
 重注册不重复触发首次上线的配置和启动逻辑。
@@ -129,3 +129,34 @@ GET 只返回待核查节点 ID、固定原因码和证据时间。POST 在可�
 目录丢失、更换路径或主机迁移后，`NOT_FOUND` 无法证明历史上未执行，重发前需核查实际配置。
 
 迁移器按最高成功版本向后推进，发布包含多个版本时须按版本顺序提供迁移脚本。
+
+## 普通物理安装核查（AO-14）
+
+试点为单主机子任务的 [OTELCOLLECTOR 0.157.0](../../package/raw/meta/datacluster-physical/OTELCOLLECTOR/0.157.0/service_ddl.json)
+普通新装，角色 `OtelCollector`，x86_64 通用安装器。角色唯一的 `POST_INSTALL` 是下载 `control.sh`，在 Worker 的
+`INSTALL` 内执行。Master 的 `POST_INSTALL` 保留为独立完成条件，试点没有服务级钩子。专有安装器、多角色节点、
+含服务级钩子的节点和升级均不纳入本次自动核查。DS 及受保护初装继续使用升级授权与 `InspectServiceInstall`。
+
+`INSTALL_SERVICE_ROLE` 复用 2.3.5 的主机子任务与操作唯一键和 2.3.6 的步骤表。安装逻辑 ID 仅允许原尝试，
+没有重发入口。请求摘要绑定集群、服务实例、主机、角色、包名、版本目录、目标 SHA-256、钩子及配置快照。
+独立的 `InspectRoleInstall` 只接收安装身份和可选配置身份，每项包含逻辑 ID、尝试 ID 和请求摘要。
+Master 通过 `WorkerCallAdapter` 核查，5 秒截止。普通安装 180 秒，升级安装沿用 900 秒和既有执行锁。
+
+| 核查对象 | 放行条件 | 异常示例 |
+| --- | --- | --- |
+| 身份、回执和归属 | 当前命令和尝试匹配，Worker 原样返回身份并明确完成成功，无升级归属或活动升级 | `EVIDENCE_CONFLICT`、`INSTALL_OWNERSHIP_CONFLICT` |
+| 包和安装目录 | 安装时隔离副本 SHA-256 与固定目标一致。当前版本目录是真实目录，可执行文件与包内 `otelcol-contrib` 的 SHA-256 一致 | `INSTALL_DIGEST_MISMATCH`、`INSTALL_INCOMPLETE` |
+| 当前链接与角色后置 | `otelcollector` 指向 `otelcol-contrib_0.157.0`，后置成功且 `control.sh` 可执行并符合元数据 MD5 | `INSTALL_LINK_MISMATCH`、`POST_INSTALL_FAILED` |
+| 配置 | 组、配置记录和快照未变。配置完成后另验关联安装 ID 的配置回执及 `config/otelcol.yaml`、`config/otelcol.env` 当前内容摘要 | `INSTALL_CONFIG_CHANGED`、`CONFIG_MISSING` |
+| 能力与完整性 | 安装凭据、必要字段和各步骤齐全，安装结果与回执一致 | 旧端 `UNIMPLEMENTED` → `UNSUPPORTED`，证据不足 → `UNCONFIRMED` 或 `STEP_UNCONFIRMED` |
+
+正常回包也要核验。安装丢响应时先只读检查，再在 DAG 锁内按节点版本复查身份与配置。
+仅当 `INSTALL` 仍在执行、`ROLE_RESULT` 和服务级 `POST_INSTALL` 仍在等待且无配置命令时，
+在同一事务确认安装并领取余下步骤。提交后首次执行配置、启动、检查和收尾。领取后再中断不重放。
+六步均成功方可释放后继，证据冲突或不足保留 `REVIEW`。核查不会下载包、重装、修复软链或重跑角色钩子。
+
+先更新 Worker，再更新 Master。保留 Worker 的 `<install.path>/.install-receipts` 和配置回执目录。
+前者存放防重标记、回执、包与文件摘要及配置关联摘要，不保存配置原文，当前不自动清理。配置回执过期后证据可能不足。
+`datasophon.command.recovery.install.enabled` 默认 `false`，控制安装的人工及定时恢复。自动扫描还需开启
+`datasophon.command.recovery.enabled`。回退时关闭安装开关并重启 Master，核对在途命令。
+关闭期间保留正常派发、实时校验及证据，独立的配置核查仍可用，安装恢复停在 `INSTALL_RECOVERY_DISABLED`。

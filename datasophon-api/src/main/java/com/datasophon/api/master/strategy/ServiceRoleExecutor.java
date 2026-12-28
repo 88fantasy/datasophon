@@ -33,6 +33,7 @@ import static com.datasophon.common.enums.CommandType.UPGRADE_SERVICE;
 import com.datasophon.api.exceptions.BusinessException;
 import com.datasophon.api.load.GlobalVariables;
 import com.datasophon.api.master.handler.service.ServiceStatusHandler;
+import com.datasophon.api.master.recovery.CommandJournal.Reason;
 import com.datasophon.api.master.recovery.CommandJournal.Step;
 import com.datasophon.api.master.recovery.CommandSteps;
 import com.datasophon.api.service.ClusterServiceRoleGroupConfigService;
@@ -64,6 +65,7 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.Callable;
 import java.util.stream.Collectors;
 
@@ -265,9 +267,14 @@ public class ServiceRoleExecutor {
 
     private ExecResult execServiceRole(ServiceRoleInfo serviceRoleInfo, Runnable executionCheck,
                                        boolean deferCommandResults) {
-        prepareRoleInfo(serviceRoleInfo);
+        if (!CommandSteps.isContinuingInstall()) {
+            prepareRoleInfo(serviceRoleInfo);
+        }
         ClusterServiceRoleInstanceEntity serviceRoleInstance = roleInstanceService.getOneServiceRole(
                 serviceRoleInfo.getName(), serviceRoleInfo.getHostname(), serviceRoleInfo.getClusterId());
+        if (CommandSteps.isInstallPilot() && serviceRoleInstance != null) {
+            throw new CommandSteps.Pending(Reason.INSTALL_OWNERSHIP_CONFLICT);
+        }
         boolean needReConfig = serviceRoleInstance == null || serviceRoleInstance.getNeedRestart() == NeedRestart.YES;
 
         CommandType type = serviceRoleInfo.getCommandType();
@@ -275,7 +282,8 @@ public class ServiceRoleExecutor {
 
         Callable<ExecResult> operation = switch (type) {
             case INSTALL_SERVICE ->
-                () -> ServiceLifecycleUtils.startInstallService(serviceRoleInfo);
+                () -> CommandSteps.isContinuingInstall() ? ServiceLifecycleUtils.configureInstalledService(serviceRoleInfo)
+                        : ServiceLifecycleUtils.startInstallService(serviceRoleInfo);
             case START_SERVICE ->
                 () -> ServiceLifecycleUtils.startService(serviceRoleInfo, needReConfig);
             case START_WITH_CONFIG ->
@@ -338,9 +346,29 @@ public class ServiceRoleExecutor {
             config = roleGroupConfigService.getConfigByRoleGroupId(serviceRoleInstance.getRoleGroupId());
         }
 
-        Map<Generators, List<ServiceConfig>> configFileMap = new HashMap<>();
         if (config != null) {
             CommandSteps.configuration(serviceRoleInfo, config.getRoleGroupId(), config.getId());
+        }
+        return resolvedConfiguration(serviceRoleInfo, config);
+    }
+
+    /** Rehydrate only the original configuration. Never fall back to a cached group after a restart. */
+    public void prepareInstallContinuation(ServiceRoleInfo role, Integer group, Integer configId) {
+        if (group == null || configId == null) {
+            throw new CommandSteps.Pending(Reason.CONFIG_MISSING);
+        }
+        var config = roleGroupConfigService.getConfigByRoleGroupId(group);
+        if (config == null || !Objects.equals(group, config.getRoleGroupId()) || !Objects.equals(configId, config.getId())
+                || !Objects.equals(role.getClusterId(), config.getClusterId()) || !Objects.equals(role.getParentName(), config.getServiceName())) {
+            throw new CommandSteps.Pending(Reason.INSTALL_CONFIG_CHANGED);
+        }
+        role.setConfigFileMap(resolvedConfiguration(role, config));
+        prepareRoleInfoWithoutConfig(role);
+    }
+
+    private Map<Generators, List<ServiceConfig>> resolvedConfiguration(ServiceRoleInfo serviceRoleInfo, ClusterServiceRoleGroupConfig config) {
+        Map<Generators, List<ServiceConfig>> configFileMap = new HashMap<>();
+        if (config != null) {
             ServiceConfigUtils.generateConfigFileMap(configFileMap, config, serviceRoleInfo.getClusterId());
             Map<String, String> globalVariables = GlobalVariables.getVariables(serviceRoleInfo.getClusterId());
             for (Generators generators : configFileMap.keySet()) {

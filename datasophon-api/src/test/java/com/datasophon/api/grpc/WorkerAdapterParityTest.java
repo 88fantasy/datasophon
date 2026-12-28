@@ -57,6 +57,8 @@ import com.datasophon.grpc.api.ExecResultPb;
 import com.datasophon.grpc.api.ExecResultPb.ExecutionStatus;
 import com.datasophon.grpc.api.ExecResultPb.ProbeStatus;
 import com.datasophon.grpc.api.ExecResultPb.ReasonCode;
+import com.datasophon.grpc.api.InstallInspectionReply;
+import com.datasophon.grpc.api.InstallInspectionRequest;
 import com.datasophon.grpc.api.ServiceUpgradeOperation;
 import com.datasophon.grpc.api.ServiceUpgradeReply;
 import com.datasophon.grpc.api.ServiceUpgradeRequest;
@@ -104,6 +106,12 @@ class WorkerAdapterParityTest {
     private final List<Call> calls = new ArrayList<>();
     private Status receiptFailure;
     private final WorkerCommandClientTest.FakeWorkerCommandService worker = new WorkerCommandClientTest.FakeWorkerCommandService() {
+        @Override
+        public void inspectRoleInstall(InstallInspectionRequest request, StreamObserver<InstallInspectionReply> observer) {
+            observer.onNext(InstallInspectionReply.newBuilder().setIdentity(request).setFilesMatch(false).build());
+            observer.onCompleted();
+        }
+
         @Override
         public void queryCommandReceipt(CommandReceiptRequest request, StreamObserver<CommandReceiptReply> observer) {
             if (receiptFailure != null) {
@@ -262,6 +270,16 @@ class WorkerAdapterParityTest {
         compare("ExecuteCmd", 90, () -> client.executeCmd(HOST, refresh), () -> adapter.executeCmd(HOST, command));
         command.setCommandLine(line);
         compare("ExecuteCmd", 90, () -> client.executeCmdLine(HOST, line), () -> adapter.executeCmd(HOST, command));
+    }
+
+    @Test
+    void ordinaryInstallInspectionUsesIndependentReadOnlyRpc() {
+        var request = InstallInspectionRequest.newBuilder().setInstall(CommandReceiptRequest.newBuilder()
+                .setLogicalCommandId(ATTEMPT.commandId()).setAttemptId(ATTEMPT.attemptId()).setPayloadDigest("a".repeat(64))).build();
+        var reply = compare("InspectRoleInstall", 5, () -> client.inspectRoleInstall(HOST, request), () -> adapter.inspectRoleInstall(HOST, request));
+        assertThat(reply.getIdentity()).isEqualTo(request);
+        assertThat(reply.hasFilesMatch()).isTrue();
+        assertThat(reply.getFilesMatch()).isFalse();
     }
 
     @Test

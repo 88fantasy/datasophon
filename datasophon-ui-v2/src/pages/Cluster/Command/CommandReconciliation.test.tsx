@@ -59,6 +59,13 @@ it.each([
   ['NOT_FOUND', '查无回执，无法确认是否执行'],
   ['UNSUPPORTED', 'Worker 不支持回执查询'],
   ['EVIDENCE_CONFLICT', '回执与任务记录不一致'],
+  ['INSTALL_RECOVERY_DISABLED', '安装恢复已关闭，待人工核查'],
+  ['INSTALL_DIGEST_MISMATCH', '安装包摘要与目标版本不符'],
+  ['INSTALL_INCOMPLETE', '安装目录或程序文件不完整'],
+  ['INSTALL_LINK_MISMATCH', '当前软链未指向目标版本'],
+  ['POST_INSTALL_FAILED', '安装后置动作失败或产物不符'],
+  ['INSTALL_CONFIG_CHANGED', '安装配置与原快照不符'],
+  ['INSTALL_OWNERSHIP_CONFLICT', '存在升级占用或安装归属冲突'],
   ['STEP_UNCONFIRMED', '还有步骤未确认'],
   ['sensitive-input', '执行结果尚未确认'],
 ])('only shows approved text for %s', (reasonCode, label) => {

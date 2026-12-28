@@ -25,6 +25,7 @@ package com.datasophon.worker.grpc;
 import com.datasophon.common.Constants;
 import com.datasophon.common.command.GenerateServiceConfigCommand;
 import com.datasophon.common.command.InstallServiceRoleCommand;
+import com.datasophon.common.command.OtelInstall;
 import com.datasophon.common.command.ServiceRoleOperateCommand;
 import com.datasophon.common.command.ServiceRoleResource;
 import com.datasophon.common.enums.HookType;
@@ -47,6 +48,8 @@ import com.datasophon.grpc.api.ExecResultPb.ReasonCode;
 import com.datasophon.grpc.api.ExecuteCmdRequest;
 import com.datasophon.grpc.api.FileOperateRequest;
 import com.datasophon.grpc.api.GetLogRequest;
+import com.datasophon.grpc.api.InstallInspectionReply;
+import com.datasophon.grpc.api.InstallInspectionRequest;
 import com.datasophon.grpc.api.PingRequest;
 import com.datasophon.grpc.api.ServiceRecoveryStage;
 import com.datasophon.grpc.api.ServiceRoleRequest;
@@ -140,6 +143,7 @@ public class WorkerCommandGrpcService extends WorkerCommandServiceGrpc.WorkerCom
     private final DsSchemaMigration dsSchemaMigration;
     private final DsCommandExecutionJournal commandJournal;
     private final ConfigurationReceipts configurationReceipts;
+    private final InstallReceipts installReceipts;
     private final ServiceNodeDeployment serviceNodeDeployment;
     private final OtelCollectorRoleStopVerifier otelCollectorRoleStopVerifier;
     private final long stableHealthIntervalMillis;
@@ -197,6 +201,7 @@ public class WorkerCommandGrpcService extends WorkerCommandServiceGrpc.WorkerCom
                              ServiceNodeDeployment serviceNodeDeployment, OtelCollectorRoleStopVerifier otelCollectorRoleStopVerifier,
                              long stableHealthIntervalMillis, ConfigurationReceipts configurationReceipts) {
         this.configurationReceipts = configurationReceipts;
+        this.installReceipts = new InstallReceipts(Path.of(Constants.INSTALL_PATH), configurationReceipts, serviceNodeDeployment);
         this.dsSchemaMigration = dsSchemaMigration;
         this.commandJournal = commandJournal;
         this.serviceNodeDeployment = serviceNodeDeployment;
@@ -308,6 +313,7 @@ public class WorkerCommandGrpcService extends WorkerCommandServiceGrpc.WorkerCom
         try {
             InstallServiceRoleCommand cmd = MAPPER.readValue(req.getJsonPayload(), InstallServiceRoleCommand.class);
             rejectRecoveryMethod(cmd.getDsCommandIdentity());
+            var key = InstallReceipts.identify(req, cmd);
             if (!req.getConfigMapJson().isEmpty()) {
                 List<ConfigFileEntry> entries = MAPPER.readValue(
                         req.getConfigMapJson(), new TypeReference<List<ConfigFileEntry>>() {
@@ -327,7 +333,12 @@ public class WorkerCommandGrpcService extends WorkerCommandServiceGrpc.WorkerCom
             cmd.setNormalPkgDir(PkgInstallPathUtils.getInstallHomeName(cmd));
             result = ServiceNodeDeployment.withUpgradeOwnership(cmd,
                     cancellableInstallAction(cmd, () -> {
-                        ActionOutcome outcome = installWithHooks(cmd, taskLog, hookVars);
+                        if (key != null) {
+                            InstallServiceHandler handler = getInstallHandler(cmd);
+                            return ActionOutcome.uncertain(installReceipts.execute(key, cmd, handler,
+                                    () -> installWithHooks(cmd, taskLog, hookVars, handler)));
+                        }
+                        ActionOutcome outcome = installWithHooks(cmd, taskLog, hookVars, null);
                         ExecResult installed = outcome.result();
                         if (installed != null && installed.getExecResult()
                                 && cmd.getUpgradeId() != null && !cmd.getUpgradeId().isBlank()) {
@@ -350,6 +361,12 @@ public class WorkerCommandGrpcService extends WorkerCommandServiceGrpc.WorkerCom
     }
 
     // ─── Phase 2: ConfigureServiceRole ───────────────────────────────────────
+
+    @Override
+    public void inspectRoleInstall(InstallInspectionRequest request, StreamObserver<InstallInspectionReply> observer) {
+        observer.onNext(installReceipts.inspect(request));
+        observer.onCompleted();
+    }
 
     @Override
     public void queryCommandReceipt(CommandReceiptRequest request, StreamObserver<CommandReceiptReply> observer) {
@@ -380,7 +397,14 @@ public class WorkerCommandGrpcService extends WorkerCommandServiceGrpc.WorkerCom
         }
         ExecResultPb reply;
         try {
-            Callable<ExecResult> configure = () -> configure(cmd);
+            Callable<ExecResult> configure = () -> {
+                ExecResult result = configure(cmd);
+                if (key != null && result.isSuccess() && cmd.getInstallCommandId() != null && cmd.getDsCommandIdentity() == null
+                        && cmd.getUpgradeId() == null && cmd.getExpectedPackageSha256() != null && OtelInstall.matches(cmd)) {
+                    installReceipts.recordConfiguration(key, cmd.getInstallCommandId());
+                }
+                return result;
+            };
             if (key == null) {
                 reply = toProto(ServiceNodeDeployment.withUpgradeOwnership(cmd,
                         cancellableUpgradeAction(cmd.getUpgradeId(), cmd.getServiceName(), cmd.getClusterId(), cmd.getDsCommandIdentity(), configure)));
@@ -962,13 +986,14 @@ public class WorkerCommandGrpcService extends WorkerCommandServiceGrpc.WorkerCom
         };
     }
 
-    private static ActionOutcome installWithHooks(InstallServiceRoleCommand command, Logger taskLog, Map<String, String> variables) throws Exception {
+    private static ActionOutcome installWithHooks(InstallServiceRoleCommand command, Logger taskLog, Map<String, String> variables,
+                                                  InstallServiceHandler selected) throws Exception {
         taskLog.info("开始安装软件包{}", command.getPackageName());
         ActionOutcome pre = invokeInstallHooks(command, HookType.PRE_INSTALL, variables);
         if (!pre.result().isSuccess()) {
             return pre;
         }
-        InstallServiceHandler handler = getInstallHandler(command);
+        InstallServiceHandler handler = selected == null ? getInstallHandler(command) : selected;
         ActionOutcome installed = handler.installWithOutcome(command);
         if (!installed.result().isSuccess()) {
             return new ActionOutcome(installed.result(), pre.exitConfirmed() && installed.exitConfirmed());

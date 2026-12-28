@@ -428,6 +428,20 @@ public class ServiceNodeDeployment {
         return key;
     }
 
+    /** Read under the ordinary service gate. A probe must not initialize deployment state or claim an upgrade target. */
+    public <T> T inspectOrdinaryInstall(String service, String directory, String digest, Callable<T> read) throws Exception {
+        Path state = installRoot.resolve(STATE_DIRECTORY);
+        if (!Files.isDirectory(state, LinkOption.NOFOLLOW_LINKS)
+                || !Files.isRegularFile(state.resolve("operation-GLOBAL.lock"), LinkOption.NOFOLLOW_LINKS)
+                || !Files.isRegularFile(state.resolve("operation-" + serviceGateKey(service) + ".lock"), LinkOption.NOFOLLOW_LINKS)) {
+            throw new IOException("Missing installation gate");
+        }
+        return withNodeOperationLock(installRoot, service, false, () -> {
+            rejectMissingUpgradeIdForAttempt(installRoot, service, null, digest, directory);
+            return read.call();
+        });
+    }
+
     public static <T> T withUpgradeOwnership(InstallServiceRoleCommand command, Callable<T> action) throws Exception {
         if (command == null) {
             throw new IllegalArgumentException("安装命令不能为空");

@@ -57,6 +57,8 @@ service WorkerCommandService {
 
     // Read-only. A legacy endpoint returns UNIMPLEMENTED, never proof of non-execution.
     rpc QueryCommandReceipt (CommandReceiptRequest) returns (CommandReceiptReply);
+    // Ordinary installation only. No path or upgrade grant is accepted from the caller.
+    rpc InspectRoleInstall (InstallInspectionRequest) returns (InstallInspectionReply);
 }
 
 message PingRequest {
@@ -93,7 +95,7 @@ message ServiceRoleRequest {
     string service_role_name = 2;
     string json_payload      = 3;
     string config_map_json   = 4;
-    // ConfigureServiceRole only. Independent of the upgrade command fence in json_payload.
+    // ConfigureServiceRole and identified ordinary InstallServiceRole. Independent of the upgrade command fence in json_payload.
     optional string logical_command_id = 5;
     optional string attempt_id         = 6;
     optional string payload_digest     = 7; // lowercase SHA-256 hex
@@ -115,6 +117,23 @@ message CommandReceiptReply {
     }
     Status status = 1;
     optional bool succeeded = 2; // only meaningful for COMPLETED
+}
+
+message InstallInspectionRequest {
+    CommandReceiptRequest install = 1;
+    // Absent until configuration has actually run.
+    CommandReceiptRequest configuration = 2;
+}
+
+message InstallInspectionReply {
+    InstallInspectionRequest identity = 1;
+    CommandReceiptReply receipt = 2;
+    string package_sha256 = 3;
+    string install_directory = 4;
+    string link_target = 5;
+    optional bool files_match = 6;
+    optional bool post_install_succeeded = 7;
+    optional bool configuration_matches = 8;
 }
 
 enum ServiceUpgradeOperation {

@@ -26,6 +26,7 @@ import com.datasophon.api.grpc.CommandDispatchStore.Attempt;
 import com.datasophon.api.grpc.CommandDispatchStore.Outcome;
 import com.datasophon.api.grpc.CommandDispatchStore.Pending;
 import com.datasophon.api.grpc.RpcCallOutcome.LocalFailure;
+import com.datasophon.api.master.recovery.CommandJournal.Reason;
 import com.datasophon.api.master.recovery.CommandSteps;
 import com.datasophon.api.master.transport.DsCommandDispatchContext;
 import com.datasophon.common.command.FileOperateCommand;
@@ -38,12 +39,15 @@ import com.datasophon.common.command.remote.DelUnixGroupCommand;
 import com.datasophon.common.command.remote.DelUnixUserCommand;
 import com.datasophon.common.model.ConfigFileEntry;
 import com.datasophon.common.utils.ExecResult;
+import com.datasophon.common.utils.JacksonUtils;
 import com.datasophon.grpc.api.CommandReceiptReply;
 import com.datasophon.grpc.api.CommandReceiptRequest;
 import com.datasophon.grpc.api.ExecResultPb;
 import com.datasophon.grpc.api.ExecuteCmdRequest;
 import com.datasophon.grpc.api.FileOperateRequest;
 import com.datasophon.grpc.api.GetLogRequest;
+import com.datasophon.grpc.api.InstallInspectionReply;
+import com.datasophon.grpc.api.InstallInspectionRequest;
 import com.datasophon.grpc.api.PingRequest;
 import com.datasophon.grpc.api.ServiceRoleRequest;
 import com.datasophon.grpc.api.ServiceUpgradeReply;
@@ -151,6 +155,24 @@ public class WorkerCommandClient {
 
     /** 安装服务角色（对应 InstallServiceActor）。 */
     public ExecResult installServiceRole(String hostname, InstallServiceRoleCommand cmd) {
+        if (cmd.getInstallTarget() != null) {
+            var target = cmd.getInstallTarget();
+            if (!CommandSteps.isInstallPilot() || !target.accepts(cmd) || !target.hostname().equals(hostname)) {
+                throw new CommandSteps.Pending(Reason.EVIDENCE_CONFLICT);
+            }
+            ServiceRoleRequest request = ServiceRoleRequest.newBuilder().setServiceName(cmd.getServiceName())
+                    .setServiceRoleName(cmd.getServiceRoleName()).setJsonPayload(JacksonUtils.write(cmd)).setConfigMapJson("[]").build();
+            ConfigurationCommand.Target identity;
+            Attempt attempt;
+            try {
+                identity = new ConfigurationCommand.Target(cmd.getClusterId(), target.serviceInstanceId(), cmd.getServiceName(),
+                        cmd.getServiceRoleName(), hostname, cmd.getHostCommandId(), null, null, ConfigurationCommand.digest(request));
+                attempt = dispatchStore.prepareInstall(identity);
+            } catch (Exception failed) {
+                throw new CommandSteps.Pending(Reason.NOT_SENT);
+            }
+            return dispatchRole(attempt, identity, request, true);
+        }
         return callWorker(hostname, "installServiceRole", () -> {
             String configMapJson = objectMapper.writeValueAsString(
                     ConfigFileEntry.fromMap(cmd.getCofigFileMap()));
@@ -197,20 +219,23 @@ public class WorkerCommandClient {
     }
 
     ExecResult dispatchConfiguration(Pending pending) {
-        Attempt attempt = pending.attempt();
+        return dispatchRole(pending.attempt(), pending.command().target(), pending.command().request(), false);
+    }
+
+    private ExecResult dispatchRole(Attempt attempt, ConfigurationCommand.Target target, ServiceRoleRequest snapshot, boolean install) {
+        String operation = install ? "Installation" : "Configuration";
         try {
             if (!dispatchStore.claim(attempt)) {
-                return CommandSteps.uncertain("Configuration attempt already claimed");
+                return CommandSteps.uncertain(operation + " attempt already claimed");
             }
         } catch (RuntimeException e) {
-            log.warn("Configuration claim failed for {} ({})", attempt, e.getClass().getSimpleName());
-            return CommandSteps.uncertain("Configuration claim could not be confirmed");
+            log.warn(operation + " claim failed for {} ({})", attempt, e.getClass().getSimpleName());
+            return CommandSteps.uncertain(operation + " claim could not be confirmed");
         }
 
-        ConfigurationCommand command = pending.command();
-        String hostname = command.target().hostname();
-        ServiceRoleRequest request = command.request().toBuilder().setLogicalCommandId(attempt.commandId())
-                .setAttemptId(attempt.attemptId()).setPayloadDigest(command.target().digest()).build();
+        String hostname = target.hostname();
+        ServiceRoleRequest request = snapshot.toBuilder().setLogicalCommandId(attempt.commandId())
+                .setAttemptId(attempt.attemptId()).setPayloadDigest(target.digest()).build();
         WorkerCommandServiceGrpc.WorkerCommandServiceBlockingStub stub;
         try {
             if (workerRegistry.getEndpoint(hostname).isEmpty()) {
@@ -218,37 +243,37 @@ public class WorkerCommandClient {
             }
             stub = getStub(hostname).withDeadlineAfter(180, TimeUnit.SECONDS);
         } catch (RuntimeException e) {
-            return finish(attempt, Outcome.NOT_SENT, ExecResult.error("Configuration client setup failed"));
+            return finish(attempt, Outcome.NOT_SENT, ExecResult.error(operation + " client setup failed"));
         }
 
         ExecResultPb reply;
         try {
-            reply = stub.configureServiceRole(request);
+            reply = install ? stub.installServiceRole(request) : stub.configureServiceRole(request);
         } catch (RuntimeException e) {
             // After entering the RPC even a deadline or INVALID_ARGUMENT cannot establish non-execution.
             Status.Code code = Status.fromThrowable(e).getCode();
-            log.warn("Configuration transport failed for {} ({})", attempt, code);
-            return finish(attempt, Outcome.UNKNOWN, ExecResult.error("Configuration result unknown: " + code));
+            log.warn(operation + " transport failed for {} ({})", attempt, code);
+            return finish(attempt, Outcome.UNKNOWN, ExecResult.error(operation + " result unknown: " + code));
         }
-        // REJECTED is the only extended execution status defined for configuration. Fail closed on conflicting replies.
+        // REJECTED is the only extended execution status defined for role replies. Fail closed on conflicting replies.
         if (reply.hasExecutionStatus()) {
             Outcome outcome = !reply.getExecResult() && reply.getExecutionStatus() == ExecResultPb.ExecutionStatus.REJECTED
                     ? Outcome.REJECTED
                     : Outcome.UNKNOWN;
-            return finish(attempt, outcome, ExecResult.error("Configuration " + outcome));
+            return finish(attempt, outcome, ExecResult.error(operation + " " + outcome));
         }
         // Older Workers only report a boolean. Never forward arbitrary Worker output to task logs.
         return reply.getExecResult()
-                ? finish(attempt, Outcome.SUCCEEDED, ExecResult.success("configured"))
-                : finish(attempt, Outcome.FAILED, ExecResult.error("Configuration failed"));
+                ? finish(attempt, Outcome.SUCCEEDED, ExecResult.success(install ? "installed" : "configured"))
+                : finish(attempt, Outcome.FAILED, ExecResult.error(operation + " failed"));
     }
 
     private ExecResult finish(Attempt attempt, Outcome outcome, ExecResult result) {
         try {
             dispatchStore.finish(attempt, outcome);
         } catch (RuntimeException e) {
-            log.warn("Configuration outcome could not be committed for {} ({})", attempt, e.getClass().getSimpleName());
-            return CommandSteps.uncertain("Configuration outcome could not be confirmed");
+            log.warn("Command outcome could not be committed for {} ({})", attempt, e.getClass().getSimpleName());
+            return CommandSteps.uncertain("Command outcome could not be confirmed");
         }
         return outcome == Outcome.UNKNOWN ? CommandSteps.uncertain(result.getExecOut()) : result;
     }
@@ -256,6 +281,10 @@ public class WorkerCommandClient {
     /** Recovery needs to distinguish a deadline from an explicit UNCONFIRMED reply. */
     public CommandReceiptReply probeReceipt(String hostname, CommandReceiptRequest request) {
         return getStub(hostname).withDeadlineAfter(5, TimeUnit.SECONDS).queryCommandReceipt(request);
+    }
+
+    public InstallInspectionReply inspectRoleInstall(String hostname, InstallInspectionRequest request) {
+        return getStub(hostname).withDeadlineAfter(5, TimeUnit.SECONDS).inspectRoleInstall(request);
     }
 
     public CommandReceiptReply queryCommandReceipt(String hostname, CommandReceiptRequest request) {

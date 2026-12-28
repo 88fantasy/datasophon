@@ -5,6 +5,7 @@ import com.datasophon.api.grpc.WorkerRegistry;
 import com.datasophon.api.master.recovery.CommandJournal.Detail;
 import com.datasophon.api.master.recovery.CommandJournal.Node;
 import com.datasophon.api.master.recovery.CommandJournal.Reason;
+import com.datasophon.api.master.recovery.CommandJournal.Step;
 import com.datasophon.api.master.transport.WorkerCallAdapter;
 import com.datasophon.api.security.ImportedClusterWriteGuard;
 import com.datasophon.grpc.api.CommandReceiptReply;
@@ -42,13 +43,15 @@ public class CommandReconciliation {
     private final ImportedClusterWriteGuard guard;
     private final Executor pool;
     private final boolean enabled;
+    private final boolean installEnabled;
     private final Set<String> queued = ConcurrentHashMap.newKeySet();
     private final Map<String, Long> hosts = new ConcurrentHashMap<>();
 
     public CommandReconciliation(CommandJournal journal, WorkerRegistry registry, WorkerCallAdapter client,
                                  CommandDagRunner runner, ImportedClusterWriteGuard guard,
                                  @Qualifier("commandRecoveryExecutor") Executor pool,
-                                 @Value("${datasophon.command.recovery.enabled:false}") boolean enabled) {
+                                 @Value("${datasophon.command.recovery.enabled:false}") boolean enabled,
+                                 @Value("${datasophon.command.recovery.install.enabled:false}") boolean installEnabled) {
         this.journal = journal;
         this.registry = registry;
         this.client = client;
@@ -56,6 +59,7 @@ public class CommandReconciliation {
         this.guard = guard;
         this.pool = pool;
         this.enabled = enabled;
+        this.installEnabled = installEnabled;
     }
 
     @Scheduled(fixedDelay = 5000, initialDelay = 5000)
@@ -137,8 +141,18 @@ public class CommandReconciliation {
     }
 
     void check(Node node) {
+        var installs = ConfigurationEvidence.forStep(journal.jdbc, node, Step.INSTALL, false, false);
+        if (installs.stream().anyMatch(fact -> fact.id() != null)) {
+            checkInstall(node, installs, false);
+            return;
+        }
         List<ConfigurationEvidence> facts = ConfigurationEvidence.pending(journal.jdbc, node, false);
         if (facts.isEmpty()) {
+            var completed = ConfigurationEvidence.forStep(journal.jdbc, node, Step.INSTALL, true, false);
+            if (completed.stream().anyMatch(fact -> fact.id() != null)) {
+                checkInstall(node, completed, true);
+                return;
+            }
             journal.reconcile(node, () -> journal.jdbc.queryForList("""
                     SELECT node_id FROM t_ddh_command_step WHERE node_id=? AND state='FAILED'
                     """, node.nodeId()).isEmpty() ? null : Reason.FAILED);
@@ -157,9 +171,7 @@ public class CommandReconciliation {
         } else if (!Set.of("DISPATCHING", "UNKNOWN").contains(fact.status())) {
             result = Reason.EVIDENCE_CONFLICT;
         } else {
-            long now = System.nanoTime();
-            hosts.entrySet().removeIf(entry -> entry.getValue() != Long.MAX_VALUE && now - entry.getValue() >= 0);
-            if (hosts.putIfAbsent(fact.hostname(), Long.MAX_VALUE) != null) {
+            if (!acquire(fact.hostname())) {
                 return;
             }
             try {
@@ -169,6 +181,58 @@ public class CommandReconciliation {
             }
         }
         journal.reconcile(node, () -> apply(node, fact, result));
+    }
+
+    private boolean acquire(String hostname) {
+        long now = System.nanoTime();
+        hosts.entrySet().removeIf(entry -> entry.getValue() != Long.MAX_VALUE && now - entry.getValue() >= 0);
+        return hosts.putIfAbsent(hostname, Long.MAX_VALUE) == null;
+    }
+
+    private void checkInstall(Node node, List<ConfigurationEvidence> installs, boolean completed) {
+        if (!installEnabled) {
+            journal.reconcile(node, () -> Reason.INSTALL_RECOVERY_DISABLED);
+            return;
+        }
+        var fact = installs.getFirst();
+        if (installs.size() != 1 || !fact.matches() || (completed && !fact.succeeded())) {
+            journal.reconcile(node, () -> Reason.EVIDENCE_CONFLICT);
+            return;
+        }
+        if (!Set.of("DISPATCHING", "UNKNOWN", "SUCCEEDED", "FAILED").contains(fact.status())) {
+            journal.reconcile(node, () -> Reason.NOT_SENT);
+            return;
+        }
+        if (!acquire(fact.hostname())) {
+            return;
+        }
+        try {
+            var evidence = runner.install(node, !completed);
+            var config = completed ? evidence.configuration(true) : null;
+            evidence.inspect(fact, config);
+            // Re-read ownership, the persisted DAG and the exact configuration after the network call.
+            var current = runner.install(node, !completed);
+            if (completed) {
+                journal.reconcile(node, () -> {
+                    runner.restoreConfiguration(current, fact);
+                    return ConfigurationEvidence.forStep(journal.jdbc, node, Step.INSTALL, true, true).equals(installs)
+                            && ConfigurationEvidence.forStep(journal.jdbc, node, Step.CONFIGURE, true, true).equals(List.of(config))
+                                    ? null
+                                    : Reason.EVIDENCE_CONFLICT;
+                });
+            } else if (journal.claimContinuation(node, () -> {
+                runner.restoreConfiguration(current, fact);
+                return current.claim(fact);
+            })) {
+                runner.resume(current);
+            }
+        } catch (CommandSteps.Pending pending) {
+            journal.reconcile(node, pending::reason);
+        } catch (RuntimeException unavailable) {
+            journal.reconcile(node, () -> Reason.UNCONFIRMED);
+        } finally {
+            hosts.put(fact.hostname(), System.nanoTime() + TimeUnit.SECONDS.toNanos(1));
+        }
     }
 
     private Reason probe(Node node, ConfigurationEvidence fact) {
@@ -209,8 +273,17 @@ public class CommandReconciliation {
         if (result != null && result != Reason.FAILED) {
             return result;
         }
+        confirm(journal, node, fact, Step.CONFIGURE, result == null);
+        // A configuration receipt alone can never decide an identified installation, even when recovery is off.
+        if (result == null && ConfigurationEvidence.forStep(journal.jdbc, node, Step.INSTALL, true, true).stream().anyMatch(row -> row.id() != null)) {
+            return installEnabled ? Reason.STEP_UNCONFIRMED : Reason.INSTALL_RECOVERY_DISABLED;
+        }
+        return result;
+    }
+
+    static void confirm(CommandJournal journal, Node node, ConfigurationEvidence fact, Step step, boolean success) {
         if (Set.of("DISPATCHING", "UNKNOWN").contains(fact.status())) {
-            String next = result == null ? "SUCCEEDED" : "FAILED";
+            String next = success ? "SUCCEEDED" : "FAILED";
             CommandJournal.requireOne(journal.jdbc.update("""
                     UPDATE t_ddh_command_attempt SET status=?,update_time=CURRENT_TIMESTAMP(3)
                     WHERE command_id=? AND attempt_id=? AND status=?
@@ -223,8 +296,7 @@ public class CommandReconciliation {
         }
         CommandJournal.requireOne(journal.jdbc.update("""
                 UPDATE t_ddh_command_step SET state=?,evidence_time=CURRENT_TIMESTAMP(3)
-                WHERE node_id=? AND host_command_id=? AND step_type='CONFIGURE' AND attempt_id=? AND state='RUNNING'
-                """, result == null ? "SUCCESS" : "FAILED", node.nodeId(), fact.hostId(), fact.attempt()));
-        return result;
+                WHERE node_id=? AND host_command_id=? AND step_type=? AND attempt_id=? AND state='RUNNING'
+                """, success ? "SUCCESS" : "FAILED", node.nodeId(), fact.hostId(), step.name(), fact.attempt()));
     }
 }

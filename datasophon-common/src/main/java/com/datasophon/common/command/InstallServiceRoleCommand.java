@@ -33,6 +33,7 @@ import java.util.List;
 import java.util.Map;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.annotation.JsonInclude;
 
 import lombok.Data;
 import lombok.EqualsAndHashCode;
@@ -45,6 +46,9 @@ public class InstallServiceRoleCommand extends BaseCommand implements Serializab
 
     @JsonIgnore
     private Map<Generators, List<ServiceConfig>> cofigFileMap;
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private OtelInstall installTarget;
 
     private Long deliveryId;
 
