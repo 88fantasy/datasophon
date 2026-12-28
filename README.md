@@ -71,7 +71,7 @@ flowchart LR
 
 | 层 | 当前实现 |
 |---|---|
-| Master / Agent | Java 21、Spring Boot 3.4.5、Jetty、MyBatis-Plus 3.5.9、Druid 1.2.24 |
+| Master / Agent | Java 21、Spring Boot 3.4.5、Jetty、MyBatis-Plus 3.5.9、HikariCP 5.1.0 |
 | Worker | Java 21、gRPC Netty、Jackson、Freemarker；纯 `main()` 进程 |
 | 跨进程通信 | gRPC 1.68.1、Protobuf 3.25.5 |
 | 数据库 | MySQL 8；`DatabaseMigration` 自研迁移器（不是 Flyway） |

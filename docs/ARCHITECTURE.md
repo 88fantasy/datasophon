@@ -34,7 +34,7 @@ flowchart LR
         DAG["DAGExecutor<br/>K8SDAGExecutor"]
         SCHED["MasterScheduledService<br/>@Scheduled 巡检"]
         REG[("WorkerRegistry<br/>hostname to Endpoint")]
-        DB[("MySQL + Flyway")]
+        DB[("MySQL + DatabaseMigration")]
         META[("meta datacluster<br/>service_ddl.json")]
     end
 
@@ -74,7 +74,7 @@ flowchart LR
 | Worker gRPC Server `:18082` | gRPC                    | 接收 Master 的命令(Install/Start/Stop/Configure/...) |
 | Worker → Master 心跳          | 30s 间隔,超过 90s 视为离线      | 注册表中心化维护 Worker 列表                              |
 | API → K8s Agent             | HTTP + RSA 签名           | 触发 Pod 内 K8s 操作(Helm/kubectl)                   |
-| Master/Worker → DB          | MyBatis-Plus,Druid 池    | 唯一真源,Flyway 升级                                  |
+| Master → 主库                 | MyBatis-Plus + HikariCP | 自研 `DatabaseMigration` 执行数据库升级                  |
 
 ---
 
@@ -84,7 +84,7 @@ flowchart LR
 
 |               模块                |             角色             |          运行形态           |              端口              |                     主要技术栈                     |
 |---------------------------------|----------------------------|-------------------------|------------------------------|-----------------------------------------------|
-| `datasophon-api`                | Master 主服务                 | Spring Boot 进程          | HTTP 8081(`/ddh`)、gRPC 18081 | Spring Boot 3.4.5、MyBatis-Plus 3.5.9、Flyway 9 |
+| `datasophon-api`                | Master 主服务                 | Spring Boot 进程          | HTTP 8081(`/ddh`)、gRPC 18081 | Spring Boot 3.4.5、MyBatis-Plus 3.5.9、HikariCP |
 | `datasophon-worker`             | Worker 节点进程                | 每节点 1 进程,纯 main         | gRPC 18082                   | grpc-java 1.68.1、Hutool 5.8.40                |
 | `datasophon-grpc-api`           | gRPC 共享 stub               | 库,无进程                   | —                            | protobuf 3.25.5（构建时自动生成 stub）                 |
 | `datasophon-common`             | 公共库(K8s 客户端、模型、命令消息、Nexus) | 库,无进程                   | —                            | fabric8 K8s client、Jackson                    |

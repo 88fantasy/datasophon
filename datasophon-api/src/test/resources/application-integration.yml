@@ -2,9 +2,9 @@
 # Spring Boot 集成测试配置（通过 @ActiveProfiles("integration") 激活）
 #
 # 覆盖策略：
-#   1. DataSource → 真实 MySQL（127.0.0.1:3306/datasophon），使用 Druid 连接池
-#   2. datasophon.migration.enable=true → 执行 Flyway 数据库迁移
-#   3. 保留 Druid type 与生产环境一致，验证连接池配置正确性
+#   1. DataSource → 真实 MySQL（127.0.0.1:3306/datasophon），使用 HikariCP 连接池
+#   2. datasophon.migration.enable=true → 执行自研数据库迁移
+#   3. 使用与生产环境一致的 HikariDataSource 类型，验证连接池配置
 # ============================================================
 spring:
   main:
@@ -13,7 +13,7 @@ spring:
     allow-bean-definition-overriding: true
   datasource:
     driver-class-name: com.mysql.cj.jdbc.Driver
-    type: com.alibaba.druid.pool.DruidDataSource
+    type: com.zaxxer.hikari.HikariDataSource
     url: jdbc:mysql://127.0.0.1:3306/datasophon?useUnicode=true&characterEncoding=utf-8&serverTimezone=Asia/Shanghai
     username: root
     password: localmysql
@@ -27,4 +27,3 @@ logging:
     com.datasophon: INFO
     org.springframework: WARN
     org.apache.pekko: WARN
-    com.alibaba.druid: WARN

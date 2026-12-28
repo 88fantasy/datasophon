@@ -93,11 +93,11 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
-import com.alibaba.druid.pool.DruidDataSource;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
+import com.zaxxer.hikari.HikariDataSource;
 
 import lombok.RequiredArgsConstructor;
 
@@ -219,21 +219,23 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
     }
 
     /**
-     * GET_LOCK 是会话级锁，需要在整个升级期间独占一条连接。若从业务连接池借用，长时间持锁会占满池
-     * （Druid 默认 maxActive=8、maxWait 无限），持锁线程再借第二条连接时整个 Master 挂死。
-     * 因此锁会话使用不入池的独立物理连接；非 Druid 数据源（测试替身等）沿用原数据源。
+     * GET_LOCK 需要在整个升级期间独占一个会话。使用独立物理连接，避免长时间持锁耗尽业务连接池。
+     * 非 Hikari 数据源（测试替身等）沿用原数据源。
      */
     Connection openLockConnection() throws SQLException {
-        if (dataSource.isWrapperFor(DruidDataSource.class)) {
-            DruidDataSource druid = dataSource.unwrap(DruidDataSource.class);
-            String url = druid.getUrl();
-            Properties properties = new Properties();
-            properties.putAll(druid.getConnectProperties());
-            if (druid.getUsername() != null) {
-                properties.setProperty("user", druid.getUsername());
+        if (dataSource.isWrapperFor(HikariDataSource.class)) {
+            HikariDataSource hikari = dataSource.unwrap(HikariDataSource.class);
+            String url = hikari.getJdbcUrl();
+            if (StringUtils.isBlank(url)) {
+                throw new SQLException("A JDBC URL is required for a dedicated upgrade lock connection");
             }
-            if (druid.getPassword() != null) {
-                properties.setProperty("password", druid.getPassword());
+            Properties properties = new Properties();
+            properties.putAll(hikari.getDataSourceProperties());
+            if (hikari.getUsername() != null) {
+                properties.setProperty("user", hikari.getUsername());
+            }
+            if (hikari.getPassword() != null) {
+                properties.setProperty("password", hikari.getPassword());
             }
             if (url.startsWith("jdbc:mysql:")) {
                 properties.putIfAbsent("connectTimeout", "5000");
@@ -243,7 +245,7 @@ public class ServiceUpgradeAttemptStoreImpl extends ServiceImpl<ServiceUpgradeAt
             return DriverManager.getConnection(url, properties);
         }
         log.warn("DataSource " + dataSource.getClass().getName()
-                + " is not a DruidDataSource; execution lock falls back to pooled connection and may risk pool exhaustion under long upgrades");
+                + " is not a HikariDataSource; execution lock falls back to pooled connection and may risk pool exhaustion under long upgrades");
         return dataSource.getConnection();
     }
 
