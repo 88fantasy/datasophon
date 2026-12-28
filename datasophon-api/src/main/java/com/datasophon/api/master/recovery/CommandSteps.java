@@ -28,9 +28,31 @@ public final class CommandSteps {
     private final CommandJournal journal;
     private final Node node;
 
-    private CommandSteps(CommandJournal journal, Node node) {
+    private final InstallEvidence pilot;
+
+    private CommandSteps(CommandJournal journal, Node node, InstallEvidence pilot) {
         this.journal = journal;
         this.node = node;
+        this.pilot = pilot;
+    }
+
+    public static boolean isInstallPilot() {
+        CommandSteps scope = ACTIVE.get();
+        return scope != null && scope.pilot != null;
+    }
+
+    public static String installedCommandId() {
+        var scope = ACTIVE.get();
+        var facts = ConfigurationEvidence.forStep(scope.journal.jdbc, scope.node, Step.INSTALL, true, false);
+        if (facts.size() != 1 || !facts.getFirst().succeeded()) {
+            throw new Pending(Reason.EVIDENCE_CONFLICT);
+        }
+        scope.pilot.requireSnapshot(facts.getFirst());
+        return facts.getFirst().id();
+    }
+
+    public static boolean isContinuingInstall() {
+        return isInstallPilot() && ACTIVE.get().pilot.continuation();
     }
 
     @FunctionalInterface
@@ -38,9 +60,9 @@ public final class CommandSteps {
         void run() throws Exception;
     }
 
-    public static void execute(CommandJournal journal, Node node, Work task) throws Exception {
+    static void execute(CommandJournal journal, Node node, InstallEvidence pilot, Work task) throws Exception {
         CommandSteps previous = ACTIVE.get();
-        ACTIVE.set(new CommandSteps(journal, node));
+        ACTIVE.set(new CommandSteps(journal, node, pilot));
         try {
             task.run();
         } finally {
@@ -53,14 +75,14 @@ public final class CommandSteps {
     }
 
     /** Used only inside the same transaction as the AO-06 prepare. */
-    public static void bind(String host, String command, String attempt, String digest) {
+    public static void bind(Step step, String host, String command, String attempt, String digest) {
         CommandSteps scope = ACTIVE.get();
         if (scope != null) {
             scope.journal.requireLive(scope.node);
             CommandJournal.requireOne(scope.journal.jdbc.update("""
                     UPDATE t_ddh_command_step SET command_id=?,attempt_id=?,payload_digest=?
-                    WHERE node_id=? AND host_command_id=? AND step_type='CONFIGURE' AND state='RUNNING' AND command_id IS NULL
-                    """, command, attempt, digest, scope.node.nodeId(), host));
+                    WHERE node_id=? AND host_command_id=? AND step_type=? AND state='RUNNING' AND command_id IS NULL
+                    """, command, attempt, digest, scope.node.nodeId(), host, step.name()));
         }
     }
 
@@ -150,22 +172,31 @@ public final class CommandSteps {
         if (result == null) {
             throw new Pending(Reason.UNCONFIRMED);
         }
-        scope.finish(host, step, result.isSuccess());
+        Runnable recheck = null;
+        if (scope.pilot != null && (step == Step.INSTALL || step == Step.CONFIGURE && result.isSuccess())) {
+            recheck = scope.pilot.verifyLive(step, result.isSuccess());
+        }
+        scope.finish(host, step, result.isSuccess(), recheck);
         // Never propagate free-form Worker output to the role log or persisted host command.
         return result.isSuccess() ? ExecResult.success(step.name()) : ExecResult.error(step.name() + " failed");
     }
 
-    private void finish(String host, Step step, boolean success) {
-        journal.live(node, () -> CommandJournal.requireOne(journal.jdbc.update("""
-                UPDATE t_ddh_command_step SET state=?,evidence_time=CURRENT_TIMESTAMP(3)
-                WHERE node_id=? AND host_command_id=? AND step_type=? AND state IN ('RUNNING','WAITING')
-                """, success ? "SUCCESS" : "FAILED", node.nodeId(), host, step.name())));
+    private void finish(String host, Step step, boolean success, Runnable recheck) {
+        journal.live(node, () -> {
+            if (recheck != null) {
+                recheck.run();
+            }
+            CommandJournal.requireOne(journal.jdbc.update("""
+                    UPDATE t_ddh_command_step SET state=?,evidence_time=CURRENT_TIMESTAMP(3)
+                    WHERE node_id=? AND host_command_id=? AND step_type=? AND state IN ('RUNNING','WAITING')
+                    """, success ? "SUCCESS" : "FAILED", node.nodeId(), host, step.name()));
+        });
     }
 
     public static void completed(String host, Step step) {
         CommandSteps scope = ACTIVE.get();
         if (scope != null) {
-            scope.finish(host, step, true);
+            scope.finish(host, step, true, null);
         }
     }
 }

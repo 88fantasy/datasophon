@@ -86,6 +86,9 @@ public class GenerateServiceConfigCommand implements Serializable, ServiceRoleRe
     private String expectedPackageSha256;
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
+    private String installCommandId;
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
     private com.datasophon.common.model.DsCommandIdentity dsCommandIdentity;
 
 }

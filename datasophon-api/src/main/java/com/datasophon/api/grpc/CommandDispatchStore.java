@@ -23,6 +23,7 @@
 package com.datasophon.api.grpc;
 
 import com.datasophon.api.grpc.ConfigurationCommand.Target;
+import com.datasophon.api.master.recovery.CommandJournal.Step;
 import com.datasophon.api.master.recovery.CommandSteps;
 import com.datasophon.api.master.recovery.CommandTransactions;
 
@@ -32,7 +33,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
 
-/** Owns only configuration dispatch facts. The service upgrade state machine retains its own terminal writes. */
+/** Owns configuration and ordinary installation dispatch facts. The service upgrade state machine retains its own terminal writes. */
 @Component
 public class CommandDispatchStore {
 
@@ -56,8 +57,15 @@ public class CommandDispatchStore {
 
     /** Only an explicit resend carries a predecessor. An ordinary DAG re-entry cannot create a second attempt. */
     Pending prepare(ConfigurationCommand command, Attempt previous) {
+        return new Pending(prepare(command.target(), previous, Step.CONFIGURE), command);
+    }
+
+    Attempt prepareInstall(Target target) {
+        return prepare(target, null, Step.INSTALL);
+    }
+
+    private Attempt prepare(Target target, Attempt previous, Step step) {
         Attempt next = new Attempt(previous == null ? UUID.randomUUID().toString() : previous.commandId(), UUID.randomUUID().toString());
-        Target target = command.target();
         return transactions.committed(() -> {
             if (previous == null) {
                 requireOne(jdbc.update("""
@@ -65,9 +73,9 @@ public class CommandDispatchStore {
                             (command_id, host_command_id, upgrade_id, owner_command_id, cluster_id, service_instance_id,
                              service_name, service_role_name, hostname, operation_type, payload_digest,
                              latest_attempt_id, status, create_time, update_time)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'CONFIGURE_SERVICE_ROLE', ?, ?, 'PENDING', CURRENT_TIMESTAMP(3), CURRENT_TIMESTAMP(3))
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', CURRENT_TIMESTAMP(3), CURRENT_TIMESTAMP(3))
                         """, next.commandId(), target.hostCommandId(), target.upgradeId(), target.ownerCommandId(), target.clusterId(),
-                        target.serviceInstanceId(), target.service(), target.role(), target.hostname(), target.digest(), next.attemptId()));
+                        target.serviceInstanceId(), target.service(), target.role(), target.hostname(), step.name() + "_SERVICE_ROLE", target.digest(), next.attemptId()));
             } else {
                 prepareResend(previous, target, next.attemptId());
             }
@@ -75,8 +83,8 @@ public class CommandDispatchStore {
                     INSERT INTO t_ddh_command_attempt (command_id, attempt_id, status, create_time, update_time)
                     VALUES (?, ?, 'PENDING', CURRENT_TIMESTAMP(3), CURRENT_TIMESTAMP(3))
                     """, next.commandId(), next.attemptId()));
-            CommandSteps.bind(target.hostCommandId(), next.commandId(), next.attemptId(), target.digest());
-            return new Pending(next, command);
+            CommandSteps.bind(step, target.hostCommandId(), next.commandId(), next.attemptId(), target.digest());
+            return next;
         });
     }
 

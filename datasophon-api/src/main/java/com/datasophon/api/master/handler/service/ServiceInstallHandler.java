@@ -23,6 +23,8 @@
 package com.datasophon.api.master.handler.service;
 
 import com.datasophon.api.load.Application;
+import com.datasophon.api.master.recovery.CommandJournal.Reason;
+import com.datasophon.api.master.recovery.CommandSteps;
 import com.datasophon.api.service.ClusterServiceRoleInstanceService;
 import com.datasophon.common.model.ServiceRoleInfo;
 import com.datasophon.common.utils.ExecResult;
@@ -42,6 +44,9 @@ public class ServiceInstallHandler extends ServiceUpgradeHandler {
         ClusterServiceRoleInstanceService roleInstanceService = Application.getBean(ClusterServiceRoleInstanceService.class);
         ClusterServiceRoleInstanceEntity serviceRole = roleInstanceService.getOneServiceRole(serviceRoleInfo.getName(), serviceRoleInfo.getHostname(), serviceRoleInfo.getClusterId());
         if (Objects.nonNull(serviceRole)) {
+            if (CommandSteps.isInstallPilot()) {
+                throw new CommandSteps.Pending(Reason.INSTALL_OWNERSHIP_CONFLICT);
+            }
             logger.info("服务实例{} {}已经安装, 忽略安装动作", serviceRole.getServiceName(), serviceRoleInfo.getName());
             return ExecResult.success(String.format("服务实例%s %s已经安装", serviceRole.getServiceName(), serviceRoleInfo.getName()));
         }

@@ -10,10 +10,12 @@ import com.datasophon.api.master.recovery.CommandJournal.Required;
 import com.datasophon.api.master.recovery.CommandJournal.Step;
 import com.datasophon.api.master.strategy.ServiceLifecycleStrategy;
 import com.datasophon.api.master.strategy.ServiceRoleExecutor;
+import com.datasophon.api.master.transport.WorkerCallAdapter;
 import com.datasophon.api.security.ImportedClusterWriteGuard;
 import com.datasophon.api.service.dag.DAGService;
 import com.datasophon.api.service.upgrade.ServiceUpgradeAttemptStore;
 import com.datasophon.common.cache.CacheUtils;
+import com.datasophon.common.command.OtelInstall;
 import com.datasophon.common.enums.CommandType;
 import com.datasophon.common.enums.HookType;
 import com.datasophon.common.model.ServiceNode;
@@ -43,6 +45,7 @@ public class CommandDagRunner {
     private final ServiceHookDispatcher hooks;
     private final WorkerRegistry registry;
     private final ImportedClusterWriteGuard writeGuard;
+    private final WorkerCallAdapter client;
 
     private static List<ServiceRoleInfo> roles(ServiceNode service) {
         return Stream.of(service.getMasterRoles(), service.getWorkerRoles(), service.getClientRoles())
@@ -116,23 +119,78 @@ public class CommandDagRunner {
                     continue;
                 }
                 advanced = true;
-                try {
-                    CommandSteps.execute(journal, node, () -> {
-                        executor.execute(service);
-                        if (service.getCommandType() == CommandType.INSTALL_SERVICE) {
-                            hooks.dispatch(service, HookType.POST_INSTALL);
-                            CommandSteps.completed(service.getCommandId(), Step.POST_INSTALL);
-                        }
-                    });
-                    journal.complete(node);
-                } catch (CommandSteps.Pending pending) {
-                    journal.pause(node, pending.reason());
-                } catch (Exception ex) {
-                    log.warn("Physical node {} stopped ({})", node.nodeId(), ex.getClass().getSimpleName());
-                    journal.fail(node);
+                var role = pilot(service);
+                var evidence = role == null ? null : new InstallEvidence(journal, node, service, role, client, registry, upgrades, false);
+                if (!execute(node, service, evidence)) {
                     return;
                 }
             }
         } while (advanced);
+    }
+
+    private static ServiceRoleInfo pilot(ServiceNode service) {
+        var roles = roles(service);
+        if (service.getCommandType() != CommandType.INSTALL_SERVICE || !OtelInstall.SERVICE.equals(service.getServiceName())
+                || roles.size() != 1 || (service.getServiceHooks() != null && !service.getServiceHooks().isEmpty())) {
+            return null;
+        }
+        var role = roles.getFirst();
+        // Recognise the target independently of the evidence. Missing pins must not select the legacy path.
+        var arch = role.getArchInfoMap() == null ? null : role.getArchInfoMap().get("x86_64");
+        return role.getCommandType() == CommandType.INSTALL_SERVICE && OtelInstall.ROLE.equals(role.getName())
+                && OtelInstall.SERVICE.equals(role.getParentName()) && role.getUpgradeId() == null
+                && (role.getExpectedPackageSha256() != null || arch != null && OtelInstall.PACKAGE.equals(arch.getPackageName())) ? role : null;
+    }
+
+    InstallEvidence install(Node node, boolean continuation) {
+        ServiceNode service = parse(dags.getNodeById(node.nodeId()));
+        ServiceRoleInfo role = pilot(service);
+        if (role == null || !node.serviceCommandId().equals(service.getCommandId()) || !Objects.equals(node.clusterId(), role.getClusterId())) {
+            throw new CommandSteps.Pending(Reason.EVIDENCE_CONFLICT);
+        }
+        if (protectedOperation(service)) {
+            throw new CommandSteps.Pending(Reason.INSTALL_OWNERSHIP_CONFLICT);
+        }
+        var evidence = new InstallEvidence(journal, node, service, role, client, registry, upgrades, continuation);
+        evidence.requireOrdinaryOwner();
+        return evidence;
+    }
+
+    void resume(InstallEvidence evidence) {
+        execute(evidence.node(), evidence.service(), evidence);
+    }
+
+    private boolean execute(Node node, ServiceNode service, InstallEvidence evidence) {
+        try {
+            if (evidence != null) {
+                writeGuard.requireWritable(node.clusterId(), "执行安装任务");
+                evidence.requireOrdinaryOwner();
+            }
+            CommandSteps.execute(journal, node, evidence, () -> {
+                executor.execute(service);
+                if (evidence != null) {
+                    evidence.requireOrdinaryOwner();
+                }
+                if (service.getCommandType() == CommandType.INSTALL_SERVICE) {
+                    if (evidence == null) {
+                        hooks.dispatch(service, HookType.POST_INSTALL);
+                    }
+                    CommandSteps.completed(service.getCommandId(), Step.POST_INSTALL);
+                }
+            });
+            journal.complete(node);
+        } catch (CommandSteps.Pending pending) {
+            journal.pause(node, pending.reason());
+        } catch (Exception ex) {
+            log.warn("Physical node {} stopped ({})", node.nodeId(), ex.getClass().getSimpleName());
+            journal.fail(node);
+            return false;
+        }
+        return true;
+    }
+
+    void restoreConfiguration(InstallEvidence evidence, ConfigurationEvidence fact) {
+        executor.prepareInstallContinuation(evidence.role(), fact.groupId(), fact.configId());
+        evidence.requireSnapshot(fact);
     }
 }

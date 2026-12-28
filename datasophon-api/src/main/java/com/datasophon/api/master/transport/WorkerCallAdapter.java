@@ -35,6 +35,8 @@ import com.datasophon.common.command.remote.DelUnixUserCommand;
 import com.datasophon.common.utils.ExecResult;
 import com.datasophon.grpc.api.CommandReceiptReply;
 import com.datasophon.grpc.api.CommandReceiptRequest;
+import com.datasophon.grpc.api.InstallInspectionReply;
+import com.datasophon.grpc.api.InstallInspectionRequest;
 import com.datasophon.grpc.api.ServiceUpgradeReply;
 import com.datasophon.grpc.api.ServiceUpgradeRequest;
 
@@ -73,6 +75,8 @@ public interface WorkerCallAdapter {
 
     /** 核查配置回执时透传 RPC 异常，调用方需要区分超时与显式未确认。 */
     CommandReceiptReply probeReceipt(String hostname, CommandReceiptRequest request);
+
+    InstallInspectionReply inspectRoleInstall(String hostname, InstallInspectionRequest request);
 
     ExecResult startServiceRole(String hostname, ServiceRoleOperateCommand cmd);
 

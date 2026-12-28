@@ -64,6 +64,9 @@ public class ServiceConfigureHandler extends ServiceHandler {
         cmd.setServiceRoleName(serviceRoleInfo.getName());
         cmd.setUpgradeId(serviceRoleInfo.getUpgradeId());
         cmd.setExpectedPackageSha256(serviceRoleInfo.getExpectedPackageSha256());
+        if (CommandSteps.isInstallPilot()) {
+            cmd.setInstallCommandId(CommandSteps.installedCommandId());
+        }
         WorkerCallAdapter adapter = Application.getBean(WorkerCallAdapter.class);
         ExecResult configResult = CommandSteps.rpc(serviceRoleInfo, Step.CONFIGURE, () -> adapter.configureServiceRole(serviceRoleInfo.getHostname(), cmd));
         if (Objects.nonNull(configResult) && configResult.getExecResult()) {

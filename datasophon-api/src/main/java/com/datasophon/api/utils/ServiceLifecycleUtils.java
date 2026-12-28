@@ -71,16 +71,23 @@ public class ServiceLifecycleUtils {
 
     public static ExecResult startInstallService(ServiceRoleInfo serviceRoleInfo) throws Exception {
         ServiceHandler serviceInstallHandler = new ServiceInstallHandler();
+        serviceInstallHandler.setNext(installationSuffix());
+        return serviceInstallHandler.handlerRequest(serviceRoleInfo);
+    }
+
+    public static ExecResult configureInstalledService(ServiceRoleInfo role) throws Exception {
+        return installationSuffix().handlerRequest(role);
+    }
+
+    private static ServiceHandler installationSuffix() {
         ServiceHandler serviceConfigureHandler = new ServiceConfigureHandler();
 
         // 安装时，不见是否启动成功(部分软件，需要全部节点启动成功后，状态才能成功)
         ServiceStartHandler serviceStartHandler = new ServiceStartHandler();
         serviceStartHandler.setCheckStatus(false);
 
-        serviceInstallHandler.setNext(serviceConfigureHandler);
         serviceConfigureHandler.setNext(serviceStartHandler);
-        ExecResult execResult = serviceInstallHandler.handlerRequest(serviceRoleInfo);
-        return execResult;
+        return serviceConfigureHandler;
     }
 
     /**
