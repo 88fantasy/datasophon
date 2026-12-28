@@ -216,6 +216,7 @@ class RoleObservationConcurrencyTest {
         return Stream.of(
                 Arguments.of(CommandReplyFixtures.failure(ExecutionStatus.TIMED_OUT, ReasonCode.PROCESS_TIMEOUT), "PROCESS_TIMEOUT"),
                 Arguments.of(CommandReplyFixtures.failure(ExecutionStatus.REJECTED, ReasonCode.INVALID_COMMAND), "INVALID_COMMAND"),
+                Arguments.of(CommandReplyFixtures.failure(ExecutionStatus.REJECTED, ReasonCode.WORKER_OVERLOADED), "WORKER_OVERLOADED"),
                 Arguments.of(CommandReplyFixtures.failure(ExecutionStatus.START_FAILED, ReasonCode.PROCESS_START_FAILED), "PROCESS_START_FAILED"),
                 Arguments.of(CommandReplyFixtures.failure(ExecutionStatus.EXECUTION_UNKNOWN, ReasonCode.EXECUTION_ERROR), "EXECUTION_ERROR"),
                 Arguments.of(CommandReplyFixtures.legacy(true, "running", ""), "MISSING_CONTRACT_FIELDS"),

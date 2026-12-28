@@ -68,11 +68,12 @@ class RoleObservationResponseTest {
         }
     }
 
-    @Test
-    void firstUnknownDoesNotUseCreationTime() {
+    @ParameterizedTest
+    @ValueSource(strings = {"WORKER_NOT_REGISTERED", "WORKER_OVERLOADED"})
+    void firstUnknownKeepsReasonWithoutUsingCreationTime(String reason) {
         role.setServiceRoleState(ServiceRoleState.RUNNING);
-        observe(ProbeOutcome.UNKNOWN, "WORKER_NOT_REGISTERED", 1L, null);
-        assertResponses("RUNNING", 1, "UNKNOWN", false, "WORKER_NOT_REGISTERED", 1L, null);
+        observe(ProbeOutcome.UNKNOWN, reason, 1L, null);
+        assertResponses("RUNNING", 1, "UNKNOWN", false, reason, 1L, null);
     }
 
     @Test
@@ -99,7 +100,7 @@ class RoleObservationResponseTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"", "FUTURE_CODE", "TRANSPORT_UNLISTED", "TRANSPORT_UNAVAILABLE /tmp/role",
-            "sh /opt/example/status", "PROCESS_TIMEOUT\n at example.Status.run(Status.java:1)"})
+            "WORKER_OVERLOADED detail", "sh /opt/example/status", "PROCESS_TIMEOUT\n at example.Status.run(Status.java:1)"})
     void rawReasonsNeverReachEitherResponse(String raw) {
         role.setServiceRoleState(ServiceRoleState.DECOMMISSIONING);
         observe(ProbeOutcome.UNKNOWN, raw, 7L, LAST_TIME);

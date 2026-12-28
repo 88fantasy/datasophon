@@ -59,7 +59,7 @@ public abstract class RoleObservationResponse {
     public void setLastProbeReason(String reason) {
         lastProbeReason = switch (reason) {
             case null -> null;
-            case "PROBE_EXCEPTION", "INVALID_REQUEST", "WORKER_NOT_REGISTERED", "CLIENT_SETUP_FAILED",
+            case "PROBE_EXCEPTION", "INVALID_REQUEST", "WORKER_NOT_REGISTERED", "WORKER_OVERLOADED", "CLIENT_SETUP_FAILED",
                     "MISSING_CONTRACT_FIELDS", "INVALID_REPLY", "INVALID_COMMAND", "PROCESS_START_FAILED",
                     "PROCESS_TIMEOUT", "EXECUTION_ERROR", "NO_CONTRACT_EXIT_ZERO", "NO_CONTRACT_EXIT_NONZERO",
                     "OTELCOLLECTOR_0_157_0_STATUS",

@@ -142,6 +142,26 @@ const cases: [string, Partial<Row>, string[]][] = [
     ['探测未知', 'Worker 未注册', '当前登记状态 正在运行'],
   ],
   [
+    'Worker 过载拒绝探测',
+    { ...lost, lastProbeReason: 'WORKER_OVERLOADED' },
+    [
+      '探测未知',
+      'Worker 过载',
+      '当前登记状态 正在运行',
+      `上次有效探测时间 ${time}`,
+    ],
+  ],
+  [
+    '过载原因码带附加文本',
+    { ...lost, lastProbeReason: 'WORKER_OVERLOADED detail' },
+    [
+      '探测未知',
+      '原因未知',
+      '当前登记状态 正在运行',
+      `上次有效探测时间 ${time}`,
+    ],
+  ],
+  [
     '运行后失联',
     lost,
     [
