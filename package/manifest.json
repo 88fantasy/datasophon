@@ -349,6 +349,16 @@
     "note": "contrib 单二进制包，DDL 设 createDecompressDir=true；本版本包含已核验 SHA-256 的 x86_64 制品"
   },
   {
+    "service": "OTELCOLLECTOR",
+    "arch": "x86_64",
+    "packageName": "otelcol-contrib_0.167.0_linux_amd64.tar.gz",
+    "decompressPackageName": "otelcol-contrib_0.167.0",
+    "downloadUrl": null,
+    "status": "private",
+    "repoTypes": ["raw", "base"],
+    "note": "由 fork 88fantasy/opentelemetry-collector-contrib@bugfix/fix-doris-nonfinite-metrics (683d4367c2, v0.167.0) 源码交叉编译构建，含 dorisexporter non-finite 指标修复；DDL 设 createDecompressDir=true 且包含已核验 SHA-256 的 x86_64 制品"
+  },
+  {
     "service": "RUSTFS",
     "arch": "x86_64",
     "packageName": "rustfs-linux-x86_64-musl-v1.0.0.zip",
