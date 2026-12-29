@@ -2,11 +2,17 @@ package com.datasophon.api.master.recovery;
 
 import static com.datasophon.common.command.OtelInstall.SERVICE;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.datasophon.api.dag.model.NodeDefinition;
@@ -16,7 +22,9 @@ import com.datasophon.api.grpc.WorkerEndpoint;
 import com.datasophon.api.grpc.WorkerRegistry;
 import com.datasophon.api.load.Application;
 import com.datasophon.api.master.recovery.CommandJournal.Step;
+import com.datasophon.api.master.strategy.ServiceLifecycleStrategy;
 import com.datasophon.api.master.strategy.ServiceRoleExecutor;
+import com.datasophon.api.master.strategy.StatefulFullStopUpgradeStrategy;
 import com.datasophon.api.master.transport.GrpcWorkerCallAdapter;
 import com.datasophon.api.master.transport.WorkerCallAdapter;
 import com.datasophon.api.security.ImportedClusterWriteGuard;
@@ -25,7 +33,11 @@ import com.datasophon.api.service.ClusterServiceRoleInstanceService;
 import com.datasophon.api.service.cmd.ClusterServiceCommandHostCommandService;
 import com.datasophon.api.service.dag.DAGService;
 import com.datasophon.api.service.host.ClusterHostService;
+import com.datasophon.api.service.upgrade.ServiceUpgradeAdmissionService;
 import com.datasophon.api.service.upgrade.ServiceUpgradeAttemptStore;
+import com.datasophon.api.service.upgrade.ServiceUpgradeAttemptStore.ExecutionLockBusyException;
+import com.datasophon.api.service.upgrade.ServiceUpgradeAttemptStore.ExecutionLockLostException;
+import com.datasophon.api.service.upgrade.ServiceUpgradeService;
 import com.datasophon.api.utils.ServiceCommandUtils;
 import com.datasophon.api.utils.ServiceConfigUtils;
 import com.datasophon.common.enums.CommandType;
@@ -58,10 +70,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import java.util.function.IntFunction;
+import java.util.function.Supplier;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
@@ -74,6 +89,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -110,6 +126,8 @@ class RestartReconciliationTest {
     private MockedStatic<ServiceCommandUtils> commands;
     private Server server;
     private ServiceRoleExecutor executor;
+    private List<ServiceLifecycleStrategy> strategies = List.of();
+    private boolean failOnRelease;
     private ServiceRoleInfo role;
     private int successors;
 
@@ -120,10 +138,26 @@ class RestartReconciliationTest {
                 new ClassPathResource("db/migration/2.3.5/V2.3.5__DDL.sql"),
                 new ClassPathResource("db/migration/2.3.6/V2.3.6__DDL.sql")).execute(source);
         db.update("INSERT INTO t_ddh_dag_definition_entity (id,cluster_id,status) VALUES ('d',5,'PENDING')");
-        db.update("INSERT INTO t_ddh_node_definition_entity (id,dag_id,status) VALUES ('A','d','PENDING'),('B','d','PENDING')");
-        db.update("INSERT INTO t_ddh_edge_definition_entity VALUES ('d','A','B')");
-        db.update("INSERT INTO t_ddh_cluster_service_command VALUES ('B',5,714,'OTELCOLLECTOR',1,2)");
+        db.update("INSERT INTO t_ddh_node_definition_entity (id,dag_id,status) VALUES ('A','d','PENDING')");
         db.update("INSERT INTO t_ddh_cluster_service_instance VALUES (714,5,'OTELCOLLECTOR')");
+        doAnswer(call -> {
+            assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
+            assertThat(worker.lockHeld).isFalse();
+            worker.lockHeld = true;
+            try {
+                var result = call.<Supplier<?>>getArgument(1).get();
+                if (failOnRelease) {
+                    throw new ExecutionLockLostException("release failed");
+                }
+                return result;
+            } finally {
+                worker.lockHeld = false;
+            }
+        }).when(upgrades).withExecutionLock(eq(714), any());
+        doAnswer(call -> {
+            assertThat(worker.lockHeld).isTrue();
+            return null;
+        }).when(upgrades).assertExecutionLockHeld(714);
         registry.register(new WorkerEndpoint(HOST, "localhost", 1, "x86_64", 5));
         server = InProcessServerBuilder.forName(channel).directExecutor().addService(worker).build().start();
         var info = JacksonUtils.read(Files.readString(Path.of("..", "package/raw/meta/datacluster-physical/OTELCOLLECTOR/0.157.0/service_ddl.json")), ServiceInfo.class);
@@ -209,7 +243,9 @@ class RestartReconciliationTest {
     }
 
     private CommandDagRunner runner(CommandJournal journal) {
-        return new CommandDagRunner(journal, dags, executor, List.of(), upgrades, null, registry, guard, adapter);
+        var runner = new CommandDagRunner(journal, dags, executor, strategies, upgrades, null, registry, guard, adapter);
+        runner.configureRestartReadiness(250, 20);
+        return runner;
     }
 
     private String phase(String id) {
@@ -218,14 +254,21 @@ class RestartReconciliationTest {
 
     private void begin(boolean configure, Step lost) {
         worker.lose = lost;
+        prepareMixedDag(configure);
+        assertThat(runner(new CommandJournal(db, transactions)).start("d", false)).isTrue();
+    }
+
+    private void prepareMixedDag(boolean configure) {
         var a = restartDefinition("A", configure);
+        db.update("INSERT INTO t_ddh_node_definition_entity (id,dag_id,status) VALUES ('B','d','PENDING')");
+        db.update("INSERT INTO t_ddh_edge_definition_entity VALUES ('d','A','B')");
+        db.update("INSERT INTO t_ddh_cluster_service_command VALUES ('B',5,714,'OTELCOLLECTOR',1,2)");
         role.setCommandType(CommandType.START_SERVICE);
         role.setHostCommandId("hB");
         var b = definition("B", role);
         db.update("UPDATE t_ddh_node_definition_entity SET node_config=? WHERE id='B'", b.getNodeConfig());
         when(dags.getNodeById("B")).thenReturn(b);
         when(dags.getNodesByDagId("d", true)).thenReturn(List.of(a, b));
-        assertThat(runner(new CommandJournal(db, transactions)).start("d", false)).isTrue();
     }
 
     private NodeDefinition restartDefinition(String id, boolean configure) {
@@ -353,13 +396,86 @@ class RestartReconciliationTest {
     }
 
     @Test
+    void invalidReadinessBoundsAreRejected() {
+        var runner = runner(new CommandJournal(db, transactions));
+        assertThatIllegalArgumentException().isThrownBy(() -> runner.configureRestartReadiness(-1, 20));
+        assertThatIllegalArgumentException().isThrownBy(() -> runner.configureRestartReadiness(250, 0));
+    }
+
+    @Test
+    void zeroReadinessTimeoutStillInspectsOnce() {
+        var runner = runner(new CommandJournal(db, transactions));
+        runner.configureRestartReadiness(0, 20);
+        worker.mode = "cold";
+        prepareMixedDag(false);
+        assertThat(runner.start("d", false)).isTrue();
+        review("RESTART_NOT_READY");
+        assertThat(worker.startProbes).isOne();
+    }
+
+    @Test
     void liveRestartChecksActualProcessBeforeRoleResult() {
         worker.mode = "cold";
         begin(true, null);
         review("RESTART_NOT_READY");
+        assertThat(worker.startProbes).isGreaterThan(1);
+        int probes = worker.startProbes;
+        scan(true);
+        review("RESTART_NOT_READY");
+        assertThat(worker.startProbes).isEqualTo(probes + 1);
         worker.mode = "complete";
         scan(true);
         success(true);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"reused,RESTART_PROCESS_CHANGED", "drift,RESTART_CONFIG_CHANGED", "alive,RESTART_ORIGINAL_ALIVE",
+            "ticks,UNCONFIRMED", "timeout,TIMEOUT", "old,UNSUPPORTED"})
+    void readinessPollingStopsAtFirstConflictingProbe(String failure, String reason) {
+        worker.startMode = probe -> probe == 1 ? "cold" : failure;
+        begin(false, null);
+        review(reason);
+        assertThat(worker.startProbes).isEqualTo(2);
+        assertThat(worker.calls).containsExactly(Step.STOP, Step.START);
+    }
+
+    @Test
+    void interruptedReadinessWaitPreservesInterruptAndStopsPolling() {
+        worker.startMode = probe -> {
+            // The in-process Worker runs on the caller's thread.
+            Thread.currentThread().interrupt();
+            return "cold";
+        };
+        try {
+            begin(false, null);
+            assertThat(Thread.currentThread().isInterrupted()).isTrue();
+        } finally {
+            Thread.interrupted();
+        }
+        review("RESTART_NOT_READY");
+        assertThat(worker.startProbes).isOne();
+        assertThat(worker.calls).containsExactly(Step.STOP, Step.START);
+    }
+
+    @Test
+    void changedAttemptStopsReadinessPollingBeforeAnotherProbe() {
+        worker.startMode = probe -> {
+            db.update("UPDATE t_ddh_logical_command SET latest_attempt_id='newer' WHERE operation_type='START_SERVICE_ROLE'");
+            return "cold";
+        };
+        begin(false, null);
+        review("EVIDENCE_CONFLICT");
+        assertThat(worker.startProbes).isOne();
+        assertThat(worker.calls).containsExactly(Step.STOP, Step.START);
+    }
+
+    @Test
+    void coldCheckAfterReadyStartDoesNotPoll() {
+        worker.startMode = probe -> probe == 2 ? "cold" : "complete";
+        begin(false, null);
+        review("RESTART_NOT_READY");
+        assertThat(worker.startProbes).isEqualTo(2);
+        assertThat(worker.calls).containsExactly(Step.STOP, Step.START, Step.CHECK);
     }
 
     @Test
@@ -423,12 +539,172 @@ class RestartReconciliationTest {
     }
 
     @Test
-    void preexistingUpgradeBlocksEvenTheFirstProbe() {
-        when(upgrades.findActive(714)).thenReturn(new ServiceUpgradeAttemptEntity());
+    void upgradeAppearingAfterClaimBlocksEvenTheFirstProbe() {
+        when(upgrades.findActive(714)).thenAnswer(call -> worker.lockHeld ? new ServiceUpgradeAttemptEntity() : null);
         begin(false, null);
         review("RESTART_OWNERSHIP_CONFLICT");
+        verify(upgrades).withExecutionLock(eq(714), any());
         assertThat(worker.probes).isZero();
         assertThat(worker.calls).isEmpty();
+    }
+
+    @Nested
+    class GuardedRestart {
+        @BeforeEach
+        void registerStrategy() {
+            var admission = mock(ServiceUpgradeAdmissionService.class);
+            when(admission.requiresLifecycleGuard(714)).thenReturn(true);
+            strategies = List.of(new StatefulFullStopUpgradeStrategy(mock(ServiceUpgradeService.class), admission, upgrades,
+                    adapter, executor, mock(ClusterServiceRoleGroupConfigService.class)));
+        }
+
+        private boolean startSingle(boolean configure) {
+            var node = restartDefinition("A", configure);
+            assertThat(strategies.getFirst().supports(JacksonUtils.read((String) node.getNodeConfig(), ServiceNode.class))).isTrue();
+            when(dags.getNodesByDagId("d", true)).thenReturn(List.of(node));
+            return runner(new CommandJournal(db, transactions)).start("d", false);
+        }
+
+        private void noDispatch() {
+            assertThat(worker.probes).isZero();
+            assertThat(worker.direct).isZero();
+            assertThat(worker.calls).isEmpty();
+            assertThat(db.queryForObject("SELECT COUNT(*) FROM t_ddh_logical_command", Integer.class)).isZero();
+        }
+
+        @Test
+        void coldStartBecomesReadyWithoutRecoveryOrAnotherAttempt() {
+            worker.startMode = probe -> {
+                assertThat(worker.lockHeld).isTrue();
+                assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
+                return probe <= 2 ? "cold" : "complete";
+            };
+            assertThat(startSingle(false)).isTrue();
+            assertThat(phase("A")).as("reason %s", reason()).isEqualTo("SUCCESS");
+            assertThat(reason()).isNull();
+            assertThat(db.queryForObject("SELECT status FROM t_ddh_dag_definition_entity WHERE id='d'", String.class)).isEqualTo("SUCCESS");
+            assertThat(worker.startProbes).isEqualTo(4); // Three for START, one for CHECK.
+            assertThat(worker.calls).containsExactly(Step.STOP, Step.START, Step.CHECK);
+            assertThat(db.queryForList("""
+                    SELECT c.operation_type FROM t_ddh_command_attempt a JOIN t_ddh_logical_command c ON a.command_id=c.command_id
+                    """, String.class)).containsExactlyInAnyOrder("STOP_SERVICE_ROLE", "START_SERVICE_ROLE");
+        }
+
+        @ParameterizedTest
+        @ValueSource(booleans = {false, true})
+        void ordinaryRestartResumesUnderInstanceLock(boolean configure) {
+            worker.lose = Step.STOP;
+            assertThat(startSingle(configure)).isTrue();
+            assertThat(phase("A")).isEqualTo("REVIEW");
+            assertThat(reason()).isEqualTo("UNCONFIRMED");
+            assertThat(worker.calls).containsExactly(Step.STOP);
+            verify(upgrades).withExecutionLock(eq(714), any());
+            assertThat(db.queryForObject("SELECT required_steps FROM t_ddh_command_node WHERE node_id='A'", Integer.class)).isEqualTo(configure ? 5 : 4);
+
+            scan(true);
+            scan(true);
+
+            verify(upgrades, times(2)).withExecutionLock(eq(714), any());
+            assertThat(phase("A")).isEqualTo("SUCCESS");
+            assertThat(db.queryForObject("SELECT status FROM t_ddh_dag_definition_entity WHERE id='d'", String.class)).isEqualTo("SUCCESS");
+            assertThat(db.queryForObject("SELECT COUNT(*) FROM t_ddh_command_step WHERE state='SUCCESS'", Integer.class)).isEqualTo(configure ? 5 : 4);
+            assertThat(worker.calls).containsExactlyElementsOf(configure ? List.of(Step.STOP, Step.CONFIGURE, Step.START, Step.CHECK)
+                    : List.of(Step.STOP, Step.START, Step.CHECK));
+        }
+
+        @Test
+        void activeUpgradeRetainsOwnershipWithoutEnrollment() {
+            when(upgrades.findActive(714)).thenReturn(new ServiceUpgradeAttemptEntity());
+            assertThat(startSingle(false)).isFalse();
+            assertThat(db.queryForObject("SELECT COUNT(*) FROM t_ddh_command_node", Integer.class)).isZero();
+            verify(upgrades, never()).withExecutionLock(any(), any());
+            noDispatch();
+        }
+
+        @Test
+        void mixedDagWithGuardedStartRetainsStrategyOwnership() {
+            prepareMixedDag(false);
+            assertThat(runner(new CommandJournal(db, transactions)).start("d", false)).isFalse();
+            assertThat(db.queryForObject("SELECT COUNT(*) FROM t_ddh_command_node", Integer.class)).isZero();
+            noDispatch();
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"DS", "0.167.0", "multiple", "STOP_SERVICE", "START_SERVICE", "UPGRADE_SERVICE",
+                "upgradeId", "bound", "missingInstance", "otherStrategy"})
+        void exceptionsToThePilotRetainTheirOwner(String scenario) {
+            var node = restartDefinition("A", false);
+            var service = JacksonUtils.read((String) node.getNodeConfig(), ServiceNode.class);
+            var target = service.getWorkerRoles().getFirst();
+            switch (scenario) {
+                case "DS" -> service.setServiceName("DS");
+                case "0.167.0" -> {
+                    var arch = target.getArchInfoMap().get("x86_64");
+                    arch.setPackageName("otelcol-contrib_0.167.0_linux_amd64.tar.gz");
+                    arch.setDecompressPackageName("otelcol-contrib_0.167.0");
+                }
+                case "multiple" -> service.setWorkerRoles(List.of(target, target));
+                case "STOP_SERVICE", "START_SERVICE", "UPGRADE_SERVICE" -> {
+                    service.setCommandType(CommandType.valueOf(scenario));
+                    target.setCommandType(service.getCommandType());
+                }
+                case "upgradeId" -> target.setUpgradeId("upgrade");
+                case "bound" -> when(upgrades.findByCommandId("A")).thenReturn(new ServiceUpgradeAttemptEntity());
+                case "missingInstance" -> target.setServiceInstanceId(null);
+                case "otherStrategy" -> {
+                    var other = mock(ServiceLifecycleStrategy.class);
+                    when(other.supports(any())).thenReturn(true);
+                    strategies = List.of(strategies.getFirst(), other);
+                }
+                default -> throw new AssertionError(scenario);
+            }
+            node.setNodeConfig(JacksonUtils.write(service));
+            when(dags.getNodesByDagId("d", true)).thenReturn(List.of(node));
+            assertThat(runner(new CommandJournal(db, transactions)).start("d", false)).isFalse();
+            assertThat(db.queryForObject("SELECT COUNT(*) FROM t_ddh_command_node", Integer.class)).isZero();
+            verify(upgrades, never()).withExecutionLock(any(), any());
+            noDispatch();
+        }
+
+        @Test
+        void busyInstanceStopsBeforeAnyProbe() {
+            doThrow(new ExecutionLockBusyException()).when(upgrades).withExecutionLock(eq(714), any());
+            assertThat(startSingle(true)).isTrue();
+            assertThat(phase("A")).isEqualTo("REVIEW");
+            assertThat(reason()).isEqualTo("RESTART_OWNERSHIP_CONFLICT");
+            noDispatch();
+        }
+
+        @Test
+        void busyRecoveryCannotDispatchTheClaimedSuffix() {
+            worker.lose = Step.STOP;
+            assertThat(startSingle(true)).isTrue();
+            int probes = worker.probes;
+            doThrow(new ExecutionLockBusyException()).when(upgrades).withExecutionLock(eq(714), any());
+            scan(true);
+            assertThat(worker.probes).isEqualTo(probes + 1);
+            assertThat(worker.calls).containsExactly(Step.STOP);
+            assertThat(phase("A")).isEqualTo("REVIEW");
+            assertThat(reason()).isEqualTo("RESTART_OWNERSHIP_CONFLICT");
+        }
+
+        @Test
+        void losingTheLockAfterStopPreventsConfigurationAndStart() {
+            worker.during = () -> doThrow(new ExecutionLockLostException("session lost")).when(upgrades).assertExecutionLockHeld(714);
+            assertThat(startSingle(true)).isTrue();
+            assertThat(phase("A")).isEqualTo("REVIEW");
+            assertThat(reason()).isEqualTo("RESTART_OWNERSHIP_CONFLICT");
+            assertThat(worker.calls).containsExactly(Step.STOP);
+        }
+
+        @Test
+        void releaseFailureDoesNotRewriteACommittedResult() {
+            failOnRelease = true;
+            assertThat(startSingle(false)).isTrue();
+            assertThat(phase("A")).isEqualTo("SUCCESS");
+            assertThat(reason()).isNull();
+            assertThat(worker.calls).containsExactly(Step.STOP, Step.START, Step.CHECK);
+        }
     }
 
     @Test
@@ -497,7 +773,10 @@ class RestartReconciliationTest {
     }
 
     private static class Worker extends WorkerCommandServiceGrpc.WorkerCommandServiceImplBase {
+        private boolean lockHeld;
         private String mode = "complete";
+        private IntFunction<String> startMode = probe -> mode;
+        private int startProbes;
         private int probes;
         private int direct;
         private Step lose;
@@ -510,8 +789,13 @@ class RestartReconciliationTest {
         @Override
         public void inspectRoleRestart(RestartInspectionRequest request, StreamObserver<RestartInspectionReply> observer) {
             probes++;
+            String mode = request.hasStart() ? startMode.apply(++startProbes) : this.mode;
             if ("old".equals(mode)) {
                 observer.onError(Status.UNIMPLEMENTED.asRuntimeException());
+                return;
+            }
+            if ("timeout".equals(mode)) {
+                observer.onError(Status.DEADLINE_EXCEEDED.asRuntimeException());
                 return;
             }
             var reply = RestartInspectionReply.newBuilder().setIdentity(request).setSupported(true);
@@ -548,6 +832,7 @@ class RestartReconciliationTest {
         }
 
         private void effect(Step step, ServiceRoleRequest request, StreamObserver<ExecResultPb> observer) {
+            assertThat(lockHeld).isTrue();
             calls.add(step);
             try {
                 assertThat(request.getPayloadDigest()).isEqualTo(ConfigurationPayloadDigest.sha256(request.getJsonPayload(), request.getConfigMapJson()));

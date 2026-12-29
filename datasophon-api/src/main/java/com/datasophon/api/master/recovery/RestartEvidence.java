@@ -22,6 +22,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
 
 import io.grpc.Status;
@@ -37,6 +38,8 @@ final class RestartEvidence {
     private final Supplier<RestartPlan> reload;
     private final WorkerCallAdapter client;
     private final WorkerRegistry registry;
+    private final int readyTimeoutMs;
+    private final int readyPollMs;
 
     ServiceRoleInfo role() {
         return role;
@@ -187,8 +190,39 @@ final class RestartEvidence {
     Runnable verifyLive(Step step) {
         Progress observed = read(false);
         require(observed.running() == step && observed.actions().values().stream().allMatch(ConfigurationEvidence::succeeded), Reason.EVIDENCE_CONFLICT);
-        inspect(observed);
+        if (step == Step.START) {
+            awaitReady(observed);
+        } else {
+            inspect(observed);
+        }
         return () -> require(observed.equals(read(true)), Reason.EVIDENCE_CONFLICT);
+    }
+
+    // The launcher can return before the new Collector has bound its metrics port.
+    private void awaitReady(Progress observed) {
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(readyTimeoutMs);
+        long interval = TimeUnit.MILLISECONDS.toNanos(readyPollMs);
+        while (true) {
+            try {
+                inspect(observed);
+                return;
+            } catch (Pending pending) {
+                long remaining = deadline - System.nanoTime();
+                if (pending.reason() != Reason.RESTART_NOT_READY || remaining <= 0) {
+                    throw pending;
+                }
+                try {
+                    TimeUnit.NANOSECONDS.sleep(Math.min(remaining, interval));
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw pending;
+                }
+                require(observed.equals(read(false)), Reason.EVIDENCE_CONFLICT);
+                if (deadline - System.nanoTime() <= 0) {
+                    throw pending;
+                }
+            }
+        }
     }
 
     Step recover() {

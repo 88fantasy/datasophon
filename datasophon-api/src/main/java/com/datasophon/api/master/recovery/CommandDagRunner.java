@@ -13,10 +13,12 @@ import com.datasophon.api.master.recovery.CommandJournal.Step;
 import com.datasophon.api.master.strategy.ServiceLifecycleStrategy;
 import com.datasophon.api.master.strategy.ServiceRoleExecutor;
 import com.datasophon.api.master.strategy.ServiceRoleExecutor.RestartPlan;
+import com.datasophon.api.master.strategy.StatefulFullStopUpgradeStrategy;
 import com.datasophon.api.master.transport.WorkerCallAdapter;
 import com.datasophon.api.security.ImportedClusterWriteGuard;
 import com.datasophon.api.service.dag.DAGService;
 import com.datasophon.api.service.upgrade.ServiceUpgradeAttemptStore;
+import com.datasophon.api.service.upgrade.ServiceUpgradeAttemptStore.ExecutionLockException;
 import com.datasophon.common.cache.CacheUtils;
 import com.datasophon.common.command.OtelInstall;
 import com.datasophon.common.command.OtelRestart;
@@ -30,8 +32,12 @@ import com.datasophon.common.utils.JacksonUtils;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.concurrent.atomic.AtomicBoolean;
 
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
+import org.springframework.util.Assert;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -50,12 +56,32 @@ public class CommandDagRunner {
     private final WorkerRegistry registry;
     private final ImportedClusterWriteGuard writeGuard;
     private final WorkerCallAdapter client;
+    private int readyTimeoutMs = 15_000;
+    private int readyPollMs = 200;
+
+    @Autowired
+    void configureRestartReadiness(@Value("${datasophon.command.restart.ready-timeout-ms:15000}") int timeoutMs,
+                                   @Value("${datasophon.command.restart.ready-poll-ms:200}") int pollMs) {
+        Assert.isTrue(timeoutMs >= 0, "datasophon.command.restart.ready-timeout-ms must be non-negative");
+        Assert.isTrue(pollMs > 0, "datasophon.command.restart.ready-poll-ms must be positive");
+        readyTimeoutMs = timeoutMs;
+        readyPollMs = pollMs;
+    }
 
     private boolean protectedOperation(ServiceNode service) {
-        return service.getCommandType() == CommandType.UPGRADE_SERVICE
+        if (service.getCommandType() == CommandType.UPGRADE_SERVICE
                 || roles(service).stream().anyMatch(r -> r.getUpgradeId() != null || r.getCommandType() == CommandType.UPGRADE_SERVICE)
-                || upgrades.findByCommandId(service.getCommandId()) != null
-                || strategies.stream().anyMatch(s -> s.supports(service));
+                || upgrades.findByCommandId(service.getCommandId()) != null) {
+            return true;
+        }
+        var role = restartRole(service);
+        if (role == null) {
+            return strategies.stream().anyMatch(s -> s.supports(service));
+        }
+        // Only the pinned ordinary restart takes over the policy guard and its instance lock.
+        Integer instanceId = role.getServiceInstanceId();
+        return instanceId == null || upgrades.findActive(instanceId) != null
+                || strategies.stream().anyMatch(s -> !(s instanceof StatefulFullStopUpgradeStrategy) && s.supports(service));
     }
 
     public boolean start(String dagId, boolean restart) {
@@ -152,9 +178,12 @@ public class CommandDagRunner {
         if (role == null || !node.serviceCommandId().equals(service.getCommandId()) || !Objects.equals(node.clusterId(), role.getClusterId())
                 || role.getServiceInstanceId() == null || !OtelInstall.hasControlHook(role.getHooks()) || !Boolean.TRUE.equals(role.getCreateDecompressDir())
                 || !OtelRestart.runner(role.getStopRunner(), "stop") || !OtelRestart.runner(role.getStartRunner(), "start")
-                || !OtelRestart.runner(role.getStatusRunner(), "status") || protectedOperation(service)
-                || upgrades.findActive(role.getServiceInstanceId()) != null) {
+                || !OtelRestart.runner(role.getStatusRunner(), "status") || protectedOperation(service)) {
             throw new CommandSteps.Pending(Reason.RESTART_OWNERSHIP_CONFLICT);
+        }
+        // Live steps reload before each RPC. A read-only recovery probe precedes the continuation claim.
+        if (CommandSteps.isRestartPilot()) {
+            upgrades.assertExecutionLockHeld(role.getServiceInstanceId());
         }
         return role;
     }
@@ -162,22 +191,45 @@ public class CommandDagRunner {
     RestartEvidence restart(Node node) {
         var role = currentRestart(node);
         RestartPlan plan = executor.prepareRestart(role);
-        return new RestartEvidence(journal, node, role, plan, () -> executor.prepareRestart(currentRestart(node)), client, registry);
+        return new RestartEvidence(journal, node, role, plan, () -> executor.prepareRestart(currentRestart(node)), client, registry, readyTimeoutMs, readyPollMs);
     }
 
     void executeRestart(Node node, RestartEvidence resumed, Step first) {
+        var finished = new AtomicBoolean();
         try {
             writeGuard.requireWritable(node.clusterId(), "执行重启任务");
             var evidence = resumed == null ? restart(node) : resumed;
-            if (resumed == null) {
-                evidence.open();
-            }
-            CommandSteps.execute(journal, node, null, evidence, () -> {
-                executor.executeRestart(evidence.role(), first, evidence.plan().configure());
-                evidence.finish(() -> executor.finishRestart(evidence.role()));
+            Integer instanceId = evidence.role().getServiceInstanceId();
+            // Both claim and claimContinuation have committed before acquiring the named lock.
+            upgrades.withExecutionLock(instanceId, () -> {
+                if (upgrades.findActive(instanceId) != null) {
+                    throw new CommandSteps.Pending(Reason.RESTART_OWNERSHIP_CONFLICT);
+                }
+                upgrades.assertExecutionLockHeld(instanceId);
+                if (resumed == null) {
+                    evidence.open();
+                }
+                try {
+                    CommandSteps.execute(journal, node, null, evidence, () -> {
+                        executor.executeRestart(evidence.role(), first, evidence.plan().configure());
+                        evidence.finish(() -> executor.finishRestart(evidence.role()));
+                    });
+                } catch (RuntimeException failure) {
+                    throw failure;
+                } catch (Exception failure) {
+                    throw new IllegalStateException(failure);
+                }
+                finished.set(true);
+                return null;
             });
         } catch (CommandSteps.Pending pending) {
             journal.pause(node, pending.reason());
+        } catch (ExecutionLockException unavailable) {
+            if (finished.get()) {
+                log.warn("Restart result committed before lock release failed for node {} ({})", node.nodeId(), unavailable.getClass().getSimpleName());
+            } else {
+                journal.pause(node, Reason.RESTART_OWNERSHIP_CONFLICT);
+            }
         } catch (Exception unavailable) {
             log.warn("Restart evidence unavailable for node {} ({})", node.nodeId(), unavailable.getClass().getSimpleName());
             journal.pause(node, Reason.UNCONFIRMED);
