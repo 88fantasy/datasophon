@@ -2,6 +2,7 @@ package com.datasophon.api.master.recovery;
 
 import static com.datasophon.common.command.OtelInstall.SERVICE;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
@@ -69,6 +70,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import java.util.function.IntFunction;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
 
@@ -241,7 +243,9 @@ class RestartReconciliationTest {
     }
 
     private CommandDagRunner runner(CommandJournal journal) {
-        return new CommandDagRunner(journal, dags, executor, strategies, upgrades, null, registry, guard, adapter);
+        var runner = new CommandDagRunner(journal, dags, executor, strategies, upgrades, null, registry, guard, adapter);
+        runner.configureRestartReadiness(250, 20);
+        return runner;
     }
 
     private String phase(String id) {
@@ -392,13 +396,86 @@ class RestartReconciliationTest {
     }
 
     @Test
+    void invalidReadinessBoundsAreRejected() {
+        var runner = runner(new CommandJournal(db, transactions));
+        assertThatIllegalArgumentException().isThrownBy(() -> runner.configureRestartReadiness(-1, 20));
+        assertThatIllegalArgumentException().isThrownBy(() -> runner.configureRestartReadiness(250, 0));
+    }
+
+    @Test
+    void zeroReadinessTimeoutStillInspectsOnce() {
+        var runner = runner(new CommandJournal(db, transactions));
+        runner.configureRestartReadiness(0, 20);
+        worker.mode = "cold";
+        prepareMixedDag(false);
+        assertThat(runner.start("d", false)).isTrue();
+        review("RESTART_NOT_READY");
+        assertThat(worker.startProbes).isOne();
+    }
+
+    @Test
     void liveRestartChecksActualProcessBeforeRoleResult() {
         worker.mode = "cold";
         begin(true, null);
         review("RESTART_NOT_READY");
+        assertThat(worker.startProbes).isGreaterThan(1);
+        int probes = worker.startProbes;
+        scan(true);
+        review("RESTART_NOT_READY");
+        assertThat(worker.startProbes).isEqualTo(probes + 1);
         worker.mode = "complete";
         scan(true);
         success(true);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"reused,RESTART_PROCESS_CHANGED", "drift,RESTART_CONFIG_CHANGED", "alive,RESTART_ORIGINAL_ALIVE",
+            "ticks,UNCONFIRMED", "timeout,TIMEOUT", "old,UNSUPPORTED"})
+    void readinessPollingStopsAtFirstConflictingProbe(String failure, String reason) {
+        worker.startMode = probe -> probe == 1 ? "cold" : failure;
+        begin(false, null);
+        review(reason);
+        assertThat(worker.startProbes).isEqualTo(2);
+        assertThat(worker.calls).containsExactly(Step.STOP, Step.START);
+    }
+
+    @Test
+    void interruptedReadinessWaitPreservesInterruptAndStopsPolling() {
+        worker.startMode = probe -> {
+            // The in-process Worker runs on the caller's thread.
+            Thread.currentThread().interrupt();
+            return "cold";
+        };
+        try {
+            begin(false, null);
+            assertThat(Thread.currentThread().isInterrupted()).isTrue();
+        } finally {
+            Thread.interrupted();
+        }
+        review("RESTART_NOT_READY");
+        assertThat(worker.startProbes).isOne();
+        assertThat(worker.calls).containsExactly(Step.STOP, Step.START);
+    }
+
+    @Test
+    void changedAttemptStopsReadinessPollingBeforeAnotherProbe() {
+        worker.startMode = probe -> {
+            db.update("UPDATE t_ddh_logical_command SET latest_attempt_id='newer' WHERE operation_type='START_SERVICE_ROLE'");
+            return "cold";
+        };
+        begin(false, null);
+        review("EVIDENCE_CONFLICT");
+        assertThat(worker.startProbes).isOne();
+        assertThat(worker.calls).containsExactly(Step.STOP, Step.START);
+    }
+
+    @Test
+    void coldCheckAfterReadyStartDoesNotPoll() {
+        worker.startMode = probe -> probe == 2 ? "cold" : "complete";
+        begin(false, null);
+        review("RESTART_NOT_READY");
+        assertThat(worker.startProbes).isEqualTo(2);
+        assertThat(worker.calls).containsExactly(Step.STOP, Step.START, Step.CHECK);
     }
 
     @Test
@@ -493,6 +570,24 @@ class RestartReconciliationTest {
             assertThat(worker.direct).isZero();
             assertThat(worker.calls).isEmpty();
             assertThat(db.queryForObject("SELECT COUNT(*) FROM t_ddh_logical_command", Integer.class)).isZero();
+        }
+
+        @Test
+        void coldStartBecomesReadyWithoutRecoveryOrAnotherAttempt() {
+            worker.startMode = probe -> {
+                assertThat(worker.lockHeld).isTrue();
+                assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
+                return probe <= 2 ? "cold" : "complete";
+            };
+            assertThat(startSingle(false)).isTrue();
+            assertThat(phase("A")).as("reason %s", reason()).isEqualTo("SUCCESS");
+            assertThat(reason()).isNull();
+            assertThat(db.queryForObject("SELECT status FROM t_ddh_dag_definition_entity WHERE id='d'", String.class)).isEqualTo("SUCCESS");
+            assertThat(worker.startProbes).isEqualTo(4); // Three for START, one for CHECK.
+            assertThat(worker.calls).containsExactly(Step.STOP, Step.START, Step.CHECK);
+            assertThat(db.queryForList("""
+                    SELECT c.operation_type FROM t_ddh_command_attempt a JOIN t_ddh_logical_command c ON a.command_id=c.command_id
+                    """, String.class)).containsExactlyInAnyOrder("STOP_SERVICE_ROLE", "START_SERVICE_ROLE");
         }
 
         @ParameterizedTest
@@ -680,6 +775,8 @@ class RestartReconciliationTest {
     private static class Worker extends WorkerCommandServiceGrpc.WorkerCommandServiceImplBase {
         private boolean lockHeld;
         private String mode = "complete";
+        private IntFunction<String> startMode = probe -> mode;
+        private int startProbes;
         private int probes;
         private int direct;
         private Step lose;
@@ -692,8 +789,13 @@ class RestartReconciliationTest {
         @Override
         public void inspectRoleRestart(RestartInspectionRequest request, StreamObserver<RestartInspectionReply> observer) {
             probes++;
+            String mode = request.hasStart() ? startMode.apply(++startProbes) : this.mode;
             if ("old".equals(mode)) {
                 observer.onError(Status.UNIMPLEMENTED.asRuntimeException());
+                return;
+            }
+            if ("timeout".equals(mode)) {
+                observer.onError(Status.DEADLINE_EXCEEDED.asRuntimeException());
                 return;
             }
             var reply = RestartInspectionReply.newBuilder().setIdentity(request).setSupported(true);

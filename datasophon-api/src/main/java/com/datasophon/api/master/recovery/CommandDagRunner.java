@@ -34,7 +34,10 @@ import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicBoolean;
 
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
+import org.springframework.util.Assert;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -53,6 +56,17 @@ public class CommandDagRunner {
     private final WorkerRegistry registry;
     private final ImportedClusterWriteGuard writeGuard;
     private final WorkerCallAdapter client;
+    private int readyTimeoutMs = 15_000;
+    private int readyPollMs = 200;
+
+    @Autowired
+    void configureRestartReadiness(@Value("${datasophon.command.restart.ready-timeout-ms:15000}") int timeoutMs,
+                                   @Value("${datasophon.command.restart.ready-poll-ms:200}") int pollMs) {
+        Assert.isTrue(timeoutMs >= 0, "datasophon.command.restart.ready-timeout-ms must be non-negative");
+        Assert.isTrue(pollMs > 0, "datasophon.command.restart.ready-poll-ms must be positive");
+        readyTimeoutMs = timeoutMs;
+        readyPollMs = pollMs;
+    }
 
     private boolean protectedOperation(ServiceNode service) {
         if (service.getCommandType() == CommandType.UPGRADE_SERVICE
@@ -177,7 +191,7 @@ public class CommandDagRunner {
     RestartEvidence restart(Node node) {
         var role = currentRestart(node);
         RestartPlan plan = executor.prepareRestart(role);
-        return new RestartEvidence(journal, node, role, plan, () -> executor.prepareRestart(currentRestart(node)), client, registry);
+        return new RestartEvidence(journal, node, role, plan, () -> executor.prepareRestart(currentRestart(node)), client, registry, readyTimeoutMs, readyPollMs);
     }
 
     void executeRestart(Node node, RestartEvidence resumed, Step first) {
