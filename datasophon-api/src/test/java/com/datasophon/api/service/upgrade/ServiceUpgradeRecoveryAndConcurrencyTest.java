@@ -30,6 +30,7 @@ import static com.datasophon.api.service.upgrade.UpgradeAdmissionFixture.prepare
 import static com.datasophon.api.service.upgrade.UpgradeAdmissionFixture.stubMasterDefinitions;
 import static com.datasophon.api.service.upgrade.UpgradeAdmissionFixture.zookeeperDdl;
 import static com.datasophon.api.service.upgrade.UpgradeTestFixtures.baseAttempt;
+import static com.datasophon.api.service.upgrade.UpgradeTestFixtures.dsSchemaReply;
 import static com.datasophon.api.service.upgrade.UpgradeTestFixtures.instance;
 import static com.datasophon.api.service.upgrade.UpgradeTestFixtures.masterNode;
 import static com.datasophon.api.service.upgrade.UpgradeTestFixtures.recoveryProtocolReply;
@@ -84,6 +85,7 @@ import com.datasophon.api.utils.ServiceConfigUtils;
 import com.datasophon.api.utils.ServiceLifecycleUtils;
 import com.datasophon.common.enums.CommandType;
 import com.datasophon.common.enums.ServiceRoleType;
+import com.datasophon.common.model.ArchInfo;
 import com.datasophon.common.model.DsCommandIdentity;
 import com.datasophon.common.model.Generators;
 import com.datasophon.common.model.ServiceConfig;
@@ -169,6 +171,89 @@ class ServiceUpgradeRecoveryAndConcurrencyTest {
     private static final int SOURCE_FRAME_ID = 10;
     private static final int TARGET_FRAME_ID = 20;
     private static final String SHA256 = "a".repeat(64);
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void dsAcceptanceChecksEveryTargetPackageBeforeVerifyingEachHostOnce(boolean conflictingPackage) throws Exception {
+        try (Fixture f = new Fixture(true); var statuses = statusResult(ExecResult.success("running"))) {
+            renameService(f, "DS");
+            var jdbc = new JdbcTemplate(f.db);
+            jdbc.update("UPDATE t_ddh_frame_service SET service_version = '3.4.1' WHERE id = ?", SOURCE_FRAME_ID);
+            jdbc.update("UPDATE t_ddh_frame_service SET service_version = '3.4.3' WHERE id = ?", TARGET_FRAME_ID);
+            jdbc.update("UPDATE t_ddh_cluster_service_instance_role_group SET service_name = 'DS' WHERE id = 88");
+            jdbc.update("UPDATE t_ddh_cluster_service_role_group_config SET service_name = 'DS' WHERE role_group_id = 88");
+            String id = "ds-accept";
+            String targetDir = "apache-dolphinscheduler-3.4.3-bin";
+            String packageName = targetDir + ".tar.gz";
+            String fingerprint = "b".repeat(64);
+            var attempt = f.attempt(id, "UPGRADE", ServiceUpgradePhase.AWAITING_ACCEPTANCE, "cmd-accept", "{}");
+            attempt.setServiceName("DS");
+            attempt.setSourceProgramVersion("3.4.1");
+            attempt.setTargetProgramVersion("3.4.3");
+            attempt.setTargetInstallDir(targetDir);
+            attempt.setObservedSchemaVersion("3.4.3");
+            attempt.setSchemaFingerprint(fingerprint);
+            f.mapper.insert(attempt);
+
+            var hosts = mock(ClusterHostService.class);
+            when(hosts.getClusterHostByHostname("node-a")).thenReturn(host("node-a", "x86_64"));
+            when(hosts.getClusterHostByHostname("node-b")).thenReturn(host("node-b", "aarch64"));
+            var policy = new ServiceUpgradePolicy();
+            policy.setMode(ServiceUpgradePolicy.UpgradeMode.STATEFUL_FULL_STOP);
+            policy.setMigrationAdapter("DS");
+            when(f.admission.resolveTargetPolicy(any())).thenReturn(policy);
+            when(f.admission.resolveMigrationAdapter("DS", policy)).thenReturn(new DsMigrationAdapter(f.workers, hosts));
+            var common = new ArchInfo();
+            common.setPackageName(packageName);
+            common.setDecompressPackageName(targetDir);
+            var specific = new ArchInfo();
+            specific.setPackageName(conflictingPackage ? "other.tar.gz" : packageName);
+            specific.setDecompressPackageName(targetDir);
+            var master = serviceRole("MasterServer", "node-a", ServiceRoleType.MASTER);
+            var api = serviceRole("ApiServer", "node-b", ServiceRoleType.MASTER);
+            var worker = serviceRole("WorkerServer", "node-b", ServiceRoleType.WORKER);
+            master.setArchInfoMap(Map.of("x86_64", common));
+            api.setArchInfoMap(Map.of("common", common));
+            worker.setArchInfoMap(Map.of("common", common, "aarch64", specific));
+            when(f.admission.targetRoles(any())).thenReturn(List.of(master, api, worker));
+
+            if (conflictingPackage) {
+                assertThatThrownBy(() -> f.recovery.accept(CLUSTER_ID, id, true, "admin"))
+                        .isInstanceOf(BusinessException.class).hasMessageContaining("node-b");
+                verifyNoInteractions(f.workers);
+                var rejected = f.store.findActive(INSTANCE_ID);
+                assertThat(rejected.getPhase()).isEqualTo("AWAITING_ACCEPTANCE");
+                assertThat(rejected.getLastOperation()).isEqualTo("ACCEPTANCE_SCHEMA_VERIFY");
+                assertThat(rejected.getLastResult()).isEqualTo("INDETERMINATE");
+                assertThat(UpgradeJson.parseObjectOrEmpty(rejected.getNodeStateJson()))
+                        .containsOnlyKeys("node-b")
+                        .containsEntry("node-b", Map.of("_service", Map.of("ACCEPTANCE_SCHEMA_VERIFY", "INDETERMINATE")));
+                assertThat(f.instanceMapper.selectById(INSTANCE_ID).getFrameServiceId()).isEqualTo(SOURCE_FRAME_ID);
+                return;
+            }
+            when(f.workers.executeServiceUpgrade(any(), any(), eq(60L)))
+                    .thenReturn(dsSchemaReply(id, ServiceUpgradeResult.SCHEMA_VERIFIED, fingerprint, SHA256));
+
+            var accepted = f.recovery.accept(CLUSTER_ID, id, true, "admin");
+
+            var hostnames = ArgumentCaptor.forClass(String.class);
+            var requests = ArgumentCaptor.forClass(ServiceUpgradeRequest.class);
+            verify(hosts).getClusterHostByHostname("node-a");
+            verify(hosts).getClusterHostByHostname("node-b");
+            verify(f.workers, times(2)).executeServiceUpgrade(hostnames.capture(), requests.capture(), eq(60L));
+            assertThat(hostnames.getAllValues()).containsExactly("node-a", "node-b");
+            assertThat(requests.getAllValues()).allSatisfy(request -> {
+                assertThat(request.getOperation()).isEqualTo(ServiceUpgradeOperation.VERIFY_SCHEMA);
+                assertThat(request.getTargetPackage()).isEqualTo(packageName);
+                assertThat(request.getTargetInstallDir()).isEqualTo(targetDir);
+                assertThat(request.getTargetVersion()).isEqualTo("3.4.3");
+                assertThat(request.getTargetPackageSha256()).isEqualTo(SHA256);
+                assertThat(request.getExpectedSchemaFingerprint()).isEqualTo(fingerprint);
+            });
+            assertThat(accepted.getPhase()).isEqualTo("SUCCEEDED");
+            assertThat(f.instanceMapper.selectById(INSTANCE_ID).getFrameServiceId()).isEqualTo(TARGET_FRAME_ID);
+        }
+    }
 
     @ParameterizedTest
     @NullSource

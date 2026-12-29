@@ -63,6 +63,7 @@ import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.slf4j.LoggerFactory;
 
 class DolphinSchedulerRoleStopVerifierTest {
@@ -174,6 +175,148 @@ class DolphinSchedulerRoleStopVerifierTest {
         assertThat(result.getExecResult()).isFalse();
         assertThat(result.getExecOut()).doesNotContain(DolphinSchedulerRoleStopVerifier.VERIFIED_STOP);
         assertThat(fixture.actions).doesNotContain("stop");
+    }
+
+    @Test
+    void stalePidRequiresOfficialCleanupBeforeVerifiedStop(@TempDir Path root) throws Exception {
+        fixture = Fixture.crashedWorker(root);
+        fixture.onStop = () -> Files.delete(fixture.pidFile());
+
+        ExecResult status = fixture.verifier.statusRole(fixture.command, LoggerFactory.getLogger(getClass()));
+
+        assertThat(status.isSuccess()).isFalse();
+        assertThat(status.getExecOut()).doesNotContain(DolphinSchedulerRoleStopVerifier.VERIFIED_STOP);
+        assertThat(fixture.actions).containsExactly("status");
+        assertThat(fixture.pidFile()).hasContent("850117");
+
+        ExecResult stopped = fixture.verifier.stopRole(fixture.command, LoggerFactory.getLogger(getClass()));
+
+        assertThat(fixture.actions).containsExactly("status", "status", "stop", "status");
+        assertThat(fixture.pidFile()).doesNotExist();
+        assertThat(stopped.isSuccess()).isTrue();
+        assertThat(stopped.getExecOut()).isEqualTo(DolphinSchedulerRoleStopVerifier.VERIFIED_STOP);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"retained-pid", "new-role-jvm"})
+    void stalePidStopRequiresBothFileRemovalAndNoRoleJvm(String residual, @TempDir Path root) throws Exception {
+        fixture = Fixture.crashedWorker(root);
+        if ("new-role-jvm".equals(residual)) {
+            fixture.onStop = () -> {
+                Files.delete(fixture.pidFile());
+                fixture.processes.set(List.of(fixture.process(850118L, 9001L)));
+            };
+        }
+
+        ExecResult result = fixture.verifier.stopRole(fixture.command, LoggerFactory.getLogger(getClass()));
+
+        assertThat(fixture.actions).containsExactly("status", "stop", "status");
+        assertThat(result.isSuccess()).isFalse();
+        assertThat(result.getExecOut()).doesNotContain(DolphinSchedulerRoleStopVerifier.VERIFIED_STOP);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"1, false", "-1, true"})
+    void stalePidCleanupCannotMaskFailedOrTimedOutStop(int exitCode, boolean timedOut, @TempDir Path root) throws Exception {
+        fixture = Fixture.crashedWorker(root);
+        fixture.onStop = () -> Files.delete(fixture.pidFile());
+        fixture.stopOutcome = new DolphinSchedulerRoleStopVerifier.CommandOutcome(true, exitCode, "", timedOut, true);
+
+        ExecResult result = fixture.verifier.stopRole(fixture.command, LoggerFactory.getLogger(getClass()));
+
+        assertThat(fixture.actions).containsExactly("status", "stop");
+        assertThat(result.isSuccess()).isFalse();
+        assertThat(result.getExecOut()).doesNotContain(DolphinSchedulerRoleStopVerifier.VERIFIED_STOP);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"start, 850118, 850118, true", "restart, 850118, 850118, true",
+            "start, 850118, 850117, false", "restart, 850118, 850117, false",
+            "start, 850117, 850117, false", "restart, 850117, 850117, false"})
+    void stalePidRecoveryRequiresNewMatchingJvmAndPid(String action, long jvmPid, long filePid, boolean expected,
+                                                      @TempDir Path root) throws Exception {
+        fixture = Fixture.crashedWorker(root);
+        fixture.onStart = fixture.onRestart = () -> {
+            fixture.running(jvmPid, 9001L);
+            fixture.writePid(filePid);
+        };
+
+        ExecResult result = "start".equals(action)
+                ? fixture.verifier.startRole(fixture.command, LoggerFactory.getLogger(getClass()))
+                : fixture.verifier.restartRole(fixture.command, LoggerFactory.getLogger(getClass()));
+
+        assertThat(fixture.actions).containsExactly("status", action, "status");
+        assertThat(result.isSuccess()).isEqualTo(expected);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"live-pid", "orphan-jvm", "unknown-snapshot", "missing-proc", "unmounted-proc", "symlink", "directory",
+            "invalid", "0", "-1", "2147483648", "9223372036854775808"})
+    void unsafePidOrUncertainProcessStateBlocksAllRecovery(String scenario, @TempDir Path root) throws Exception {
+        fixture = Fixture.crashedWorker(root);
+        Path pid = fixture.pidFile();
+        switch (scenario) {
+            case "live-pid" -> procProcess(fixture.procRoot, 850117L, Map.of("cmdline", "bash\0start.sh\0"));
+            case "orphan-jvm" -> fixture.processes.set(List.of(fixture.process(850118L, 9001L)));
+            case "unknown-snapshot" -> fixture.processesKnown.set(false);
+            case "missing-proc" -> deleteTree(fixture.procRoot);
+            case "unmounted-proc" -> Files.delete(fixture.procRoot.resolve("self"));
+            case "symlink" -> {
+                Path target = Files.move(pid, root.resolve("actual-pid"));
+                Files.createSymbolicLink(pid, target);
+            }
+            case "directory" -> {
+                Files.delete(pid);
+                Files.createDirectory(pid);
+            }
+            default -> Files.writeString(pid, scenario);
+        }
+
+        assertRecoveryBlocked();
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void pidRemovedOrReplacedDuringInspectionCannotAuthorizeStop(boolean removed, @TempDir Path root) throws Exception {
+        fixture = Fixture.crashedWorker(root);
+        Path pid = fixture.pidFile();
+        try (var files = mockStatic(Files.class, CALLS_REAL_METHODS)) {
+            files.when(() -> Files.readString(pid)).thenAnswer(call -> {
+                String original = (String) call.callRealMethod();
+                if (removed) {
+                    Files.delete(pid);
+                } else {
+                    Files.writeString(pid, "850118");
+                }
+                return original;
+            });
+
+            ExecResult result = fixture.verifier.stopRole(fixture.command, LoggerFactory.getLogger(getClass()));
+
+            assertThat(result.isSuccess()).isFalse();
+            assertThat(result.getExecOut()).doesNotContain(DolphinSchedulerRoleStopVerifier.VERIFIED_STOP);
+            assertThat(fixture.actions).containsExactly("status");
+        }
+    }
+
+    @Test
+    void unreadablePidBlocksAllRecovery(@TempDir Path root) throws Exception {
+        fixture = Fixture.crashedWorker(root);
+        Path pid = fixture.pidFile();
+        try (var files = mockStatic(Files.class, CALLS_REAL_METHODS)) {
+            files.when(() -> Files.readString(pid)).thenThrow(new AccessDeniedException(pid.toString()));
+            assertRecoveryBlocked();
+        }
+    }
+
+    private void assertRecoveryBlocked() {
+        var logger = LoggerFactory.getLogger(getClass());
+        ExecResult stopped = fixture.verifier.stopRole(fixture.command, logger);
+        assertThat(stopped.isSuccess()).isFalse();
+        assertThat(stopped.getExecOut()).doesNotContain(DolphinSchedulerRoleStopVerifier.VERIFIED_STOP);
+        assertThat(fixture.verifier.startRole(fixture.command, logger).isSuccess()).isFalse();
+        assertThat(fixture.verifier.restartRole(fixture.command, logger).isSuccess()).isFalse();
+        assertThat(fixture.actions).containsExactly("status", "status", "status");
     }
 
     @Test
@@ -827,6 +970,8 @@ class DolphinSchedulerRoleStopVerifierTest {
 
         private final Path roleDir;
 
+        private final Path procRoot;
+
         private final ServiceRoleOperateCommand command;
 
         private final List<String> actions = new ArrayList<>();
@@ -840,6 +985,8 @@ class DolphinSchedulerRoleStopVerifierTest {
 
         private String status = "STOP";
 
+        private int stoppedExitCode;
+
         private DolphinSchedulerRoleStopVerifier.CommandOutcome stopOutcome = success();
 
         private TestAction onStart = () -> {
@@ -851,9 +998,18 @@ class DolphinSchedulerRoleStopVerifierTest {
         private TestAction onRestart = () -> {
         };
 
+        static Fixture crashedWorker(Path root) throws IOException {
+            Fixture worker = new Fixture(root, "WorkerServer");
+            worker.stoppedExitCode = 1;
+            worker.writePid(850117L);
+            return worker;
+        }
+
         Fixture(Path root, String roleName) throws IOException {
             this.installDir = root.resolve("apache-ds-343-test");
             this.stableLink = root.resolve("ds");
+            this.procRoot = Files.createDirectory(root.resolve("proc"));
+            Files.createDirectory(procRoot.resolve("self"));
             String processName = switch (roleName) {
                 case "MasterServer" -> "master-server";
                 case "ApiServer" -> "api-server";
@@ -873,7 +1029,7 @@ class DolphinSchedulerRoleStopVerifierTest {
                 String action = runner.getArgs().get(0);
                 actions.add(action);
                 if ("status".equals(action)) {
-                    return new DolphinSchedulerRoleStopVerifier.CommandOutcome(true, 0,
+                    return new DolphinSchedulerRoleStopVerifier.CommandOutcome(true, "STOP".equals(status) ? stoppedExitCode : 0,
                             processName + " [ " + status + " ]\n", false, true);
                 }
                 if ("start".equals(action)) {
@@ -890,7 +1046,7 @@ class DolphinSchedulerRoleStopVerifierTest {
                 }
                 return new DolphinSchedulerRoleStopVerifier.CommandOutcome(false, -1, "", false, true);
             }, (className, daemonPid) -> new DolphinSchedulerRoleStopVerifier.ProcessSnapshot(processesKnown.get(), processes.get()),
-                    root, 1, Duration.ZERO);
+                    root, procRoot, 1, Duration.ZERO, Duration.ZERO);
         }
 
         void running(long pid, long startTime) throws IOException {
