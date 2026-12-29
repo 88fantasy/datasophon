@@ -25,6 +25,8 @@ package com.datasophon.api.service.impl;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -113,8 +115,7 @@ class PhysicalClusterInitializationServiceImplTest {
         when(rustfsEndpointProvider.getEndpoint()).thenReturn("http://192.168.10.131:9040");
     }
 
-    @Test
-    void startsCollectorInstallAfterWorkerIpPingAndUsesIpEndpoint() {
+    private void prepareCollector(List<ServiceConfig> configs) {
         host.setCpuArchitecture("x86_64");
         cluster.setClusterFrame("DDH");
         FrameServiceEntity selected = new FrameServiceEntity();
@@ -128,11 +129,16 @@ class PhysicalClusterInitializationServiceImplTest {
                 .thenReturn(Optional.of(new WorkerEndpoint("ddh-01", "192.168.10.131", 18082, "x86_64", 7)));
         when(workerCalls.ping("ddh-01")).thenReturn(ExecResult.success());
         when(commandService.getLatestCommand(7, "OTELCOLLECTOR")).thenReturn(null);
-        ServiceConfig endpoint = config("s3Endpoint", "http://192.168.10.131:9040");
         when(serviceInstallService.getServiceConfigFromDdl(7, "OTELCOLLECTOR", 156))
-                .thenReturn(List.of(endpoint));
+                .thenReturn(configs);
         when(installDelegateService.generateGenericInstallCommand(7, List.of("OTELCOLLECTOR")))
                 .thenReturn("dag-1");
+    }
+
+    @Test
+    void startsCollectorInstallAfterWorkerIpPingAndUsesIpEndpoint() {
+        ServiceConfig endpoint = config("s3Endpoint", "http://127.0.0.1:9000");
+        prepareCollector(List.of(endpoint));
 
         PhysicalClusterInitializationResponse response = service.start(7);
 
@@ -144,10 +150,38 @@ class PhysicalClusterInitializationServiceImplTest {
             assertThat(mapping.getServiceRole()).isEqualTo("OtelCollector");
             assertThat(mapping.getHosts()).containsExactly("ddh-01");
         });
-        verify(serviceInstallService).saveServiceConfig(7, "OTELCOLLECTOR", List.of(endpoint), -1, 156);
+        assertThat(endpoint.getValue()).isEqualTo("http://192.168.10.131:9040");
+        var order = inOrder(workerCalls, rustfsEndpointProvider, serviceInstallService, installDelegateService);
+        order.verify(workerCalls).ping("ddh-01");
+        order.verify(rustfsEndpointProvider).ensureBucket("http://192.168.10.131:9040", "otel-bootstrap", "us-east-1");
+        order.verify(serviceInstallService).saveServiceConfig(7, "OTELCOLLECTOR", List.of(endpoint), -1, 156);
+        order.verify(installDelegateService).generateGenericInstallCommand(7, List.of("OTELCOLLECTOR"));
         ArgumentCaptor<RunDagDto> runDag = ArgumentCaptor.forClass(RunDagDto.class);
-        verify(installDelegateService).redeploy(runDag.capture());
+        order.verify(installDelegateService).redeploy(runDag.capture());
         assertThat(runDag.getValue().getDagId()).isEqualTo("dag-1");
+    }
+
+    @Test
+    void ensuresDdlBucketAndRegionBeforeSavingOrDispatching() {
+        var configs = List.of(config("s3Endpoint", ""), config("s3Bucket", "cluster-7"), config("s3Region", "eu-west-1"));
+        prepareCollector(configs);
+        service.start(7);
+        var order = inOrder(rustfsEndpointProvider, serviceInstallService, installDelegateService);
+        order.verify(rustfsEndpointProvider).ensureBucket("http://192.168.10.131:9040", "cluster-7", "eu-west-1");
+        order.verify(serviceInstallService).saveServiceConfig(7, "OTELCOLLECTOR", configs, -1, 156);
+        order.verify(installDelegateService).generateGenericInstallCommand(7, List.of("OTELCOLLECTOR"));
+        order.verify(installDelegateService).redeploy(any());
+    }
+
+    @Test
+    void inaccessibleBucketPreventsConfigSaveAndInstall() {
+        prepareCollector(List.of(config("s3Endpoint", ""), config("s3Bucket", " "), config("s3Region", null)));
+        var failure = new ServiceException(502, "RustFS S3 HEAD HTTP 403");
+        doThrow(failure).when(rustfsEndpointProvider).ensureBucket("http://192.168.10.131:9040", "otel-bootstrap", "us-east-1");
+        assertThatThrownBy(() -> service.start(7)).isSameAs(failure);
+        verify(serviceInstallService, never()).saveServiceConfig(any(), any(), any(), any(), any());
+        verify(installDelegateService, never()).generateGenericInstallCommand(any(), any());
+        verify(installDelegateService, never()).redeploy(any());
     }
 
     @Test

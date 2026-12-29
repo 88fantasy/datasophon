@@ -154,7 +154,10 @@ public class PhysicalClusterInitializationServiceImpl implements PhysicalCluster
         mapping.setHosts(hosts.stream().map(ClusterHostDO::getHostname).toList());
         serviceInstallService.saveServiceRoleHostMapping(clusterId, List.of(mapping));
         List<ServiceConfig> configs = serviceInstallService.getServiceConfigFromDdl(clusterId, OTEL_SERVICE, selected.getId());
-        applyS3Endpoint(configs);
+        String configuredEndpoint = applyS3Endpoint(configs);
+        String bucket = s3Value(configs, "s3Bucket", "otel-bootstrap");
+        String region = s3Value(configs, "s3Region", "us-east-1");
+        rustfsEndpointProvider.ensureBucket(configuredEndpoint, bucket, region);
         serviceInstallService.saveServiceConfig(clusterId, OTEL_SERVICE, configs, -1, selected.getId());
 
         String dagId = installDelegateService.generateGenericInstallCommand(clusterId, List.of(OTEL_SERVICE));
@@ -378,7 +381,15 @@ public class PhysicalClusterInitializationServiceImpl implements PhysicalCluster
                 && command.getEndTime().toInstant().isBefore(Instant.now().minus(VERIFY_TIMEOUT));
     }
 
-    private void applyS3Endpoint(List<ServiceConfig> configs) {
+    private static String s3Value(List<ServiceConfig> configs, String name, String fallback) {
+        return configs.stream()
+                .filter(config -> name.equals(config.getName()) && config.getValue() != null)
+                .map(config -> config.getValue().toString())
+                .filter(StringUtils::isNotBlank)
+                .findFirst().orElse(fallback);
+    }
+
+    private String applyS3Endpoint(List<ServiceConfig> configs) {
         ServiceConfig endpoint = configs.stream()
                 .filter(config -> "s3Endpoint".equals(config.getName()))
                 .findFirst()
@@ -398,6 +409,7 @@ public class PhysicalClusterInitializationServiceImpl implements PhysicalCluster
             throw new ServiceException(400, "RustFS 端口配置无效");
         }
         endpoint.setValue(configuredEndpoint);
+        return configuredEndpoint;
     }
 
     static boolean isIpAddress(String value) {
