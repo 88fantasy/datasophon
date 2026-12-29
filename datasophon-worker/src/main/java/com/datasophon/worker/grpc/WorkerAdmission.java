@@ -32,6 +32,8 @@ import com.datasophon.grpc.api.GetLogRequest;
 import com.datasophon.grpc.api.InstallInspectionReply;
 import com.datasophon.grpc.api.InstallInspectionRequest;
 import com.datasophon.grpc.api.PingRequest;
+import com.datasophon.grpc.api.RestartInspectionReply;
+import com.datasophon.grpc.api.RestartInspectionRequest;
 import com.datasophon.grpc.api.ServiceRoleRequest;
 import com.datasophon.grpc.api.ServiceUpgradeOperation;
 import com.datasophon.grpc.api.ServiceUpgradeReply;
@@ -101,6 +103,11 @@ final class WorkerAdmission extends WorkerCommandServiceGrpc.WorkerCommandServic
     @Override
     public void inspectRoleInstall(InstallInspectionRequest request, StreamObserver<InstallInspectionReply> observer) {
         receipts.submit(observer, InstallInspectionReply.getDefaultInstance(), reply -> service.inspectRoleInstall(request, reply));
+    }
+
+    @Override
+    public void inspectRoleRestart(RestartInspectionRequest request, StreamObserver<RestartInspectionReply> observer) {
+        receipts.submit(observer, RestartInspectionReply.getDefaultInstance(), reply -> service.inspectRoleRestart(request, reply));
     }
 
     @Override

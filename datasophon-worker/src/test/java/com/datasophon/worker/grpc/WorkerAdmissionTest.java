@@ -37,6 +37,8 @@ import com.datasophon.grpc.api.ExecResultPb;
 import com.datasophon.grpc.api.ExecuteCmdRequest;
 import com.datasophon.grpc.api.FileOperateRequest;
 import com.datasophon.grpc.api.PingRequest;
+import com.datasophon.grpc.api.RestartInspectionReply;
+import com.datasophon.grpc.api.RestartInspectionRequest;
 import com.datasophon.grpc.api.ServiceRoleRequest;
 import com.datasophon.grpc.api.ServiceUpgradeOperation;
 import com.datasophon.grpc.api.ServiceUpgradeRequest;
@@ -73,6 +75,7 @@ import io.grpc.ManagedChannelBuilder;
 import io.grpc.Status;
 import io.grpc.StatusRuntimeException;
 import io.grpc.netty.shaded.io.grpc.netty.NettyServerBuilder;
+import io.grpc.stub.StreamObserver;
 
 /** Real TCP, receipt files and processes. The temporary package supplies only the two RangerAdmin scripts. */
 class WorkerAdmissionTest {
@@ -87,6 +90,7 @@ class WorkerAdmissionTest {
     private WorkerGrpcServer server;
     private ManagedChannel channel;
     private WorkerCommandServiceFutureStub stub;
+    private volatile String restartInspectionThread;
 
     @BeforeEach
     void installScripts() throws IOException {
@@ -118,7 +122,13 @@ class WorkerAdmissionTest {
     private void start(int threads, int capacity) throws Exception {
         var worker = new WorkerCommandGrpcService(new DsSchemaMigration(), new DsCommandExecutionJournal(home.resolve("journal")),
                 new ServiceNodeDeployment(), new OtelCollectorRoleStopVerifier(), 0,
-                new ConfigurationReceipts(home.resolve("receipts"), Clock.systemUTC(), Duration.ofDays(14)));
+                new ConfigurationReceipts(home.resolve("receipts"), Clock.systemUTC(), Duration.ofDays(14))) {
+            @Override
+            public void inspectRoleRestart(RestartInspectionRequest request, StreamObserver<RestartInspectionReply> observer) {
+                restartInspectionThread = Thread.currentThread().getName();
+                super.inspectRoleRestart(request, observer);
+            }
+        };
         admission = new WorkerAdmission(worker, threads, capacity);
         server = new WorkerGrpcServer(NettyServerBuilder.forAddress(new InetSocketAddress("127.0.0.1", 0)), admission);
         server.start();
@@ -207,6 +217,40 @@ class WorkerAdmissionTest {
     private static void deadline(Future<?> call) {
         assertThatThrownBy(() -> call.get(5, SECONDS)).hasCauseInstanceOf(StatusRuntimeException.class)
                 .satisfies(e -> assertThat(Status.fromThrowable(e).getCode()).isEqualTo(Status.Code.DEADLINE_EXCEEDED));
+    }
+
+    @Test
+    void admissionOverridesEveryImplementedRpc() throws NoSuchMethodException {
+        for (var rpc : WorkerCommandServiceGrpc.AsyncService.class.getMethods()) {
+            var handler = WorkerCommandGrpcService.class.getMethod(rpc.getName(), rpc.getParameterTypes());
+            if (handler.getDeclaringClass() == WorkerCommandGrpcService.class) {
+                var admitted = WorkerAdmission.class.getMethod(rpc.getName(), rpc.getParameterTypes());
+                assertThat(admitted.getDeclaringClass()).as("Admission override for %s", rpc.getName()).isEqualTo(WorkerAdmission.class);
+            }
+        }
+    }
+
+    @Test
+    void restartPreflightUsesReceiptPoolWhenCommandsAreSaturated() throws Exception {
+        start(1, 1);
+        var slow = stub.executeCmd(scriptCall("slow"));
+        await(() -> Files.exists(home.resolve("slow.pids")));
+        var queued = stub.executeCmd(scriptCall("queued"));
+        await(() -> admission.snapshot().queued() == 1);
+        rejected(shortCall().executeCmd(scriptCall("overload")).get(3, SECONDS));
+        var saturated = admission.snapshot();
+
+        var request = RestartInspectionRequest.newBuilder().setPreflight(true).build();
+        var reply = shortCall().inspectRoleRestart(request).get(3, SECONDS);
+        assertThat(reply.hasIdentity()).isTrue();
+        assertThat(reply.getIdentity()).isEqualTo(request);
+        assertThat(restartInspectionThread).startsWith("worker-receipt-");
+        assertThat(admission.snapshot()).isEqualTo(saturated);
+
+        release();
+        assertThat(slow.get(5, SECONDS).getExecResult()).isTrue();
+        assertThat(queued.get(5, SECONDS).getExecResult()).isTrue();
+        assertThat(admission.snapshot().inFlight()).isZero();
     }
 
     @Test
