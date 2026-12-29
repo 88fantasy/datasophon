@@ -25,12 +25,17 @@ package com.datasophon.api.service.upgrade.impl;
 import com.datasophon.api.exceptions.BusinessException;
 import com.datasophon.api.master.transport.DsCommandDispatchContext;
 import com.datasophon.api.master.transport.WorkerCallAdapter;
+import com.datasophon.api.service.host.ClusterHostService;
 import com.datasophon.api.service.upgrade.ServiceMigrationAdapter;
 import com.datasophon.api.service.upgrade.UpgradeJson;
+import com.datasophon.api.utils.ServicePkgNameUtils;
 import com.datasophon.common.command.GenerateServiceConfigCommand;
+import com.datasophon.common.model.ArchInfo;
 import com.datasophon.common.model.ServiceRoleInfo;
 import com.datasophon.common.model.ServiceUpgradePolicy;
 import com.datasophon.common.model.upgrade.NodePlanEntry;
+import com.datasophon.common.utils.SemanticVersionUtils;
+import com.datasophon.common.utils.Sha256Utils;
 import com.datasophon.dao.entity.ServiceUpgradeAttemptEntity;
 import com.datasophon.grpc.api.ServiceNodeKind;
 import com.datasophon.grpc.api.ServiceUpgradeOperation;
@@ -40,22 +45,34 @@ import com.datasophon.grpc.api.ServiceUpgradeResult;
 
 import org.apache.commons.lang3.StringUtils;
 
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 
-import lombok.RequiredArgsConstructor;
-
 /** DolphinScheduler schema inspection, migration, and quiescence adapter. */
 @Component
-@RequiredArgsConstructor
 public class DsMigrationAdapter implements ServiceMigrationAdapter {
 
+    private static final String ACCEPTANCE_SCHEMA_VERIFY = "ACCEPTANCE_SCHEMA_VERIFY";
+
     private final WorkerCallAdapter workerCalls;
+    private final ClusterHostService hosts;
+
+    public DsMigrationAdapter(WorkerCallAdapter workerCalls) {
+        this(workerCalls, null);
+    }
+
+    @Autowired
+    public DsMigrationAdapter(WorkerCallAdapter workerCalls, ClusterHostService hosts) {
+        this.workerCalls = workerCalls;
+        this.hosts = hosts;
+    }
 
     @Override
     public boolean supports(String serviceName) {
@@ -124,35 +141,84 @@ public class DsMigrationAdapter implements ServiceMigrationAdapter {
     @Override
     public void verifyPostMigration(ServiceUpgradeAttemptEntity attempt, List<ServiceRoleInfo> targetRoles,
                                     ServiceUpgradePolicy policy, OperationRecorder recorder) {
-        for (String hostname : targetRoles.stream().map(ServiceRoleInfo::getHostname).distinct().toList()) {
-            ServiceUpgradeRequest verify = ServiceUpgradeRequest.newBuilder()
-                    .setOperation(ServiceUpgradeOperation.VERIFY_SCHEMA)
-                    .setServiceName("DS")
-                    .setUpgradeId(attempt.getUpgradeId())
-                    .setClusterId(attempt.getClusterId())
-                    .setServiceInstanceId(attempt.getServiceInstanceId())
-                    .setTargetInstallDir(attempt.getTargetInstallDir())
-                    .setTargetVersion(attempt.getTargetProgramVersion())
-                    .setTargetPackageSha256(attempt.getTargetPackageSha256())
-                    .setExpectedSchemaFingerprint(attempt.getSchemaFingerprint())
-                    .build();
+        if (targetRoles == null || targetRoles.isEmpty()) {
+            throw new BusinessException("DS 验收缺少目标角色");
+        }
+        // Admission pins one package digest for the whole upgrade. Check every role before the first RPC.
+        Map<String, String> architectureByHost = new LinkedHashMap<>();
+        String targetPackage = null;
+        for (ServiceRoleInfo role : targetRoles) {
+            if (role == null || StringUtils.isBlank(role.getHostname())) {
+                throw new BusinessException("DS 验收缺少目标主机");
+            }
+            String hostname = role.getHostname();
+            String architecture;
+            try {
+                architecture = architectureByHost.computeIfAbsent(hostname, this::targetArchitecture);
+            } catch (RuntimeException e) {
+                recorder.record(attempt.getUpgradeId(), ACCEPTANCE_SCHEMA_VERIFY, hostname, null, "INDETERMINATE", null);
+                throw new BusinessException("DS 验收无法确定目标主机 CPU 架构：" + hostname, e);
+            }
+            ArchInfo arch = ServicePkgNameUtils.getArchInfo(role, architecture);
+            // Match the Worker's DsSchemaPackage filename and directory rules without normalizing invalid input.
+            if (arch == null || (hosts == null && role.getArchInfoMap().size() != 1)
+                    || !StringUtils.defaultString(arch.getPackageName()).matches("[A-Za-z0-9][A-Za-z0-9._-]{0,255}")
+                    || !Objects.equals(arch.getDecompressPackageName(), attempt.getTargetInstallDir())
+                    || (targetPackage != null && !targetPackage.equals(arch.getPackageName()))) {
+                recorder.record(attempt.getUpgradeId(), ACCEPTANCE_SCHEMA_VERIFY, hostname, null, "INDETERMINATE", null);
+                throw new BusinessException("DS 验收目标安装包缺失、非法或与升级目标不一致：" + hostname);
+            }
+            targetPackage = arch.getPackageName();
+        }
+        if (!StringUtils.defaultString(attempt.getTargetInstallDir()).matches("[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
+                || !SemanticVersionUtils.isValid(attempt.getTargetProgramVersion())
+                || !Sha256Utils.isValidHex(attempt.getTargetPackageSha256())
+                || !Sha256Utils.isValidHex(attempt.getSchemaFingerprint())) {
+            recorder.record(attempt.getUpgradeId(), ACCEPTANCE_SCHEMA_VERIFY, targetRoles.getFirst().getHostname(),
+                    null, "INDETERMINATE", null);
+            throw new BusinessException("DS 验收目标目录、版本、安装包摘要或数据库指纹无效");
+        }
+        ServiceUpgradeRequest verify = ServiceUpgradeRequest.newBuilder()
+                .setOperation(ServiceUpgradeOperation.VERIFY_SCHEMA)
+                .setServiceName("DS")
+                .setUpgradeId(attempt.getUpgradeId())
+                .setClusterId(attempt.getClusterId())
+                .setServiceInstanceId(attempt.getServiceInstanceId())
+                .setTargetInstallDir(attempt.getTargetInstallDir())
+                .setTargetVersion(attempt.getTargetProgramVersion())
+                .setTargetPackage(targetPackage)
+                .setTargetPackageSha256(attempt.getTargetPackageSha256())
+                .setExpectedSchemaFingerprint(attempt.getSchemaFingerprint())
+                .build();
+        for (String hostname : architectureByHost.keySet()) {
             ServiceUpgradeReply reply;
             try {
                 reply = workerCalls.executeServiceUpgrade(hostname, verify, 60);
             } catch (RuntimeException e) {
-                recorder.record(attempt.getUpgradeId(), "ACCEPTANCE_SCHEMA_VERIFY", hostname, null, "INDETERMINATE", null);
+                recorder.record(attempt.getUpgradeId(), ACCEPTANCE_SCHEMA_VERIFY, hostname, null, "INDETERMINATE", null);
                 throw new BusinessException("DS 验收 schema 校验结果不确定：" + hostname);
             }
             boolean matched = schemaReplyMatches(reply, attempt.getUpgradeId(),
                     attempt.getSchemaFingerprint(), attempt.getTargetProgramVersion())
                     && reply.getResult() == ServiceUpgradeResult.SCHEMA_VERIFIED
                     && StringUtils.equalsIgnoreCase(attempt.getTargetPackageSha256(), reply.getTargetPackageSha256());
-            recorder.record(attempt.getUpgradeId(), "ACCEPTANCE_SCHEMA_VERIFY", hostname, null,
+            recorder.record(attempt.getUpgradeId(), ACCEPTANCE_SCHEMA_VERIFY, hostname, null,
                     matched ? "SCHEMA_VERIFIED" : "INDETERMINATE", reply);
             if (!matched) {
                 throw new BusinessException("DS 验收目标库版本或身份未通过校验：" + hostname);
             }
         }
+    }
+
+    private String targetArchitecture(String hostname) {
+        if (hosts == null) {
+            return ServicePkgNameUtils.COMMON_ARCH;
+        }
+        var host = hosts.getClusterHostByHostname(hostname);
+        if (host == null || StringUtils.isBlank(host.getCpuArchitecture())) {
+            throw new BusinessException("服务主机缺少 CPU 架构信息：" + hostname);
+        }
+        return host.getCpuArchitecture();
     }
 
     @Override
