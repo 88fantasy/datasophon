@@ -100,6 +100,29 @@ func TestGeneratePlan_AllEnabled(t *testing.T) {
 	assert.Equal(t, len(InitALLRegistry), len(pf.Steps))
 }
 
+func TestGeneratePlan_JDKsInOrderOnAllNodes(t *testing.T) {
+	for _, clusterType := range []config.ClusterType{config.ClusterTypeHadoop, config.ClusterTypeKubernetes} {
+		t.Run(string(clusterType), func(t *testing.T) {
+			cfg := stubCfg()
+			cfg.Global.ClusterType = clusterType
+			cfg.Registry.Enable = false
+			ctx := stubCtx(cfg, t.TempDir())
+			ctx.LocalIP = "10.0.0.1"
+			pf, err := GeneratePlan("initALL", InitALLRegistry, ctx)
+			require.NoError(t, err)
+
+			first := planStepIndex(t, pf, "init-jdk8")
+			for offset, id := range []string{"init-jdk8", "init-jdk17", "init-jdk21"} {
+				index := planStepIndex(t, pf, id)
+				assert.Equal(t, first+offset, index)
+				assert.Equal(t, id, InitALLRegistry[index].ID)
+				assert.Equal(t, StatusPending, pf.Steps[index].Status)
+				assert.Equal(t, []string{"node1", "node2"}, pf.Steps[index].Targets)
+			}
+		})
+	}
+}
+
 func TestGeneratePlan_K8sDisabled(t *testing.T) {
 	cfg := stubCfg()
 	cfg.Kubernetes.Enable = false

@@ -36,25 +36,33 @@ func buildTar(sel nodeSelector) BuildFunc {
 	}
 }
 
-// buildJdk8 安装 JDK 8（worker 节点）。
+// buildJdk8 在所有选定节点安装 JDK 8。
 func buildJdk8(sel nodeSelector) BuildFunc {
 	return func(ctx *BuildContext) ([]Action, error) {
 		t := &initcmd.InitJdk8{PackagePath: ctx.PackagesPath, InstallPath: ctx.InstallPath}
 		applyRegistry(&t.TaskBase, &ctx.Cfg.Registry, ctx.GlobalNodes)
 		nodes := sel(ctx)
-		workers := workerHostSlice(nodes, ctx.LocalIP)
-		return hostsToActions(workers, t), nil
+		return hostsToActions(hostsToPtr(nodes), t), nil
 	}
 }
 
-// buildJdk21 安装 JDK 21（worker 节点，平台自身运行时）。
+// buildJdk17 在所有选定节点安装 Doris、Gravitino 等服务依赖的 JDK 17。
+func buildJdk17(sel nodeSelector) BuildFunc {
+	return func(ctx *BuildContext) ([]Action, error) {
+		t := &initcmd.InitJdk17{PackagePath: ctx.PackagesPath, InstallPath: ctx.InstallPath}
+		applyRegistry(&t.TaskBase, &ctx.Cfg.Registry, ctx.GlobalNodes)
+		nodes := sel(ctx)
+		return hostsToActions(hostsToPtr(nodes), t), nil
+	}
+}
+
+// buildJdk21 在所有选定节点安装平台运行时 JDK 21。
 func buildJdk21(sel nodeSelector) BuildFunc {
 	return func(ctx *BuildContext) ([]Action, error) {
 		t := &initcmd.InitJdk21{PackagePath: ctx.PackagesPath, InstallPath: ctx.InstallPath}
 		applyRegistry(&t.TaskBase, &ctx.Cfg.Registry, ctx.GlobalNodes)
 		nodes := sel(ctx)
-		workers := workerHostSlice(nodes, ctx.LocalIP)
-		return hostsToActions(workers, t), nil
+		return hostsToActions(hostsToPtr(nodes), t), nil
 	}
 }
 

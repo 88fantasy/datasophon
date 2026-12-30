@@ -12,7 +12,7 @@ import (
 
 // stubCfg/stubCtx 来自 plan_test.go（相同包，直接复用）
 
-// buildBinPackage/buildJdk8/buildJdk21：
+// buildBinPackage：
 // stubCtx.LocalIP="127.0.0.1"，与 node1/node2 的 IP 均不同，
 // 所以 workerHostSlice 不排除任何节点，2 个 worker。
 
@@ -44,7 +44,7 @@ func TestBuildTar_IncludesLocalNode(t *testing.T) {
 	assert.Equal(t, ctx.ProductPkgsPath, actions[0].Handler.(*initcmd.InitTar).ProductPackagesPath)
 }
 
-func TestBuildJdk8_WorkerCountAndRegistry(t *testing.T) {
+func TestBuildJdk8_AllNodesAndRegistry(t *testing.T) {
 	cfg := stubCfg()
 	cfg.Registry = config.Registry{
 		Enable: true,
@@ -52,9 +52,11 @@ func TestBuildJdk8_WorkerCountAndRegistry(t *testing.T) {
 		Config: config.RegistryConfig{WebPort: "8081", User: "admin", Password: "pass"},
 	}
 	ctx := stubCtx(cfg, t.TempDir())
+	ctx.LocalIP = "10.0.0.1"
 	actions, err := buildJdk8(allNodes)(ctx)
 	require.NoError(t, err)
 	require.Len(t, actions, 2)
+	assert.Equal(t, ctx.LocalIP, actions[0].Host.IP)
 
 	jdk := actions[0].Handler.(*initcmd.InitJdk8)
 	assert.True(t, jdk.EnableRegistry)
@@ -63,7 +65,24 @@ func TestBuildJdk8_WorkerCountAndRegistry(t *testing.T) {
 	assert.Equal(t, ctx.InstallPath, jdk.InstallPath)
 }
 
-func TestBuildJdk21_WorkerCountAndRegistry(t *testing.T) {
+func TestBuildJdk17_AllNodesAndRegistry(t *testing.T) {
+	ctx := stubCtx(stubCfg(), t.TempDir())
+	ctx.LocalIP = "10.0.0.1"
+	actions, err := buildJdk17(allNodes)(ctx)
+	require.NoError(t, err)
+	require.Len(t, actions, 2)
+	assert.Equal(t, ctx.LocalIP, actions[0].Host.IP)
+	assert.Equal(t, "node2", actions[1].HostKey)
+
+	jdk := actions[0].Handler.(*initcmd.InitJdk17)
+	assert.True(t, jdk.EnableRegistry)
+	assert.Equal(t, "10.0.0.1", jdk.RegistryIP)
+	assert.Equal(t, "8081", jdk.RegistryPort)
+	assert.Equal(t, ctx.PackagesPath, jdk.PackagePath)
+	assert.Equal(t, ctx.InstallPath, jdk.InstallPath)
+}
+
+func TestBuildJdk21_AllNodesAndRegistry(t *testing.T) {
 	cfg := stubCfg()
 	cfg.Registry = config.Registry{
 		Enable: true,
@@ -71,9 +90,11 @@ func TestBuildJdk21_WorkerCountAndRegistry(t *testing.T) {
 		Config: config.RegistryConfig{WebPort: "8082"},
 	}
 	ctx := stubCtx(cfg, t.TempDir())
+	ctx.LocalIP = "10.0.0.1"
 	actions, err := buildJdk21(allNodes)(ctx)
 	require.NoError(t, err)
 	require.Len(t, actions, 2)
+	assert.Equal(t, ctx.LocalIP, actions[0].Host.IP)
 
 	jdk := actions[0].Handler.(*initcmd.InitJdk21)
 	assert.True(t, jdk.EnableRegistry)

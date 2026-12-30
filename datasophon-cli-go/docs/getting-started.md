@@ -138,10 +138,12 @@ datasophon-cli create cluster plan \
 输出示例：
 
 ```
-[Plan] initALL  步骤总数: 36  待执行: 36  已完成: 0
-  [  1] init-bin-package         ✔ 待执行   (targets: app6)
-  [  2] init-bash                ✔ 待执行   (targets: app6)
-  ...
+执行计划 (37 steps)  action=initALL
+...
+9     •  pending  init-jdk8                     安装 JDK 8                  app6
+10    •  pending  init-jdk17                    安装 JDK 17                 app6
+11    •  pending  init-jdk21                    安装 JDK 21                 app6
+...
 ```
 
 ## 第六步：执行初始化

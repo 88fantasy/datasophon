@@ -4,9 +4,11 @@
 
 > `initSingleNode` 17 步 DAG 已随 `addNodes` 批量模式一并移除，新增节点统一通过 `create node` 完成。
 
-## initALL — 36 步（全量集群初始化）
+## initALL — 37 步（全量集群初始化）
 
 由 `create cluster`（默认执行）或 `create cluster apply` 触发，通过 plan 引擎持久化，支持断点续跑。
+
+旧版 36 步计划不含 `init-jdk17`，直接执行 `apply` 不会补入该步骤。新建集群请用新版 `create cluster plan` 生成计划。已部分执行的集群可按需在缺少 JDK 17 的节点上运行 [`init jdk17`](../commands/init/packages/jdk17.md)，保留原有进度。
 
 步骤的执行有两个维度的过滤：
 
@@ -24,33 +26,34 @@
 | 7  | `init-docker-for-registry` | 安装 Docker（Registry 阶段） | **k8s-only**    | K8s 节点        | `registry.enable && kubernetes.enable`  | [docker](../commands/init/k8s/docker.md)                   |
 | 8  | `init-registry-upload`     | 上传安装包到 Nexus           | both            | 本机（执行节点）      | `registry.enable`                       | [upload registry](../commands/upload/registry.md)          |
 | 9  | `init-jdk8`                | 安装 JDK 8               | both            | 全节点           | 无                                       | [jdk8](../commands/init/packages/jdk8.md)                  |
-| 10 | `init-jdk21`               | 安装 JDK 21              | both            | 全节点           | 无                                       | [jdk21](../commands/init/packages/jdk21.md)                |
-| 11 | `init-hadoopuser`          | 创建 hadoop 用户和组         | **hadoop-only** | 全节点           | 无                                       | [hadoop_user](../commands/init/system/osuser.md)           |
-| 12 | `init-firewall`            | 关闭防火墙                  | both            | 全节点           | 无                                       | [firewall](../commands/init/system/firewall.md)            |
-| 13 | `init-selinux`             | 关闭 SELinux             | both            | 全节点           | 无                                       | [selinux](../commands/init/system/selinux.md)              |
-| 14 | `init-swap`                | 关闭 Swap                | both            | 全节点           | 无                                       | [swap](../commands/init/system/swap.md)                    |
-| 15 | `init-offline-server`      | yum/apt 离线源服务          | both            | 离线源节点         | `yumServer.enable`                      | [create yum-server](../commands/create/yum-server.md)      |
-| 16 | `init-offline-nodes`       | yum/apt 离线源节点配置        | both            | 全节点           | `yumServer.enable \|\| registry.enable` | [offlineSlave](../commands/init/repo/offlineslave.md)      |
-| 17 | `init-library`             | 初始化依赖库                 | both            | 全节点           | 无                                       | [library](../commands/init/system/library.md)              |
-| 18 | `init-os-safe-conf`        | 安全配置                   | both            | 全节点           | 无                                       | [osSafeConf](../commands/init/system/ossafeconf.md)        |
-| 19 | `init-system-conf`         | 优化系统配置                 | both            | 全节点           | 无                                       | [system-conf](../commands/init/system/system-conf.md)      |
-| 20 | `init-hostname`            | 配置 hostname            | both            | 全节点           | 无                                       | [hostname](../commands/init/network/hostname.md)           |
-| 21 | `init-all-host`            | 配置 /etc/hosts          | both            | 全节点           | 无                                       | [allHost](../commands/init/network/allhost.md)             |
-| 22 | `init-nmap`                | 安装 nmap                | both            | nmap 节点       | `nmapServer.enable`                     | [create nmap-server](../commands/create/nmap-server.md)    |
-| 23 | `init-ntp-server`          | 配置 NTP Server          | both            | NTP Server 节点 | `ntpServer.enable`                      | [create ntp-server](../commands/create/ntp-server.md)      |
-| 24 | `init-ntp-slave`           | 配置 NTP Slave           | both            | 全节点           | `ntpServer.enable`                      | [ntpslave](../commands/init/network/ntpslave.md)           |
-| 25 | `init-mysql`               | 安装 MySQL               | both            | MySQL 节点      | `mysql.enable`                          | [create mysql](../commands/create/mysql.md)                |
-| 26 | `init-mysql-app-db`        | 初始化 MySQL 数据库和账号       | both            | MySQL 节点      | `mysql.enable`                          | [mysql_app_db](../commands/init/db/mysql_app_db.md)        |
-| 27 | `init-mysqld-exporter`     | 安装 mysqld_exporter     | both            | MySQL 节点      | Collector、MySQL、exporter 均启用         | —                                                          |
-| 28 | `k8s-base-services`        | 安装 K8s 集群（sealos）      | **k8s-only**    | K8s 节点        | `kubernetes.enable`                     | [k8sBaseServices](../commands/init/k8s/k8sbaseservices.md) |
-| 29 | `k8s-kuboard`              | 安装 Kuboard             | **k8s-only**    | K8s Master    | `kubernetes.enable && kuboard.enable`   | [kuboard](../commands/init/k8s/kuboard.md)                 |
-| 30 | `k8s-registry-conf`        | 配置 K8s 私有仓库            | **k8s-only**    | K8s 节点        | `kubernetes.enable`                     | [k8sRegistryConf](../commands/init/k8s/k8sregistryconf.md) |
-| 31 | `k8s-docker`               | 安装 Docker（K8s 阶段）      | **k8s-only**    | K8s 节点        | `kubernetes.enable && !k8sTools.containerd` | [docker](../commands/init/k8s/docker.md)               |
-| 32 | `k8s-containerd`           | 安装 containerd          | **k8s-only**    | K8s 节点        | `kubernetes.enable && k8sTools.containerd` | —                                                       |
-| 33 | `k8s-kubectl`              | 安装 kubectl             | **k8s-only**    | K8s 节点        | `kubernetes.enable`                     | [kubectl](../commands/init/k8s/kubectl.md)                 |
-| 34 | `k8s-helm`                 | 安装 Helm                | **k8s-only**    | K8s 节点        | `kubernetes.enable`                     | [helm](../commands/init/k8s/helm.md)                       |
-| 35 | `k8s-helmify`              | 安装 Helmify             | **k8s-only**    | K8s 节点        | `kubernetes.enable`                     | [helmify](../commands/init/k8s/helmify.md)                 |
-| 36 | `init-hugepage`            | 关闭透明大页                 | both            | 全节点           | 无                                       | [hugePage](../commands/init/system/hugepage.md)            |
+| 10 | `init-jdk17`               | 安装 JDK 17              | both            | 全节点           | 无                                       | [jdk17](../commands/init/packages/jdk17.md)                |
+| 11 | `init-jdk21`               | 安装 JDK 21              | both            | 全节点           | 无                                       | [jdk21](../commands/init/packages/jdk21.md)                |
+| 12 | `init-hadoopuser`          | 创建 hadoop 用户和组         | **hadoop-only** | 全节点           | 无                                       | [hadoop_user](../commands/init/system/osuser.md)           |
+| 13 | `init-firewall`            | 关闭防火墙                  | both            | 全节点           | 无                                       | [firewall](../commands/init/system/firewall.md)            |
+| 14 | `init-selinux`             | 关闭 SELinux             | both            | 全节点           | 无                                       | [selinux](../commands/init/system/selinux.md)              |
+| 15 | `init-swap`                | 关闭 Swap                | both            | 全节点           | 无                                       | [swap](../commands/init/system/swap.md)                    |
+| 16 | `init-offline-server`      | yum/apt 离线源服务          | both            | 离线源节点         | `yumServer.enable`                      | [create yum-server](../commands/create/yum-server.md)      |
+| 17 | `init-offline-nodes`       | yum/apt 离线源节点配置        | both            | 全节点           | `yumServer.enable \|\| registry.enable` | [offlineSlave](../commands/init/repo/offlineslave.md)      |
+| 18 | `init-library`             | 初始化依赖库                 | both            | 全节点           | 无                                       | [library](../commands/init/system/library.md)              |
+| 19 | `init-os-safe-conf`        | 安全配置                   | both            | 全节点           | 无                                       | [osSafeConf](../commands/init/system/ossafeconf.md)        |
+| 20 | `init-system-conf`         | 优化系统配置                 | both            | 全节点           | 无                                       | [system-conf](../commands/init/system/system-conf.md)      |
+| 21 | `init-hostname`            | 配置 hostname            | both            | 全节点           | 无                                       | [hostname](../commands/init/network/hostname.md)           |
+| 22 | `init-all-host`            | 配置 /etc/hosts          | both            | 全节点           | 无                                       | [allHost](../commands/init/network/allhost.md)             |
+| 23 | `init-nmap`                | 安装 nmap                | both            | nmap 节点       | `nmapServer.enable`                     | [create nmap-server](../commands/create/nmap-server.md)    |
+| 24 | `init-ntp-server`          | 配置 NTP Server          | both            | NTP Server 节点 | `ntpServer.enable`                      | [create ntp-server](../commands/create/ntp-server.md)      |
+| 25 | `init-ntp-slave`           | 配置 NTP Slave           | both            | 全节点           | `ntpServer.enable`                      | [ntpslave](../commands/init/network/ntpslave.md)           |
+| 26 | `init-mysql`               | 安装 MySQL               | both            | MySQL 节点      | `mysql.enable`                          | [create mysql](../commands/create/mysql.md)                |
+| 27 | `init-mysql-app-db`        | 初始化 MySQL 数据库和账号       | both            | MySQL 节点      | `mysql.enable`                          | [mysql_app_db](../commands/init/db/mysql_app_db.md)        |
+| 28 | `init-mysqld-exporter`     | 安装 mysqld_exporter     | both            | MySQL 节点      | Collector、MySQL、exporter 均启用         | —                                                          |
+| 29 | `k8s-base-services`        | 安装 K8s 集群（sealos）      | **k8s-only**    | K8s 节点        | `kubernetes.enable`                     | [k8sBaseServices](../commands/init/k8s/k8sbaseservices.md) |
+| 30 | `k8s-kuboard`              | 安装 Kuboard             | **k8s-only**    | K8s Master    | `kubernetes.enable && kuboard.enable`   | [kuboard](../commands/init/k8s/kuboard.md)                 |
+| 31 | `k8s-registry-conf`        | 配置 K8s 私有仓库            | **k8s-only**    | K8s 节点        | `kubernetes.enable`                     | [k8sRegistryConf](../commands/init/k8s/k8sregistryconf.md) |
+| 32 | `k8s-docker`               | 安装 Docker（K8s 阶段）      | **k8s-only**    | K8s 节点        | `kubernetes.enable && !k8sTools.containerd` | [docker](../commands/init/k8s/docker.md)               |
+| 33 | `k8s-containerd`           | 安装 containerd          | **k8s-only**    | K8s 节点        | `kubernetes.enable && k8sTools.containerd` | —                                                       |
+| 34 | `k8s-kubectl`              | 安装 kubectl             | **k8s-only**    | K8s 节点        | `kubernetes.enable`                     | [kubectl](../commands/init/k8s/kubectl.md)                 |
+| 35 | `k8s-helm`                 | 安装 Helm                | **k8s-only**    | K8s 节点        | `kubernetes.enable`                     | [helm](../commands/init/k8s/helm.md)                       |
+| 36 | `k8s-helmify`              | 安装 Helmify             | **k8s-only**    | K8s 节点        | `kubernetes.enable`                     | [helmify](../commands/init/k8s/helmify.md)                 |
+| 37 | `init-hugepage`            | 关闭透明大页                 | both            | 全节点           | 无                                       | [hugePage](../commands/init/system/hugepage.md)            |
 
 ## initNode — 12 步（新增节点初始化，配置模式）
 

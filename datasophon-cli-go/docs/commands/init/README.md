@@ -35,12 +35,14 @@
 
 ### packages — 基础软件包（5 条）
 
+`initALL` 在所有选定节点（含控制节点）依次安装 JDK 8、17、21。
+
 |                     命令                     |                  说明                  |
 |--------------------------------------------|--------------------------------------|
 | [bin_packages](./packages/bin_packages.md) | 分发 datasophon-init 二进制目录             |
 | [tar](./packages/tar.md)                   | 确认 tar 命令存在                          |
 | [jdk8](./packages/jdk8.md)                 | 安装 JDK 8（`/usr/local/jdk8/`） |
-| [jdk17](./packages/jdk17.md)               | 安装 JDK 17（`/usr/local/jdk17/`，K8s 场景遗留） |
+| [jdk17](./packages/jdk17.md)               | 安装 JDK 17（`/usr/local/jdk17/`，Doris、Gravitino 等服务依赖） |
 | [jdk21](./packages/jdk21.md)               | 安装 JDK 21（`/usr/local/jdk21/`，Datasophon Manager 平台运行时） |
 
 ### repo — 制品库与离线源（2 条）

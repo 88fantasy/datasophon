@@ -19,8 +19,7 @@ const (
 	jdk17TarArm         = "OpenJDK17U-jdk_aarch64_linux_hotspot_17.0.19_10.tar.gz"
 )
 
-// InitJdk17 安装 Eclipse Temurin OpenJDK 17.0.19（K8s 场景遗留；
-// Datasophon Manager 平台自身运行时见 InitJdk21）。
+// InitJdk17 安装 Doris、Gravitino 等服务依赖的 Eclipse Temurin OpenJDK 17.0.19。
 type InitJdk17 struct {
 	TaskBase
 	PackagePath string
@@ -41,7 +40,8 @@ func (t *InitJdk17) doRun(exec executor.Executor) error {
 		tarName = jdk17TarArm
 	}
 
-	javaBin := fmt.Sprintf("%s/%s/bin/java", jdk17FolderPath, jdk17PathName)
+	javaHome := fmt.Sprintf("%s/%s", jdk17FolderPath, jdk17PathName)
+	javaBin := javaHome + "/bin/java"
 	if exec.Exists(javaBin).Success {
 		slog.Info("JDK17 已安装", "path", javaBin)
 		return nil
@@ -54,6 +54,9 @@ func (t *InitJdk17) doRun(exec executor.Executor) error {
 		tarName, tarPath, true); err != nil {
 		return err
 	}
+	if err := installJDKArchive(exec, tarPath, t.InstallPath, jdk17ExtractDirName, javaHome); err != nil {
+		return err
+	}
 
 	// 清理旧的环境变量设置
 	exec.ExecShell(`sed -i '/export JAVA17_HOME/d' /etc/profile`)
@@ -62,14 +65,6 @@ func (t *InitJdk17) doRun(exec executor.Executor) error {
 	exec.ExecShell(`sed -i '/source \/etc\/profile/d' /root/.bash_profile`)
 	exec.ExecShell(`sed -i '/source \/etc\/profile/d' /root/.bashrc`)
 
-	// 解压到 installPath（与 docker/rustfs 等其他组件同处一个安装根目录），
-	// 再软链到版本无关的固定别名 jdk17FolderPath/jdk17PathName（与 tar 包内版本号解耦）
-	exec.ExecShell(fmt.Sprintf("mkdir -p %s", t.InstallPath))
-	exec.ExecShell(fmt.Sprintf("tar -zxf %s -C %s", tarPath, t.InstallPath))
-	exec.ExecShell(fmt.Sprintf("rm -rf %s/%s && ln -s %s/%s %s/%s",
-		jdk17FolderPath, jdk17PathName, t.InstallPath, jdk17ExtractDirName, jdk17FolderPath, jdk17PathName))
-
-	javaHome := fmt.Sprintf("%s/%s", jdk17FolderPath, jdk17PathName)
 	exec.ExecShell(fmt.Sprintf("echo 'export JAVA17_HOME=%s' >>/etc/profile", javaHome))
 	exec.ExecShell(`echo 'source /etc/profile' >>~/.bash_profile`)
 	exec.ExecShell(`echo 'source /etc/profile' >>~/.bashrc`)

@@ -2,7 +2,7 @@
 
 ## 用途
 
-在目标节点上安装 Eclipse Temurin OpenJDK 21.0.11，解压到 `--installPath`（与 docker、rustfs 等其他组件同处一个安装根目录），再软链到固定别名 `/usr/local/jdk21`，并配置 `JAVA_HOME`。Datasophon Manager（API 服务）与 Worker 现运行在 JDK 21 上，是 `initALL` DAG 中平台自身运行时的标准 JDK 安装步骤（取代原 `init jdk17`）。加 `--enableRegistry` 时 tar 包从 Nexus（`package/manifest.json` 中 `JDK21` 条目）下载。
+在目标节点上安装 Eclipse Temurin OpenJDK 21.0.11，解压到 `--installPath`（与 docker、rustfs 等其他组件同处一个安装根目录），再软链到固定别名 `/usr/local/jdk21`，并配置 `JAVA_HOME`。Datasophon Manager（API 服务）与 Worker 使用 JDK 21。`initALL` 在 JDK 8 和 JDK 17 之后安装 JDK 21。加 `--enableRegistry` 时 tar 包从 Nexus（`package/manifest.json` 中 `JDK21` 条目）下载。
 
 ## 用法 (Synopsis)
 
@@ -76,5 +76,5 @@ datasophon-cli init jdk21 \
 ## 相关命令
 
 - [`init jdk8`](./jdk8.md) — 安装 JDK 8（大数据组件依赖）
-- [`init jdk17`](./jdk17.md) — 安装 JDK 17（K8s 场景遗留，平台自身已不再依赖）
+- [`init jdk17`](./jdk17.md) — 安装 JDK 17（Doris、Gravitino 等服务依赖）
 - [DAG 步骤表](../../../reference/init-all-dag.md)

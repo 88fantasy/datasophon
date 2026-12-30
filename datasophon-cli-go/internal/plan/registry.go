@@ -5,7 +5,7 @@ import (
 	"github.com/88fantasy/datasophon/datasophon-cli-go/internal/handler"
 )
 
-// InitALLRegistry 对应 initALL 的 36 步 DAG。
+// InitALLRegistry 对应 initALL 的 37 步 DAG。
 // 顺序即执行顺序；Condition 全部从 cfg.* 读。
 var InitALLRegistry = []Step{
 	{ID: "init-bin-package", Name: "分发资源包",
@@ -42,6 +42,9 @@ var InitALLRegistry = []Step{
 
 	{ID: "init-jdk8", Name: "安装 JDK 8",
 		Build: buildJdk8(allNodes)},
+
+	{ID: "init-jdk17", Name: "安装 JDK 17",
+		Build: buildJdk17(allNodes)},
 
 	{ID: "init-jdk21", Name: "安装 JDK 21",
 		Build: buildJdk21(allNodes)},

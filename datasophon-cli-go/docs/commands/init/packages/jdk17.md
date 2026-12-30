@@ -2,7 +2,9 @@
 
 ## 用途
 
-在目标节点上安装 Eclipse Temurin OpenJDK 17.0.19，解压到 `--installPath`（与 docker、rustfs 等其他组件同处一个安装根目录），再软链到固定别名 `/usr/local/jdk17`，并配置 `JAVA17_HOME`。Datasophon Manager（API 服务）现已运行在 [JDK 21](./jdk21.md) 上；本命令保留供部分 K8s 相关组件按需使用。
+在目标节点上安装 Eclipse Temurin OpenJDK 17.0.19，解压到 `--installPath`，再软链到固定别名 `/usr/local/jdk17`，并配置 `JAVA17_HOME`。
+
+`initALL` 在所有选定节点（含控制节点）依次安装 JDK 8、17、21。物理集群中的 Doris 4.1.3、Gravitino 等服务依赖 JDK 17，Worker 通过 `JAVA_HOME17` 引用 `/usr/local/jdk17`。Manager 和 Worker 自身使用 [JDK 21](./jdk21.md)。
 
 ## 用法 (Synopsis)
 

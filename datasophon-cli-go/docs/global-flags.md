@@ -17,7 +17,7 @@ datasophon-cli --dry-run <command> [subcommand] [flags]
 **示例**：
 
 ```bash
-# 预检 create cluster 的全部 36 步
+# 预检 create cluster 的全部 37 步
 datasophon-cli --dry-run create cluster \
   -p /data/datasophon \
   --installPath /opt/install \
