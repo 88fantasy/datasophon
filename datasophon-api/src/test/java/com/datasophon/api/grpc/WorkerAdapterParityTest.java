@@ -328,7 +328,7 @@ class WorkerAdapterParityTest {
 
     @Test
     void installAndConfigurationPreservePayloadOwnerAndAttempt() {
-        compare("InstallServiceRole", 180, () -> client.installServiceRole(HOST, install(false)),
+        compare("InstallServiceRole", 900, () -> client.installServiceRole(HOST, install(false)),
                 () -> adapter.installServiceRole(HOST, install(false)));
         DsCommandDispatchContext.run(OWNER, () -> {
             var original = install(true);

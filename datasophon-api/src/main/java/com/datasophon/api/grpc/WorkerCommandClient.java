@@ -60,6 +60,8 @@ import com.datasophon.grpc.api.UnixGroupRequest;
 import com.datasophon.grpc.api.UnixUserRequest;
 import com.datasophon.grpc.api.WorkerCommandServiceGrpc;
 
+import org.apache.commons.lang3.StringUtils;
+
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
@@ -99,6 +101,8 @@ public class WorkerCommandClient {
     private final ObjectMapper objectMapper;
     @Value("${datasophon.grpc.typed-role-request.enabled:false}")
     private boolean typedRoleRequestEnabled;
+    @Value("${datasophon.grpc.install-timeout-seconds:900}")
+    private long installTimeoutSeconds = 900;
     @Value("${datasophon.upgrade.install-timeout-seconds:900}")
     private long upgradeInstallTimeoutSeconds = 900;
     @Value("${datasophon.upgrade.migrate-schema-timeout-seconds:900}")
@@ -190,14 +194,16 @@ public class WorkerCommandClient {
                     .setJsonPayload(jsonPayload)
                     .setConfigMapJson(configMapJson)
                     .build();
+            boolean upgradeInstall = StringUtils.isNotBlank(cmd.getExpectedPackageSha256()) || StringUtils.isNotBlank(cmd.getUpgradeId());
+            long timeoutSeconds = effectiveInstallTimeoutSeconds(upgradeInstall ? upgradeInstallTimeoutSeconds : installTimeoutSeconds);
             return getStub(hostname)
-                    .withDeadlineAfter(org.apache.commons.lang3.StringUtils.isNotBlank(cmd.getExpectedPackageSha256())
-                            || org.apache.commons.lang3.StringUtils.isNotBlank(cmd.getUpgradeId())
-                                    ? upgradeInstallTimeoutSeconds
-                                    : 180,
-                            TimeUnit.SECONDS)
+                    .withDeadlineAfter(timeoutSeconds, TimeUnit.SECONDS)
                     .installServiceRole(encodeRole(req));
         });
+    }
+
+    private static long effectiveInstallTimeoutSeconds(long configuredSeconds) {
+        return configuredSeconds > 0 ? configuredSeconds : 900;
     }
 
     /** Freeze the request and persist only its identity, target and digest before dispatch. */
@@ -253,7 +259,8 @@ public class WorkerCommandClient {
             }
             request = encodeRole(snapshot.toBuilder().setLogicalCommandId(attempt.commandId())
                     .setAttemptId(attempt.attemptId()).setPayloadDigest(target.digest()).build());
-            stub = getStub(hostname).withDeadlineAfter(180, TimeUnit.SECONDS);
+            long timeoutSeconds = step == Step.INSTALL ? effectiveInstallTimeoutSeconds(installTimeoutSeconds) : 180;
+            stub = getStub(hostname).withDeadlineAfter(timeoutSeconds, TimeUnit.SECONDS);
         } catch (RuntimeException e) {
             return finish(attempt, Outcome.NOT_SENT, ExecResult.error(operation + " client setup failed"));
         }
