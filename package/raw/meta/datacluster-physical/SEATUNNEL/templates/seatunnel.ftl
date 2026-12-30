@@ -37,8 +37,8 @@ seatunnel:
           storage.type: s3
           s3.bucket: s3a://${stateBucket}
           fs.s3a.endpoint: ${s3Endpoint}
-          fs.s3a.access.key: ${s3AccessKey}
-          fs.s3a.secret.key: ${s3SecretKey}
+          fs.s3a.access.key: "${s3AccessKey?json_string}"
+          fs.s3a.secret.key: "${s3SecretKey?json_string}"
           fs.s3a.aws.credentials.provider: org.apache.hadoop.fs.s3a.SimpleAWSCredentialsProvider
           fs.s3a.path.style.access: true
           fs.s3a.connection.ssl.enabled: false
@@ -60,7 +60,7 @@ seatunnel:
       transport: http
       <#-- 空值会渲染成 YAML null，SeaTunnel 启动即 Fatal（InvalidConfigurationException）；未配置 token 时整行省略 -->
       <#if (lineageToken!"")?has_content>
-      auth_token: ${lineageToken}
+      auth_token: "${lineageToken?json_string}"
       </#if>
       namespace: ${clusterName}
       job_name_per_output: true

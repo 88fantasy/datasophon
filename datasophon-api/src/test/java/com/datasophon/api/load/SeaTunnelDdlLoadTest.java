@@ -241,6 +241,33 @@ class SeaTunnelDdlLoadTest {
     }
 
     @Test
+    void yamlPreservesSpecialCharactersInS3CredentialsAndLineageToken() throws Exception {
+        String accessKey = "#access: \"quoted\"\\path";
+        String secretKey = "#secret: \"quoted\"\\path";
+        String token = "#token: \"quoted\"\\path";
+        var variables = new HashMap<>(CLUSTER_VARIABLES);
+        variables.put("${ROOT.Rustfs.access_key}", accessKey);
+        variables.put("${ROOT.Rustfs.secret_key}", secretKey);
+        JsonNode ddl = ddlWithLineageEnabled();
+        parameter(ddl, "lineageToken").put("value", token);
+        var rendered = renderAll(ddl, variables);
+
+        Yaml yaml = new Yaml();
+        for (String file : ENGINE_FILES) {
+            JsonNode document = JacksonUtils.getInstance().valueToTree(yaml.load(rendered.get(file)));
+            JsonNode config = document.at("/seatunnel/engine/checkpoint/storage/plugin-config");
+            assertEquals(secretKey, config.path("fs.s3a.secret.key").textValue(), file);
+            assertEquals(accessKey, config.path("fs.s3a.access.key").textValue(), file);
+            assertEquals(token, document.at("/seatunnel/engine/openlineage/auth_token").textValue(), file);
+        }
+
+        JsonNode master = JacksonUtils.getInstance().valueToTree(yaml.load(rendered.get("hazelcast-master.yaml")));
+        JsonNode properties = master.at("/hazelcast/map/engine*/map-store/properties");
+        assertEquals(secretKey, properties.path("fs.s3a.secret.key").textValue(), "hazelcast-master.yaml");
+        assertEquals(accessKey, properties.path("fs.s3a.access.key").textValue(), "hazelcast-master.yaml");
+    }
+
+    @Test
     void enabledLineageRequiresResolvedGravitinoUrl() throws Exception {
         TemplateException lineage = assertThrows(TemplateException.class, () -> renderAll(ddlWithLineageEnabled(), withoutGravitino()));
         assertTrue(lineage.getMessage().contains("lineageUrl is required"));

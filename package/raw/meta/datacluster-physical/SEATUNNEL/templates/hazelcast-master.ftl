@@ -47,8 +47,8 @@ hazelcast:
           storage.type: s3
           s3.bucket: s3a://${stateBucket}
           fs.s3a.endpoint: ${s3Endpoint}
-          fs.s3a.access.key: ${s3AccessKey}
-          fs.s3a.secret.key: ${s3SecretKey}
+          fs.s3a.access.key: "${s3AccessKey?json_string}"
+          fs.s3a.secret.key: "${s3SecretKey?json_string}"
           fs.s3a.aws.credentials.provider: org.apache.hadoop.fs.s3a.SimpleAWSCredentialsProvider
           fs.s3a.path.style.access: true
           fs.s3a.connection.ssl.enabled: false
