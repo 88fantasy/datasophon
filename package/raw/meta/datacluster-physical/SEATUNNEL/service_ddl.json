@@ -2,19 +2,19 @@
   "name": "SEATUNNEL",
   "type": "MIDDLEWARE",
   "label": "SeaTunnel",
-  "description": "本地 fork 88fantasy/seatunnel，d030eb5af 构建，Zeta 引擎",
+  "description": "Apache SeaTunnel 3.1.0 官方标准版（Zeta 引擎）",
   "sortNum": 8,
-  "version": "3.0.0-SNAPSHOT",
+  "version": "3.1.0",
   "createDecompressDir": false,
   "dependencies": [],
   "arch": {
     "x86_64": {
-      "packageName": "apache-seatunnel-3.0.0-SNAPSHOT-bin.tar.gz",
-      "decompressPackageName": "apache-seatunnel-3.0.0-SNAPSHOT"
+      "packageName": "apache-seatunnel-3.1.0-bin.tar.gz",
+      "decompressPackageName": "apache-seatunnel-3.1.0"
     },
     "aarch64": {
-      "packageName": "apache-seatunnel-3.0.0-SNAPSHOT-bin.tar.gz",
-      "decompressPackageName": "apache-seatunnel-3.0.0-SNAPSHOT"
+      "packageName": "apache-seatunnel-3.1.0-bin.tar.gz",
+      "decompressPackageName": "apache-seatunnel-3.1.0"
     }
   },
   "roles": [
@@ -91,7 +91,7 @@
           "params": {
             "source": "bin/seatunnel-cluster.sh",
             "line": 19,
-            "text": "export JAVA_HOME=$JAVA_HOME8"
+            "text": "export JAVA_HOME=$JAVA_HOME17; export PATH=$JAVA_HOME/bin:$PATH"
           }
         },
         {
@@ -100,34 +100,34 @@
           "params": {
             "source": "bin/seatunnel.sh",
             "line": 19,
-            "text": "export JAVA_HOME=$JAVA_HOME8"
+            "text": "export JAVA_HOME=$JAVA_HOME17; export PATH=$JAVA_HOME/bin:$PATH"
           }
         },
         {
           "type": "POST_INSTALL",
           "action": "nexus",
           "params": {
-            "from": "plugins/seatunnel/connector-jdbc-3.0.0-SNAPSHOT.jar",
-            "to": "connectors/connector-jdbc-3.0.0-SNAPSHOT.jar",
-            "md5": "c776e856045444ddbaf7640f2f4fad39"
+            "from": "plugins/seatunnel/connector-jdbc-3.1.0.jar",
+            "to": "connectors/connector-jdbc-3.1.0.jar",
+            "md5": "9d4bf77cf9fce8d4e772c032de557419"
           }
         },
         {
           "type": "POST_INSTALL",
           "action": "nexus",
           "params": {
-            "from": "plugins/seatunnel/connector-cdc-mysql-3.0.0-SNAPSHOT.jar",
-            "to": "connectors/connector-cdc-mysql-3.0.0-SNAPSHOT.jar",
-            "md5": "a6d50cae35367c9a98cf7e5992586f86"
+            "from": "plugins/seatunnel/connector-cdc-mysql-3.1.0.jar",
+            "to": "connectors/connector-cdc-mysql-3.1.0.jar",
+            "md5": "fc42d14f7529e9a9bfefe97fc569b5b2"
           }
         },
         {
           "type": "POST_INSTALL",
           "action": "nexus",
           "params": {
-            "from": "plugins/seatunnel/connector-doris-3.0.0-SNAPSHOT.jar",
-            "to": "connectors/connector-doris-3.0.0-SNAPSHOT.jar",
-            "md5": "7455d56ffbd4354c495a71099d5d25ad"
+            "from": "plugins/seatunnel/connector-doris-3.1.0.jar",
+            "to": "connectors/connector-doris-3.1.0.jar",
+            "md5": "05962306dc7814cc5a52f4225d251230"
           }
         },
         {
@@ -203,7 +203,7 @@
           "params": {
             "source": "bin/seatunnel-cluster.sh",
             "line": 19,
-            "text": "export JAVA_HOME=$JAVA_HOME8"
+            "text": "export JAVA_HOME=$JAVA_HOME17; export PATH=$JAVA_HOME/bin:$PATH"
           }
         },
         {
@@ -212,34 +212,34 @@
           "params": {
             "source": "bin/seatunnel.sh",
             "line": 19,
-            "text": "export JAVA_HOME=$JAVA_HOME8"
+            "text": "export JAVA_HOME=$JAVA_HOME17; export PATH=$JAVA_HOME/bin:$PATH"
           }
         },
         {
           "type": "POST_INSTALL",
           "action": "nexus",
           "params": {
-            "from": "plugins/seatunnel/connector-jdbc-3.0.0-SNAPSHOT.jar",
-            "to": "connectors/connector-jdbc-3.0.0-SNAPSHOT.jar",
-            "md5": "c776e856045444ddbaf7640f2f4fad39"
+            "from": "plugins/seatunnel/connector-jdbc-3.1.0.jar",
+            "to": "connectors/connector-jdbc-3.1.0.jar",
+            "md5": "9d4bf77cf9fce8d4e772c032de557419"
           }
         },
         {
           "type": "POST_INSTALL",
           "action": "nexus",
           "params": {
-            "from": "plugins/seatunnel/connector-cdc-mysql-3.0.0-SNAPSHOT.jar",
-            "to": "connectors/connector-cdc-mysql-3.0.0-SNAPSHOT.jar",
-            "md5": "a6d50cae35367c9a98cf7e5992586f86"
+            "from": "plugins/seatunnel/connector-cdc-mysql-3.1.0.jar",
+            "to": "connectors/connector-cdc-mysql-3.1.0.jar",
+            "md5": "fc42d14f7529e9a9bfefe97fc569b5b2"
           }
         },
         {
           "type": "POST_INSTALL",
           "action": "nexus",
           "params": {
-            "from": "plugins/seatunnel/connector-doris-3.0.0-SNAPSHOT.jar",
-            "to": "connectors/connector-doris-3.0.0-SNAPSHOT.jar",
-            "md5": "7455d56ffbd4354c495a71099d5d25ad"
+            "from": "plugins/seatunnel/connector-doris-3.1.0.jar",
+            "to": "connectors/connector-doris-3.1.0.jar",
+            "md5": "05962306dc7814cc5a52f4225d251230"
           }
         },
         {
@@ -269,34 +269,34 @@
           "params": {
             "source": "bin/seatunnel.sh",
             "line": 19,
-            "text": "export JAVA_HOME=$JAVA_HOME8"
+            "text": "export JAVA_HOME=$JAVA_HOME17; export PATH=$JAVA_HOME/bin:$PATH"
           }
         },
         {
           "type": "POST_INSTALL",
           "action": "nexus",
           "params": {
-            "from": "plugins/seatunnel/connector-jdbc-3.0.0-SNAPSHOT.jar",
-            "to": "connectors/connector-jdbc-3.0.0-SNAPSHOT.jar",
-            "md5": "c776e856045444ddbaf7640f2f4fad39"
+            "from": "plugins/seatunnel/connector-jdbc-3.1.0.jar",
+            "to": "connectors/connector-jdbc-3.1.0.jar",
+            "md5": "9d4bf77cf9fce8d4e772c032de557419"
           }
         },
         {
           "type": "POST_INSTALL",
           "action": "nexus",
           "params": {
-            "from": "plugins/seatunnel/connector-cdc-mysql-3.0.0-SNAPSHOT.jar",
-            "to": "connectors/connector-cdc-mysql-3.0.0-SNAPSHOT.jar",
-            "md5": "a6d50cae35367c9a98cf7e5992586f86"
+            "from": "plugins/seatunnel/connector-cdc-mysql-3.1.0.jar",
+            "to": "connectors/connector-cdc-mysql-3.1.0.jar",
+            "md5": "fc42d14f7529e9a9bfefe97fc569b5b2"
           }
         },
         {
           "type": "POST_INSTALL",
           "action": "nexus",
           "params": {
-            "from": "plugins/seatunnel/connector-doris-3.0.0-SNAPSHOT.jar",
-            "to": "connectors/connector-doris-3.0.0-SNAPSHOT.jar",
-            "md5": "7455d56ffbd4354c495a71099d5d25ad"
+            "from": "plugins/seatunnel/connector-doris-3.1.0.jar",
+            "to": "connectors/connector-doris-3.1.0.jar",
+            "md5": "05962306dc7814cc5a52f4225d251230"
           }
         },
         {
@@ -622,7 +622,7 @@
       "required": true,
       "configType": "map",
       "type": "switch",
-      "defaultValue": true,
+      "defaultValue": false,
       "configurableInWizard": true,
       "register": false
     },
@@ -632,7 +632,7 @@
       "description": "Gravitino OpenLineage 接收端点",
       "label": "OpenLineage URL",
       "hidden": false,
-      "required": true,
+      "required": false,
       "configType": "map",
       "type": "input",
       "defaultValue": "http://${GRAVITINO.GravitinoServer.__hostIp__}:${GRAVITINO.gravitino.server.webserver.httpPort}/api/lineage",
@@ -645,7 +645,7 @@
       "description": "Gravitino 静态 JWT；只在集群配置中设置，不要写入作业 env",
       "label": "OpenLineage Token",
       "hidden": false,
-      "required": true,
+      "required": false,
       "configType": "map",
       "type": "password",
       "defaultValue": "",

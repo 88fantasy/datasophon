@@ -28,6 +28,7 @@ plugins:
   - referer-restriction
   - csrf
   - uri-blocker
+  - request-decompress
   - request-validation
   - chaitin-waf
   - multi-auth
@@ -37,6 +38,7 @@ plugins:
   - authz-casbin
   - authz-casdoor
   - wolf-rbac
+  - ldap-auth-advanced
   - ldap-auth
   - hmac-auth
   - basic-auth
@@ -61,8 +63,10 @@ plugins:
   - ai-rate-limiting
   - ai-proxy-multi
   - ai-proxy
+  - ai-cache
   - ai-aws-content-moderation
   - ai-aliyun-content-moderation
+  - ai-lakera-guard
   - proxy-mirror
   - graphql-proxy-cache
   - proxy-rewrite
@@ -77,10 +81,11 @@ plugins:
   - traffic-split
   - redirect
   - response-rewrite
+  - openapi-to-mcp
   - oas-validator
-  - mcp-bridge
   - degraphql
   - kafka-proxy
+  - websocket-proxy
   - grpc-transcode
   - grpc-web
   - http-dubbo

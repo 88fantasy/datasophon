@@ -47,6 +47,8 @@ import org.junit.jupiter.api.Test;
 import org.yaml.snakeyaml.Yaml;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.BooleanNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 
 import freemarker.template.Configuration;
 import freemarker.template.Template;
@@ -68,6 +70,7 @@ import freemarker.template.TemplateException;
 class SeaTunnelDdlLoadTest {
 
     private static final String META_RELATIVE = "package/raw/meta/datacluster-physical/SEATUNNEL";
+    private static final List<String> ENGINE_FILES = List.of("seatunnel-master.yaml", "seatunnel-worker.yaml", "seatunnel.yaml");
 
     /** {@code FreemakerUtils#renderCustomConfigFormat} 无条件注入的内置变量。 */
     private static final Map<String, Object> BUILTIN_VARS =
@@ -84,6 +87,50 @@ class SeaTunnelDdlLoadTest {
             "${ROOT.Rustfs.secret_key}", "test-sk",
             "${GRAVITINO.GravitinoServer.__hostIp__}", "192.168.10.132",
             "${GRAVITINO.gravitino.server.webserver.httpPort}", "8090");
+
+    @Test
+    void officialReleaseUsesJava17AndVerifiedPluginsForEachRole() throws Exception {
+        JsonNode ddl = loadDdl();
+        assertEquals("3.1.0", ddl.path("version").asText());
+        for (String arch : List.of("x86_64", "aarch64")) {
+            JsonNode pkg = ddl.get("arch").get(arch);
+            assertEquals("apache-seatunnel-3.1.0-bin.tar.gz", pkg.path("packageName").asText());
+            assertEquals("apache-seatunnel-3.1.0", pkg.path("decompressPackageName").asText());
+        }
+
+        var plugins = Map.of(
+                "connectors/connector-jdbc-3.1.0.jar", "9d4bf77cf9fce8d4e772c032de557419",
+                "connectors/connector-cdc-mysql-3.1.0.jar", "fc42d14f7529e9a9bfefe97fc569b5b2",
+                "connectors/connector-doris-3.1.0.jar", "05962306dc7814cc5a52f4225d251230",
+                "lib/mysql-connector-java-8.0.27.jar", "32d166ff407fb9ada81b76e0b1cac3a9");
+        assertEquals(List.of("SeaTunnelClient", "SeaTunnelMaster", "SeaTunnelWorker"),
+                stream(ddl.get("roles")).map(role -> role.get("name").asText()).sorted().toList());
+        for (JsonNode role : ddl.get("roles")) {
+            String name = role.get("name").asText();
+            var scripts = hookParams(role, "append_line", "source");
+            assertEquals("SeaTunnelClient".equals(name) ? Set.of("bin/seatunnel.sh")
+                    : Set.of("bin/seatunnel-cluster.sh", "bin/seatunnel.sh"), scripts.keySet(), name);
+            for (JsonNode script : scripts.values()) {
+                assertEquals(19, script.path("line").asInt(), name);
+                assertEquals("export JAVA_HOME=$JAVA_HOME17; export PATH=$JAVA_HOME/bin:$PATH", script.path("text").asText(), name);
+            }
+
+            var jars = hookParams(role, "nexus", "to");
+            assertEquals(plugins.keySet(), jars.keySet(), name);
+            plugins.forEach((target, md5) -> {
+                JsonNode jar = jars.get(target);
+                assertEquals("plugins/seatunnel/" + new File(target).getName(), jar.path("from").asText(), name);
+                assertEquals(md5, jar.path("md5").asText(), name + " " + target);
+            });
+        }
+    }
+
+    private static Map<String, JsonNode> hookParams(JsonNode role, String action, String key) {
+        return stream(role.get("hooks"))
+                .filter(hook -> "POST_INSTALL".equals(hook.path("type").asText()) && action.equals(hook.path("action").asText()))
+                .map(hook -> hook.get("params"))
+                .collect(Collectors.toMap(params -> params.get(key).asText(), params -> params));
+    }
 
     @Test
     void everyIncludeParamIsDeclaredAsParameter() throws Exception {
@@ -147,39 +194,60 @@ class SeaTunnelDdlLoadTest {
     }
 
     @Test
-    void jvmOptionsTemplatesParameterizeHeapAndDirectMemory() throws Exception {
+    void jvmOptionsTemplatesSetMemoryAndJava17ModuleAccess() throws Exception {
         Map<String, String> rendered = renderAll(loadDdl());
 
         assertTrue(rendered.get("jvm_master_options").contains("-Xms2g"), "master 堆默认 2g");
         assertTrue(rendered.get("jvm_worker_options").contains("-Xmx4g"), "worker 堆默认 4g");
         assertTrue(rendered.get("jvm_worker_options").contains("-XX:MaxDirectMemorySize=1g"), "direct 内存默认 1g");
+        var moduleOptions = List.of(
+                "--add-opens=java.base/java.lang=ALL-UNNAMED",
+                "--add-opens=java.base/java.net=ALL-UNNAMED",
+                "--add-opens=java.base/java.nio=ALL-UNNAMED",
+                "--add-opens=java.base/java.util=ALL-UNNAMED",
+                "--add-opens=java.base/sun.nio.ch=ALL-UNNAMED",
+                "--add-exports=java.security.jgss/sun.security.krb5=ALL-UNNAMED");
+        for (String file : List.of("jvm_master_options", "jvm_worker_options")) {
+            var lines = rendered.get(file).lines().toList();
+            moduleOptions.forEach(option -> assertTrue(lines.contains(option), file + " 缺少 " + option));
+        }
     }
 
     @Test
-    void lineageUrlResolvesToGravitinoWhenInstalled() throws Exception {
-        assertTrue(renderAll(loadDdl()).get("seatunnel.yaml")
-                .contains("url: http://192.168.10.132:8090/api/lineage"));
+    void defaultConfigurationOmitsLineageWithOrWithoutGravitino() throws Exception {
+        JsonNode ddl = loadDdl();
+        assertEquals(BooleanNode.FALSE, parameter(ddl, "lineageEnabled").get("defaultValue"));
+        assertEquals(BooleanNode.FALSE, parameter(ddl, "lineageUrl").get("required"));
+        assertEquals(BooleanNode.FALSE, parameter(ddl, "lineageToken").get("required"));
+        for (var variables : List.of(CLUSTER_VARIABLES, withoutGravitino())) {
+            var rendered = renderAll(ddl, variables);
+            for (String file : ENGINE_FILES) {
+                assertFalse(engine(rendered.get(file)).containsKey("openlineage"), file);
+            }
+        }
     }
 
     /** 实机复现：token 默认为空时渲染出 {@code auth_token: }（YAML null），SeaTunnel master 启动即 Fatal。 */
     @Test
-    void emptyLineageTokenOmitsAuthTokenEntry() throws Exception {
-        for (String file : List.of("seatunnel-master.yaml", "seatunnel-worker.yaml", "seatunnel.yaml")) {
-            Map<?, ?> openlineage = (Map<?, ?>) ((Map<?, ?>) ((Map<?, ?>) new Yaml()
-                    .load(renderAll(loadDdl()).get(file))).get("seatunnel")).get("engine");
-            openlineage = (Map<?, ?>) openlineage.get("openlineage");
+    void enabledLineageResolvesGravitinoAndOmitsEmptyToken() throws Exception {
+        var rendered = renderAll(ddlWithLineageEnabled());
+        for (String file : ENGINE_FILES) {
+            Map<?, ?> openlineage = (Map<?, ?>) engine(rendered.get(file)).get("openlineage");
+            assertNotNull(openlineage, file);
+            assertEquals(true, openlineage.get("enabled"), file);
+            assertEquals("http://192.168.10.132:8090/api/lineage", openlineage.get("url"), file);
             assertFalse(openlineage.containsKey("auth_token"), file + " 不应输出空的 auth_token");
         }
     }
 
-    /** DDL 不硬依赖 GRAVITINO/Rustfs：未安装时占位符留在默认值里，必须显式失败而不是把字面量写进配置。 */
     @Test
-    void unresolvedGravitinoOrRustfsPlaceholderFailsRendering() throws Exception {
-        Map<String, String> noGravitino = new HashMap<>(CLUSTER_VARIABLES);
-        noGravitino.remove("${GRAVITINO.GravitinoServer.__hostIp__}");
-        TemplateException lineage = assertThrows(TemplateException.class, () -> renderAll(loadDdl(), noGravitino));
+    void enabledLineageRequiresResolvedGravitinoUrl() throws Exception {
+        TemplateException lineage = assertThrows(TemplateException.class, () -> renderAll(ddlWithLineageEnabled(), withoutGravitino()));
         assertTrue(lineage.getMessage().contains("lineageUrl is required"));
+    }
 
+    @Test
+    void unresolvedRustfsPlaceholderFailsRendering() throws Exception {
         Map<String, String> noRustfs = new HashMap<>(CLUSTER_VARIABLES);
         noRustfs.remove("${ROOT.Rustfs.__port__}");
         TemplateException s3 = assertThrows(TemplateException.class, () -> renderAll(loadDdl(), noRustfs));
@@ -246,9 +314,30 @@ class SeaTunnelDdlLoadTest {
         return resolved;
     }
 
+    private static Map<String, String> withoutGravitino() {
+        var variables = new HashMap<>(CLUSTER_VARIABLES);
+        variables.keySet().removeIf(key -> key.startsWith("${GRAVITINO."));
+        return variables;
+    }
+
+    private JsonNode ddlWithLineageEnabled() throws Exception {
+        JsonNode ddl = loadDdl();
+        parameter(ddl, "lineageEnabled").put("value", true);
+        return ddl;
+    }
+
+    private static ObjectNode parameter(JsonNode ddl, String name) {
+        return (ObjectNode) stream(ddl.get("parameters"))
+                .filter(param -> name.equals(param.path("name").asText())).findFirst().orElseThrow();
+    }
+
+    private static Map<?, ?> engine(String seatunnelYaml) {
+        Map<?, ?> yaml = new Yaml().load(seatunnelYaml);
+        return (Map<?, ?>) ((Map<?, ?>) yaml.get("seatunnel")).get("engine");
+    }
+
     private static String httpPort(String seatunnelYaml) {
-        Object http = ((Map<?, ?>) ((Map<?, ?>) ((Map<?, ?>) new Yaml().load(seatunnelYaml))
-                .get("seatunnel")).get("engine")).get("http");
+        Object http = engine(seatunnelYaml).get("http");
         return String.valueOf(((Map<?, ?>) http).get("port"));
     }
 

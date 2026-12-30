@@ -24,20 +24,26 @@ package com.datasophon.api.load;
 
 import static com.datasophon.api.load.DdlTestNodes.stream;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.datasophon.common.utils.JacksonUtils;
+import com.datasophon.common.utils.Md5Utils;
 
 import java.io.File;
+import java.io.StringWriter;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.util.HashMap;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 import org.junit.jupiter.api.Test;
 
 import com.fasterxml.jackson.databind.JsonNode;
 
-/** 验证 GRAVITINO service_ddl.json 的独立 MySQL 血缘存储配置。 */
+import freemarker.template.Configuration;
+
+/** 校验 Apache Gravitino 标准发行包的安装脚本、环境变量和血缘配置。 */
 class GravitinoDdlLoadTest {
 
     private static final String DDL_RELATIVE = "package/raw/meta/datacluster-physical/GRAVITINO/service_ddl.json";
@@ -66,51 +72,65 @@ class GravitinoDdlLoadTest {
     }
 
     @Test
-    void gravitinoConfGeneratorIncludesAllLineageParams() throws Exception {
-        JsonNode json = loadDdl();
-        JsonNode gravitinoConfGenerator = json.get("configWriter")
-                .get("generators")
-                .get(0);
-        assertEquals("gravitino.conf", gravitinoConfGenerator.path("filename").asText(null));
-        var includeParams = stream(gravitinoConfGenerator.get("includeParams")).map(JsonNode::asText).toList();
+    void officialReleaseUsesMatchingMysqlSchema() throws Exception {
+        JsonNode ddl = loadDdl();
+        assertEquals("2.0.0", ddl.path("version").asText());
+        assertEquals("gravitino-2.0.0-bin.tar.gz", ddl.at("/arch/common/packageName").asText());
+        assertEquals("gravitino-2.0.0-bin", ddl.at("/arch/common/decompressPackageName").asText());
 
-        assertTrue(includeParams.contains("gravitino.lineage.source"));
-        assertTrue(includeParams.contains("gravitino.lineage.processorClass"));
-        assertTrue(includeParams.contains("gravitino.lineage.sinks"));
-        assertTrue(includeParams.contains("gravitino.lineage.sinkQueueCapacity"));
-        assertTrue(includeParams.contains("gravitino.lineage.storage.enabled"));
-        assertTrue(includeParams.contains("gravitino.lineage.storage.jdbcUrl"));
-        assertTrue(includeParams.contains("gravitino.lineage.storage.jdbcPassword"));
-        assertTrue(includeParams.contains("gravitino.lineage.storage.cacheSyncIntervalSecs"));
-        assertTrue(includeParams.contains("gravitino.lineage.storage.staleThresholdSecs"));
-        assertTrue(includeParams.contains("gravitino.lineage.storage.sourceLaggingThresholdSecs"));
+        var downloads = stream(ddl.at("/roles/0/hooks"))
+                .filter(hook -> "download".equals(hook.path("action").asText()))
+                .map(hook -> hook.get("params"))
+                .toList();
+        assertEquals(1, downloads.size());
+        JsonNode download = downloads.getFirst();
+        assertEquals("script/V2.0.0__DDL.sql", download.path("from").asText());
+        assertEquals("db/migration/V2.0.0__DDL.sql", download.path("to").asText());
+        var schema = locateDdl().toPath().resolveSibling(download.get("from").asText());
+        assertTrue(Files.isRegularFile(schema), schema.toString());
+        String md5 = Md5Utils.md5Hex(schema);
+        assertEquals("872996f4967c5924632c4dee067bbe7e", md5);
+        assertEquals(md5, download.path("md5").asText());
     }
 
     @Test
-    void lineageParametersUseLocalSnapshotAndIndependentStorage() throws Exception {
-        JsonNode json = loadDdl();
-        JsonNode parameters = json.get("parameters");
+    void rendersReleaseAndWebUiDefaultsForTheShell() throws Exception {
+        JsonNode ddl = loadDdl();
+        JsonNode generator = ddl.at("/configWriter/generators/1");
+        assertEquals("gravitino-env.sh", generator.path("filename").asText());
+        var data = new HashMap<String, String>();
+        for (JsonNode name : generator.get("includeParams")) {
+            data.put(name.asText(), findParameterDefaultValue(ddl.get("parameters"), name.asText()));
+        }
 
-        assertEquals("1.3.1-SNAPSHOT", json.path("version").asText(null));
+        Configuration config = new Configuration(Configuration.getVersion());
+        config.setDirectoryForTemplateLoading(new File(locateDdl().getParentFile(), "templates"));
+        StringWriter out = new StringWriter();
+        config.getTemplate(generator.get("templateName").asText()).process(data, out);
+
+        var lines = out.toString().lines().toList();
+        assertTrue(lines.contains("export JAVA_HOME=$JAVA_HOME17"));
+        assertTrue(lines.contains("export GRAVITINO_VERSION=2.0.0"));
+        assertTrue(lines.contains("export GRAVITINO_USE_WEB_V2=\"${GRAVITINO_USE_WEB_V2:-true}\""));
+    }
+
+    @Test
+    void declaresAndWritesOnlyOfficialLineageSettings() throws Exception {
+        JsonNode ddl = loadDdl();
+        JsonNode generator = ddl.at("/configWriter/generators/0");
+        assertEquals("gravitino.conf", generator.path("filename").asText());
+        JsonNode parameters = ddl.get("parameters");
+        var expected = Set.of("gravitino.lineage.source", "gravitino.lineage.processorClass",
+                "gravitino.lineage.sinks", "gravitino.lineage.sinkQueueCapacity");
+        assertEquals(expected, stream(generator.get("includeParams")).map(JsonNode::asText)
+                .filter(name -> name.startsWith("gravitino.lineage.")).collect(Collectors.toSet()));
+        assertEquals(expected, stream(parameters).map(parameter -> parameter.get("name").asText())
+                .filter(name -> name.startsWith("gravitino.lineage.")).collect(Collectors.toSet()));
+        assertEquals("http", findParameterDefaultValue(parameters, "gravitino.lineage.source"));
         assertEquals("org.apache.gravitino.lineage.processor.NoopProcessor",
-                findParameterDefaultValue(parameters, "gravitino.lineage.processorClass"),
-                "processorClass 继续显式钉死为 NoopProcessor");
+                findParameterDefaultValue(parameters, "gravitino.lineage.processorClass"));
         assertEquals("log", findParameterDefaultValue(parameters, "gravitino.lineage.sinks"));
-        assertEquals("true", findParameterDefaultValue(parameters, "gravitino.lineage.storage.enabled"));
-        assertEquals("jdbc:mysql://${ROOT.Mysql.mysqlHostPort}/gravitino_lineage_1"
-                + "?useUnicode=true&characterEncoding=utf-8&useSSL=false&allowPublicKeyRetrieval=true",
-                findParameterDefaultValue(parameters, "gravitino.lineage.storage.jdbcUrl"));
-        assertTrue(stream(parameters)
-                .noneMatch(parameter -> parameter.path("name").asText(null).startsWith("gravitino.lineage.http.")));
-    }
-
-    @Test
-    void externalRunKeysIsOptionalAndDisabledByDefault() throws Exception {
-        JsonNode parameters = loadDdl().get("parameters");
-        JsonNode externalRunKeys = findParameter(parameters, "gravitino.lineage.storage.externalRunKeys");
-
-        assertFalse(externalRunKeys.path("required").asBoolean());
-        assertEquals("", externalRunKeys.path("defaultValue").asText(null));
+        assertEquals("10000", findParameterDefaultValue(parameters, "gravitino.lineage.sinkQueueCapacity"));
     }
 
     private static String findParameterDefaultValue(JsonNode parameters, String name) {

@@ -1,13 +1,18 @@
 package com.datasophon.worker.test;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.datasophon.common.utils.JacksonUtils;
 
 import java.io.IOException;
 import java.io.StringWriter;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 import org.junit.jupiter.api.Test;
@@ -70,9 +75,11 @@ public class ApisixStandaloneTemplateTest {
         assertTrue(yaml.containsKey("apisix"));
         // 中间件链路追踪接入（Phase F）：opentelemetry 未进 APISIX 官方默认插件清单，config.yaml 显式声明
         // plugins 会整体覆盖默认清单而非追加，必须列出全部默认项 + opentelemetry
-        assertTrue(yaml.containsKey("plugins"));
-        assertTrue(config.contains("- opentelemetry"));
-        assertTrue(config.contains("- prometheus"));
+        List<?> plugins = assertInstanceOf(List.class, yaml.get("plugins"));
+        assertEquals("opentelemetry", plugins.getLast());
+        assertTrue(plugins.containsAll(List.of("prometheus", "request-decompress", "ldap-auth-advanced",
+                "ai-cache", "ai-lakera-guard", "openapi-to-mcp", "websocket-proxy")));
+        assertFalse(plugins.contains("mcp-bridge"));
     }
 
     @Test
@@ -176,6 +183,11 @@ public class ApisixStandaloneTemplateTest {
     @Test
     public void standaloneDdlUsesCustomTemplatesAndMapParameters() throws Exception {
         String ddl = Files.readString(Path.of("..", "package", "raw", "meta", "datacluster-physical", "APISIX", "service_ddl.json"));
+        var definition = JacksonUtils.getInstance().readTree(ddl);
+        assertEquals("3.21.0", definition.path("version").asText());
+        String bundle = "apisix-3.21.0-openEuler-22.03-LTS-SP3-x86_64-standalone-rpm";
+        assertEquals(bundle + ".tar.gz", definition.at("/arch/common/packageName").asText());
+        assertEquals(bundle, definition.at("/arch/common/decompressPackageName").asText());
 
         assertTrue(ddl.contains("\"filename\": \"config.yaml\""));
         assertTrue(ddl.contains("\"filename\": \"apisix.yaml\""));
