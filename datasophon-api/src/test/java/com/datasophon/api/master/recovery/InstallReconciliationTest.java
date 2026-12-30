@@ -359,7 +359,7 @@ class InstallReconciliationTest {
         assertThat(worker.configuration).isOne();
         assertThat(worker.starts).isOne();
         assertThat(worker.checks).isOne();
-        assertThat(worker.installDeadline).isEqualTo(180);
+        assertThat(worker.installDeadline).isEqualTo(900);
         assertThat(worker.probeDeadline).isEqualTo(5);
         assertThat(Files.readAllLines(root.resolve("calls"))).containsExactly("install", "post");
         assertThat(db.queryForList("SELECT step_type FROM t_ddh_command_step WHERE node_id='A' AND state='SUCCESS'", String.class))

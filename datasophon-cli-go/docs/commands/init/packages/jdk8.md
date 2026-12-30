@@ -76,6 +76,6 @@ datasophon-cli init jdk8 \
 ## 相关命令
 
 - [`init jdk21`](./jdk21.md) — 安装 JDK 21（Datasophon Manager 平台运行时）
-- [`init jdk17`](./jdk17.md) — 安装 JDK 17（K8s 场景遗留）
+- [`init jdk17`](./jdk17.md) — 安装 JDK 17（Doris、Gravitino 等服务依赖）
 - [DAG 步骤表](../../../reference/init-all-dag.md)
 

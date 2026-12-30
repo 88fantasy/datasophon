@@ -30,20 +30,26 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.datasophon.api.master.recovery.CommandSteps;
 import com.datasophon.common.command.FileOperateCommand;
 import com.datasophon.common.command.GenerateServiceConfigCommand;
 import com.datasophon.common.command.InstallServiceRoleCommand;
+import com.datasophon.common.command.OtelInstall;
 import com.datasophon.common.command.ServiceRoleOperateCommand;
 import com.datasophon.common.command.remote.CreateUnixGroupCommand;
 import com.datasophon.common.command.remote.CreateUnixUserCommand;
 import com.datasophon.common.command.remote.DelUnixGroupCommand;
 import com.datasophon.common.command.remote.DelUnixUserCommand;
+import com.datasophon.common.enums.HookType;
+import com.datasophon.common.enums.ServiceRoleType;
 import com.datasophon.common.model.ConfigFileEntry;
 import com.datasophon.common.model.DsCommandIdentity;
 import com.datasophon.common.model.Generators;
+import com.datasophon.common.model.HookConfig;
 import com.datasophon.common.model.ServiceConfig;
 import com.datasophon.common.utils.ExecResult;
 import com.datasophon.common.utils.ProbeOutcome;
@@ -87,6 +93,8 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.NullSource;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -420,6 +428,7 @@ class WorkerCommandClientTest {
     @ParameterizedTest
     @EnumSource(FirstCall.class)
     void configureServiceRole_preservesConfigAcrossRepeatedCalls(FirstCall first) throws IOException {
+        ReflectionTestUtils.setField(client, "installTimeoutSeconds", 600L);
         GenerateServiceConfigCommand cmd = new GenerateServiceConfigCommand();
         cmd.setServiceName("DS");
         cmd.setServiceRoleName("MasterServer");
@@ -609,22 +618,73 @@ class WorkerCommandClientTest {
     }
 
     @Test
-    void pinnedInstallsUseTheConfiguredUpgradeTimeoutForEveryService() {
+    void ordinaryAndPinnedInstallsUseIndependentTimeouts() {
         InstallServiceRoleCommand ordinary = new InstallServiceRoleCommand();
         ordinary.setServiceName("ZOOKEEPER");
-        client.installServiceRole(HOSTNAME, ordinary);
-        assertThat(fakeService.lastDeadlineSeconds).isBetween(175L, 180L);
+        assertInstallDeadline(ordinary, 900);
+        ReflectionTestUtils.setField(client, "installTimeoutSeconds", 600L);
+        assertInstallDeadline(ordinary, 600);
+
         InstallServiceRoleCommand pinned = new InstallServiceRoleCommand();
         pinned.setServiceName("ZOOKEEPER");
-        pinned.setExpectedPackageSha256("a".repeat(64));
-        client.installServiceRole(HOSTNAME, pinned);
-        assertThat(fakeService.lastDeadlineSeconds).isBetween(895L, 900L);
-        org.springframework.test.util.ReflectionTestUtils.setField(client, "upgradeInstallTimeoutSeconds", 1200L);
+        pinned.setExpectedPackageSha256(PACKAGE_SHA256);
+        assertInstallDeadline(pinned, 900);
+        ReflectionTestUtils.setField(client, "upgradeInstallTimeoutSeconds", 1200L);
+        assertInstallDeadline(pinned, 1200);
+
         InstallServiceRoleCommand owned = new InstallServiceRoleCommand();
         owned.setServiceName("OTELCOLLECTOR");
         owned.setUpgradeId("upgrade-timeout");
-        client.installServiceRole(HOSTNAME, owned);
-        assertThat(fakeService.lastDeadlineSeconds).isBetween(1195L, 1200L);
+        assertInstallDeadline(owned, 1200);
+        assertInstallDeadline(ordinary, 600);
+    }
+
+    @ParameterizedTest
+    @ValueSource(longs = {0, -5})
+    void nonPositiveInstallTimeoutsFallBackToTheDefault(long invalid) {
+        ReflectionTestUtils.setField(client, "installTimeoutSeconds", invalid);
+        ReflectionTestUtils.setField(client, "upgradeInstallTimeoutSeconds", invalid);
+        var command = new InstallServiceRoleCommand();
+        assertInstallDeadline(command, 900);
+        command.setUpgradeId("upgrade-timeout");
+        assertInstallDeadline(command, 900);
+    }
+
+    @Test
+    void pilotInstallUsesTheOrdinaryTimeoutEvenWithAPinnedPackage() {
+        var command = new InstallServiceRoleCommand();
+        command.setClusterId(5);
+        command.setHostCommandId("role");
+        command.setServiceName(OtelInstall.SERVICE);
+        command.setServiceRoleName(OtelInstall.ROLE);
+        command.setServiceRoleType(ServiceRoleType.WORKER);
+        command.setPackageName(OtelInstall.PACKAGE);
+        command.setDecompressPackageName(OtelInstall.DIRECTORY);
+        command.setCreateDecompressDir(true);
+        command.setExpectedPackageSha256(PACKAGE_SHA256);
+        command.setInstallTarget(new OtelInstall(714, HOSTNAME, OtelInstall.VERSION, "c".repeat(64)));
+        var hook = new HookConfig();
+        hook.setType(HookType.POST_INSTALL);
+        hook.setAction("download");
+        hook.setParams(Map.of("from", "script/control.sh", "to", "control.sh", "md5", "b".repeat(32)));
+        command.setHooks(List.of(hook));
+
+        when(store.prepareInstall(any())).thenReturn(new CommandDispatchStore.Attempt("install", "attempt"));
+        ReflectionTestUtils.setField(client, "upgradeInstallTimeoutSeconds", 1200L);
+        try (var steps = mockStatic(CommandSteps.class)) {
+            steps.when(CommandSteps::isInstallPilot).thenReturn(true);
+            assertInstallDeadline(command, 900);
+            ReflectionTestUtils.setField(client, "installTimeoutSeconds", 600L);
+            assertInstallDeadline(command, 600);
+            ReflectionTestUtils.setField(client, "installTimeoutSeconds", 0L);
+            assertInstallDeadline(command, 900);
+        }
+    }
+
+    private void assertInstallDeadline(InstallServiceRoleCommand command, long seconds) {
+        fakeService.serviceRoleResponse = ExecResultPb.newBuilder().setExecResult(true).build();
+        assertThat(client.installServiceRole(HOSTNAME, command).getExecResult()).isTrue();
+        assertThat(fakeService.lastDeadlineSeconds).isBetween(seconds - 5, seconds);
     }
 
     @Test

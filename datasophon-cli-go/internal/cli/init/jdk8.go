@@ -3,7 +3,6 @@ package initcmd
 import (
 	"fmt"
 	"log/slog"
-	"strings"
 
 	"github.com/88fantasy/datasophon/datasophon-cli-go/internal/executor"
 	"github.com/88fantasy/datasophon/datasophon-cli-go/internal/osinfo"
@@ -57,16 +56,19 @@ func (t *InitJdk8) doRun(exec executor.Executor) error {
 	javaBinPath := fmt.Sprintf("%s/%s/bin/java", jdkFolderPath, jdkPathName)
 	javaHome := fmt.Sprintf("%s/%s", jdkFolderPath, jdkPathName)
 
-	r := exec.ExecShell("which java")
-	if strings.TrimSpace(r.Output) == javaBinPath {
+	if exec.Exists(javaBinPath).Success {
 		slog.Info("JDK8 已安装", "path", javaBinPath)
 		return nil
 	}
 
 	slog.Info("JDK8 未安装，开始安装")
+	tarPath := fmt.Sprintf("%s/%s", t.PackagePath, jdkTarName)
 	if err := DownloadFromRegistry(exec, t.EnableRegistry,
 		t.RegistryIP, t.RegistryPort, t.RegistryUsername, t.RegistryPassword,
-		jdkTarName, fmt.Sprintf("%s/%s", t.PackagePath, jdkTarName), true); err != nil {
+		jdkTarName, tarPath, true); err != nil {
+		return err
+	}
+	if err := installJDKArchive(exec, tarPath, t.InstallPath, jdk8ExtractDirName, javaHome); err != nil {
 		return err
 	}
 
@@ -77,13 +79,6 @@ func (t *InitJdk8) doRun(exec executor.Executor) error {
 	exec.ExecShell("sed -i '/export PATH=$PATH:$JAVA_HOME/d' /etc/profile")
 	exec.ExecShell("sed -i '/source \\/etc\\/profile/d' /root/.bash_profile")
 	exec.ExecShell("sed -i '/source \\/etc\\/profile/d' /root/.bashrc")
-
-	// 解压到 installPath（与 docker/rustfs 等其他组件同处一个安装根目录），
-	// 再软链到版本无关的固定别名 jdkFolderPath/jdkPathName
-	exec.ExecShell(fmt.Sprintf("mkdir -p %s", t.InstallPath))
-	exec.ExecShell(fmt.Sprintf("tar -zxf %s/%s -C %s", t.PackagePath, jdkTarName, t.InstallPath))
-	exec.ExecShell(fmt.Sprintf("rm -rf %s/%s && ln -s %s/%s %s/%s",
-		jdkFolderPath, jdkPathName, t.InstallPath, jdk8ExtractDirName, jdkFolderPath, jdkPathName))
 
 	// 配置环境变量
 	exec.ExecShell(fmt.Sprintf("echo 'export JAVA_HOME=%s' >>/etc/profile", javaHome))
